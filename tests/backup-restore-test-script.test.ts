@@ -140,7 +140,7 @@ describe("backup-restore-test.sh (OPS-1)", { timeout: 30_000 }, () => {
     expect(run).toMatch(/^docker run -d --name unnatify-restore-test-\d{8}T\d{6}Z --network none --memory 2g --cpus 1 -e POSTGRES_USER=restore_admin -e POSTGRES_PASSWORD=[0-9a-f]{32} postgres:16-alpine$/);
     expect(calls.some((call) => /^docker exec unnatify-restore-test-\S+ psql -U restore_admin -d postgres -v ON_ERROR_STOP=1 -q -f \/tmp\/globals\.sql$/.test(call))).toBe(true);
     expect(calls.some((call) => /^docker exec unnatify-restore-test-\S+ pg_restore -U restore_admin --create --exit-on-error -d postgres \/tmp\/crm\.dump$/.test(call))).toBe(true);
-    expect(at("pg_restore")).toBeLessThan(at("docker rm -f unnatify-restore-test-"));
+    expect(at("pg_restore")).toBeLessThan(at("docker rm -f -v unnatify-restore-test-"));
     expect(calls.at(-1)).toBe("curl -fsS -m 10 --retry 3 -o /dev/null https://hc.example/restore");
     // The key check runs in the CRM image with no network; the live key arrives on stdin only.
     expect(calls.find((call) => call.includes("secret-key-check"))).toBe("docker run --rm -i --network none ghcr.io/example/crm:sha-1a2b3c4 node_modules/.bin/tsx scripts/ops/secret-key-check.ts");
@@ -168,7 +168,7 @@ describe("backup-restore-test.sh (OPS-1)", { timeout: 30_000 }, () => {
     const result = vps.run("backup-restore-test.sh", []);
     expect(result.status).toBe(5);
     const calls = vps.calls();
-    expect(calls.findIndex((call) => call.startsWith("docker rm -f unnatify-restore-test-"))).toBeGreaterThan(calls.findIndex((call) => call.includes("pg_restore")));
+    expect(calls.findIndex((call) => call.startsWith("docker rm -f -v unnatify-restore-test-"))).toBeGreaterThan(calls.findIndex((call) => call.includes("pg_restore")));
     expect(restoreFiles(vps).filter((name) => PLAINTEXT.test(name))).toEqual([]);
     expect(calls.at(-1)).toBe("curl -fsS -m 10 --retry 3 -o /dev/null --data-raw exit=5 https://hc.example/restore/fail");
   });
@@ -177,7 +177,7 @@ describe("backup-restore-test.sh (OPS-1)", { timeout: 30_000 }, () => {
     const vps = setup({ dbLatestMigration: "0167_crm_function_permissions.sql" });
     expect(vps.run("backup-restore-test.sh", []).status).toBe(6);
     expect(restoreFiles(vps).filter((name) => PLAINTEXT.test(name))).toEqual([]);
-    expect(vps.calls().some((call) => call.startsWith("docker rm -f "))).toBe(true);
+    expect(vps.calls().some((call) => call.startsWith("docker rm -f -v "))).toBe(true);
   });
 
   it("exits 6 when the backup carries the master key (spec §19)", () => {

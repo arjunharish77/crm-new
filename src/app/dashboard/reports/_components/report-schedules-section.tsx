@@ -24,6 +24,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { SelectField } from "@/components/voice-bots/builder/select-field";
 import { useAuth } from "@/providers/auth-provider";
 import { useModuleAccess } from "@/hooks/use-module-access";
+import { ApprovedSchedules } from "./approved-schedules";
 import { SchedulesWithoutOwner } from "./schedules-without-owner";
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -73,10 +74,14 @@ export function ReportSchedulesSection() {
         apiFetch<SavedReport[]>("/reports/custom").then((data) => setSavedReports(Array.isArray(data) ? data : [])).catch(() => undefined);
     }, []);
 
+    // After a change here, the approved schedules below are read again too.
+    const [changes, setChanges] = useState(0);
+    const reloadBoth = async () => { await load(); setChanges((value) => value + 1); };
+
     const setActive = async (schedule: Schedule, isActive: boolean) => {
         try {
             await apiFetch(`/reports/schedules/${schedule.id}`, { method: "PATCH", body: JSON.stringify({ isActive }) });
-            await load();
+            await reloadBoth();
         } catch (error: any) {
             toast.error(error.message || "The schedule couldn't be changed");
         }
@@ -85,7 +90,7 @@ export function ReportSchedulesSection() {
         try {
             await apiFetch(`/reports/schedules/${schedule.id}`, { method: "PATCH", body: JSON.stringify({ format: "LINK", isActive: true }) });
             toast.success("It's now sent as a link");
-            await load();
+            await reloadBoth();
         } catch (error: any) {
             toast.error(error.message || "The schedule couldn't be changed");
         }
@@ -95,7 +100,7 @@ export function ReportSchedulesSection() {
         try {
             await apiFetch(`/reports/schedules/${schedule.id}`, { method: "DELETE" });
             toast.success("Schedule deleted");
-            await load();
+            await reloadBoth();
         } catch (error: any) {
             toast.error(error.message || "The schedule couldn't be deleted");
         }
@@ -140,6 +145,7 @@ export function ReportSchedulesSection() {
                                 })}
                             </ul>
                         )}
+            {user?.isTenantAdmin ? <ApprovedSchedules nameOf={(schedule) => schedule.reportName || scheduleReportName(schedule.reportKey, savedReports)} when={scheduleWhen} refreshKey={changes} onChanged={() => void load()} /> : null}
             {creating ? <NewScheduleDialog savedReports={savedReports} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); void load(); }} /> : null}
         </>
     );

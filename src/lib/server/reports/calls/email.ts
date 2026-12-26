@@ -1,7 +1,7 @@
 import { query } from "@/lib/db/query";
 import { canSeeReport } from "@/lib/report-access";
 import { presentReport } from "@/lib/report-presentation";
-import { getCurrentUserById } from "@/lib/repositories/auth-admin-postgres";
+import { getActingUserById } from "@/lib/server/acting-user";
 import { queueCommunicationForTenant } from "@/lib/server/communications";
 import { getCallReportForTenant, NO_CALL_FILTERS } from "@/lib/server/reports/calls";
 import type { ReportUser } from "@/lib/server/reports/calls/query";
@@ -25,7 +25,7 @@ type Owner = ReportUser & { email?: string | null };
 /** The person with this address in the workspace, if they are active and may open the report. */
 async function reader(tenantId: string, email: string, reportKey: string): Promise<Owner | null> {
   const [found] = await query<{ id: string }>(`select id from "User" where "tenantId" = $1 and lower(email) = lower($2) and "deletedAt" is null and coalesce(status, 'ACTIVE') = 'ACTIVE' limit 1`, [tenantId, email]);
-  const user = found ? ((await getCurrentUserById(found.id)) as Owner | null) : null;
+  const user = found ? ((await getActingUserById(found.id)) as Owner | null) : null;
   return user && user.tenantId === tenantId && canSeeReport(user, reportKey) ? user : null;
 }
 

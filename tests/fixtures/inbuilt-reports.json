@@ -8468,5 +8468,746 @@
     "heldBy": "admin"
    }
   ]
+ },
+ "whatsapp_messages": {
+  "reportKey": "whatsapp_messages",
+  "generatedAt": "2026-12-25T18:41:30.450Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-23",
+   "to": "2026-12-26",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "totals": {
+   "waiting": 1,
+   "sent": 10,
+   "delivered": 8,
+   "read": 3,
+   "replied": 5,
+   "failed": 4,
+   "notConfirmed": 1,
+   "received": 9,
+   "deliveryRate": 0.8,
+   "readRate": 0.3,
+   "replyRate": 0.5,
+   "failureRate": 0.26666666666666666
+  },
+  "trend": {
+   "grain": "day",
+   "rows": [
+    {
+     "day": "2026-12-23",
+     "sent": 5,
+     "delivered": 5,
+     "read": 1,
+     "failed": 0,
+     "received": 3,
+     "replied": 3
+    },
+    {
+     "day": "2026-12-24",
+     "sent": 2,
+     "delivered": 2,
+     "read": 2,
+     "failed": 1,
+     "received": 5,
+     "replied": 1
+    },
+    {
+     "day": "2026-12-25",
+     "sent": 3,
+     "delivered": 1,
+     "read": 0,
+     "failed": 3,
+     "received": 1,
+     "replied": 1
+    },
+    {
+     "day": "2026-12-26",
+     "sent": 0,
+     "delivered": 0,
+     "read": 0,
+     "failed": 0,
+     "received": 0,
+     "replied": 0
+    }
+   ]
+  },
+  "numbers": [
+   {
+    "number": "+91 80311 28050 · Smoke School 1",
+    "waiting": 1,
+    "sent": 7,
+    "delivered": 5,
+    "read": 3,
+    "replied": 4,
+    "failed": 2,
+    "notConfirmed": 0,
+    "received": 7,
+    "deliveryRate": 0.7142857142857143,
+    "readRate": 0.42857142857142855,
+    "replyRate": 0.5714285714285714,
+    "failureRate": 0.2222222222222222
+   },
+   {
+    "number": "+91 80311 28051 · Smoke School 2",
+    "waiting": 0,
+    "sent": 2,
+    "delivered": 2,
+    "read": 0,
+    "replied": 0,
+    "failed": 2,
+    "notConfirmed": 1,
+    "received": 1,
+    "deliveryRate": 1,
+    "readRate": 0,
+    "replyRate": 0,
+    "failureRate": 0.4
+   },
+   {
+    "number": "+91 80311 28052 · Smoke School 3",
+    "waiting": 0,
+    "sent": 1,
+    "delivered": 1,
+    "read": 0,
+    "replied": 1,
+    "failed": 0,
+    "notConfirmed": 0,
+    "received": 1,
+    "deliveryRate": 1,
+    "readRate": 0,
+    "replyRate": 1,
+    "failureRate": 0
+   }
+  ],
+  "sources": [
+   {
+    "source": "CHAT",
+    "label": "A person's chat message",
+    "waiting": 1,
+    "sent": 7,
+    "delivered": 6,
+    "read": 2,
+    "replied": 3,
+    "failed": 1,
+    "notConfirmed": 1,
+    "received": 0,
+    "deliveryRate": 0.8571428571428571,
+    "readRate": 0.2857142857142857,
+    "replyRate": 0.42857142857142855,
+    "failureRate": 0.1111111111111111
+   },
+   {
+    "source": "AUTOMATION",
+    "label": "Automation",
+    "waiting": 0,
+    "sent": 1,
+    "delivered": 1,
+    "read": 0,
+    "replied": 0,
+    "failed": 1,
+    "notConfirmed": 0,
+    "received": 0,
+    "deliveryRate": 1,
+    "readRate": 0,
+    "replyRate": 0,
+    "failureRate": 0.5
+   },
+   {
+    "source": "CAMPAIGN",
+    "label": "Campaign",
+    "waiting": 0,
+    "sent": 2,
+    "delivered": 1,
+    "read": 1,
+    "replied": 2,
+    "failed": 2,
+    "notConfirmed": 0,
+    "received": 0,
+    "deliveryRate": 0.5,
+    "readRate": 0.5,
+    "replyRate": 1,
+    "failureRate": 0.5
+   }
+  ],
+  "notes": []
+ },
+ "whatsapp_templates": {
+  "reportKey": "whatsapp_templates",
+  "generatedAt": "2026-12-25T18:41:30.465Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-23",
+   "to": "2026-12-26",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "totals": {
+   "waiting": 1,
+   "sent": 4,
+   "delivered": 3,
+   "read": 1,
+   "replied": 4,
+   "failed": 3,
+   "notConfirmed": 0,
+   "received": 0,
+   "deliveryRate": 0.75,
+   "readRate": 0.25,
+   "replyRate": 1,
+   "failureRate": 0.42857142857142855,
+   "deliveredOfSent": 0.75,
+   "readOfDelivered": 0.3333333333333333,
+   "repliedOfRead": 1
+  },
+  "templates": [
+   {
+    "template": "Welcome offer (en)",
+    "category": "Marketing",
+    "waiting": 0,
+    "sent": 3,
+    "delivered": 2,
+    "read": 1,
+    "replied": 3,
+    "failed": 2,
+    "notConfirmed": 0,
+    "received": 0,
+    "deliveryRate": 0.6666666666666666,
+    "readRate": 0.3333333333333333,
+    "replyRate": 1,
+    "failureRate": 0.4,
+    "deliveredOfSent": 0.6666666666666666,
+    "readOfDelivered": 0.5,
+    "repliedOfRead": 1
+   },
+   {
+    "template": "Fee reminder (en)",
+    "category": "Utility",
+    "waiting": 1,
+    "sent": 1,
+    "delivered": 1,
+    "read": 0,
+    "replied": 1,
+    "failed": 1,
+    "notConfirmed": 0,
+    "received": 0,
+    "deliveryRate": 1,
+    "readRate": 0,
+    "replyRate": 1,
+    "failureRate": 0.5,
+    "deliveredOfSent": 1,
+    "readOfDelivered": 0,
+    "repliedOfRead": null
+   }
+  ]
+ },
+ "whatsapp_people": {
+  "reportKey": "whatsapp_people",
+  "generatedAt": "2026-12-25T18:41:30.472Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-23",
+   "to": "2026-12-26",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "totals": {
+   "waiting": 1,
+   "sent": 10,
+   "delivered": 8,
+   "read": 3,
+   "replied": 5,
+   "failed": 4,
+   "notConfirmed": 1,
+   "received": 9,
+   "deliveryRate": 0.8,
+   "readRate": 0.3,
+   "replyRate": 0.5,
+   "failureRate": 0.26666666666666666
+  },
+  "people": [
+   {
+    "personId": "00000000-0000-4000-a000-000000000001",
+    "person": "Nikhil Owner",
+    "team": "Admissions",
+    "waiting": 0,
+    "sent": 4,
+    "delivered": 3,
+    "read": 2,
+    "replied": 3,
+    "failed": 1,
+    "notConfirmed": 0,
+    "received": 3,
+    "deliveryRate": 0.75,
+    "readRate": 0.5,
+    "replyRate": 0.75,
+    "failureRate": 0.2,
+    "byHand": 3
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000002",
+    "person": "Ravi Other",
+    "team": "Admissions",
+    "waiting": 0,
+    "sent": 3,
+    "delivered": 3,
+    "read": 1,
+    "replied": 0,
+    "failed": 0,
+    "notConfirmed": 1,
+    "received": 1,
+    "deliveryRate": 1,
+    "readRate": 0.3333333333333333,
+    "replyRate": 0,
+    "failureRate": 0,
+    "byHand": 2
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000003",
+    "person": "Bina Reports",
+    "team": "Renewals",
+    "waiting": 0,
+    "sent": 1,
+    "delivered": 0,
+    "read": 0,
+    "replied": 1,
+    "failed": 0,
+    "notConfirmed": 0,
+    "received": 2,
+    "deliveryRate": 0,
+    "readRate": 0,
+    "replyRate": 1,
+    "failureRate": 0,
+    "byHand": 0
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000004",
+    "person": "Mina Masked",
+    "team": "Renewals",
+    "waiting": 0,
+    "sent": 1,
+    "delivered": 1,
+    "read": 0,
+    "replied": 1,
+    "failed": 0,
+    "notConfirmed": 0,
+    "received": 1,
+    "deliveryRate": 1,
+    "readRate": 0,
+    "replyRate": 1,
+    "failureRate": 0,
+    "byHand": 1
+   },
+   {
+    "personId": null,
+    "person": "Nobody (no lead or no owner)",
+    "team": null,
+    "waiting": 0,
+    "sent": 0,
+    "delivered": 0,
+    "read": 0,
+    "replied": 0,
+    "failed": 2,
+    "notConfirmed": 0,
+    "received": 2,
+    "deliveryRate": null,
+    "readRate": null,
+    "replyRate": null,
+    "failureRate": 1,
+    "byHand": 0
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000005",
+    "person": "Asha Admin",
+    "team": null,
+    "waiting": 0,
+    "sent": 1,
+    "delivered": 1,
+    "read": 0,
+    "replied": 0,
+    "failed": 0,
+    "notConfirmed": 0,
+    "received": 0,
+    "deliveryRate": 1,
+    "readRate": 0,
+    "replyRate": 0,
+    "failureRate": 0,
+    "byHand": 1
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000006",
+    "person": "Pooja Partner",
+    "team": null,
+    "waiting": 1,
+    "sent": 0,
+    "delivered": 0,
+    "read": 0,
+    "replied": 0,
+    "failed": 1,
+    "notConfirmed": 0,
+    "received": 0,
+    "deliveryRate": null,
+    "readRate": null,
+    "replyRate": null,
+    "failureRate": 1,
+    "byHand": 0
+   }
+  ],
+  "teams": [
+   {
+    "team": "Admissions",
+    "waiting": 0,
+    "sent": 7,
+    "delivered": 6,
+    "read": 3,
+    "replied": 3,
+    "failed": 1,
+    "notConfirmed": 1,
+    "received": 4,
+    "byHand": 5,
+    "people": 2,
+    "deliveryRate": 0.8571428571428571,
+    "readRate": 0.42857142857142855,
+    "replyRate": 0.42857142857142855,
+    "failureRate": 0.1111111111111111
+   },
+   {
+    "team": "Renewals",
+    "waiting": 0,
+    "sent": 2,
+    "delivered": 1,
+    "read": 0,
+    "replied": 2,
+    "failed": 0,
+    "notConfirmed": 0,
+    "received": 3,
+    "byHand": 1,
+    "people": 2,
+    "deliveryRate": 0.5,
+    "readRate": 0,
+    "replyRate": 1,
+    "failureRate": 0
+   },
+   {
+    "team": "No team",
+    "waiting": 1,
+    "sent": 1,
+    "delivered": 1,
+    "read": 0,
+    "replied": 0,
+    "failed": 1,
+    "notConfirmed": 0,
+    "received": 0,
+    "byHand": 1,
+    "people": 2,
+    "deliveryRate": 1,
+    "readRate": 0,
+    "replyRate": 0,
+    "failureRate": 0.5
+   }
+  ],
+  "everyone": true,
+  "notes": []
+ },
+ "whatsapp_failures": {
+  "reportKey": "whatsapp_failures",
+  "generatedAt": "2026-12-25T18:41:30.479Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-23",
+   "to": "2026-12-26",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "totals": {
+   "sent": 10,
+   "failed": 4,
+   "notConfirmed": 1,
+   "failureRate": 0.26666666666666666
+  },
+  "reasons": [
+   {
+    "reason": "WhatsApp couldn't deliver to this number. It may not be on WhatsApp.",
+    "failed": 2,
+    "share": 0.5
+   },
+   {
+    "reason": "Meta is limiting how many messages this WhatsApp account can send for now. See the account's limit and quality rating in WhatsApp Manager.",
+    "failed": 1,
+    "share": 0.25
+   },
+   {
+    "reason": "The 24-hour reply time is over. Send a template instead.",
+    "failed": 1,
+    "share": 0.25
+   }
+  ],
+  "trend": {
+   "grain": "day",
+   "rows": [
+    {
+     "day": "2026-12-23",
+     "failed": 0,
+     "sent": 5
+    },
+    {
+     "day": "2026-12-24",
+     "failed": 1,
+     "sent": 2
+    },
+    {
+     "day": "2026-12-25",
+     "failed": 3,
+     "sent": 3
+    },
+    {
+     "day": "2026-12-26",
+     "failed": 0,
+     "sent": 0
+    }
+   ]
+  }
+ },
+ "whatsapp_reply_times": {
+  "reportKey": "whatsapp_reply_times",
+  "generatedAt": "2026-12-25T18:41:30.485Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-23",
+   "to": "2026-12-26",
+   "note": "Waiting now is how things stand at this moment, whatever dates are chosen.",
+   "ignoredFilters": []
+  },
+  "totals": {
+   "answered": 5,
+   "unanswered": 3,
+   "medianSeconds": 240,
+   "averageSeconds": 1584,
+   "slowestSeconds": 4428,
+   "workingMeasured": 0,
+   "workingMedianSeconds": null,
+   "workingAverageSeconds": null,
+   "workingSlowestSeconds": null,
+   "waitingNow": 3
+  },
+  "bands": [
+   {
+    "band": "Under 5 minutes",
+    "chats": 3,
+    "share": 0.6,
+    "workingChats": null,
+    "workingShare": null
+   },
+   {
+    "band": "5 to 30 minutes",
+    "chats": 1,
+    "share": 0.2,
+    "workingChats": null,
+    "workingShare": null
+   },
+   {
+    "band": "30 minutes to 2 hours",
+    "chats": 1,
+    "share": 0.2,
+    "workingChats": null,
+    "workingShare": null
+   },
+   {
+    "band": "2 to 24 hours",
+    "chats": 0,
+    "share": 0,
+    "workingChats": null,
+    "workingShare": null
+   },
+   {
+    "band": "Over a day",
+    "chats": 0,
+    "share": 0,
+    "workingChats": null,
+    "workingShare": null
+   }
+  ],
+  "people": [
+   {
+    "personId": "00000000-0000-4000-a000-000000000001",
+    "person": "Nikhil Owner",
+    "team": "Admissions",
+    "answered": 2,
+    "unanswered": 1,
+    "medianSeconds": 150,
+    "averageSeconds": 150,
+    "slowestSeconds": 222,
+    "workingMeasured": 0,
+    "workingMedianSeconds": null,
+    "workingAverageSeconds": null,
+    "workingSlowestSeconds": null
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000002",
+    "person": "Ravi Other",
+    "team": "Admissions",
+    "answered": 2,
+    "unanswered": 0,
+    "medianSeconds": 3630,
+    "averageSeconds": 3630,
+    "slowestSeconds": 6438,
+    "workingMeasured": 0,
+    "workingMedianSeconds": null,
+    "workingAverageSeconds": null,
+    "workingSlowestSeconds": null
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000005",
+    "person": "Asha Admin",
+    "team": null,
+    "answered": 1,
+    "unanswered": 0,
+    "medianSeconds": 360,
+    "averageSeconds": 360,
+    "slowestSeconds": 360,
+    "workingMeasured": 0,
+    "workingMedianSeconds": null,
+    "workingAverageSeconds": null,
+    "workingSlowestSeconds": null
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000004",
+    "person": "Mina Masked",
+    "team": "Renewals",
+    "answered": 0,
+    "unanswered": 1,
+    "medianSeconds": null,
+    "averageSeconds": null,
+    "slowestSeconds": null,
+    "workingMeasured": 0,
+    "workingMedianSeconds": null,
+    "workingAverageSeconds": null,
+    "workingSlowestSeconds": null
+   },
+   {
+    "personId": null,
+    "person": "Nobody (no lead or no owner)",
+    "team": null,
+    "answered": 0,
+    "unanswered": 1,
+    "medianSeconds": null,
+    "averageSeconds": null,
+    "slowestSeconds": null,
+    "workingMeasured": 0,
+    "workingMedianSeconds": null,
+    "workingAverageSeconds": null,
+    "workingSlowestSeconds": null
+   }
+  ],
+  "trend": {
+   "grain": "day",
+   "rows": [
+    {
+     "day": "2026-12-23",
+     "answered": 2,
+     "unanswered": 1
+    },
+    {
+     "day": "2026-12-24",
+     "answered": 2,
+     "unanswered": 2
+    },
+    {
+     "day": "2026-12-25",
+     "answered": 1,
+     "unanswered": 0
+    },
+    {
+     "day": "2026-12-26",
+     "answered": 0,
+     "unanswered": 0
+    }
+   ]
+  },
+  "workingHours": {
+   "measured": 0,
+   "notMeasured": 5,
+   "workspaceHours": false
+  }
+ },
+ "whatsapp_opt_outs": {
+  "reportKey": "whatsapp_opt_outs",
+  "generatedAt": "2026-12-25T18:41:30.493Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-23",
+   "to": "2026-12-26",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "totals": {
+   "stops": 2,
+   "marked": 2
+  },
+  "trend": {
+   "grain": "day",
+   "rows": [
+    {
+     "day": "2026-12-23",
+     "stops": 0,
+     "marked": 0
+    },
+    {
+     "day": "2026-12-24",
+     "stops": 2,
+     "marked": 0
+    },
+    {
+     "day": "2026-12-25",
+     "stops": 0,
+     "marked": 0
+    },
+    {
+     "day": "2026-12-26",
+     "stops": 0,
+     "marked": 2
+    }
+   ]
+  },
+  "notes": []
+ },
+ "whatsapp_billing": {
+  "reportKey": "whatsapp_billing",
+  "generatedAt": "2026-12-25T18:41:30.499Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-23",
+   "to": "2026-12-26",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "totals": {
+   "withCategory": 6,
+   "billable": 4,
+   "withoutCategory": 4
+  },
+  "categories": [
+   {
+    "category": "Marketing",
+    "messages": 3,
+    "billable": 3,
+    "free": 0,
+    "share": 0.5
+   },
+   {
+    "category": "Utility",
+    "messages": 1,
+    "billable": 1,
+    "free": 0,
+    "share": 0.16666666666666666
+   },
+   {
+    "category": "Service",
+    "messages": 2,
+    "billable": 0,
+    "free": 2,
+    "share": 0.3333333333333333
+   }
+  ]
  }
 }

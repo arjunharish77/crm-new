@@ -108,6 +108,7 @@ describe("only reports read them", () => {
       "src/lib/call-report-settings.ts",
       "src/lib/server/call-report-settings.ts",
       "src/lib/server/inbuilt-reports.ts",
+      "src/lib/server/whatsapp/reports.ts", // the WhatsApp reply times report (owner's answer of 26 Dec 2026)
     ]);
     // Lead assignment reads no workspace settings at all, and none of the report code.
     expect(readFileSync("src/lib/server/distribution-engine.ts", "utf8")).not.toMatch(/featureFlags|from "[^"]*(server\/reports|call-report|inbuilt-reports)/);

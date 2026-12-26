@@ -45,6 +45,27 @@ describe("getInboundCallerContextForTenant", () => {
     expect(leadCall![1]).toEqual(["tenant-a", "919999999999"]);
   });
 
+  // Old parked minor (final-review messaging M-10): the lookup spelled "digits of the phone" differently
+  // from the index, so every incoming call read all the workspace's leads.
+  it("looks the caller up with the indexed expression of migration 0117, character for character", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { LEAD_PHONE_DIGITS_SQL, findSingleLeadByPhone } = await import("@/lib/server/telephony-lead-match");
+    const migration = readFileSync("migrations/0117_duplicate_rules_performance.sql", "utf8");
+    const indexed = migration.match(/create index if not exists "Lead_dup_phone_idx" on "Lead" \("tenantId", (.+)\);/)?.[1];
+    expect(indexed).toBeTruthy();
+    expect(LEAD_PHONE_DIGITS_SQL).toBe(indexed);
+
+    await getInboundCallerContextForTenant(user, "+91 99999 99999");
+    const popupLookup = sqlOf(dbMocks.query.mock.calls.find((call) => sqlOf(call).includes('from "Lead"'))!);
+    expect(popupLookup).toContain(`and ${indexed} = $2`);
+
+    dbMocks.query.mockClear();
+    await findSingleLeadByPhone("tenant-a", "+919999999999");
+    const matchLookup = sqlOf(dbMocks.query.mock.calls[0]);
+    expect(matchLookup).toContain(`and ${indexed} = $2`);
+    for (const sql of [popupLookup, matchLookup]) expect(sql).not.toMatch(/coalesce\(phone|\\D/);
+  });
+
   it("returns every matching Lead, not just the first, for duplicate match resolution", async () => {
     dbMocks.query.mockImplementation(async (sql: string) => {
       if (String(sql).includes('from "Lead"')) return [{ id: "lead-1", name: "Jane" }, { id: "lead-2", name: "Also Jane" }];

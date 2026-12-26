@@ -45,7 +45,7 @@ These rules bind every person and agent working in this repository. They were co
 
 - **Never use the normal development database for tests.** Database tests use a **disposable, migrated PostgreSQL 16** cluster (loopback, generated password, removed afterwards). Pass every variable inline on one command line (zsh does not word-split an env string) and assert the target first.
 - Apply a new migration to the normal dev database only at the end, and only if the owner asks (`npm run db:check-migrations`).
-- One migration task in flight at a time. Check `ls migrations | tail -5` before taking a number. The latest is **0207** (22 Dec 2026, in progress).
+- One migration task in flight at a time. Check `ls migrations | tail -5` before taking a number. The latest is **0212** (26 Dec 2026, not released; 0210 is the latest in production).
 - Never run `scripts/demo-seed-smoke.ts` in parallel (fixed workspace id; deadlocks).
 - Smokes expect dev-DB fixtures (the seed admin `admintest@test.com`, an active PlatformAdmin, a lead in the seed tenant). Seed them first on a fresh disposable DB.
 - **Read-only production SQL pattern** (from the P1/P2 release runbooks): the owner runs it on the VPS, in bash inside tmux, from `/opt/unnatify-crm`, as `crm_admin` over the postgres container socket (no password), in a read-only transaction, and pastes the output:

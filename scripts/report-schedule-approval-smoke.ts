@@ -15,6 +15,7 @@ import { createReportScheduleForTenant, deleteReportScheduleForTenant, getReport
 import { decideApprovalItem, listPendingApprovalsForTenant } from "../src/lib/server/approval-inbox";
 import { createExportRequestForUser, processExportRequest } from "../src/lib/server/exports";
 import { getHeavyCrmQueue } from "../src/lib/server/job-queue";
+import { listApprovedSchedules, takeBackApproval } from "../src/lib/server/report-schedule-approvals";
 import { handOverSchedule } from "../src/lib/server/report-schedule-owners";
 import { resolveLocalStoragePath } from "../src/lib/storage/file-storage";
 
@@ -108,8 +109,10 @@ async function main() {
     equal((await q(`select count(*)::int as c from "AuditLog" where "entityType" = 'REPORT_SCHEDULE' and "entityId" = $1 and "userId" = $2`, [main1, admin.id]))[0].c, 1, "and in the audit log");
     await processExportRequest(secondAsk);
     await Promise.all([sendApprovedReportFiles(), sendApprovedReportFiles()]);
-    equal([await emails(owner), (await row(main1)).lastStatus, await requestOf(main1)], [1, "PENDING", undefined], "the approved file is emailed once, even with two workers");
+    equal([await emails(owner), (await row(main1)).lastStatus, await requestOf(main1)], [1, "SENT", undefined], "the approved file is emailed once, even with two workers");
     equal((await q(`select "exportRequestId" from "ReportEmailDelivery" where "scheduleId" = $1`, [main1])).map((entry) => entry.exportRequestId), [secondAsk], "and it is the file that was approved");
+    // A delivery left at PENDING is emailed a second time, as raw data, by the communications worker (found 25 Dec 2026).
+    equal((await q(`select count(*)::int as c from "ReportEmailDelivery" where "tenantId" = $1 and status = 'PENDING'`, [tenantId]))[0].c, 0, "and nothing is left for the worker to send again");
     // The link opens the file for its owner only (owner, 24 Dec 2026: "A" on the emailed link).
     const delivery = (await q(`select id from "ReportEmailDelivery" where "scheduleId" = $1`, [main1]))[0].id as string;
     const mail = (await q(`select body from "CommunicationOutbox" where "tenantId" = $1 and recipient = $2`, [tenantId, owner.email]))[0].body as string;
@@ -117,7 +120,7 @@ async function main() {
     equal([(await as(owner, (user) => getReportDeliveryInfo(user, delivery))).name, (await as(owner, (user) => getReportDeliveryDownload(user, delivery))).filename.endsWith(".csv")], ["Pipeline by stage", true], "its owner gets the file");
     for (const [who, label] of [[admin, "not an admin"], [second, "not a colleague"], [foreignAdmin, "not another workspace"]] as const) await refuses(() => as(who, (user) => getReportDeliveryDownload(user, delivery)), "REPORT_DELIVERY_NOT_FOUND", label);
     equal((await q(`select count(*)::int as c from "AuditLog" where "entityType" = 'REPORT_EMAIL_DELIVERY' and "entityId" = $1 and "userId" = $2`, [delivery, owner.id]))[0].c, 1, "one download, in the audit log under its owner");
-    equal([await run(main1), await emails(owner), (await as(admin, listPendingApprovalsForTenant)).length], ["PENDING", 2, 0], "the next run goes out without asking");
+    equal([await run(main1), await emails(owner), (await as(admin, listPendingApprovalsForTenant)).length], ["SENT", 2, 0], "the next run goes out without asking");
 
     // ---- Only what was approved ---------------------------------------------------------------------------------------
     const forged = await as(owner, (user) => createExportRequestForUser(user, { moduleName: "REPORTS", exportType: "CSV", filters: { reportKind: "INBUILT", reportKey: "funnel_conversion_by_stage" }, metadata: { approvedWithSchedule: main1, scheduleId: main1, columns: ["phone"] } }));
@@ -176,9 +179,9 @@ async function main() {
     const failed = await row(failing);
     equal([failed.lastStatus, failed.retryCount, failed.retrying, await emails(third)], ["FAILED", 1, true, 0], "an approved file that couldn't be made is tried again");
     await inWorkspace(() => retryFailedReportSchedules(new Date(Date.now() + 600_000)));
-    equal([(await row(failing)).lastStatus, await emails(third)], ["PENDING", 1], "and the retry goes out under the same approval");
+    equal([(await row(failing)).lastStatus, await emails(third)], ["SENT", 1], "and the retry goes out under the same approval");
     await q(`update "User" set status = 'INACTIVE' where id = $1`, [third.id]);
-    const thirdFile = (await q(`select id from "ReportEmailDelivery" where "scheduleId" = $1 and status = 'PENDING'`, [failing]))[0].id as string;
+    const thirdFile = (await q(`select id from "ReportEmailDelivery" where "scheduleId" = $1 and status = 'SENT'`, [failing]))[0].id as string;
     await as(admin, (user) => handOverSchedule(user, failing, { ownerId: second.id }));
     await refuses(() => as(second, (user) => getReportDeliveryDownload(user, thirdFile)), "REPORT_DELIVERY_NOT_FOUND", "a schedule's new owner doesn't get files made with the old owner's access");
     equal((await row(failing)).fileApproval, null, "a new owner's file is a different one: the approval ends");
@@ -187,9 +190,35 @@ async function main() {
     await as(second, (user) => deleteReportScheduleForTenant(user, failing));
     equal([(await q(`select id from "ReportSchedule" where id = $1`, [failing])).length, await statusOf(orphan)], [0, "CANCELLED"], "deleting the schedule withdraws its ask");
 
+    // ---- An admin takes an approval back --------------------------------------------------------------------------------
+    const fourth = await person("fourth", staffRole);
+    const kept = (await make(fourth)).id as string;
+    await run(kept);
+    await decide(admin, await requestOf(kept), "APPROVE");
+    await processExportRequest(await requestOf(kept));
+    await sendApprovedReportFiles();
+    const sentBefore = await emails(fourth);
+    const listed = (await as(admin, listApprovedSchedules)).find((entry) => entry.id === kept)!;
+    equal([listed.columns.sort(), listed.ownerName, listed.approvedByName, listed.isActive], [["email", "phone"], (await q(`select name from "User" where id = $1`, [fourth.id]))[0].name, (await q(`select name from "User" where id = $1`, [admin.id]))[0].name, true], "admins see what goes out without asking, and who approved it");
+    equal((await as(foreignAdmin, listApprovedSchedules)).length, 0, "another workspace's admin sees none of it");
+    await refuses(() => as(fourth, listApprovedSchedules), "FORBIDDEN", "its owner can't open that list");
+    await refuses(() => as(fourth, (user) => takeBackApproval(user, kept)), "FORBIDDEN", "nor take an approval back");
+    await refuses(() => as(foreignAdmin, (user) => takeBackApproval(user, kept)), "APPROVAL_NOT_FOUND", "nor can another workspace's admin");
+    const [first, again] = await Promise.allSettled([as(admin, (user) => takeBackApproval(user, kept)), as(admin2, (user) => takeBackApproval(user, kept))]);
+    equal([first.status, again.status].sort(), ["fulfilled", "rejected"], "two admins at once: it is taken back once");
+    equal([(await row(kept)).isActive, (await row(kept)).fileApproval, await told(fourth, "REPORT_SCHEDULE_APPROVAL_TAKEN_BACK")], [true, null, 1], "the schedule stays on and its owner is told");
+    equal((await as(admin, listApprovedSchedules)).some((entry) => entry.id === kept), false, "it leaves the list");
+    equal([await run(kept), await emails(fourth)], ["WAITING_APPROVAL", sentBefore], "and the next file waits again");
+    await decide(admin, await requestOf(kept), "APPROVE");
+    const making = await requestOf(kept);
+    await as(admin, (user) => takeBackApproval(user, kept));
+    await q(`update "ExportRequest" set status = 'COMPLETED' where id = $1`, [making]);
+    await sendApprovedReportFiles();
+    equal([await emails(fourth), (await row(kept)).lastStatus], [sentBefore, null], "taken back while the approved file is still being made, that file isn't emailed");
+
     // A link carries no data, so it never needs approval.
     const link = (await make(admin2, { format: "LINK" })).id as string;
-    equal([await run(link), (await row(link)).fileApproval], ["PENDING", null], "a link never waits");
+    equal([await run(link), (await row(link)).fileApproval], ["SENT", null], "a link never waits");
     console.log(`report-schedule-approval-smoke: ${checks} checks passed`);
   } finally {
     for (const id of tenants) await rm(resolveLocalStoragePath(`exports/${id}`), { recursive: true, force: true }).catch(() => undefined);

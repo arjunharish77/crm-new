@@ -448,8 +448,8 @@ export async function getPartnerInvoiceDownloadByToken(invoiceId: string, token:
   const verification = verifySignedDownloadToken("partner-invoice", invoiceId, token);
   if (!verification.valid) throw new Error(`INVALID_TOKEN:${verification.reason}`);
 
-  const invoice = await queryOne<{ id: string; tenantId: string; invoiceNumber: string; pdfStoragePath: string | null }>(
-    `select id, "tenantId", "invoiceNumber", "pdfStoragePath" from "PartnerInvoice" where id = $1 limit 1`,
+  const invoice = await queryOne<{ id: string; tenantId: string; partnerId: string | null; invoiceNumber: string; pdfStoragePath: string | null }>(
+    `select id, "tenantId", "partnerId", "invoiceNumber", "pdfStoragePath" from "PartnerInvoice" where id = $1 limit 1`,
     [invoiceId],
   );
   if (!invoice?.pdfStoragePath) throw new Error("INVOICE_NOT_FOUND");
@@ -459,6 +459,14 @@ export async function getPartnerInvoiceDownloadByToken(invoiceId: string, token:
     bucket: "partner-invoices",
   });
   const file = await readPrivateFile(fileObject?.storageKey ?? invoice.pdfStoragePath);
+  // Nobody is signed in here, so the line is written for the partner the invoice belongs to and marked
+  // as a link download, the way an export's link is (owner decision 10, 25 Dec 2026). Shown in Export activity.
+  if (invoice.partnerId) {
+    const { recordDirectDownload } = await import("@/lib/server/download-audit");
+    const { runWithTenantContext } = await import("@/lib/db/tenant-context");
+    await runWithTenantContext({ tenantId: invoice.tenantId, userId: invoice.partnerId, roleId: null, requestId: null }, () =>
+      recordDirectDownload({ id: invoice.partnerId!, tenantId: invoice.tenantId }, "PARTNER_INVOICE", invoice.id, { viaSignedUrl: true }));
+  }
   return {
     file,
     contentType: fileObject?.contentType ?? "application/pdf",

@@ -23,6 +23,7 @@ vi.mock("@/lib/db/query", () => {
   return {
     query: vi.fn(many), queryAsSystem: vi.fn(many), queryOne: vi.fn(one), queryOneAsSystem: vi.fn(one),
     execute: vi.fn(async (sql: string, params: unknown[] = []) => { rows(sql, params); return { rowCount: 1 }; }),
+    executeAsSystem: vi.fn(async () => 0),
     jsonbParam: (value: unknown) => JSON.stringify(value ?? null),
   };
 });

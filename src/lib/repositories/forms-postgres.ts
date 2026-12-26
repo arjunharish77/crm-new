@@ -1,3 +1,4 @@
+import { createObjectDefinition } from "@/lib/repositories/object-definitions";
 import { redactForLog } from "@/lib/log-redaction";
 import { cleanUtmParams } from "@/lib/form-utm";
 import { loadActiveLeadScoringRules, refreshLeadRuleScore, ruleScoreForLead } from "@/lib/server/lead-rule-score";
@@ -6,10 +7,13 @@ import { csvQuotedCell } from "@/lib/csv-safe";
 import { visitDevice, visitedFrom, type VisitDevice } from "@/lib/forms/submission-visit";
 import { canManageForms } from "@/lib/forms/form-permissions";
 import { FORM_HONEYPOT_FIELD, formAnswersOnly, splitFormPayloadByModule } from "@/lib/forms/form-answers";
+import { formAnswersNotAbout, type FormAnswersOnRecord } from "@/lib/forms/record-questions";
 import { loadCustomFieldValues, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
+import { formAnswerRuleErrors, publicFormDependentChoices } from "@/lib/server/field-rules";
+import { formQuestionsNotNeeded, type FormDependentChoices } from "@/lib/forms/dependent-choices";
 import { randomUUID } from "crypto";
 import { getTenantPhoneCountry, strictPhoneCheck, tenantPhoneColumns } from "@/lib/server/phone";
-import { checkFormSubmission, formFieldOptions, formFieldsPatternProblem, FormValidationError, type FormLayout } from "@/lib/forms/form-schema";
+import { checkFormValues, formAnswersByFieldId, formFieldOptions, formFieldsPatternProblem, formVisibility, FormValidationError, type FormLayout } from "@/lib/forms/form-schema";
 import { execute, jsonbParam, query, queryAsSystem, queryOne, type Queryable } from "@/lib/db/query";
 import { runLeadCreatedAfterCommit } from "@/lib/repositories/leads-postgres";
 import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
@@ -119,16 +123,7 @@ async function getObjectId(user: TenantUser, objectName: string, client?: Querya
   const label = supportedObjects.get(objectName);
   if (!label) throw new Error(`Missing object definition for ${objectName}`);
 
-  const now = new Date().toISOString();
-  const created = await queryOne<{ id: string }>(
-    `insert into "ObjectDefinition" (id, "tenantId", name, label, "isCustom", "createdAt", "updatedAt")
-     values ($1, $2, $3, $4, false, $5, $5)
-     returning id`,
-    [randomUUID(), user.tenantId, objectName, label, now],
-    client,
-  );
-  if (!created?.id) throw new Error(`Missing object definition for ${objectName}`);
-  return created.id;
+  return createObjectDefinition(user.tenantId, objectName, label, client);
 }
 
 // A public form submission has no real logged-in user, but `AuditLog.userId` (and
@@ -599,7 +594,7 @@ async function getPublicFormRow(identifier: string) {
 
 // What a visitor's browser gets: the published fields and the settings the public renderer uses,
 // never the draft, who made the form, owner/visibility ids, placements or limits.
-function publicFormView(form: ReturnType<typeof formatFormRecord>, fields: unknown[], defaultPhoneCountry: string) {
+function publicFormView(form: ReturnType<typeof formatFormRecord>, fields: unknown[], defaultPhoneCountry: string, dependentChoices: FormDependentChoices = {}) {
   const config = form.config as Record<string, any>;
   return {
     id: form.id,
@@ -620,6 +615,9 @@ function publicFormView(form: ReturnType<typeof formatFormRecord>, fields: unkno
       theme: config.theme ?? "default",
       customCss: typeof config.customCss === "string" ? config.customCss : "",
       defaultPhoneCountry,
+      // Which choices of a dropdown belong to which answer of another question of this form
+      // (dependent dropdowns, lib/forms/dependent-choices.ts). Left out when the form has no such pair.
+      ...(Object.keys(dependentChoices).length ? { dependentChoices } : {}),
     },
   };
 }
@@ -635,7 +633,8 @@ export async function getPublicForm(identifier: string) {
   if (form.tenantId && !(await isFeatureEnabledForTenant(form.tenantId, "opportunityEnabled"))) {
     fields = fields.filter((field: any) => field?.sourceModule !== "opportunity");
   }
-  return publicFormView(formatted, fields, await getTenantPhoneCountry(form.tenantId));
+  const dependentChoices = form.tenantId ? await publicFormDependentChoices(form.tenantId, fields as Array<{ id: string }>) : {};
+  return publicFormView(formatted, fields, await getTenantPhoneCountry(form.tenantId), dependentChoices);
 }
 
 // Drop-off telemetry: beaconed by the public renderer on mount and on every tab/step change
@@ -696,14 +695,46 @@ async function validatedFormAnswers(
   payload: Record<string, unknown>,
   tenantId: string,
   opportunityModuleEnabled: boolean,
+  onRecord?: FormAnswersOnRecord,
 ) {
   const config = (form.config ?? {}) as Record<string, any>;
   const fields = (Array.isArray(config.fields) ? config.fields : []).filter((field: any) => opportunityModuleEnabled || field?.sourceModule !== "opportunity");
   const layout: FormLayout = { fields, tabs: config.tabs, sections: config.sections };
-  const checked = checkFormSubmission(layout, payload, { phoneCountry: await getTenantPhoneCountry(tenantId), phone: strictPhoneCheck });
+  const checkOptions = { phoneCountry: await getTenantPhoneCountry(tenantId), phone: strictPhoneCheck };
+  // On an existing record, its own values take the place of any answer sent for a question about it: they
+  // decide which questions are shown, and are neither required, judged nor saved here.
+  const values = onRecord ? { ...formAnswersNotAbout(onRecord, formAnswersByFieldId(layout.fields, payload ?? {})), ...onRecord.answers } : formAnswersByFieldId(layout.fields, payload ?? {});
+  const check = (skipped: string[]) => {
+    const result = checkFormValues(layout, values, { ...checkOptions, notNeeded: new Set([...skipped, ...(onRecord?.questions ?? []), ...(onRecord?.undecided ?? [])]) });
+    if (!onRecord) return result;
+    const fieldErrors = formAnswersNotAbout(onRecord, result.fieldErrors);
+    const own = formAnswersNotAbout(onRecord, result.values);
+    const answers = Object.fromEntries(layout.fields.filter((field) => field.id in own).map((field) => [field.mapping || field.label || field.id, own[field.id]]));
+    return { ok: Object.keys(fieldErrors).length === 0, fieldErrors, values: own, answers };
+  };
+  let checked = check([]);
+  // A compulsory dependent question that has nothing to choose for its parent's answer is not
+  // asked for (owner, 26 Dec 2026): the judgement the browser makes, from the same function and
+  // the same data the form was given. Read only when a compulsory answer is missing.
+  if (!checked.ok && fields.some((field: any) => field?.required && checked.fieldErrors[field.id])) {
+    const notNeeded = Object.keys(formQuestionsNotNeeded(layout, await publicFormDependentChoices(tenantId, fields), values));
+    if (notNeeded.length) checked = check(notNeeded);
+  }
   if (!checked.ok) throw new FormValidationError(checked.fieldErrors);
+  // The workspace's own rules for the custom fields these answers are saved to (MH-18): refused
+  // here, with the message beside the question, before anything is written. With the questions
+  // shown for these answers (worked out as the check above did), a dependent choice whose
+  // parent question is shown and left empty is refused too (owner, 26 Dec 2026).
+  const shown = formVisibility(layout, values).fieldIds;
+  const ruleErrors = await formAnswerRuleErrors(tenantId, layout.fields, checked.values, undefined, shown);
+  if (Object.keys(ruleErrors).length) throw new FormValidationError(ruleErrors);
   return { ...checked.answers, ...cleanUtmParams(payload) };
 }
+
+// How a form's answers are saved to custom fields: a value of the wrong kind is left out instead
+// of refusing the submission, and a dependent dropdown is judged against the parent's answer on the
+// same form only (validatedFormAnswers has already refused what the form itself can show).
+const FORM_FIELD_WRITE = { skipInvalid: true, rules: { parentsFromWriteOnly: true } } as const;
 
 // What a form does when the person is already a lead.
 export const FORM_DUPLICATE_ACTIONS = ["CREATE", "UPDATE", "SKIP"] as const;
@@ -837,7 +868,7 @@ async function writeFormSubmission(input: FormSubmissionWrite) {
     }, 'id, name, email, phone, company, source, status, score, tags, "createdBy", "createdAt", "updatedAt", "ownerId"', client);
     leadId = createdLead.id;
     // Answers mapped to the lead's custom fields ("lead.<key>").
-    await saveCustomFieldValues(tenantId, "LEAD", createdLead.id, null, moduleData.lead, client, { skipInvalid: true });
+    await saveCustomFieldValues(tenantId, "LEAD", createdLead.id, null, moduleData.lead, client, FORM_FIELD_WRITE);
 
     await createFormAuditLog(client, { tenantId, actorId: input.actorId, action: "CREATE", entityType: "LEAD", entityId: createdLead.id, after: createdLead, source });
     // A failing assignment or outbox write undoes only itself (savepoint); the enquiry is kept.
@@ -874,7 +905,7 @@ async function writeFormSubmission(input: FormSubmissionWrite) {
       const updateLeadId = leadId;
       updated = (await bestEffort(client, "form_duplicate_update", (c) => updateReturning<any>("Lead", updatePayload, 'where "tenantId" = $1 and id = $2', [tenantId, updateLeadId], "name, email, phone, company", c))) ?? existing;
     }
-    await saveCustomFieldValues(tenantId, "LEAD", duplicate.id, null, moduleData.lead, client, { skipInvalid: true });
+    await saveCustomFieldValues(tenantId, "LEAD", duplicate.id, null, moduleData.lead, client, FORM_FIELD_WRITE);
     // Scores are rules only, so a changed name, company or phone must re-score the lead.
     await refreshLeadRuleScore(tenantId, duplicate.id, client);
     const customAfter = (await loadCustomFieldValues(tenantId, "LEAD", [duplicate.id], client)).get(duplicate.id) ?? {};
@@ -1049,7 +1080,7 @@ export async function submitPublicForm(identifier: string, payload: Record<strin
 // A signed-in fill of a form shown on a record (contextual forms panel, POST /api/form-fills).
 // lib/server/form-fills.ts has already checked that the user may use this form there and can open
 // every linked record. The writes are attributed to the user.
-export async function submitContextualForm(user: { id: string; tenantId: string }, formId: string, payload: Record<string, unknown>, link: FormSubmissionLink, canOpenLead: (leadId: string) => Promise<boolean> = async () => false) {
+export async function submitContextualForm(user: { id: string; tenantId: string }, formId: string, payload: Record<string, unknown>, link: FormSubmissionLink, canOpenLead: (leadId: string) => Promise<boolean> = async () => false, onRecord?: FormAnswersOnRecord) {
   await assertFeatureEnabled(user.tenantId, "formBuilderEnabled");
   const formRow = await queryOne<any>(
     `select ${FORM_COLUMNS}, "tenantId" from "Form" where id = $1 and "tenantId" = $2 and "deletedAt" is null limit 1`,
@@ -1059,7 +1090,7 @@ export async function submitContextualForm(user: { id: string; tenantId: string 
   const form = formatFormRecord(formRow, 0);
   const opportunityModuleEnabled = await isFeatureEnabledForTenant(user.tenantId, "opportunityEnabled");
   // The same check as the public form (the panel runs it too).
-  const answers = await validatedFormAnswers(form, payload, user.tenantId, opportunityModuleEnabled);
+  const answers = await validatedFormAnswers(form, payload, user.tenantId, opportunityModuleEnabled, onRecord);
 
   const afterCommit: CreateUnitOfWork["afterCommit"] = [];
   const submitted = await withTransaction(user, (client) =>
@@ -1139,7 +1170,7 @@ async function createOpportunityFromFormModule(input: {
     updatedAt: now,
   }, "*", client);
   // Answers mapped to the opportunity's custom fields, including its type's own.
-  await saveCustomFieldValues(input.tenantId, "OPPORTUNITY", opportunity.id, selectedType.id, input.data, client, { skipInvalid: true });
+  await saveCustomFieldValues(input.tenantId, "OPPORTUNITY", opportunity.id, selectedType.id, input.data, client, FORM_FIELD_WRITE);
 
   await createFormAuditLog(client, { tenantId: input.tenantId, actorId: input.actorId, action: "CREATE", entityType: "OPPORTUNITY", entityId: opportunity.id, after: opportunity, source: input.source });
   const actor = { id: input.actorId ?? "public-form", tenantId: input.tenantId };
@@ -1208,7 +1239,7 @@ async function createActivityFromFormModule(input: {
     createdAt: now,
     updatedAt: now,
   }, "*", client);
-  await saveCustomFieldValues(input.tenantId, "ACTIVITY", activity.id, type.id, input.data, client, { skipInvalid: true });
+  await saveCustomFieldValues(input.tenantId, "ACTIVITY", activity.id, type.id, input.data, client, FORM_FIELD_WRITE);
 
   await createFormAuditLog(client, { tenantId: input.tenantId, actorId: input.actorId, action: "CREATE", entityType: "ACTIVITY", entityId: activity.id, after: activity, source: input.source });
   const automationUser = { id: input.actorId, tenantId: input.tenantId };

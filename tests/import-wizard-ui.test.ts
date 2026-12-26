@@ -162,6 +162,27 @@ describe("preview step", () => {
         expect(html).toContain("Do not Call was skipped");
         expect(html).toContain("Go back and change the mapping");
     });
+    it("groups the rows that won't be imported by reason, with example rows (field rules, 25 Dec 2026)", () => {
+        const html = render(createElement(PreviewStep, {
+            module: "LEAD", loading: false, error: null, onRetry: noop, onEditMapping: noop,
+            preview: {
+                total: 40, wouldCreate: 30, wouldUpdate: 5, wouldSkip: 0, wouldFail: 5, isDestructive: true,
+                sampleErrors: [{ row: 3, message: "Roll number must be at least 4 characters." }],
+                failReasons: [
+                    { reason: "University would change, but the lead's Course doesn't belong to the new University", count: 4, examples: [{ row: 7, message: "Course is “BCA”, which isn't a choice when University is “Jain”." }, { row: 9, message: "x" }, { row: 12, message: "y" }] },
+                    { reason: "Roll number must be at least 4 characters.", count: 1, examples: [{ row: 3, message: "Roll number must be at least 4 characters." }] },
+                ],
+            },
+        }));
+        expect(html).toContain("data-preview-reasons");
+        expect(html).not.toContain("data-preview-errors");
+        expect(html).toMatch(/Why 5 rows won’t be imported/);
+        expect(html).toMatch(/>4<\/span> rows: University would change, but the lead&#x27;s Course doesn&#x27;t belong to the new University/);
+        expect(html).toContain("For example row 7, row 9, row 12. Row 7: Course is “BCA”");
+        expect(html).toMatch(/>1<\/span> row: Roll number must be at least 4 characters\./);
+        // One row, and its message is the reason: only the row number is added.
+        expect(html).toMatch(/<span class="block text-xs text-muted-foreground">row 3<\/span>/);
+    });
     it("shows loading and errors with a retry", () => {
         expect(render(createElement(PreviewStep, { module: "LEAD", preview: null, loading: true, error: null, onRetry: noop, onEditMapping: noop }))).toContain('role="status"');
         const failed = render(createElement(PreviewStep, { module: "LEAD", preview: null, loading: false, error: "Request timed out.", onRetry: noop, onEditMapping: noop }));

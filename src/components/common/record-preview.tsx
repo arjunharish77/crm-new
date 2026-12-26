@@ -12,6 +12,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { apiFetch } from '@/lib/api';
+import { useAbortableRequest } from '@/hooks/use-abortable-request';
 import { toast } from 'sonner';
 import { Activity } from '@/types/activities';
 import type { Lead } from '@/types/leads';
@@ -33,28 +34,31 @@ export function RecordPreview({ isOpen, onClose, entityId, onEdit }: RecordPrevi
     const [loading, setLoading] = useState(false);
     const [activities, setActivities] = useState<Activity[]>([]);
 
+    // Another record's answer never lands in this one's window.
+    const nextSignal = useAbortableRequest();
     useEffect(() => {
+        const signal = nextSignal();
         if (isOpen && entityId) {
-            loadData();
+            loadData(signal);
         } else {
             setData(null);
             setActivities([]);
         }
     }, [isOpen, entityId]);
 
-    const loadData = async () => {
+    const loadData = async (signal: AbortSignal) => {
         if (!entityId) return;
         setLoading(true);
         try {
-            const leadData = await apiFetch(`/leads/${entityId}`);
+            const leadData = await apiFetch(`/leads/${entityId}`, { signal });
             setData(leadData);
             const filter = { logic: 'AND', conditions: [{ field: 'leadId', operator: 'equals', value: entityId }] };
-            const acts: any = await apiFetch(`/activities?filters=${JSON.stringify(filter)}&limit=100`);
+            const acts: any = await apiFetch(`/activities?filters=${JSON.stringify(filter)}&limit=100`, { signal });
             setActivities(acts.data || []);
         } catch (error) {
-            toast.error("Failed to load details");
+            if (!signal.aborted) toast.error("The details couldn't be loaded");
         } finally {
-            setLoading(false);
+            if (!signal.aborted) setLoading(false);
         }
     };
 

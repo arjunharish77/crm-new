@@ -10,6 +10,8 @@ const logger = vi.hoisted(() => ({ logEvent: vi.fn(), errorDetail: (error: unkno
 vi.mock("@/lib/db/query", () => db);
 vi.mock("@/lib/server/module-entitlements", () => modules);
 vi.mock("@/lib/server/logger", () => logger);
+const notices = vi.hoisted(() => ({ createUserNotification: vi.fn(async (_input: any) => undefined) }));
+vi.mock("@/lib/server/notifications", () => notices);
 vi.mock("@/lib/server/telephony-transport", () => transport);
 vi.mock("@/lib/server/phone", () => ({
   getTenantPhoneSettings: vi.fn(async () => ({ defaultPhoneCountry: "IN", phoneDisplayFormat: "DASHED" })),
@@ -63,6 +65,7 @@ beforeEach(() => {
   transport.sendTelephonyRequest.mockReset();
   modules.isModuleEnabledForTenant.mockReset().mockResolvedValue(true);
   logger.logEvent.mockReset();
+  notices.createUserNotification.mockClear();
 });
 
 describe("enqueueDispositionPush", () => {
@@ -154,6 +157,21 @@ describe("deliverDispositionPush", () => {
     await deliverDispositionPush(row(4));
     expect(outboxUpdate()).toMatchObject({ status: "FAILED", retryCount: 5 });
     expect(lastCallMetadataPatch()).toMatchObject({ status: "FAILED", attempts: 5 });
+  });
+
+  it("tells each admin after the last try, once a day, and not before", async () => {
+    primeDelivery();
+    db.query.mockResolvedValue([{ id: "admin-1" }]);
+    transport.sendTelephonyRequest.mockResolvedValue(ok(500));
+    await deliverDispositionPush(row(3));
+    expect(notices.createUserNotification).not.toHaveBeenCalled();
+    await deliverDispositionPush(row(4));
+    expect(notices.createUserNotification).toHaveBeenCalledTimes(1);
+    expect(notices.createUserNotification.mock.calls[0][0]).toMatchObject({ userId: "admin-1", message: expect.stringContaining("after 5 tries: it answered with error 500") });
+    const answer = db.queryOne.getMockImplementation()!;
+    db.queryOne.mockImplementation(async (sql: string) => (String(sql).includes('from "Notification"') ? { id: "n-1" } : answer(sql)));
+    await deliverDispositionPush(row(4));
+    expect(notices.createUserNotification).toHaveBeenCalledTimes(1);
   });
 
   it("keeps at most 500 characters of the answer", async () => {

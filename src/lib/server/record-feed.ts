@@ -10,6 +10,7 @@ import { NOTE_COLUMNS } from "@/lib/repositories/notes-postgres";
 import { assertRecordVisibleForUser } from "@/lib/server/crm";
 import { CANT_OPEN_LEAD, CANT_OPEN_OPPORTUNITY, fieldValue, groupChangeEntries, loadHistoryContext, snapshotFields, toChangeEntry, type AuditRowLike, type HistoryContext } from "@/lib/server/change-history";
 import { listMessageEvents } from "@/lib/server/comm-timeline";
+import { loadTimelineMessages, timelineEntry } from "@/lib/server/whatsapp/timeline";
 import { recordRealtimeRef } from "@/lib/server/realtime-record-refs";
 import { entryPointLabel, latestActivityWord, timelineReason } from "@/lib/communication-timeline/events";
 import { callStatusLabel, callSummary, formatCallDuration } from "@/components/records/call-words";
@@ -182,6 +183,9 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
     listActivityTypesForTenant(user as any),
   ]);
 
+  // WhatsApp messages have an entry each; what it shows is read from the message (lead pages only: a chat belongs to a lead).
+  const whatsApp = entityType === "LEAD" ? await loadTimelineMessages(user as never, tenantId, entityId, activityIds) : { canRead: false, byActivity: new Map() as Awaited<ReturnType<typeof loadTimelineMessages>>["byActivity"] };
+
   // Client-domain emails (WP-J rows): their nested history and sender, in two fixed queries.
   const commMessages = messages.filter((row) => row.dispatcher === "COMM_SERVICE");
   const commIds = commMessages.map((row) => row.id);
@@ -217,6 +221,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
       ...field("Channel", "TEXT", "Email"),
       ...field("From", "TEXT", sender ? (sender.name ? `${sender.name} <${sender.address}>` : sender.address) : null),
       ...(leadHidden.has("email") ? [] : field("To", "TEXT", message.recipient)),
+      ...field("Subject", "TEXT", message.subject),
       ...field("Delivery status", "TEXT", statusDisplay("delivery", activity.outcome ?? message.status).label),
       ...field("Latest activity", "TEXT", activity.latestEventType ? latestActivityWord(activity.latestEventType) : null),
       ...field("Accepted for delivery", "DATETIME", iso(message.acceptedAt)),
@@ -230,6 +235,16 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
   for (const row of notes.concat(pinnedNotes)) row.content = ctx.clean(row.content);
 
   const activityItem = (raw: any, sortAt: string | null): FeedItem => {
+    const chatMessage = whatsApp.byActivity.get(raw.id);
+    if (chatMessage) {
+      const entry = timelineEntry(user as never, chatMessage, whatsApp.canRead);
+      const type = typeById.get(raw.typeId);
+      return {
+        id: raw.id, kind: "activity", entity: "ACTIVITY", at: iso(chatMessage.occurredAt)!, icon: type?.icon ?? null, color: type?.color ?? null, title: type?.name ?? "WhatsApp",
+        outcome: entry.outcome, excerpt: entry.excerpt, addedBy: entry.by, details: entry.details, links: [], lastModified: null, history: [],
+        ...(entry.whatsapp ? { whatsapp: entry.whatsapp } : {}),
+      };
+    }
     const activity = maskActivityForUser(user as any, { ...raw, outcomeLabel: dispositionOutcomes.get(raw.id) ?? null, customFields: customValues.get(raw.id) ?? {} });
     const type = typeById.get(activity.typeId);
     const call = callByActivity.get(activity.id);
@@ -268,7 +283,9 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
       // A call reads "Outgoing call · 3 min 20 s", then its status in words (23 Dec 2026).
       title: call ? callSummary(call) : disposition ? "Disposition" : type?.name ?? "Activity",
       outcome,
-      excerpt: comm ? null : message ? message.subject || firstLine(message.body) : firstLine(notes) ?? (agent ? `With ${agent}` : null),
+      // An email's compact entry says its subject (owner, 25 Dec 2026). A client-domain email keeps its subject
+      // on its own record from that day on; older ones have it only inside the sealed copy.
+      excerpt: comm ? comm.subject || null : message ? message.subject || firstLine(message.body) : firstLine(notes) ?? (agent ? `With ${agent}` : null),
       addedBy: added,
       // Only when an event moved the card (the browser groups by it; the card keeps its own time).
       ...(sortAt && Math.floor(Date.parse(sortAt)) !== Date.parse(iso(activity.createdAt)!) ? { sortAt: new Date(Date.parse(sortAt)).toISOString() } : {}),

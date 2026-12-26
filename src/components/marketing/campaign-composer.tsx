@@ -26,13 +26,15 @@ import { apiFetch } from "@/lib/api";
 import { CampaignStatusBadge } from "@/components/communications/campaigns/campaign-list";
 import { recordRecentView } from "@/lib/recent-records";
 import { CHANNELS, emptyCampaign, type AudienceType, type Campaign, type Channel } from "@/components/marketing/campaign-shared";
+import { draftRoute, WhatsAppAudienceCheck, WhatsAppCampaignMessage, WhatsAppLeadPreview, type WhatsAppCampaignOptions, type WhatsAppCheck } from "@/components/marketing/whatsapp-campaign-fields";
+import { CAMPAIGN_PACE } from "@/lib/whatsapp/campaigns";
 
 // Writing a message campaign: /dashboard/marketing/campaigns/new?channel=… and
 // /dashboard/marketing/campaigns/<id>/edit. Approval, test sends and launch are on the campaign's page.
 export function CampaignComposer({ campaignId, channel = null, onSaved }: { campaignId: string | null; channel?: Channel | null; onSaved?: (id: string) => void }) {
     const router = useRouter();
     // The channel was chosen before the form opened; choosing the same form's defaults keeps "unsaved" honest.
-    const [startDraft] = useState(() => (channel ? { ...emptyCampaign, channel } : emptyCampaign));
+    const [startDraft, setStartDraft] = useState<any>(() => (channel ? { ...emptyCampaign, channel } : emptyCampaign));
     const { user } = useAuth();
     const isAdmin = Boolean(user?.isTenantAdmin || user?.isPlatformAdmin);
     const nbaEnabled = useModuleEnabled("NEXT_BEST_ACTION");
@@ -49,7 +51,11 @@ export function CampaignComposer({ campaignId, channel = null, onSaved }: { camp
     // JSON of the campaign as last loaded or saved (null for a new, unsaved one).
     const [savedKey, setSavedKey] = useState<string | null>(null);
     const [manualRecipients, setManualRecipients] = useState("");
-    const [audiencePreview, setAudiencePreview] = useState<{ count: number; sample: any[]; recipientsWithPendingNba?: number; sampledLeadCount?: number } | null>(null);
+    const [audiencePreview, setAudiencePreview] = useState<{ count: number; sample: any[]; recipientsWithPendingNba?: number; sampledLeadCount?: number; whatsapp?: WhatsAppCheck } | null>(null);
+    // Through the workspace's own WhatsApp account (owner decision W11): its numbers and approved templates,
+    // when WhatsApp is on and an account is connected. Null: not offered, and the form is as it always was.
+    const [whatsAppOptions, setWhatsAppOptions] = useState<WhatsAppCampaignOptions | null>(null);
+    const [checking, setChecking] = useState(false);
     const [expandedRecipientKey, setExpandedRecipientKey] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
@@ -95,14 +101,25 @@ export function CampaignComposer({ campaignId, channel = null, onSaved }: { camp
         setLoading(true);
         setLoadError(null);
         try {
-            const [campaignData, templateData, providerData, senderData, listData, viewData] = await Promise.all([
+            const [campaignData, templateData, providerData, senderData, listData, viewData, accountData] = await Promise.all([
                 campaignId ? apiFetch<Campaign>(`/marketing/campaigns/${campaignId}`) : Promise.resolve(null),
                 apiFetch<any[]>("/communications/templates"),
                 apiFetch<any[]>("/communications/providers"),
                 apiFetch<any[]>("/communications/senders"),
                 apiFetch<any[]>("/lead-lists"),
                 apiFetch<any[]>("/saved-views?module=ALL"),
+                // Not being able to ask only means the account route isn't offered.
+                apiFetch<WhatsAppCampaignOptions>("/marketing/whatsapp/options").catch(() => null),
             ]);
+            const account = accountData?.available ? accountData : null;
+            setWhatsAppOptions(account);
+            // A new WhatsApp campaign in a workspace with a connected account goes through that account,
+            // from its default number, unless the person chooses another provider.
+            if (!campaignData && account && channel === "WHATSAPP") {
+                const viaAccount = { ...emptyCampaign, channel, body: "", throttlePerMinute: CAMPAIGN_PACE.standard, fallbackConfig: { whatsapp: { numberId: account.numbers[0]?.id ?? "", templateId: "" } } };
+                setStartDraft(viaAccount);
+                setDraft((current: any) => (JSON.stringify(current) === JSON.stringify({ ...emptyCampaign, channel }) ? viaAccount : current));
+            }
             setTemplates(Array.isArray(templateData) ? templateData : []);
             setProviders(Array.isArray(providerData) ? providerData : []);
             setSenders(Array.isArray(senderData) ? senderData : []);
@@ -132,7 +149,7 @@ export function CampaignComposer({ campaignId, channel = null, onSaved }: { camp
         } finally {
             setLoading(false);
         }
-    }, [campaignId, router]);
+    }, [campaignId, channel, router]);
 
     useEffect(() => {
         load();
@@ -144,8 +161,23 @@ export function CampaignComposer({ campaignId, channel = null, onSaved }: { camp
     const isLocked = !!selected && ["RUNNING", "PAUSED", "COMPLETED", "CANCELLED"].includes(selected.status);
     const needsReapproval = !!selected && ["PENDING_APPROVAL", "APPROVED", "SCHEDULED"].includes(selected.status);
     const dirty = savedKey === null ? false : savedKey !== JSON.stringify(draft);
+    // Through the account: nothing is saved until a number and a template are chosen (without them the
+    // server would take it for a campaign through another provider).
+    const accountRoute = draftRoute(draft);
+    const routeIncomplete = !!accountRoute && (!accountRoute.numberId || !accountRoute.templateId);
+    const offersAccount = draft.channel === "WHATSAPP" && (!!whatsAppOptions || !!accountRoute);
+    const setRoute = (next: { numberId: string; templateId: string } | null) => {
+        const { whatsapp: _old, ...rest } = (draft.fallbackConfig ?? {}) as Record<string, unknown>;
+        setAudiencePreview(null);
+        if (!next) return setDraft({ ...draft, fallbackConfig: rest, body: draft.body || emptyCampaign.body, throttlePerMinute: 60 });
+        setDraft({
+            ...draft, fallbackConfig: { ...rest, whatsapp: next }, templateId: null, providerConfigId: null, senderIdentityId: null, campaignType: "BROADCAST",
+            ...(draft.audienceType === "MANUAL" ? { audienceType: "LEAD_LIST", audienceConfig: {} } : {}),
+            ...(accountRoute ? {} : { throttlePerMinute: CAMPAIGN_PACE.standard }),
+        });
+    };
     const saveCampaign = async (quiet = false) => {
-        if (saving || isLocked) return;
+        if (saving || isLocked || routeIncomplete) return;
         if (needsReapproval && !quiet && !(await askConfirm({
             title: "Save changes and send for approval again?",
             description: "This campaign is approved for what it sent before. Changing its audience or message puts it back in Draft, and it needs approval again before it can launch.",
@@ -184,11 +216,11 @@ export function CampaignComposer({ campaignId, channel = null, onSaved }: { camp
     };
 
     useEffect(() => {
-        if (!selectedId || selected?.status !== "DRAFT" || !dirty || saving) return;
+        if (!selectedId || selected?.status !== "DRAFT" || !dirty || saving || routeIncomplete) return;
         const timer = window.setTimeout(() => { saveCampaign(true); }, 1500);
         return () => window.clearTimeout(timer);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [draft, selectedId, selected?.status, dirty, saving]);
+    }, [draft, selectedId, selected?.status, dirty, saving, routeIncomplete]);
 
     const saveStatus = isLocked ? "This campaign has started, so what it sends can't change."
         : saving ? "Saving…"
@@ -197,15 +229,23 @@ export function CampaignComposer({ campaignId, channel = null, onSaved }: { camp
         : needsReapproval ? (dirty ? "Unsaved changes · saving sends it back for approval" : "Approved content · changing it needs approval again")
         : "";
 
-    const previewAudience = async () => {
+    const previewAudience = async (fromFirstStep = false) => {
+        if (checking) return;
+        setChecking(true);
         try {
-            const preview = await apiFetch<{ count: number; sample: any[] }>("/marketing/audience/preview", {
+            const preview = await apiFetch<{ count: number; sample: any[]; whatsapp?: WhatsAppCheck }>("/marketing/audience/preview", {
                 method: "POST",
-                body: JSON.stringify({ audienceType: draft.audienceType, audienceConfig: draft.audienceConfig, channel: draft.channel }),
+                body: JSON.stringify({
+                    audienceType: draft.audienceType, audienceConfig: draft.audienceConfig, channel: draft.channel,
+                    ...(accountRoute && !routeIncomplete ? { fallbackConfig: { whatsapp: accountRoute }, throttlePerMinute: draft.throttlePerMinute, quietHours: draft.quietHours } : {}),
+                }),
             });
             setAudiencePreview(preview);
-        } catch {
-            toast.error("The audience couldn't be counted");
+            if (accountRoute && fromFirstStep) toast.success("Audience checked. The counts are in step 3, Preview.");
+        } catch (error: any) {
+            toast.error(error?.body?.code === "USER_MESSAGE" && error?.message ? error.message : "The audience couldn't be counted");
+        } finally {
+            setChecking(false);
         }
     };
 
@@ -242,7 +282,20 @@ export function CampaignComposer({ campaignId, channel = null, onSaved }: { camp
                                         <SelectContent>{CHANNELS.filter((item) => item.value !== "EMAIL" || draft.channel === "EMAIL").map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
                                     </Select>
                                 </div>
-                                <div className="min-w-0 space-y-1">
+                                {offersAccount ? (
+                                    <div className="min-w-0 space-y-1">
+                                        <Label htmlFor="campaign-field-route">Send through</Label>
+                                        <Select value={accountRoute ? "ACCOUNT" : "PROVIDER"} disabled={isLocked} onValueChange={(value) => setRoute(value === "ACCOUNT" ? { numberId: whatsAppOptions?.numbers[0]?.id ?? "", templateId: "" } : null)}>
+                                            <SelectTrigger className="w-full" id="campaign-field-route"><SelectValue /></SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="ACCOUNT">Your WhatsApp account</SelectItem>
+                                                <SelectItem value="PROVIDER">Another provider</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                        <p className="text-xs text-muted-foreground">{accountRoute ? "An approved template from your own number. Each message shows in its lead's chat and on its Activity tab, and replies come back there." : "The provider set up under Settings › Integrations, as before."}</p>
+                                    </div>
+                                ) : null}
+                                {accountRoute ? null : <div className="min-w-0 space-y-1">
                                     <Label htmlFor="campaign-field-4">Campaign type</Label>
                                     <Select value={draft.campaignType} onValueChange={(value) => setDraft({ ...draft, campaignType: value })}>
                                         <SelectTrigger className="w-full" id="campaign-field-4"><SelectValue /></SelectTrigger>
@@ -251,7 +304,7 @@ export function CampaignComposer({ campaignId, channel = null, onSaved }: { camp
                                             <SelectItem value="DRIP">Several messages over time (drip)</SelectItem>
                                         </SelectContent>
                                     </Select>
-                                </div>
+                                </div>}
                                 <div className="min-w-0 space-y-1">
                                     <Label htmlFor="campaign-field-5">Audience</Label>
                                     <Select value={draft.audienceType} onValueChange={(value) => { setManualRecipients(""); setDraft({ ...draft, audienceType: value as AudienceType, audienceConfig: {} }); }}>
@@ -259,7 +312,7 @@ export function CampaignComposer({ campaignId, channel = null, onSaved }: { camp
                                         <SelectContent>
                                             <SelectItem value="LEAD_LIST">Lead list</SelectItem>
                                             <SelectItem value="SAVED_VIEW">View</SelectItem>
-                                            <SelectItem value="MANUAL">Type in recipients</SelectItem>
+                                            {accountRoute ? null : <SelectItem value="MANUAL">Type in recipients</SelectItem>}
                                         </SelectContent>
                                     </Select>
                                 </div>
@@ -283,14 +336,30 @@ export function CampaignComposer({ campaignId, channel = null, onSaved }: { camp
                                         placeholder="One email or phone per line"
                                     />
                                 ) : null}
-                                <Button variant="outline" onClick={previewAudience}>
+                                <Button variant="outline" onClick={() => previewAudience(true)} isLoading={checking} disabled={checking || routeIncomplete}>
                                     <Eye className="size-4" />
-                                    Preview audience
+                                    {accountRoute ? "Check audience" : "Preview audience"}
                                 </Button>
+                                {routeIncomplete ? <p className="text-xs text-muted-foreground">Choose the number and template in step 2 first; the check needs them.</p> : null}
                             </div>
 
                                 ) },
-                                { id: "message", label: "2. Message", content: (
+                                { id: "message", label: "2. Message", content: accountRoute && whatsAppOptions ? (
+                            <div className="min-w-0 space-y-3">
+                                <WhatsAppCampaignMessage
+                                    options={whatsAppOptions} route={accountRoute} locked={isLocked}
+                                    onRouteChange={setRoute}
+                                    pace={draft.throttlePerMinute} onPaceChange={(throttlePerMinute) => setDraft({ ...draft, throttlePerMinute })}
+                                    quietHours={draft.quietHours} onQuietHoursChange={(quietHours) => setDraft({ ...draft, quietHours })}
+                                />
+                                <div className="flex flex-wrap items-center gap-3">
+                                    <Button disabled={saving || loading || !!loadError || isLocked || routeIncomplete || !draft.name?.trim() || (!!selectedId && !dirty)} onClick={() => saveCampaign(false)}>{saving ? "Saving…" : selectedId ? "Save changes" : "Save as draft"}</Button>
+                                    <p role="status" aria-live="polite" className="text-xs text-muted-foreground">{routeIncomplete ? "Choose a number and a template to save." : !draft.name?.trim() ? "Give the campaign a name in step 1 to save." : saveStatus}</p>
+                                </div>
+                            </div>
+                                ) : accountRoute ? (
+                            <p role="status" className="text-sm text-muted-foreground">This campaign goes through your WhatsApp account, which isn&apos;t available now: WhatsApp is switched off for this workspace, or no account is connected. Its number and template can be changed when it is back.</p>
+                                ) : (
                             <div className="min-w-0 space-y-3">
                                 <div className="grid gap-3 md:grid-cols-2">
                                     <div className="min-w-0 space-y-1">
@@ -384,7 +453,25 @@ export function CampaignComposer({ campaignId, channel = null, onSaved }: { camp
                             </div>
 
                                 ) },
-                                { id: "preview", label: "3. Preview", content: (
+                                { id: "preview", label: "3. Preview", content: accountRoute ? (
+                            <div className="min-w-0 space-y-3">
+                                {audiencePreview?.whatsapp ? (
+                                    <div className="grid gap-4 md:grid-cols-2">
+                                        <div className="min-w-0 rounded-lg border p-3">
+                                            <div className="mb-2 font-semibold">Who gets it</div>
+                                            <WhatsAppAudienceCheck check={audiencePreview.whatsapp} />
+                                        </div>
+                                        <div className="min-w-0 rounded-lg border p-3">
+                                            <div className="mb-2 font-semibold">Message</div>
+                                            <WhatsAppLeadPreview check={audiencePreview.whatsapp} />
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <p className="text-sm text-muted-foreground">{routeIncomplete ? "Choose the number and template in step 2, then check the audience here." : "Check the audience to see how many leads get the template, how many are left out and why, and the message with a real lead's values."}</p>
+                                )}
+                                <Button variant="outline" onClick={() => previewAudience()} isLoading={checking} disabled={checking || routeIncomplete}><Eye className="size-4" />{audiencePreview?.whatsapp ? "Check again" : "Check audience"}</Button>
+                            </div>
+                                ) : (
                             <div className="min-w-0 space-y-3">
                                 <div className="rounded-lg border p-3">
                                     <div className="mb-2 flex items-center justify-between">

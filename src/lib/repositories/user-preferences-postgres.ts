@@ -22,13 +22,15 @@ export type UserPreferences = {
   layoutModes?: Record<string, "split" | "full"> | null;
   // Starred reports. Only server/report-favourites.ts changes them.
   favouriteReports?: string[];
+  // Saved filters (`savedFilters`) are kept here too, but never returned: only
+  // server/saved-filters.ts reads and changes them.
 };
 
 const EMPTY_PREFERENCES: UserPreferences = {};
 
 export async function getUserPreferencesForTenant(user: TenantUser): Promise<UserPreferences> {
   const row = await queryOne<{ preferences: UserPreferences | null }>(
-    `select preferences from "User" where id = $1 and ${user.tenantId ? `"tenantId" = $2` : `"tenantId" is null`} limit 1`,
+    `select preferences - 'savedFilters' as preferences from "User" where id = $1 and ${user.tenantId ? `"tenantId" = $2` : `"tenantId" is null`} limit 1`,
     user.tenantId ? [user.id, user.tenantId] : [user.id],
   );
   return row?.preferences ?? EMPTY_PREFERENCES;
@@ -55,11 +57,12 @@ export async function updateUserPreferencesForTenant(user: TenantUser, patch: Pa
   // There is no personal currency: it relabelled amounts without converting them. Ignore one
   // sent by an old client and drop one stored earlier.
   delete next.currencyOverride;
-  // Starred reports have their own endpoint. The update keeps what is stored now, so a star added
-  // while this was being worked out isn't lost.
+  // Starred reports and saved filters have their own endpoints. The update keeps what is stored now,
+  // so one added while this was being worked out isn't lost.
   delete next.favouriteReports;
+  delete next.savedFilters;
   const updated = await queryOne<{ preferences: UserPreferences }>(
-    `update "User" set preferences = $1::jsonb || case when preferences ? 'favouriteReports' then jsonb_build_object('favouriteReports', preferences -> 'favouriteReports') else '{}'::jsonb end where id = $2 and ${user.tenantId ? `"tenantId" = $3` : `"tenantId" is null`} returning preferences`,
+    `update "User" set preferences = $1::jsonb || coalesce((select jsonb_object_agg(kept.key, kept.value) from jsonb_each(preferences) kept where kept.key in ('favouriteReports', 'savedFilters')), '{}'::jsonb) where id = $2 and ${user.tenantId ? `"tenantId" = $3` : `"tenantId" is null`} returning preferences - 'savedFilters' as preferences`,
     user.tenantId ? [next, user.id, user.tenantId] : [next, user.id],
   );
   if (!updated) throw new Error("USER_NOT_FOUND");

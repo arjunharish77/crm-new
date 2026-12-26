@@ -3,9 +3,10 @@
  * DELETE per record):
  *   - one call deletes the opportunities this person can see; ids that are gone or belong to
  *     someone else (for "own records" access) come back as "Not found" and stay untouched;
- *   - an opportunity still linked to a task can't be deleted: the others in the batch still are,
+ *   - an opportunity with a commission entry can't be deleted: the others in the batch still are,
  *     and that one is reported with its reason (a single delete of it fails with the foreign-key
- *     code, which the route turns into a 409 instead of a 500);
+ *     code, which the route turns into a 409 instead of a 500); one with a task is deleted, and the
+ *     task goes to the recycle bin with it (owner, 25 Dec 2026);
  *   - more than 1,000 ids at once is refused;
  *   - every deleted opportunity and lead leaves its own line in the audit log, and a kept one none;
  *   - two duplicate opportunities can be compared before a merge, with names for stage and owner.
@@ -63,8 +64,11 @@ async function main() {
     const repsB = await opportunity("Rep B", rep.id);
     const adminsC = await opportunity("Admin C", admin.id);
     const withTask = await opportunity("Has a task", rep.id);
+    const paid = await opportunity("Has a commission entry", rep.id);
     const adminsE = await opportunity("Admin E", admin.id);
-    await q(`insert into "Task" (id, "tenantId", title, "ownerId", "createdBy", "opportunityId", "updatedAt") values ($1, $2, 'Linked task', $3, $3, $4, now())`, [randomUUID(), tenantId, admin.id, withTask]);
+    const taskId = randomUUID();
+    await q(`insert into "Task" (id, "tenantId", title, "ownerId", "createdBy", "opportunityId", "updatedAt") values ($1, $2, 'Linked task', $3, $3, $4, now())`, [taskId, tenantId, admin.id, withTask]);
+    await q(`insert into "CommissionLedger" (id, "tenantId", "partnerId", "entryType", "commissionAmount", "opportunityId") values ($1, $2, $3, 'EARNED', 100, $4)`, [randomUUID(), tenantId, rep.id, paid]);
 
     const missing = randomUUID();
     const byRep = await deleteOpportunitiesForTenant(rep, [repsA, adminsC, missing, repsA]);
@@ -72,11 +76,12 @@ async function main() {
     check(byRep.failed.length === 2 && byRep.failed.every((failure) => failure.reason === "Not found") && byRep.failed.some((failure) => failure.id === adminsC) && byRep.failed.some((failure) => failure.id === missing), "someone else's and a missing id come back as Not found (duplicates counted once)");
     check(await exists(adminsC), "and someone else's opportunity is untouched");
 
-    const byAdmin = await deleteOpportunitiesForTenant(admin, [repsB, withTask, adminsE]);
-    check(byAdmin.deleted === 2 && !(await exists(repsB)) && !(await exists(adminsE)), "an opportunity that can't be deleted doesn't stop the rest of the batch");
-    check(byAdmin.failed.length === 1 && byAdmin.failed[0].id === withTask && /tasks/.test(byAdmin.failed[0].reason) && (await exists(withTask)), "the blocked one is reported with its reason and kept");
+    const byAdmin = await deleteOpportunitiesForTenant(admin, [repsB, withTask, paid, adminsE]);
+    check(byAdmin.deleted === 3 && !(await exists(repsB)) && !(await exists(adminsE)), "an opportunity that can't be deleted doesn't stop the rest of the batch");
+    check(byAdmin.failed.length === 1 && byAdmin.failed[0].id === paid && /commission entries/.test(byAdmin.failed[0].reason) && (await exists(paid)), "the blocked one is reported with its reason and kept");
+    check(!(await exists(withTask)) && (await q(`select 1 from "Task" where id = $1`, [taskId])).rowCount === 0, "one with a task is deleted, and its task goes with it");
 
-    await assert.rejects(() => deleteOpportunityForTenant(admin, withTask), (error: any) => error?.code === "23503", "a single delete of it fails with the foreign-key code (409 from the route)");
+    await assert.rejects(() => deleteOpportunityForTenant(admin, paid), (error: any) => error?.code === "23503", "a single delete of it fails with the foreign-key code (409 from the route)");
     checks++;
 
     await assert.rejects(() => deleteOpportunitiesForTenant(admin, Array.from({ length: 1001 }, () => randomUUID())), (error: any) => error?.message === "BULK_LIMIT_EXCEEDED", "more than 1,000 at once is refused");
@@ -84,7 +89,7 @@ async function main() {
 
     const lines = async (type: string) => (await q(`select "entityId", "userId", before, flagged from "AuditLog" where "tenantId" = $1 and action = 'DELETE' and "entityType" = $2`, [tenantId, type])).rows;
     const opportunityLines = await lines("OPPORTUNITY");
-    check(JSON.stringify(opportunityLines.map((row) => row.entityId).sort()) === JSON.stringify([repsA, repsB, adminsE].sort()), "each deleted opportunity has one audit line; the refused ones have none");
+    check(JSON.stringify(opportunityLines.map((row) => row.entityId).sort()) === JSON.stringify([repsA, repsB, withTask, adminsE].sort()), "each deleted opportunity has one audit line; the refused ones have none");
     const leads = Array.from({ length: 21 }, () => randomUUID());
     for (const id of leads) await q(`insert into "Lead" (id, "tenantId", "objectId", name, email, "createdBy", "updatedAt", tags) values ($1, $2, $3, 'Gone', 'gone@smoke.invalid', $4, now(), '{}')`, [id, tenantId, await objectId("lead"), admin.id]);
     await deleteLeadsForTenant(admin, leads);
@@ -104,8 +109,17 @@ async function main() {
     console.log(`opportunity-bulk-delete-smoke: ${checks} checks passed`);
   } finally {
     const tables = (await q(`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'tenantId'`)).rows.map((row) => row.table_name as string);
-    for (let pass = 0; pass < 6; pass++) for (const table of tables) await q(`delete from "${table.replaceAll('"', '""')}" where "tenantId"::text = $1`, [tenantId]).catch(() => undefined);
-    await q(`delete from "Tenant" where id = $1`, [tenantId]);
+    // The commission ledger refuses deletes, so the clean-up turns triggers off for itself, on one owner connection.
+    const { Client } = require("pg");
+    const owner = new Client({ connectionString: d.directDatabaseUrl() });
+    await owner.connect();
+    try {
+      await owner.query("set session_replication_role = replica");
+      for (const table of tables) await owner.query(`delete from "${table.replaceAll('"', '""')}" where "tenantId"::text = $1`, [tenantId]).catch(() => undefined);
+      await owner.query(`delete from "Tenant" where id = $1`, [tenantId]);
+    } finally {
+      await owner.end();
+    }
   }
 }
 

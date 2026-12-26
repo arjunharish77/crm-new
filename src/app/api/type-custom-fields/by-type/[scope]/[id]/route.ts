@@ -35,6 +35,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ scop
           options: field.options ?? field.metadata?.options ?? [],
           placeholder: "",
         },
+        // The field's validation rules and the dropdown its choices depend on (null when none).
+        rules: field.rules ?? null,
+        dependsOn: field.dependsOn ?? null,
       }))
     );
   } catch (error) {

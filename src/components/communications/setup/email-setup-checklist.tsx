@@ -36,6 +36,7 @@ const STATUS: Record<ChecklistStatus, { label: string; tone: StatusTone; Icon: t
 /** What the fix button does, per item (SU-04). */
 const FIX_LABEL: Partial<Record<ChecklistKey, string>> = {
   domain: "Add a domain",
+  dmarc: "Open domains",
   sender: "Add a sender",
   replyTo: "Manage Reply-To",
   postalAddress: "Add postal address",

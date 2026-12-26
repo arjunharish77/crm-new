@@ -70,7 +70,7 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 
 | # | Item (shortened) | Verdict | Evidence / what is left |
 |---|---|---|---|
-| 20 | Full RBAC lockdown across all ~103 existing API routes — only new routes plus a targeted set of the most sensitive… | Partly done | Phase A permission work + `tests/admin-only-routes.test.ts`; no automated every-route RBAC check (#213) |
+| 20 | Full RBAC lockdown across all ~103 existing API routes — only new routes plus a targeted set of the most sensitive… | Done (25 Dec 2026, locally tested) | `scripts/access-matrix-smoke.ts` calls every route with every role |
 | 21 | End-to-end verification of PDF generation against a real Supabase Storage bucket — the pure numbering/tax-split… | Obsolete | Supabase Storage is gone; invoice PDFs are rendered by `invoice-pdf.tsx` and stored in app files (S3). A real-file browser check of a partner invoice is the only follow-up |
 | 22 | Migrations `0001`–`0007` in `migrations/` have not been applied to the real database — run them manually in the… | Obsolete | Supabase era; migrations now run through `deploy.sh` on the VPS (0001–0207 applied) |
 | 23 | Add payout operational risk controls | Partly done | Approve, hold, release-hold, mark-paid (payment reference), adjustments, statements exist (`api/payouts/[id]/*`). Not found: duplicate-payout detection, cycle lock, recalculation preview, approver ≠ creator |
@@ -103,12 +103,12 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | 35 | Add data quality rule engine | Partly done | Data-quality and data-quality-history reports; no rule engine (required fields by stage, stale/invalid rules) |
 | 36 | Add consent and privacy governance | Partly done | Retention policies + enforcement, privacy requests (`api/governance/gdpr`), consent history, masking. Lawful-basis metadata and the B4 consent/erasure work open |
 | 37 | Add backup and restore runbook plus admin visibility | Done | `docs/runbooks/BACKUP_AND_RESTORE.md`, nightly + offsite backup, weekly restore test, heartbeats (Better Stack set-up owed). No in-app freshness view (heartbeat replaces it) |
-| 38 | Add audit and compliance dashboards | Partly done | Security › Audit log (review, comments, legal hold), Platform audit logs, Privileged actions, Impersonation review. No login-failure / export-activity dashboard |
+| 38 | Add audit and compliance dashboards | Partly done | Security › Audit log (review, comments, legal hold), Platform audit logs, Privileged actions, Impersonation review. No login-failure / export-activity dashboard Done locally 25 Dec 2026: Sign-in activity and Export activity pages. |
 | 39 | Add SSO and enterprise identity backlog | Partly done | SCIM v2, MFA + trusted devices, session list/revoke, security policies. SAML/OIDC and domain verification missing (MH-13) |
 | 40 | Add tenant environment controls | Partly done | Maintenance banner, module/feature gates, suspend tenant. Sandbox cloning + seed labelling missing (PA-7/H3) |
 | 41 | Add data catalog | Partly done | Settings › Analytics › Data catalog. Field usage impact and safe deprecation = #212 |
 | 42 | Add observability dashboard | Partly done | Jobs, Module health, Rate limits, Usage pages; host checks in `ops-check.sh` (local). No API latency / slow-query view |
-| 43 | Add security hardening tasks | Partly done | Origin check in `src/proxy.ts`, secret redaction, phase A review. No automated RBAC/isolation suites (#213, #214) |
+| 43 | Add security hardening tasks | Done (25 Dec 2026, locally tested) | Origin check in `src/proxy.ts`, secret redaction, phase A review, access check of every route (#213, #214) |
 | 44 | Add performance hardening tasks | Partly done | Lists paginated; N+1 audit, count strategy, index review open (phase F BE-20) |
 | 45 | Add tests for API key scopes, webhook signature failures, connector secret redaction, import/export governance,… | Done | Covered by existing suites (old note: "substantially covered, not one named suite") |
 
@@ -187,12 +187,12 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 |---|---|---|---|
 | 100 | Add telephony provider management | Done | Settings › Integrations › Phone system: provider cards, encrypted credentials, test tab, signed call updates |
 | 101 | Add call center workspace | Done | Call centre workspace (`dashboard/call-center`, `api/call-center/workspace`), agent availability |
-| 102 | Add click-to-call from lead, opportunity, task, activity, view row actions, and global search, with permission… | Partly done | Lead, opportunity, lead list, tasks, applications have click-to-call; Views row actions and global search unverified |
+| 102 | Add click-to-call from lead, opportunity, task, activity, view row actions, and global search, with permission… | Partly done | Lead, opportunity, lead list, tasks, applications have click-to-call; Views row menus and global search (when one lead matches) built 25 Dec 2026, local |
 | 103 | Add automatic activity/task creation from call outcomes, including missed-call follow-up, no-answer retry, callback… | Done | Call outcomes create activities and callbacks (Settings › Calling › Outcomes; disposition activity) |
 | 104 | Add call queues and routing | Done | Call queues incl. inbound/missed/callback (`api/call-queues`, Compliance & queues tab) |
 | 105 | Add call campaigns | Partly done | Call campaigns with scripts, dispositions, retries, analytics (old note: 7 of 8 sub-items); power dialler open |
 | 106 | Add IVR/webhook event ingestion | Done | Call-update ingestion: statuses, recordings, transfers (`telephony-call-updates.ts`, `telephony-webhook.ts`) |
-| 107 | Add callback scheduler integration with Tasks calendar, reminders, notification center, queue prioritization, and… | Partly done | Callbacks scheduled from outcomes; not tied into the Tasks calendar/reminders as its own concept |
+| 107 | Add callback scheduler integration with Tasks calendar, reminders, notification center, queue prioritization, and… | Done (25 Dec 2026, locally tested) | A callback time on an outcome makes a task on that day: it shows in the Tasks calendar, My day and reminders |
 | 108 | Add telephony automations | Done | `CALL_ANSWERED`, `CALL_COMPLETED`, `CALL_MISSED` events emitted (`telephony-webhook.ts`) |
 | 109 | Add telephony automation actions | Partly done | Generic automation actions apply; no telephony-specific actions (assign to queue, escalate) |
 | 110 | Add compliance and consent controls | Partly done | Consent, DND/suppression, quiet hours, blocked-call explanation built; recording notice open (B4-7, D10) |
@@ -215,15 +215,15 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | # | Item (shortened) | Verdict | Evidence / what is left |
 |---|---|---|---|
 | 119 | Add enterprise identity settings | Partly done | SCIM provisioning built; SSO, domain verification, JIT role mapping missing (MH-13) |
-| 120 | Add permission review center | Missing | No permission review centre / effective-permissions view |
-| 121 | Add compliance audit dashboards | Partly done | Same as #38 |
+| 120 | Add permission review center | Built locally (25 Dec 2026) | Settings › Users & access › Access check: what one person can see and do, and which role or template decides it; `scripts/access-review-smoke.ts` |
+| 121 | Add compliance audit dashboards | Partly done | Same as #38 Done locally 25 Dec 2026: same pages as #38. |
 | 122 | Add data retention policies | Partly done | Per-tenant retention policies, enforcement, legal hold; purge approval and exceptions missing |
 | 123 | Add data subject/privacy workflows | Partly done | Privacy requests with export download; erasure engine (ADM-15, B4) missing |
 | 124 | Add encryption and key management backlog | Partly done | Keyring, envelope encryption, rotation (G5) done; field-level encryption not built |
 | 125 | Add sensitive-field classification | Partly done | Sensitive export fields + export rules; no classification across all fields |
 | 126 | Add IP allowlist and network policy | Done | Security › Networks (sign-in IP allowlist), API-key allowlist; webhook allowlist not applicable |
 | 127 | Add platform admin tenant controls | Done | Suspend tenant, maintenance banner, usage, module health, impersonation review |
-| 128 | Add tests for tenant isolation, RBAC matrix, SSO/MFA policy behavior, session revocation, privileged action guards,… | Partly done | Tests for MFA, sessions, impersonation exist; RBAC matrix and full isolation suites missing (#213, #214) |
+| 128 | Add tests for tenant isolation, RBAC matrix, SSO/MFA policy behavior, session revocation, privileged action guards,… | Partly done | Tests for MFA, sessions, impersonation exist; RBAC matrix and isolation check built 25 Dec 2026 (#213, #214) |
 
 ## Priority Module 19 — Quality Management and Supervisor Coaching
 
@@ -254,10 +254,10 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | # | Item (shortened) | Verdict | Evidence / what is left |
 |---|---|---|---|
 | 148 | Add CI pipeline for every pull/merge | Done | `.github/workflows/ci.yml`: lockfile, env check, tsc (CRM + comm), lint, tests, seed + isolation check, build, API regression smoke; `codeql.yml` |
-| 149 | Add migration safety checks | Partly done | `check-migrations-applied.js` (applied/checksum) + Platform admin › Schema status; no duplicate-number or destructive-SQL lint |
+| 149 | Add migration safety checks | Partly done | `check-migrations-applied.js` (applied/checksum) + Platform admin › Schema status; no duplicate-number or destructive-SQL lint Done locally 25 Dec 2026: `scripts/check-migrations-lint.ts`, also a CI step. |
 | 150 | Add seeded data governance | Partly done | `demo:seed`/`demo:reset`, `ci-seed.ts`, `db-seed-local.js`; no fixture versioning/synthetic labels |
 | 151 | Add staging/demo environment workflow | Missing | No staging/demo environment |
-| 152 | Add release checklist automation | Partly done | `preflight-upgrade.sql`, deploy pre-checks, migration check; release notes/env diff not automated |
+| 152 | Add release checklist automation | Partly done | `preflight-upgrade.sql`, deploy pre-checks, migration check; release notes/env diff not automated Done locally 25 Dec 2026 for release notes and the settings diff: `scripts/release-notes.ts`. |
 | 153 | Add deployment pipeline for VPS | Done | `deploy/vps/scripts/deploy.sh` (build, migrate, restart, health) + `deploy-communications.sh` |
 | 154 | Add rollback runbook and tooling | Done | Image-tag rollback (`deploy.sh <previous sha>`), OPERATIONS runbook |
 | 155 | Add service health monitoring | Partly done | `/api/health`, comm `/readyz`, `ops-check.sh` (built locally, not installed); no provider monitors |
@@ -265,14 +265,14 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | 157 | Add performance monitoring | Partly done | Queue depth real; no latency/slow-query/page-timing monitoring |
 | 158 | Add uptime and synthetic checks | Partly done | Better Stack keyword check planned (MONITORING.md, owner set-up owed); no user-flow synthetic checks |
 | 159 | Add log management | Partly done | Log rotation (B2-2, local), some structured logs, request id in `proxy.ts`; no central log search |
-| 160 | Add worker operations | Partly done | Dead-letter page, retry failed, graceful SIGTERM; no pause/resume queue control |
+| 160 | Add worker operations | Partly done | Dead-letter page, retry failed, graceful SIGTERM; no pause/resume queue control Pause and resume built locally 25 Dec 2026; retry from the page still open. |
 | 161 | Add database operations runbook | Partly done | OPERATIONS §1.1–1.3, backup/restore runbook, retention jobs; vacuum/index review guidance thin |
 | 162 | Add release approvals | Done | By process: owner approval rules in WORKING_RULES + LEDGER entries (no tooling needed) |
 | 163 | Add feature flag system | Partly done | Per-tenant module/feature gates (`assertFeatureEnabled`, comm gates); no user scope or rollout % |
 | 164 | Add environment/config validation | Done | `settings-check.ts` at start-up, `secret-key-check.ts`, CI `env:check` |
 | 165 | Add browser verification suite | Partly done | 51 `ui-*.cjs` browser smokes exist but aren't run in gates; no maintained Playwright suite |
-| 166 | Add security/regression suite | Partly done | Auth negative, isolation (comm P0), webhook signature tests exist; no RBAC matrix (#213) |
-| 167 | Add release documentation templates | Partly done | LEDGER entries carry deploy notes; no release template |
+| 166 | Add security/regression suite | Partly done | Auth negative, isolation, webhook signature tests, and the access check of every route (#213), which has its own CI step |
+| 167 | Add release documentation templates | Partly done | LEDGER entries carry deploy notes; no release template Done locally 25 Dec 2026: `scripts/release-notes.ts` prints the release entry. |
 
 ## Priority Module 21 — Tenant Module Entitlements and Modular Platform
 
@@ -333,8 +333,8 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | 210 | Add schema drift protection between migrations, `SCHEMA.md`, local Postgres, VPS Postgres, and production snapshots | Partly done | `check-migrations-applied.js` + Schema status page; no SCHEMA.md/snapshot comparison |
 | 211 | Add data migration/backfill checklist for every schema change | Rubric | Process rule for schema changes; apply in review |
 | 212 | Add custom-field lifecycle governance | Missing | No custom-field lifecycle (deprecate/archive/usage-blocked delete) |
-| 213 | Build an automated RBAC matrix test generator that checks every route/action against Admin, Manager, Rep, Partner… | Missing | No RBAC matrix test generator |
-| 214 | Add tenant-isolation regression tests for every route family, including list counts, detail fetches, exports,… | Partly done | Communications isolation check in CI; not every route family |
+| 213 | Build an automated RBAC matrix test generator that checks every route/action against Admin, Manager, Rep, Partner… | Done (25 Dec 2026, locally tested) | `scripts/access-matrix-smoke.ts`: every route, signed out, counsellor, partner, admin |
+| 214 | Add tenant-isolation regression tests for every route family, including list counts, detail fetches, exports,… | Done (25 Dec 2026, locally tested) | Same script: another workspace's admin reads and writes with this workspace's ids; all tables compared before and after |
 | 215 | Add sensitive-field masking policy for phone, email, parent details, education data, tax/bank details, payout… | Partly done | Phone masking/hidden numbers, sensitive export fields; education/parent fields n/a yet |
 | 216 | Add export/download approval rules for sensitive fields and high-volume exports, with request history, approver… | Partly done | Export requests can need approval (`approveExportRequest`, Security › Export rules); expiry/comments unverified |
 | 217 | Add destructive/sensitive action approvals with maker-checker where needed | Partly done | Maker-checker for privileged actions and campaign approvals; payouts/invoices not |
@@ -354,8 +354,8 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | 231 | Add opportunity detail enterprise shell | Partly done | Detail shell exists; application/score panels partial |
 | 232 | Add stage governance | Missing | No required-before-stage rules, lost reasons or stage SLA |
 | 233 | Add opportunity tests for type/stage transitions, drag/drop API behavior, permission-scoped stage updates, reporting… | Partly done | Opportunity tests exist; drag/drop and stage-rule tests depend on #232 |
-| 234 | Upgrade activities workspace with pagination, calendar/timeline modes, dynamic activity type filters, outcome… | Partly done | Activities list with filters; calendar/timeline modes missing |
-| 235 | Add activity detail drawer/page with edit history, related lead/opportunity/task/application/case,… | Partly done | Activity detail in feed; no edit history drawer |
+| 234 | Upgrade activities workspace with pagination, calendar/timeline modes, dynamic activity type filters, outcome… | Declined | Activities list with filters; calendar/timeline modes missing Owner, 25 Dec 2026: not needed. |
+| 235 | Add activity detail drawer/page with edit history, related lead/opportunity/task/application/case,… | Declined | Activity detail in feed; no edit history drawer Owner, 25 Dec 2026: not needed. |
 | 236 | Add configurable activity types/outcomes with required fields, icons, SLA settings, role visibility, channel… | Partly done | Activity types configurable; required fields/SLA per type unverified |
 | 237 | Add activity capture quality improvements | Partly done | System vs user activity separated (0206); duplicate prevention unverified |
 | 238 | Add a distinct approval-task type and checklist-style sub-task completion as its own generic multi-item concept… | Partly done | Task checklists (`api/tasks/[id]/checklist`), dependencies, queues; no approval-task type |
@@ -395,7 +395,7 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | 272 | Add resilience tests for Postgres unavailable, Redis unavailable, ML service unavailable, provider connector… | Partly done | Communications service has DB/certificate outage holds (22 Dec); CRM-wide resilience tests missing |
 | 273 | Add a unified import center with templates, validation staging, duplicate strategy, approval, worker processing,… | Partly done | Import wizard (Piece 4); approval and rollback open (#33) |
 | 274 | Add a unified export framework available from each module's current list/view/filter context, with selected rows vs… | Done | Queue export button on lists; selected vs filtered rows |
-| 275 | Add data correction tools | Partly done | Merge/unmerge, reassignment; bulk field update with preview and undo missing |
+| 275 | Add data correction tools | Built locally (25 Dec 2026) | Merge/unmerge, reassignment, and bulk field update with preview and undo (leads and opportunities; `scripts/bulk-field-update-smoke.ts`) |
 | 276 | Add data lineage visibility | Partly done | Record history API (`api/governance/history`), feed sources; no lineage view |
 | 277 | Add data operation tests for large imports, large exports, selected vs filtered counts, tenant timezone/currency… | Partly done | Import/export tests exist; large-volume tests missing |
 | 278 | Add connector readiness checklist for SMTP, WhatsApp, SMS, telephony, storage, ML service, webhooks, and future… | Partly done | Integrations health section, Email setup strip; no checklist for every connector |

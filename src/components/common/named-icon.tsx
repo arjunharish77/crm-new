@@ -3,7 +3,7 @@
 import { createElement, useEffect, useSyncExternalStore, type ComponentType } from "react";
 import {
     Bot, Briefcase, Calendar, CheckCircle2, ClipboardCheck, Coffee, FileCheck, FileText, Globe, Mail, MessageCircle, MessageSquare,
-    Phone, PhoneOutgoing, StickyNote, Trash2, UserPlus, Users, Video, Workflow,
+    Phone, PhoneOutgoing, StickyNote, ArchiveRestore, Merge, Split, Trash2, UserPlus, Users, Video, Workflow,
     type LucideIcon, type LucideProps,
 } from "lucide-react";
 
@@ -17,7 +17,7 @@ import {
 // fallback icon stands in for the moment that takes.
 const BUNDLED: Record<string, LucideIcon> = {
     Bot, Briefcase, Calendar, CheckCircle2, ClipboardCheck, Coffee, FileCheck, FileText, Globe, Mail, MessageCircle, MessageSquare,
-    Phone, PhoneOutgoing, StickyNote, Trash2, UserPlus, Users, Video, Workflow,
+    Phone, PhoneOutgoing, StickyNote, ArchiveRestore, Merge, Split, Trash2, UserPlus, Users, Video, Workflow,
 };
 
 let everyIcon: Record<string, unknown> | null = null;

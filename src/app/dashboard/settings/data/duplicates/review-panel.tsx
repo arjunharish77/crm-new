@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { GitMerge, History, RefreshCw, ShieldOff, Sparkles } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { useAbortableRequest } from "@/hooks/use-abortable-request";
 import { Card, CardContent } from "@/components/ui/card";
 import { ListPager, usePagedList } from "@/components/common/list-pager";
 import { Badge } from "@/components/ui/badge";
@@ -81,20 +82,23 @@ function DedupePanel({ entityType }: { entityType: EntityType }) {
 
     const entityRules = rules.filter((r) => r.entityType === entityType);
 
+    const nextSignal = useAbortableRequest();
     const load = () => {
+        const signal = nextSignal();
         setLoading(true);
         Promise.all([
-            apiFetch<MatchRule[]>("/dedupe/rules"),
-            apiFetch<DedupeMatch[]>(`/dedupe/matches?entityType=${entityType}&status=PENDING`),
-            apiFetch<MergeAudit[]>(`/dedupe/audits?entityType=${entityType}`),
+            apiFetch<MatchRule[]>("/dedupe/rules", { signal }),
+            apiFetch<DedupeMatch[]>(`/dedupe/matches?entityType=${entityType}&status=PENDING`, { signal }),
+            apiFetch<MergeAudit[]>(`/dedupe/audits?entityType=${entityType}`, { signal }),
         ])
             .then(([ruleData, matchData, auditData]) => {
+                if (signal.aborted) return;
                 setRules(Array.isArray(ruleData) ? ruleData : []);
                 setMatches(Array.isArray(matchData) ? matchData : []);
                 setAudits(Array.isArray(auditData) ? auditData : []);
             })
-            .catch(() => toast.error("Failed to load dedupe data"))
-            .finally(() => setLoading(false));
+            .catch(() => { if (!signal.aborted) toast.error("The duplicates couldn't be loaded"); })
+            .finally(() => { if (!signal.aborted) setLoading(false); });
     };
 
     useEffect(load, [entityType]);

@@ -55,6 +55,7 @@ const NOUNS: Record<string, string> = {
   COMMUNICATION_APPROVAL_POLICY: "campaign approval rule",
   CREDENTIAL: "stored credential",
   CUSTOM_REPORT: "report",
+  DASHBOARD_TAB: "dashboard tab",
   DISPOSITION_FIELD: "call outcome question",
   DISPOSITION_GROUP: "call outcome group",
   DISPOSITION_OUTCOME: "call outcome",
@@ -136,6 +137,7 @@ const VERBS: Record<string, string> = {
   ARCHIVED: "archived",
   ASSIGN: "assigned",
   BLOCK: "blocked",
+  BULK_UNDO: "undid the bulk change of",
   BULK_UPDATE: "changed in bulk",
   CANCEL: "cancelled",
   CANCELLED: "cancelled",
@@ -155,6 +157,7 @@ const VERBS: Record<string, string> = {
   EXECUTE: "ran",
   EXPIRED: "expired",
   EXPORT: "exported",
+  HANDOVER: "handed over the records of",
   HOLD: "put on hold",
   INSTALL: "installed",
   MERGE: "merged",
@@ -171,6 +174,7 @@ const VERBS: Record<string, string> = {
   RENAMED: "renamed",
   REQUEST_INSTALL: "asked to install",
   REQUEST_PUBLISH: "asked to publish",
+  PURGE: "deleted for good",
   RESTORE: "restored",
   RESTORED: "restored",
   REVEAL: "viewed",
@@ -214,6 +218,7 @@ const EVENTS: Record<string, string> = {
   IMPERSONATION_STARTED: "signed in as another user",
   LOGIN: "signed in",
   LOGIN_FAILED: "failed to sign in",
+  ACCOUNT_LOCKED: "was locked out after too many wrong passwords",
   LOGOUT: "signed out",
   MFA_ADMIN_RESET: "reset two-factor sign-in",
   PASSWORD_RESET_TOKEN_ISSUED: "sent a password reset link",
@@ -237,6 +242,7 @@ const EVENTS: Record<string, string> = {
   USER_INVITATION_RESENT: "sent an invitation again",
   USER_INVITATION_REVOKED: "cancelled an invitation",
   USER_TEMPORARY_PASSWORD_SET: "set a temporary password",
+  WHATSAPP_CONNECTION_HEALTH_CHANGED: "recorded a change in the health of the WhatsApp connection",
 };
 
 // "COMMUNICATION_TEMPLATE_RENAMED" on a COMMUNICATION_TEMPLATE is "RENAMED".
@@ -334,7 +340,7 @@ const ADMIN_PAGES: Record<string, string> = {
  */
 export function auditHref(row: AuditRow, viewer: { isAdmin: boolean }): string | null {
   const type = auditTypeKey(row.entityType);
-  const deleted = shortAction(row.action, type) === "DELETE" || shortAction(row.action, type) === "DELETED";
+  const deleted = ["DELETE", "DELETED", "PURGE"].includes(shortAction(row.action, type));
   const page = RECORD_PAGES[type];
   if (page) return deleted ? null : page(encodeURIComponent(row.entityId));
   // An activity, note or call has no page of its own: its lead does.

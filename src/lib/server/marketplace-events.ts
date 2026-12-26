@@ -2,8 +2,10 @@ import { formatPhonePayload, phonePayloadNeedsCountry } from "@/lib/phone";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { assertTenantModule, isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { randomUUID } from "crypto";
-import { query, queryOne, execute, queryAsSystem, queryOneAsSystem } from "@/lib/db/query";
+import { query, queryOne, execute, queryAsSystem, queryOneAsSystem, executeAsSystem } from "@/lib/db/query";
+import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { createUserNotification } from "@/lib/server/notifications";
+import { toldRecently } from "@/lib/server/told-recently";
 import { WEBHOOK_EVENT_TYPES, type WebhookEventType } from "@/lib/server/webhook-outbox";
 import { APP_SIGNING_COLUMNS, appSignatureHeaders, type AppSigningRow } from "@/lib/server/app-signing";
 import { safeOutboundFetch } from "@/lib/server/safe-fetch";
@@ -179,12 +181,13 @@ async function deliverOne(row: { id: string; tenantId: string; appId: string; ev
     );
     await upsertAppHealth(row.tenantId, row.appId, "ERROR", errorMessage);
     const owner = await queryOne<{ id: string }>(`select id from "User" where "tenantId" = $1 order by "createdAt" asc limit 1`, [row.tenantId]);
-    if (owner) {
+    // Once a day per app, not once per event.
+    if (owner && !(await toldRecently({ userId: owner.id, type: "marketplace.deliveryFailed", key: "appId", id: row.appId, hours: 24 }).catch(() => false))) {
       await createUserNotification({
         tenantId: row.tenantId,
         userId: owner.id,
         title: "App delivery failing",
-        message: `Deliveries to "${app.name}" have failed ${nextAttempts} times in a row (last: ${errorMessage}). Delivery has stopped retrying.`,
+        message: `An event for "${app.name}" couldn't be delivered after ${nextAttempts} tries (last: ${errorMessage}) and won't be tried again. The app's delivery list shows this one and any others.`,
         data: { type: "marketplace.deliveryFailed", appId: row.appId, eventType: row.eventType },
         category: "INTEGRATIONS",
       }).catch(() => undefined);
@@ -206,18 +209,26 @@ async function deliverOne(row: { id: string; tenantId: string; appId: string; ev
 // tenant at once by design.
 export async function processAppEventDeliveries(limit = 25) {
   const now = new Date().toISOString();
+  // One that stopped more than a day ago is too old to send: the app would take it for news.
+  await executeAsSystem(
+    `update "TenantAppDelivery" set status = 'FAILED', error = 'Sending stopped part-way', "updatedAt" = $1 where status = 'SENDING' and "updatedAt" < now() - interval '1 day'`,
+    [now],
+  );
   const due = await queryAsSystem<{ id: string }>(
-    `select id from "TenantAppDelivery" where status = 'PENDING' and ("nextRetryAt" is null or "nextRetryAt" <= $1) order by "createdAt" asc limit $2`,
+    // SENDING for over ten minutes: the worker stopped while sending it.
+    `select id from "TenantAppDelivery"
+     where (status = 'PENDING' and ("nextRetryAt" is null or "nextRetryAt" <= $1)) or (status = 'SENDING' and "updatedAt" < now() - interval '10 minutes')
+     order by "createdAt" asc limit $2`,
     [now, limit],
   );
   let processed = 0;
   for (const item of due) {
     const claimed = await queryOneAsSystem<any>(
-      `update "TenantAppDelivery" set status = 'SENDING', "updatedAt" = $1 where id = $2 and status = 'PENDING' returning id, "tenantId", "appId", "eventType", payload, attempts`,
+      `update "TenantAppDelivery" set status = 'SENDING', "updatedAt" = $1 where id = $2 and (status = 'PENDING' or (status = 'SENDING' and "updatedAt" < now() - interval '10 minutes')) returning id, "tenantId", "appId", "eventType", payload, attempts`,
       [new Date().toISOString(), item.id],
     );
     if (!claimed) continue;
-    await deliverOne(claimed);
+    await runWithTenantContext({ tenantId: claimed.tenantId, userId: null, roleId: null }, () => deliverOne(claimed));
     processed += 1;
   }
   return { processed };

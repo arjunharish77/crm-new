@@ -5,9 +5,10 @@ import { FileText, Pencil } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDate, parseWorkspaceDate } from "@/lib/date-format";
 import type { ActivityType } from "@/types/activities";
-import type { FeedItem } from "@/types/record-feed";
+import type { FeedItem, FeedWhatsApp } from "@/types/record-feed";
 import { FeedRow, useOpenSet, type FeedRowModel } from "@/components/record-feed/feed-row";
 import { latestActivityText, MessageHistoryDialog, MessageTimelinePanel } from "@/components/record-feed/message-timeline";
+import { WhatsAppMessageDialog, WhatsAppMessagePanel } from "@/components/record-feed/whatsapp-message";
 import { REALTIME_RESYNC_EVENT, RECORD_INVALIDATED_EVENT } from "@/lib/realtime-events";
 import { ErrorState } from "@/components/common/error-state";
 import { Button } from "@/components/ui/button";
@@ -22,18 +23,20 @@ type Range = "all" | "7d" | "30d" | "90d";
 const RANGE_LABEL: Record<Range, string> = { all: "Any time", "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days" };
 const RANGE_DAYS: Record<Exclude<Range, "all">, number> = { "7d": 7, "30d": 30, "90d": 90 };
 
-export function feedItemToRow(item: FeedItem, options: { onOpenMessage?: (ref: string) => void; now?: Date; extra?: ReactNode } = {}): FeedRowModel {
+export function feedItemToRow(item: FeedItem, options: { onOpenMessage?: (ref: string) => void; onOpenWhatsApp?: (value: FeedWhatsApp) => void; now?: Date; extra?: ReactNode } = {}): FeedRowModel {
   const message = item.message;
+  const whatsapp = item.whatsapp;
   return {
     id: item.id, icon: item.icon, color: item.color, muted: item.kind === "deleted",
     title: item.title, meta: item.outcome?.label ?? null,
-    // P2 WP-L: an email's card says what happened last ("Latest activity: Delivered at 12:30 AM").
-    excerpt: message ? latestActivityText(message.latest, options.now) ?? item.excerpt : item.excerpt,
+    // An email's card says its subject, then what happened last ("Latest activity: Delivered at 12:30 AM").
+    excerpt: item.excerpt, note: message ? latestActivityText(message.latest, options.now) : null,
     by: item.addedBy, at: item.at,
     // Moved up by a later event: the card keeps its own time, shown with its date.
     atFull: !!item.sortAt && formatWorkspaceDate(parseWorkspaceDate(item.sortAt)) !== formatWorkspaceDate(parseWorkspaceDate(item.at)),
     details: item.details, links: item.links, history: item.history,
-    extra: message && options.onOpenMessage ? <MessageTimelinePanel message={message} onOpen={() => options.onOpenMessage!(message.ref)} /> : options.extra,
+    extra: message && options.onOpenMessage ? <MessageTimelinePanel message={message} onOpen={() => options.onOpenMessage!(message.ref)} />
+      : whatsapp && options.onOpenWhatsApp ? <WhatsAppMessagePanel onOpen={() => options.onOpenWhatsApp!(whatsapp)} /> : options.extra,
   };
 }
 
@@ -89,6 +92,7 @@ export function RecordActivityFeed({ entityType, entityId, refreshKey = 0, canWr
   // P2 WP-L: the record's opaque realtime ref (from the feed response) and the open history modal.
   const [realtimeRef, setRealtimeRef] = useState<string | null>(null);
   const [openMessage, setOpenMessage] = useState<string | null>(null);
+  const [openWhatsApp, setOpenWhatsApp] = useState<FeedWhatsApp | null>(null);
   const { can } = useRecordAccess();
   const [editing, setEditing] = useState<FeedItem | null>(null);
 
@@ -207,7 +211,7 @@ export function RecordActivityFeed({ entityType, entityId, refreshKey = 0, canWr
   const row = (item: FeedNoteItem) => (
     <FeedRow
       key={item.id}
-      row={feedItemToRow(item, { onOpenMessage: setOpenMessage, extra: extraOf(item) })}
+      row={feedItemToRow(item, { onOpenMessage: setOpenMessage, onOpenWhatsApp: setOpenWhatsApp, extra: extraOf(item) })}
       open={isOpen(item.id)}
       onToggle={() => toggle(item.id)}
     />
@@ -264,6 +268,7 @@ export function RecordActivityFeed({ entityType, entityId, refreshKey = 0, canWr
       )}
       {editing?.edit ? <EditActivityDialog activity={{ id: editing.id, ...editing.edit }} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refreshHead(); }} /> : null}
       <MessageHistoryDialog messageRef={openMessage} open={!!openMessage} onOpenChange={(next) => { if (!next) setOpenMessage(null); }} />
+      <WhatsAppMessageDialog value={openWhatsApp} onClose={() => setOpenWhatsApp(null)} />
     </div>
   );
 }

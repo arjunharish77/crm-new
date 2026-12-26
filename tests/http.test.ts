@@ -38,6 +38,24 @@ describe("serverError", () => {
     expect(response.status).toBe(500);
   });
 
+  it("answers a missing record with 404 in plain words, whichever repository threw it", async () => {
+    for (const code of ["TEAM_NOT_FOUND", "FIELDDEFINITION_NOT_FOUND", "DISPOSITION_GROUP_NOT_FOUND"]) {
+      const response = serverError("Failed to update", new Error(code));
+      expect(response.status, code).toBe(404);
+      const body = await response.json();
+      expect(body.code).toBe("USER_MESSAGE");
+      expect(body.message).not.toContain("_");
+    }
+    // Only a code of ours, never a sentence that happens to end like one.
+    expect(serverError("Failed", new Error("relation X_NOT_FOUND")).status).toBe(500);
+  });
+
+  it("answers a row that points at a missing record with 400, but a blocked delete stays a fault", () => {
+    const refused = (message: string) => Object.assign(new Error(message), { code: "23503" });
+    expect(serverError("Failed", refused('insert or update on table "SalesGroupMember" violates foreign key constraint "x"')).status).toBe(400);
+    expect(serverError("Failed", refused('update or delete on table "Lead" violates foreign key constraint "x"')).status).toBe(500);
+  });
+
   it("still returns 500 with no error at all (e.g. a bare catch {})", async () => {
     const response = serverError("Failed to fetch leads");
     expect(response.status).toBe(500);

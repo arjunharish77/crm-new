@@ -18,6 +18,8 @@ import {
 import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { formPatternProblem } from "@/lib/forms/form-schema";
+import { formFieldTarget } from "@/lib/forms/form-answers";
+import { formDependentChoices, formNoChoicesWarning, formParentValuesWithoutChoices } from "@/lib/forms/dependent-choices";
 import { moveFieldInSection } from "@/lib/forms/field-order";
 import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
 import { useLeadStatuses } from "@/hooks/use-lead-statuses";
@@ -211,10 +213,10 @@ const MODULE_FIELDS = {
         { key: "expectedCloseDate", label: "Expected close date", type: "DATE" },
         { key: "priority", label: "Priority", type: "SELECT", options: ["LOW", "MEDIUM", "HIGH", "URGENT"] },
     ],
+    // No due date: what is still to do is a task (below). A form that already has one keeps it.
     activity: [
         { key: "outcome", label: "Activity outcome", type: "TEXT" },
         { key: "notes", label: "Activity notes", type: "TEXTAREA" },
-        { key: "dueAt", label: "Due date", type: "DATE" },
     ],
     task: [
         { key: "title", label: "Task title", type: "TEXT" },
@@ -347,9 +349,11 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
             return;
         }
 
+        let live = true;
         apiFetch(`/type-custom-fields/by-type/OPPORTUNITY_TYPE/${selectedOpportunityTypeId}`)
-            .then((fields) => setOpportunityTypeCustomFields(Array.isArray(fields) ? fields : []))
-            .catch(() => setOpportunityTypeCustomFields([]));
+            .then((fields) => { if (live) setOpportunityTypeCustomFields(Array.isArray(fields) ? fields : []); })
+            .catch(() => { if (live) setOpportunityTypeCustomFields([]); });
+        return () => { live = false; };
     }, [selectedOpportunityTypeId]);
 
     useEffect(() => {
@@ -358,9 +362,11 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
             return;
         }
 
+        let live = true;
         apiFetch(`/type-custom-fields/by-type/ACTIVITY_TYPE/${selectedActivityTypeId}`)
-            .then((fields) => setActivityTypeCustomFields(Array.isArray(fields) ? fields : []))
-            .catch(() => setActivityTypeCustomFields([]));
+            .then((fields) => { if (live) setActivityTypeCustomFields(Array.isArray(fields) ? fields : []); })
+            .catch(() => { if (live) setActivityTypeCustomFields([]); });
+        return () => { live = false; };
     }, [selectedActivityTypeId]);
 
     const customFieldOptions = (field: any) => {
@@ -803,6 +809,37 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
     };
 
     const selectedField = fields.find(f => f.id === selectedFieldId);
+    // A dropdown whose choices depend on another field (Settings, Data, Objects & fields): one line
+    // on what the published form does with it. Null for every other question.
+    const dependentChoicesHint = (field: FormField | undefined) => {
+        if (!field || !["SELECT", "DROPDOWN", "PICKLIST", "RADIO"].includes(String(field.type ?? "").toUpperCase())) return null;
+        const target = formFieldTarget(field);
+        if (!target || (target.module !== "lead" && target.module !== "opportunity")) return null;
+        const definitions = [...moduleCustomFields[target.module], ...(target.module === "opportunity" ? opportunityTypeCustomFields : [])];
+        const dependsOn = definitions.find((definition: any) => String(definition.fieldKey ?? definition.key ?? "") === target.key)?.dependsOn;
+        if (!dependsOn?.parentKey) return null;
+        const parent = fields.find((other) => {
+            const otherTarget = other.id === field.id ? null : formFieldTarget(other);
+            return otherTarget?.module === target.module && otherTarget.key === dependsOn.parentKey;
+        });
+        return parent
+            ? `On the published form this question offers only the choices that belong to the answer to “${parent.label}”, and it is cleared when that answer changes.`
+            : `These choices depend on ${dependsOn.parentLabel}. Add ${dependsOn.parentLabel} to this form and people will see only the choices that belong to their answer. Without it every choice is offered.`;
+    };
+    const selectedFieldDependentHint = dependentChoicesHint(selectedField);
+    // A parent answer this form lists for which the question has no choice at all: people who choose
+    // it are not asked the question, even when it is compulsory (owner, 26 Dec 2026). Null otherwise.
+    const noChoicesWarning = (field: FormField | undefined) => {
+        const target = field ? formFieldTarget(field) : null;
+        if (!field || !target || (target.module !== "lead" && target.module !== "opportunity")) return null;
+        const definitions = [...moduleCustomFields[target.module], ...(target.module === "opportunity" ? opportunityTypeCustomFields : [])].map((definition: any) => ({
+            ...customFieldToModuleField(definition),
+            dependsOn: definition.dependsOn ?? null,
+        }));
+        const dependency = formDependentChoices(fields as any[], { [target.module]: definitions })[field.id];
+        return formNoChoicesWarning(formParentValuesWithoutChoices(field as any, dependency));
+    };
+    const selectedFieldNoChoicesWarning = selectedFieldDependentHint ? noChoicesWarning(selectedField) : null;
 
     return (
         <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd} collisionDetection={closestCenter}>
@@ -1099,6 +1136,13 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                             </p>
                                         </div>
                                     )}
+                                    {selectedFieldDependentHint ? (
+                                        <div>
+                                            <p className="mb-2 text-sm font-semibold">Dependent choices</p>
+                                            <p className="text-xs text-muted-foreground">{selectedFieldDependentHint}</p>
+                                            {selectedFieldNoChoicesWarning ? <p className="mt-1.5 text-xs text-destructive">{selectedFieldNoChoicesWarning}</p> : null}
+                                        </div>
+                                    ) : null}
 
                                     <Separator />
 
@@ -1152,6 +1196,7 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                                         <SelectItem value={NO_MAPPING}>
                                                             <em>None (store submission only)</em>
                                                         </SelectItem>
+                                                        {selectedField.mapping === "activity.dueAt" ? <SelectItem value="activity.dueAt">Due date</SelectItem> : null}
                                                         {fieldsForModule((selectedField.sourceModule || "lead") as SourceModule).map((field) => (
                                                             <SelectItem
                                                                 key={field.key}

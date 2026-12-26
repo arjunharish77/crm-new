@@ -29,7 +29,26 @@ export function importRowFailureReason(message: string): string {
   if (message.startsWith("DUPLICATE_RULE_BLOCK: ")) return `Blocked by the duplicate rule "${message.slice("DUPLICATE_RULE_BLOCK: ".length)}".`;
   if (message === "LEAD_STATUS_UNKNOWN") return "Unknown lead status. Use one of the workspace's lead statuses (key or label).";
   if (message === "IMPORT_UPDATE_TARGET_NOT_FOUND") return "The matching record was no longer there.";
+  if (message === "CUSTOM_FIELD_VALUE_INVALID") return "A custom field has a value of the wrong kind (for example text in a number field).";
   return message;
+}
+
+export type ImportFailureGroup = { reason: string; count: number; examples: Array<{ row: number; message: string }> };
+
+/**
+ * The rows a preview says won't be imported, by reason: how many, and a few example rows with the
+ * message each would get. A row without a reason of its own is grouped by its message. Most rows first.
+ */
+export function groupImportFailures(failures: Array<{ row: number; message: string; reason?: string | null }>, examples = 3): ImportFailureGroup[] {
+  const groups = new Map<string, ImportFailureGroup>();
+  for (const failure of failures) {
+    const reason = (failure.reason || failure.message).slice(0, MAX_REASON);
+    const group = groups.get(reason) ?? { reason, count: 0, examples: [] };
+    group.count += 1;
+    if (group.examples.length < examples) group.examples.push({ row: failure.row, message: failure.message.slice(0, MAX_REASON) });
+    groups.set(reason, group);
+  }
+  return [...groups.values()].sort((a, b) => b.count - a.count);
 }
 
 function isEntry(value: unknown): value is ImportReportEntry {

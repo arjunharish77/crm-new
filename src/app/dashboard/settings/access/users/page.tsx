@@ -4,9 +4,11 @@ import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { PageHeader } from "@/components/layout/page-header";
 
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
+import Link from "next/link";
 import { apiFetch } from "@/lib/api";
+import { HandOverDialog } from "./hand-over-dialog";
 import { ColumnDef } from "@tanstack/react-table";
-import { Copy, MailX, MoreHorizontal, KeyRound, Laptop, Pencil, Send, Shield, ShieldOff, UserPlus, UserX, Users } from "lucide-react";
+import { ArrowRightLeft, Copy, MailX, MoreHorizontal, KeyRound, Laptop, Pencil, Send, Shield, ShieldOff, UserCheck, UserPlus, UserSearch, UserX, Users } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { DataTable } from "@/components/ui/data-table";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -26,6 +28,8 @@ import { PhoneText } from "@/components/common/phone-text";
 import { plainStatus } from "@/lib/display/labels";
 import { StatusBadge } from "@/components/common/status-badge";
 import { ErrorState } from "@/components/common/error-state";
+import { showBulkResult } from "@/lib/bulk-selection";
+import { useAuth } from "@/providers/auth-provider";
 
 // WP-10: per-user onboarding state for admins (GET /api/users/access-status).
 type InvitationState = { id: string; status: "PENDING" | "EXPIRED" | "ACCEPTED" | "REVOKED" | "SUPERSEDED"; expiresAt: string; invitedAt: string; delivery: "NOT_SENT" | "QUEUED" | "SENT" | "FAILED" | null };
@@ -46,6 +50,7 @@ function accessBadges(state: AccessState | undefined) {
 
 export default function UsersPage() {
     const confirm = useConfirm();
+    const { user: me } = useAuth();
     const [users, setUsers] = useState<User[]>([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(false);
@@ -57,6 +62,7 @@ export default function UsersPage() {
     const [isAllSelected, setIsAllSelected] = useState(false);
     const [deactivating, setDeactivating] = useState(false);
     const deactivationPending = useRef(false);
+    const [handOver, setHandOver] = useState<{ id: string; name: string } | null>(null);
     const [totalItems, setTotalItems] = useState(0);
     const [sessionsFor, setSessionsFor] = useState<User | null>(null);
     const [sessions, setSessions] = useState<any[]>([]);
@@ -192,9 +198,19 @@ export default function UsersPage() {
     };
 
     const handleDeactivate = async (ids: string[]) => {
-        const targets = [...new Set(ids)];
-        if (!targets.length || deactivationPending.current) return;
-        if (!(await confirm({ title: `Deactivate ${targets.length} user${targets.length === 1 ? "" : "s"}?`, description: "They can't sign in until they're reactivated.", confirmLabel: "Deactivate", destructive: true }))) return;
+        if (deactivationPending.current) return;
+        // The people who can be: not those already switched off, and not yourself.
+        const targets = [...new Set(ids)].filter((id) => id !== me?.id && users.find((user) => user.id === id)?.status !== "INACTIVE");
+        if (!targets.length) {
+            toast.info(ids.includes(String(me?.id)) ? "You can't deactivate your own account." : "They're already deactivated.");
+            return;
+        }
+        if (!(await confirm({
+            title: `Deactivate ${targets.length === 1 ? users.find((user) => user.id === targets[0])?.name || "this user" : `${targets.length} users`}?`,
+            description: targets.length === 1 ? "They can't sign in until they're reactivated. Next you can give their leads and open work to someone else." : "They can't sign in until they're reactivated. Their leads and open work stay with them until you hand them over (More actions › Hand over records).",
+            confirmLabel: "Deactivate",
+            destructive: true,
+        }))) return;
 
         deactivationPending.current = true;
         setDeactivating(true);
@@ -206,18 +222,35 @@ export default function UsersPage() {
                 })
             ));
             const failedIds = targets.filter((_, index) => results[index].status === "rejected");
-            const completed = targets.length - failedIds.length;
+            const nameOf = (id: string) => { const user = users.find((item) => item.id === id); return user?.name || user?.email || "A user"; };
             await fetchUsers();
             setSelectedRows(failedIds);
             setIsAllSelected(false);
-            if (failedIds.length) {
-                toast.error(`${completed} of ${targets.length} users deactivated. ${failedIds.length} failed and remain selected for retry.`);
-            } else {
-                toast.success(`${completed} user${completed === 1 ? "" : "s"} deactivated`);
+            showBulkResult({
+                done: "deactivated",
+                succeeded: targets.length - failedIds.length,
+                noun: ["user", "users"],
+                failures: targets.flatMap((id, index) => { const result = results[index]; return result.status === "rejected" ? [{ label: nameOf(id), reason: (result.reason as Error)?.message }] : []; }),
+            });
+            // One person left: what they had is the next question, unless they had nothing.
+            if (targets.length === 1 && !failedIds.length) {
+                const answer = await apiFetch<{ counts: Record<string, number> }>(`/admin/users/${targets[0]}/handover`).catch(() => null);
+                if (answer && Object.values(answer.counts).some(Boolean)) setHandOver({ id: targets[0], name: nameOf(targets[0]) });
             }
         } finally {
             deactivationPending.current = false;
             setDeactivating(false);
+        }
+    };
+
+    const handleReactivate = async (user: User) => {
+        if (!(await confirm({ title: `Reactivate ${user.name || user.email}?`, description: "They can sign in again with their old password, and count as a user in your plan.", confirmLabel: "Reactivate" }))) return;
+        try {
+            await apiFetch(`/users/${user.id}`, { method: "PATCH", body: JSON.stringify({ status: "ACTIVE" }) });
+            toast.success(`${user.name || user.email} can sign in again`);
+            await fetchUsers();
+        } catch (error: any) {
+            toast.error(error?.message || "Couldn't reactivate this user");
         }
     };
 
@@ -241,6 +274,7 @@ export default function UsersPage() {
                     <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${user.name || user.email}`}><MoreHorizontal className="size-4" /></Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                    <DropdownMenuItem asChild><Link href={`/dashboard/settings/access/review?user=${encodeURIComponent(user.id)}`}><UserSearch className="size-4" />What can they see?</Link></DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => viewSessions(user)}><Laptop className="size-4" />View active sessions</DropdownMenuItem>
                     <DropdownMenuItem disabled={generatingResetLinkId === user.id} onSelect={() => generatePasswordResetLink(user)}><KeyRound className="size-4" />Generate password reset link</DropdownMenuItem>
                     {accessStates[user.id]?.invitation && accessStates[user.id]?.invitation?.status !== "ACCEPTED" && user.status === 'ACTIVE' ? (
@@ -250,7 +284,9 @@ export default function UsersPage() {
                         <DropdownMenuItem disabled={invitationBusyId === user.id} onSelect={() => revokeInvitation(user)}><MailX className="size-4" />Revoke invitation</DropdownMenuItem>
                     ) : null}
                     <DropdownMenuItem disabled={resettingMfaId === user.id} onSelect={() => resetUserMfa(user)}><ShieldOff className="size-4" />Reset two-factor sign-in</DropdownMenuItem>
-                    {user.status === 'ACTIVE' && <DropdownMenuItem disabled={deactivating} onSelect={() => handleDeactivate([user.id])}><UserX className="size-4" />Deactivate user</DropdownMenuItem>}
+                    <DropdownMenuItem onSelect={() => setHandOver({ id: user.id, name: user.name || user.email })}><ArrowRightLeft className="size-4" />Hand over records</DropdownMenuItem>
+                    {user.status === 'INACTIVE' && <DropdownMenuItem onSelect={() => handleReactivate(user)}><UserCheck className="size-4" />Reactivate user</DropdownMenuItem>}
+                    {user.status === 'ACTIVE' && user.id !== me?.id && <DropdownMenuItem disabled={deactivating} onSelect={() => handleDeactivate([user.id])}><UserX className="size-4" />Deactivate user</DropdownMenuItem>}
                 </DropdownMenuContent>
             </DropdownMenu>
         </div>
@@ -344,7 +380,7 @@ export default function UsersPage() {
             size: 110,
             cell: ({ row }) => userActions(row.original),
         },
-    ], [handleDeactivate, resettingMfaId, generatingResetLinkId, deactivating, accessStates, invitationBusyId]);
+    ], [handleDeactivate, resettingMfaId, generatingResetLinkId, deactivating, accessStates, invitationBusyId, me?.id]);
 
     const [assignManagerDialogOpen, setAssignManagerDialogOpen] = useState(false);
 
@@ -433,6 +469,8 @@ export default function UsersPage() {
                 />
             )}
 
+            {handOver && <HandOverDialog person={handOver} onClose={() => setHandOver(null)} onDone={() => setHandOver(null)} />}
+
             <BulkAssignManagerDialog
                 open={assignManagerDialogOpen}
                 onOpenChange={setAssignManagerDialogOpen}
@@ -443,6 +481,7 @@ export default function UsersPage() {
                     fetchUsers();
                     clearSelection();
                 }}
+                onPartial={() => fetchUsers()}
             />
 
             <StandardDialog

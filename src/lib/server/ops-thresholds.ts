@@ -12,6 +12,8 @@ export type OpsMetrics = {
   outboxOverdue: number | null;
   webhookOutboxOverdue: number | null;
   platformAlertBacklog: number | null;
+  /** Queues a Super Admin has paused (job-queue-pause.ts). A paused queue is reported on every check until it is resumed. */
+  pausedQueues?: Record<string, boolean | null> | null;
 };
 
 export const DEFAULT_OPS_THRESHOLDS = {
@@ -43,6 +45,9 @@ export function evaluateOpsThresholds(metrics: OpsMetrics, thresholds: OpsThresh
       if ((counts.waiting ?? 0) > thresholds.queueWaiting) breaches.push(`queue:${name}:waiting>${thresholds.queueWaiting}`);
       if ((counts.failed ?? 0) > thresholds.queueFailed) breaches.push(`queue:${name}:failed>${thresholds.queueFailed}`);
     }
+  }
+  for (const [name, paused] of Object.entries(metrics.pausedQueues ?? {})) {
+    if (paused === true) breaches.push(`queue:${name}:paused`);
   }
   for (const { key, label } of COUNTS) {
     const value = metrics[key];

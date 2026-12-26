@@ -1,11 +1,12 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Standalone browser runner. */
-const { chromium } = require(process.env.CRM_PLAYWRIGHT_MODULE || 'playwright');
+const UI_BASE=require('./ui-lib.cjs').BASE;
+const { chromium } = require('./ui-lib.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 async function main() {
  const browser = await chromium.launch({ executablePath: process.env.CRM_CHROMIUM_PATH, headless: true });
  try {
-  const page = await browser.newPage({ viewport: { width: 390, height: 800 } });/* The proxy only checks that a session cookie is there; every API answer below is a fixture. */await page.context().addCookies([{name:'token',value:'fixture',url:'http://localhost:3000'}]);
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 } });/* The proxy only checks that a session cookie is there; every API answer below is a fixture. */await page.context().addCookies([{name:'token',value:'fixture',url:UI_BASE}]);
   const out = 'ui-audit-2026-09/phase-g-platform-marketplace'; fs.mkdirSync(out, { recursive: true });
   const results = [], writes = []; let fail = true;
   const long = 'LongMarketplaceValue'.repeat(10), date = '2026-09-12T00:00:00Z';
@@ -24,7 +25,7 @@ async function main() {
    const failed = fail && path.endsWith('/health-overview');
    return route.fulfill({ status: failed ? 503 : 200, contentType: 'application/json', body: JSON.stringify(failed ? { message: 'Fixture unavailable' } : data) });
   });
-  await page.goto('http://localhost:3000/platform-admin/marketplace');
+  await page.goto(UI_BASE+'/platform-admin/marketplace');
   await page.getByRole('alert').filter({ hasText: 'Marketplace could not be loaded.' }).waitFor();
   assert.equal(await page.getByText('Nothing awaiting review.', { exact: true }).count(), 0);
   fail = false; await page.getByRole('button', { name: 'Try again', exact: true }).click();
@@ -57,7 +58,7 @@ async function main() {
    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click(); await dialog.waitFor({ state: 'hidden' });
    results.push({ name: name + '-cancel', status: 'passed' });
   };
-  for (const name of ['Suspend', 'Unpublish', 'Rotate']) await cancel(name, page.getByRole('button', { name, exact: true }));
+  for (const name of ['Suspend', 'Unpublish', 'Rotate credential']) await cancel(name, page.getByRole('button', { name, exact: true }));
   await section('reviews'); await cancel('reject', page.getByRole('button', { name: 'Reject', exact: true }).first());
   assert.deepEqual(writes, []); results.push({ name: 'zero-platform-writes', status: 'passed' });
   fs.writeFileSync(out + '/results.json', JSON.stringify(results, null, 2)); console.log(JSON.stringify({ passed: results.length }));

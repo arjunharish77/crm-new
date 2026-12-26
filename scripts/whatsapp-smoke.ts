@@ -24,6 +24,7 @@ import { processWebhookEvents, receiveWebhook, verifyWebhook } from "../src/lib/
 import { fetchReceivedFiles, readChatFile } from "../src/lib/server/whatsapp/files";
 import { dispatchMessage, sendChatFile, sendChatMessage, sendDueMessages } from "../src/lib/server/whatsapp/messages";
 import { createTemplate, listTemplatesForAdmin, listTemplatesForChat, syncTemplates, updateTemplate } from "../src/lib/server/whatsapp/templates";
+import { getRecordFeedForUser } from "../src/lib/server/record-feed";
 
 const require = createRequire(import.meta.url);
 const d = require("./db-utils.js");
@@ -386,10 +387,41 @@ async function main() {
     // ---- Read marks and the timeline ------------------------------------------------------------------------
     await as(nikhil, () => markChatRead(nikhil, chatId));
     equal([(await as(nikhil, () => unreadChats(nikhil))).unread, (await bell(nikhil.id)).length], [0, 0], "opening a chat clears its bubble and notification");
-    const timeline = await q(`select outcome, "createdBy" from "Activity" where "leadId" = $1`, [priya.id]);
-    equal(timeline.length, 1, "one timeline entry per day, however many messages");
-    ok(/^\d+ received, \d+ sent, \d+ not delivered$/.test(timeline[0].outcome), `it says how many: ${timeline[0].outcome}`);
-    ok(!JSON.stringify(timeline).includes("admission"), "and no message text");
+    const timeline = await q(`select a.id, a.outcome, a.notes, a."createdAt", a."createdBy", m.status, m.direction, m."occurredAt", m."sentBy" from "Activity" a join "WhatsAppMessage" m on m."activityId" = a.id where a."leadId" = $1`, [priya.id]);
+    const chatMessages = await q(`select id, "occurredAt" from "WhatsAppMessage" where "conversationId" = $1`, [chatId]);
+    const chatMessagesAt = new Map<string, Date>(chatMessages.map((message: any) => [message.id, message.occurredAt]));
+    equal([timeline.length, new Set(timeline.map((entry: any) => entry.id)).size, (await q(`select count(*)::int as c from "Activity" where "leadId" = $1`, [priya.id]))[0].c], [chatMessages.length, chatMessages.length, chatMessages.length],
+      "each message, sent or received, has its own entry on the lead's timeline");
+    const word: Record<string, string> = { RECEIVED: "Received", ACCEPTED: "Sent", SENT: "Sent", DELIVERED: "Delivered", READ: "Read", FAILED: "Not delivered", UNKNOWN: "Not confirmed", QUEUED: "Waiting to send", SENDING: "Sending" };
+    ok(timeline.every((entry: any) => entry.outcome === word[entry.status] && new Date(entry.createdAt).getTime() === new Date(entry.occurredAt).getTime()), `each says how far its message got, at the message's own time: ${JSON.stringify(timeline.filter((entry: any) => entry.outcome !== word[entry.status] || new Date(entry.createdAt).getTime() !== new Date(entry.occurredAt).getTime()).map((entry: any) => [entry.status, entry.outcome, entry.direction, entry.createdAt, entry.occurredAt]))}`);
+    ok(["Read", "Not delivered", "Received"].every((outcome) => timeline.some((entry: any) => entry.outcome === outcome)), "among them one read, one not delivered and one received");
+    ok(timeline.every((entry: any) => entry.notes === null) && !JSON.stringify(timeline).includes("admission"), "and no message text is copied into the entry");
+    ok(timeline.filter((entry: any) => entry.sentBy).every((entry: any) => entry.createdBy === entry.sentBy), "a message a person sent is theirs on the timeline");
+    // The lead's Activity tab: one line for each message, with its latest status and what was said.
+    const feed = (await as(admin, () => getRecordFeedForUser(admin, "LEAD", priya.id, { limit: 50 }))).items.filter((entry: any) => entry.title === "WhatsApp");
+    const line = (match: (entry: any) => boolean) => feed.find(match) as any;
+    const readLine = line((entry) => entry.outcome?.label === "Read");
+    equal([feed.length, feed.every((entry: any) => !!entry.whatsapp && entry.history.length === 0)], [chatMessages.length, true], "the Activity tab has a line for each message, with the message behind it");
+    equal([readLine.excerpt, readLine.addedBy.text, readLine.details.filter((detail: any) => ["Sent", "Delivered", "Read"].includes(detail.label)).map((detail: any) => [detail.label, detail.type, !!detail.value])],
+      ["Yes, it is.", nikhil.name ?? readLine.addedBy.text, [["Sent", "DATETIME", true], ["Delivered", "DATETIME", true], ["Read", "DATETIME", true]]], "a read message says so, with its text and the time of each step");
+    const failedLine = line((entry) => entry.outcome?.label === "Not delivered");
+    ok(failedLine.details.some((detail: any) => detail.label === "Not delivered" && String(detail.value).length > 10) && failedLine.outcome.tone === "danger", "one that failed says why");
+    const receivedLine = line((entry) => entry.outcome?.label === "Received");
+    equal([receivedLine.addedBy.text, receivedLine.details.some((detail: any) => detail.label === "Received" && detail.type === "DATETIME"), typeof receivedLine.excerpt], ["From the lead", true, "string"], "a received one says when it came");
+    const templateLine = line((entry) => entry.excerpt === "Template: Welcome");
+    equal([templateLine.excerpt, templateLine.whatsapp.message.body.includes("Hello Priya")], ["Template: Welcome", true], "a template's line names the template; its words are in the message");
+    ok(feed.every((entry: any) => new Date(entry.at).getTime() === new Date(chatMessagesAt.get(entry.whatsapp.message.id)!).getTime()), "each line stands at its message's own time");
+
+    // Entries made before 25 Dec 2026: one a day with counts. They are split up at the next message.
+    const [dayEntry, ...rest] = timeline.sort((a: any, b: any) => new Date(a.occurredAt).getTime() - new Date(b.occurredAt).getTime() || String(a.id).localeCompare(String(b.id)));
+    await q(`update "WhatsAppMessage" set "activityId" = $2 where "conversationId" = $1`, [chatId, dayEntry.id]);
+    await q(`delete from "Activity" where id = any($1::text[])`, [rest.map((entry: any) => entry.id)]);
+    await q(`update "Activity" set outcome = '3 received, 2 sent' where id = $1`, [dayEntry.id]);
+    await deliver(inbound({ phone: priya.phone, name: "Priya" }, "One more question"));
+    const split = await q(`select a.id, a.outcome, m.status from "Activity" a join "WhatsAppMessage" m on m."activityId" = a.id where a."leadId" = $1`, [priya.id]);
+    equal([split.length, new Set(split.map((entry: any) => entry.id)).size, split.every((entry: any) => entry.outcome === word[entry.status]), split.some((entry: any) => entry.id === dayEntry.id)], [chatMessages.length + 1, chatMessages.length + 1, true, true],
+      "a day's old entry is split into one for each message, and keeps its place as the first one's");
+    await as(nikhil, () => markChatRead(nikhil, chatId));
 
     // ---- A chat we start -------------------------------------------------------------------------------------
     const started = await lead("Fresh Lead", nikhil.id);
@@ -445,7 +477,12 @@ async function main() {
     equal([uploads.at(-1)?.type, last().type, last().document.caption, last().document.filename.endsWith(".pdf"), (await media(pdf.messageId)).status], ["application/pdf", "document", "Here it is", true, "ACCEPTED"], "a document goes to Meta, then to the customer");
     const sentBefore = sent.length;
     equal([(await upload("Fee sheet ../2026.pdf", Buffer.from("%PDF-1.7 fees"), "Here it is", fileKey)).messageId, sent.length], [pdf.messageId, sentBefore], "the same request twice sends one file");
-    equal((await as(nikhil, () => readChatFile(nikhil, chatId, pdf.messageId))).bytes.toString(), "%PDF-1.7 fees", "the file can be opened from the chat");
+    const opened = async (messageId: string, range?: { start: number; end: number }) => {
+      const file = await as(nikhil, () => readChatFile(nikhil, chatId, messageId));
+      return { size: file.size, bytes: Buffer.from(await new Response(await file.open(range)).arrayBuffer()) };
+    };
+    const openedPdf = await opened(pdf.messageId);
+    equal([openedPdf.bytes.toString(), openedPdf.size, (await opened(pdf.messageId, { start: 1, end: 3 })).bytes.toString()], ["%PDF-1.7 fees", 13, "PDF"], "the file can be opened from the chat, whole or a part of it");
     await refused(() => as(ravi, () => readChatFile(ravi, chatId, pdf.messageId)), "CHAT_NOT_FOUND", "not by someone who can't open the lead");
     await refused(() => as(otherAdmin, () => readChatFile(otherAdmin, chatId, pdf.messageId)), "CHAT_NOT_FOUND", "not from another workspace");
     const opus = (channels: number) => Buffer.concat([Buffer.from("OggS"), Buffer.alloc(22), Buffer.from([1, 19]), Buffer.from("OpusHead"), Buffer.from([1, channels]), Buffer.alloc(40)]);
@@ -468,7 +505,7 @@ async function main() {
     await fetchReceivedFiles({ tenantId, limit: 20 });
     const got = Object.fromEntries(await Promise.all(Object.entries(ids).map(async ([key, id]) => { const row = (await media(id)).media; return [key, [row.state, row.mimeType ?? null]]; })));
     equal(got, { photo: ["READY", "image/png"], voice: ["READY", "audio/ogg"], posing: ["READY", null], page: ["READY", null], gone: ["PENDING", "image/png"], elsewhere: ["PENDING", "image/png"] }, "copied from Meta; only real photos and sound may show in the page; the token never goes to another address");
-    equal((await as(nikhil, () => readChatFile(nikhil, chatId, ids.photo))).bytes.equals(PNG), true, "a received photo opens");
+    equal((await opened(ids.photo)).bytes.equals(PNG), true, "a received photo opens");
     await q(`update "WhatsAppMessage" set media = media || '{"attempts": 7, "nextAt": "2020-01-01T00:00:00Z"}' where id = $1`, [ids.gone]);
     await fetchReceivedFiles({ tenantId, limit: 20 });
     equal((await media(ids.gone)).media.state, "FAILED", "after eight tries the chat says the file couldn't be fetched");
@@ -513,7 +550,7 @@ async function main() {
       const queued = await messages(sana.id);
       equal([queued.length, queued[0].source, queued[0].sentBy, queued[0].body.includes("Sana") && queued[0].body.includes("Nikhil Owner")], [1, "AUTOMATION", null, true], "one message, filled from the lead as it is now");
       equal(await settled(queued[0].id), "ACCEPTED", "the worker sends it");
-      equal((await q(`select a.outcome from "Activity" a where a."leadId" = $1 and a.outcome like '%sent%'`, [sana.id])).length, 1, "and it's on the lead's timeline");
+      equal((await q(`select a.outcome from "Activity" a where a."leadId" = $1`, [sana.id])).map((entry: any) => entry.outcome), ["Sent"], "and it's on the lead's timeline, as sent");
       const marked = await lead("Marked Lead", nikhil.id, { dnw: true });
       equal(await run(marked), { status: "COMPLETED", error: null, result: "Not sent: This lead is marked Do not WhatsApp." }, "Do not WhatsApp is respected and the run carries on");
       equal([(await messages(marked.id)).length, (await q(`select 1 from "WhatsAppConversation" where "leadId" = $1`, [marked.id])).length], [0, 0], "nothing is left behind");
@@ -623,6 +660,12 @@ async function main() {
       const unowned = await chatWith("Unowned Lead", null), left = await chatWith("Left Lead", oldOwner.id), leftUnread = await chatWith("Left Unread Lead", oldOwner.id);
       await as(admin, () => markChatRead(admin, unowned.chatId));
       await q(`update "User" set status = 'INACTIVE' where id = $1`, [oldOwner.id]);
+      const leftRead = await chatWith("Left Read Lead", oldOwner.id);
+      await as(oldOwner, () => markChatRead(oldOwner, leftRead.chatId));
+      const adminUnread = await unreadLeads(admin);
+      equal([leftRead.leadId, leftUnread.leadId].map((id) => adminUnread.includes(id)), [false, true], "a chat of someone who left counts as unread for an admin only when they had not read it");
+      await deliver(inbound({ phone: leftRead.phone, name: "Left Read Lead" }, "Anyone there?"));
+      equal((await unreadLeads(admin)).includes(leftRead.leadId), true, "and their customer's next message is unread");
       await as(admin, () => markChatRead(admin, left.chatId));
       for (const chat of [unowned, left, leftUnread]) await giveTo(chat.leadId, ravi.id);
       const raviUnread = await unreadLeads(ravi);

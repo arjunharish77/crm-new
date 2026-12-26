@@ -32,7 +32,7 @@ const ready = (): EmailSetupFacts => ({
     { key: "COMMUNICATIONS_EMAIL_DOMAINS", name: "Email domains", state: "ON", trialEndsAt: null },
   ],
   sesTenant: { state: "ACTIVE", sendingStatus: "ENABLED" },
-  domains: [{ displayDomain: "acme.example", state: "VERIFIED", lastErrorCode: null }],
+  domains: [{ displayDomain: "acme.example", state: "VERIFIED", lastErrorCode: null, dmarc: "FOUND" }],
   configurationSets: { TX: "READY", MKT: "READY" },
   senders: { active: 2, byCategory: { TRANSACTIONAL: null, BUSINESS_COMMUNICATION: null, MARKETING: null } },
   replyTo: { sendersWithReplyTo: 0, unusable: 0, pendingConfirmations: 0 },
@@ -50,7 +50,7 @@ describe("checklist states", () => {
     expect(result.progress).toEqual({ done: 7, required: 7 });
     expect(item(ready(), "replyTo")).toMatchObject({ status: "INFO", required: false });
     expect(item(ready(), "routing")).toMatchObject({ status: "INFO", fixedBy: "PLATFORM", required: false });
-    expect(result.items.map(i => i.key)).toEqual(["features", "domain", "configurationSets", "sender", "replyTo", "postalAddress", "credits", "reputation", "routing"]);
+    expect(result.items.map(i => i.key)).toEqual(["features", "domain", "dmarc", "configurationSets", "sender", "replyTo", "postalAddress", "credits", "reputation", "routing"]);
   });
 
   it("features: the emergency stop, an inactive workspace and switched-off features are Unnatify's to fix", () => {
@@ -64,6 +64,17 @@ describe("checklist states", () => {
     expect(item(trial, "features")).toMatchObject({ status: "DONE" });
     expect(item(trial, "features").summary).toContain("trial until 2026-12-31");
     expect(evaluateEmailSetupChecklist({ ...ready(), emergencyStop: true }).readyToSend).toBe(false);
+  });
+
+  it("DMARC: a warning on a verified domain without it, never a blocker, and nothing before a domain is verified", () => {
+    const withDmarc = (dmarc?: "FOUND" | "MISSING" | "UNKNOWN", state = "VERIFIED") => ({ ...ready(), domains: [{ displayDomain: "acme.example", state, lastErrorCode: null, dmarc }] });
+    expect(item(withDmarc("FOUND"), "dmarc")).toMatchObject({ status: "DONE", required: false });
+    expect(item(withDmarc("MISSING"), "dmarc")).toMatchObject({ status: "ACTION", fixedBy: "CLIENT_ADMIN", required: false, missing: ["DMARC_MISSING"] });
+    expect(item(withDmarc("MISSING"), "dmarc").summary).toContain("acme.example");
+    expect(item(withDmarc("UNKNOWN"), "dmarc").status).toBe("INFO");
+    expect(item(withDmarc(undefined), "dmarc").status).toBe("INFO");
+    expect(evaluateEmailSetupChecklist(withDmarc("MISSING"))).toMatchObject({ readyToSend: true, progress: { done: 7, required: 7 } });
+    expect(item(withDmarc("MISSING", "AWAITING_DNS"), "dmarc")).toBeUndefined();
   });
 
   it("domain: none, DNS pending, provisioning, broken, verified but SES sending off", () => {

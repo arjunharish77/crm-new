@@ -494,7 +494,7 @@ function CyclesPanel({ reasons, onChanged }: { reasons: PayoutReasons; onChanged
                 ) : (
                     <>
                         <div className="mb-2 flex min-w-0 flex-wrap items-center justify-between gap-2">
-                            <h2 className="text-sm font-semibold">{selectedCycle.cycleLabel}</h2>
+                            <h2 className="min-w-0 break-words text-sm font-semibold">{selectedCycle.cycleLabel}</h2>
                             <div className="flex flex-wrap items-center gap-1.5">
                                 <QueueExportButton moduleName="PAYOUTS" filters={{ exportScope: "CYCLE_FINANCE", payoutCycleId: selectedCycle.id }} label="Export CSV" size="sm" variant="ghost" />
                                 <Button variant="ghost" size="sm" isLoading={computing} onClick={recompute}><RefreshCw className="size-4" />Recompute from ledger</Button>

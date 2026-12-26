@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { useAbortableRequest } from "@/hooks/use-abortable-request";
+import { useLatest } from "@/hooks/use-latest";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { CANARY_SOURCES, type EmailRoutingState } from "@/lib/communication-routing/sources";
 import { ErrorState } from "@/components/common/error-state";
@@ -75,7 +77,10 @@ export function PlatformEmailRoutingConsole() {
     const [rows, setRows] = useState<Row[] | null>(null);
     const [failed, setFailed] = useState(false);
     const [selected, setSelected] = useState<string | null>(null);
-    const [detail, setDetail] = useState<Detail | null>(null);
+    const [loaded, setDetail] = useState<Detail | null>(null);
+    // The heading and the buttons below are always about the same workspace.
+    const detail = loaded?.routing.tenantId === selected ? loaded : null;
+    const latestSelected = useLatest(selected);
     const [percent, setPercent] = useState("10");
     const [sources, setSources] = useState<string[]>([]);
     const [busy, setBusy] = useState(false);
@@ -89,21 +94,25 @@ export function PlatformEmailRoutingConsole() {
             setFailed(true);
         }
     }, []);
+    // The buttons act on the workspace shown, so another one's late answer must never replace it.
+    const nextDetailSignal = useAbortableRequest();
     const loadDetail = useCallback(async (tenantId: string) => {
+        const signal = nextDetailSignal();
         setDetail(null);
         try {
-            setDetail((await apiFetch(`${API}?tenantId=${encodeURIComponent(tenantId)}`)) as Detail);
+            setDetail((await apiFetch(`${API}?tenantId=${encodeURIComponent(tenantId)}`, { signal })) as Detail);
         } catch (caught) {
-            toast.error(errorText(caught));
+            if (!signal.aborted) toast.error(errorText(caught));
         }
-    }, []);
+    }, [nextDetailSignal]);
     useEffect(() => { void load(); }, [load]);
     useEffect(() => { if (selected) void loadDetail(selected); }, [selected, loadDetail]);
 
     const act = async (action: "START_CANARY" | "UPDATE_CANARY" | "MOVE_TO_SES" | "ROLLBACK") => {
         if (!detail) return;
+        const name = rows?.find((row) => row.tenantId === detail.routing.tenantId)?.tenantName ?? "this workspace";
         const reason = await askReason({
-            title: action === "ROLLBACK" ? "Roll this workspace back to its legacy email connector?" : action === "MOVE_TO_SES" ? "Move all of this workspace's email to Unnatify email?" : "Send part of this workspace's email through Unnatify email?",
+            title: action === "ROLLBACK" ? `Roll ${name} back to its legacy email connector?` : action === "MOVE_TO_SES" ? `Move all of ${name}'s email to Unnatify email?` : `Send part of ${name}'s email through Unnatify email?`,
             description: action === "MOVE_TO_SES"
                 ? "Every new email goes through Unnatify email. The legacy email connector stays available as a rollback for 14 days, then it is retired for new email. WhatsApp and SMS are not affected."
                 : action === "ROLLBACK" ? "New email goes back through the workspace's own connector. Messages already queued on Unnatify email are not re-sent." : "Only the chosen share of recipients, users or sources goes through Unnatify email.",
@@ -125,7 +134,7 @@ export function PlatformEmailRoutingConsole() {
         } finally {
             setBusy(false);
             await load();
-            await loadDetail(detail.routing.tenantId);
+            if (latestSelected.current === detail.routing.tenantId) await loadDetail(detail.routing.tenantId);
         }
     };
 

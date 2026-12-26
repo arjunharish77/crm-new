@@ -3,9 +3,10 @@ import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { normalizePhoneFilterValues } from "@/lib/phone-filters";
 import { query, queryOne, execute, jsonbParam, queryAsSystem, queryOneAsSystem, executeAsSystem } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
+import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { writePrivateFile, readPrivateFile, deletePrivateFile } from "@/lib/storage/file-storage";
 import { enqueueExportJob } from "@/lib/server/job-queue";
-import { getCurrentUserById } from "@/lib/repositories/auth-admin-postgres";
+import { getActingUserById } from "@/lib/server/acting-user";
 import { createAuditLog, exportCustomReportFileForTenant, exportFormSubmissionsForTenant } from "@/lib/server/crm";
 import { customReportVisibilityClause, getCustomReportForTenant } from "@/lib/repositories/reports-dashboards-postgres";
 import { archiveItemForTenant } from "@/lib/server/archive-items";
@@ -30,7 +31,7 @@ import { MAX_TRANSFER_ATTEMPTS, TRANSFER_LEASE_MS } from "@/lib/server/transfer-
 import { EXPORT_ROW_LIMIT, exportCutInName, exportCutNote, type ExportCut, exportLabel } from "@/lib/export-labels";
 import { createUserNotification } from "@/lib/server/notifications";
 import { approveSchedule, pauseRejectedSchedule, scheduleWaitingFor, withdrawScheduleRequest } from "@/lib/server/report-schedule-approvals";
-import { canUseModule } from "@/lib/module-access";
+import { canUseModule, workspaceModulesOf } from "@/lib/module-access";
 import { deniedTypeIds, mayExportRecords, templateAllows } from "@/lib/template-actions";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import { applyActivityScopeClause, applyActivitySearch, buildWhere as activityListWhere } from "@/lib/repositories/activities-postgres";
@@ -164,17 +165,19 @@ function isPartnerUser(user: TenantUser) {
 // Who may export what: the same rule as each module's own list screen. The partner list, payouts,
 // users and the audit log are admin screens; partners may export only leads and opportunities in
 // their own scope and their own payouts.
-const EXPORT_ACCESS: Record<ExportModuleName, { permissionModule: string | null; tenantModules: string[]; adminOnly?: boolean; partnerAllowed?: boolean }> = {
-  LEADS: { permissionModule: "leads", tenantModules: [], partnerAllowed: true },
-  OPPORTUNITIES: { permissionModule: "opportunities", tenantModules: ["OPPORTUNITIES"], partnerAllowed: true },
-  ACTIVITIES: { permissionModule: "activities", tenantModules: [] },
-  TASKS: { permissionModule: "tasks", tenantModules: [] },
-  PARTNERS: { permissionModule: "partners", tenantModules: ["PARTNERS"], adminOnly: true },
-  PAYOUTS: { permissionModule: "payouts", tenantModules: ["PAYOUTS", "PARTNERS"], adminOnly: true, partnerAllowed: true },
-  REPORTS: { permissionModule: "reports", tenantModules: [] },
-  FORMS: { permissionModule: "forms", tenantModules: ["FORMS"] },
-  AUDIT_LOGS: { permissionModule: null, tenantModules: [], adminOnly: true },
-  USERS: { permissionModule: null, tenantModules: [], adminOnly: true },
+// The workspace modules an export needs are those of its part of the role: the one list in module-access.ts
+// (workspaceModulesOf), which the Access check page reads too.
+const EXPORT_ACCESS: Record<ExportModuleName, { permissionModule: string | null; adminOnly?: boolean; partnerAllowed?: boolean }> = {
+  LEADS: { permissionModule: "leads", partnerAllowed: true },
+  OPPORTUNITIES: { permissionModule: "opportunities", partnerAllowed: true },
+  ACTIVITIES: { permissionModule: "activities" },
+  TASKS: { permissionModule: "tasks" },
+  PARTNERS: { permissionModule: "partners", adminOnly: true },
+  PAYOUTS: { permissionModule: "payouts", adminOnly: true, partnerAllowed: true },
+  REPORTS: { permissionModule: "reports" },
+  FORMS: { permissionModule: "forms" },
+  AUDIT_LOGS: { permissionModule: null, adminOnly: true },
+  USERS: { permissionModule: null, adminOnly: true },
 };
 
 /** Why this person may not export this module, or null when they may. */
@@ -185,7 +188,7 @@ export function exportAccessDenial(user: TenantUser, moduleName: ExportModuleNam
   if (partner && !rule.partnerAllowed) return "PARTNER";
   if (rule.adminOnly && !admin && !partner) return "ADMIN_ONLY";
   if (!user.isPlatformAdmin) {
-    for (const key of rule.tenantModules) {
+    for (const key of workspaceModulesOf(rule.permissionModule)) {
       const status = user.moduleEntitlements?.[key];
       if (status === "DISABLED" || status === "SUSPENDED") return `MODULE_DISABLED:${key}`;
     }
@@ -1224,7 +1227,7 @@ export async function processExportRequest(exportRequestId: string) {
   if (request.status === "COMPLETED") return request;
   if (request.status === "RUNNING" && (!request.leaseExpiresAt || new Date(request.leaseExpiresAt).getTime() > Date.now())) return request;
 
-  const requester = await getCurrentUserById(request.userId);
+  const requester = await getActingUserById(request.userId);
   if (!requester) {
     await rejectUnstartedExport(request, "EXPORT_REQUEST_USER_NOT_FOUND", false);
     throw new Error("EXPORT_REQUEST_USER_NOT_FOUND");
@@ -1267,6 +1270,8 @@ export async function processExportRequest(exportRequestId: string) {
     ).catch(() => undefined);
   }, 60_000);
 
+  // Set while the file is in storage and no row points at it yet.
+  let writtenStorageKey: string | null = null;
   try {
     const content = await fetchExportContent(user, request.moduleName, request.filters ?? {}, request.metadata ?? {});
     const timeZone = await getTenantTimeZone(user.tenantId);
@@ -1282,6 +1287,7 @@ export async function processExportRequest(exportRequestId: string) {
       bucket: "exports",
       contentType,
     });
+    writtenStorageKey = stored.storageKey;
     const completedAt = new Date().toISOString();
 
     await withTransaction({ id: user.id, tenantId: user.tenantId }, async (tx) => {
@@ -1328,9 +1334,14 @@ export async function processExportRequest(exportRequestId: string) {
         ],
       );
     });
+    // The rows that point at the file are committed: it is the export's file from here on.
+    writtenStorageKey = null;
 
     return queryOne<ExportRequestRow>(`select * from "ExportRequest" where id = $1`, [request.id]);
   } catch (error) {
+    // The file was written but its rows were not saved: nothing points at it, so it is removed
+    // (it would otherwise stay in storage with no row for the expiry job to find it by).
+    if (writtenStorageKey) await removeUnreferencedExportFile(request.tenantId, writtenStorageKey).catch(() => undefined);
     const failedAt = new Date().toISOString();
     await execute(`update "ExportRequest" set status = 'FAILED', error = $1, "updatedAt" = $2, "leaseExpiresAt" = null where id = $3`, [
       error instanceof Error ? error.message : "Export failed",
@@ -1341,6 +1352,12 @@ export async function processExportRequest(exportRequestId: string) {
   } finally {
     clearInterval(leaseRenewal);
   }
+}
+
+// Kept when a row points at it after all (another run of the same export finished with the same name).
+async function removeUnreferencedExportFile(tenantId: string, storageKey: string) {
+  const referenced = await queryOneAsSystem<{ id: string }>(`select id from "FileObject" where "tenantId" = $1 and "storageKey" = $2 limit 1`, [tenantId, storageKey]);
+  if (!referenced) await deletePrivateFile(storageKey);
 }
 
 /** What the file is of, for messages: "Leads", or the list's own name for one exported as a table. */
@@ -1366,22 +1383,30 @@ async function rejectUnstartedExport(request: ExportRequestRow, error: string, n
   }).catch(() => undefined);
 }
 
-export async function failStaleExportRequest(exportRequestId: string, attempts: number) {
+// `neverStarted`: one that waited too long in the queue.
+export async function failStaleExportRequest(exportRequestId: string, attempts: number, neverStarted = false) {
   const request = await queryOneAsSystem<{ tenantId: string; userId: string; moduleName: string; filters?: unknown }>(
     `update "ExportRequest"
      set status = 'FAILED', error = $2, "leaseExpiresAt" = null, "updatedAt" = now()
-     where id = $1 and status = 'RUNNING'
+     where id = $1 and status = $3
      returning "tenantId", "userId", "moduleName", filters`,
-    [exportRequestId, `The export stopped ${attempts - 1} times part-way and was not finished. Please request it again.`],
+    [exportRequestId, neverStarted ? "The export never started. Please request it again." : `The export stopped ${attempts - 1} times part-way and was not finished. Please request it again.`, neverStarted ? "QUEUED" : "RUNNING"],
   );
   if (!request) return;
   await createUserNotification({
     tenantId: request.tenantId,
     userId: request.userId,
     title: "Export failed",
-    message: `${exportName(request)} export stopped part-way and could not be finished. Please request it again.`,
+    message: `${exportName(request)} export ${neverStarted ? "never started" : "stopped part-way and could not be finished"}. Please request it again.`,
     data: { type: "EXPORT_FAILED", exportRequestId },
   }).catch(() => undefined);
+}
+
+// A file that is already built is handed out only to someone who could still ask for it: the role,
+// template or module may have changed since (the same rule as when it was asked for and when it was built).
+async function assertExportStillAllowed(user: TenantUser, request: { moduleName: ExportModuleName; filters: unknown }) {
+  if (!EXPORT_ACCESS[request.moduleName]) throw new Error("EXPORT_NOT_ALLOWED");
+  await assertExportAllowed(user, request.moduleName, normalizeExportObject(request.filters));
 }
 
 export async function getExportDownloadForUser(user: TenantUser, exportRequestId: string) {
@@ -1390,13 +1415,15 @@ export async function getExportDownloadForUser(user: TenantUser, exportRequestId
   const row = await queryOne<{
     id: string;
     status: string;
+    moduleName: ExportModuleName;
+    filters: unknown;
     fileObjectId: string | null;
     storageKey: string | null;
     originalFilename: string | null;
     contentType: string | null;
     expiresAt: string | null;
   }>(
-    `select er.id, er.status, er."fileObjectId", er."expiresAt", fo."storageKey", fo."originalFilename", fo."contentType"
+    `select er.id, er.status, er."moduleName", er.filters, er."fileObjectId", er."expiresAt", fo."storageKey", fo."originalFilename", fo."contentType"
      from "ExportRequest" er
      left join "FileObject" fo on fo.id = er."fileObjectId"
      where er.id = $1 and er."tenantId" = $2 and er."userId" = $3
@@ -1404,6 +1431,7 @@ export async function getExportDownloadForUser(user: TenantUser, exportRequestId
     [exportRequestId, user.tenantId, user.id],
   );
   if (!row) throw new Error("EXPORT_REQUEST_NOT_FOUND");
+  await assertExportStillAllowed(user, row);
   if (row.status === "EXPIRED" || (row.expiresAt && new Date(row.expiresAt).getTime() <= Date.now())) throw new Error("EXPORT_EXPIRED");
   if (row.status !== "COMPLETED" || !row.storageKey) throw new Error("EXPORT_NOT_READY");
   const buffer = await readPrivateFile(row.storageKey);
@@ -1422,11 +1450,12 @@ export async function getExportDownloadForUser(user: TenantUser, exportRequestId
 export async function mintExportDownloadToken(user: TenantUser, exportRequestId: string, expiresInSeconds = 3600) {
   if (!user.tenantId) throw new Error("TENANT_REQUIRED");
   await assertAccountActiveForDownload(user as any);
-  const row = await queryOne<{ id: string; status: string }>(
-    `select id, status from "ExportRequest" where id = $1 and "tenantId" = $2 and "userId" = $3 limit 1`,
+  const row = await queryOne<{ id: string; status: string; moduleName: ExportModuleName; filters: unknown }>(
+    `select id, status, "moduleName", filters from "ExportRequest" where id = $1 and "tenantId" = $2 and "userId" = $3 limit 1`,
     [exportRequestId, user.tenantId, user.id],
   );
   if (!row) throw new Error("EXPORT_REQUEST_NOT_FOUND");
+  await assertExportStillAllowed(user, row);
   if (row.status !== "COMPLETED") throw new Error("EXPORT_NOT_READY");
   return generateSignedDownloadToken("export-request", exportRequestId, expiresInSeconds);
 }
@@ -1435,31 +1464,47 @@ export async function getExportDownloadByToken(exportRequestId: string, token: s
   const verification = verifySignedDownloadToken("export-request", exportRequestId, token);
   if (!verification.valid) throw new Error(`INVALID_TOKEN:${verification.reason}`);
 
-  const row = await queryOne<{
+  // No one is signed in here, so there is no workspace to read in yet: the row is found by the id the
+  // token was signed for, and everything after it runs in that row's workspace.
+  const row = await queryOneAsSystem<{
     id: string;
     tenantId: string;
     userId: string;
     status: string;
+    moduleName: ExportModuleName;
+    filters: unknown;
     storageKey: string | null;
     originalFilename: string | null;
     contentType: string | null;
     expiresAt: string | null;
   }>(
-    `select er.id, er."tenantId", er."userId", er.status, er."expiresAt", fo."storageKey", fo."originalFilename", fo."contentType"
+    `select er.id, er."tenantId", er."userId", er.status, er."moduleName", er.filters, er."expiresAt", fo."storageKey", fo."originalFilename", fo."contentType"
      from "ExportRequest" er
-     left join "FileObject" fo on fo.id = er."fileObjectId"
+     left join "FileObject" fo on fo.id = er."fileObjectId" and fo."tenantId" = er."tenantId"
      where er.id = $1
      limit 1`,
     [exportRequestId],
   );
   if (!row) throw new Error("EXPORT_REQUEST_NOT_FOUND");
-  if (row.status === "EXPIRED" || (row.expiresAt && new Date(row.expiresAt).getTime() <= Date.now())) throw new Error("EXPORT_EXPIRED");
-  if (row.status !== "COMPLETED" || !row.storageKey) throw new Error("EXPORT_NOT_READY");
-  const buffer = await readPrivateFile(row.storageKey);
-  await createAuditLog({ id: row.userId, tenantId: row.tenantId }, "DOWNLOAD", "EXPORT_REQUEST", exportRequestId, null, { filename: row.originalFilename, viaSignedUrl: true }, null).catch(() => undefined);
-  return {
-    filename: row.originalFilename || `${exportRequestId}.csv`,
-    contentType: row.contentType || "text/csv; charset=utf-8",
-    buffer,
-  };
+  // The link is the requester's own access handed on: it stops working when they could no longer
+  // download the file themselves (account switched off, workspace suspended, export right removed).
+  const requester = (await getActingUserById(row.userId)) as (TenantUser & { roleId?: string | null }) | null;
+  if (!requester || requester.tenantId !== row.tenantId) throw new Error("EXPORT_NOT_ALLOWED");
+  return runWithTenantContext({ tenantId: row.tenantId, userId: row.userId, roleId: requester.roleId ?? null, requestId: null }, async () => {
+    try {
+      await assertAccountActiveForDownload(requester as any);
+      await assertExportStillAllowed(requester, row);
+    } catch {
+      throw new Error("EXPORT_NOT_ALLOWED");
+    }
+    if (row.status === "EXPIRED" || (row.expiresAt && new Date(row.expiresAt).getTime() <= Date.now())) throw new Error("EXPORT_EXPIRED");
+    if (row.status !== "COMPLETED" || !row.storageKey) throw new Error("EXPORT_NOT_READY");
+    const buffer = await readPrivateFile(row.storageKey);
+    await createAuditLog({ id: row.userId, tenantId: row.tenantId }, "DOWNLOAD", "EXPORT_REQUEST", exportRequestId, null, { filename: row.originalFilename, viaSignedUrl: true }, null).catch(() => undefined);
+    return {
+      filename: row.originalFilename || `${exportRequestId}.csv`,
+      contentType: row.contentType || "text/csv; charset=utf-8",
+      buffer,
+    };
+  });
 }

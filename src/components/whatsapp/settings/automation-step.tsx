@@ -7,10 +7,15 @@ import { Switch } from "@/components/ui/switch";
 import { templateTitle } from "@/components/whatsapp/chat-composer";
 import { apiFetch } from "@/lib/api";
 import { stepVariables, type StepVariable } from "@/lib/whatsapp/automation-step";
+import { templateOnNumber, type BlankSetting } from "@/lib/whatsapp/blanks";
 import type { TemplateComponent, TemplateField } from "@/lib/whatsapp/templates";
 import { TemplateBlanks } from "./template-blanks";
 
-type StepTemplate = { id: string; connectionId: string; name: string; language: string; components: TemplateComponent[]; fields: TemplateField[]; variables: Record<string, StepVariable> };
+/** `loginCode`, `notSetUp`, `note`: W15 (a login code's step supplies the code; a heading's file, place or an offer's end is the template's own). */
+type StepTemplate = {
+    id: string; connectionId: string; name: string; language: string; category?: string; components: TemplateComponent[]; fields: TemplateField[]; variables: Record<string, StepVariable & BlankSetting>; numberIds?: string[] | null;
+    loginCode?: boolean; notSetUp?: string[]; note?: string | null;
+};
 type StepNumber = { id: string; connectionId: string; displayPhone: string; verifiedName: string | null };
 const AUTO = "auto";
 
@@ -27,11 +32,13 @@ export function WhatsAppStepSettings({ config, onChange }: { config: Record<stri
     if (!data) return <p className="text-sm text-muted-foreground">Loading templates…</p>;
     const templateId = String(config.templateId ?? ""), numberId = String(config.numberId ?? "");
     const chosen = data.templates.find((item) => item.id === templateId);
-    const numbers = data.numbers.filter((item) => item.connectionId === chosen?.connectionId);
+    // The numbers this template may be sent from: its account's, or the ones an admin limited it to (W14).
+    const numbers = data.numbers.filter((item) => !!chosen && templateOnNumber(chosen, item));
     const repeated = (name: string) => data.templates.filter((item) => item.name === name).length > 1;
     const pick = (id: string) => {
         const next = data.templates.find((item) => item.id === id);
-        if (next) onChange({ ...config, templateId: id, variables: next.variables, numberId: next.connectionId === chosen?.connectionId ? config.numberId : undefined });
+        // The step starts from the template's defaults (W12); a blank the template leaves to the sender has to be chosen here.
+        if (next) onChange({ ...config, templateId: id, variables: stepVariables({ variables: next.variables }), numberId: data.numbers.some((item) => item.id === config.numberId && templateOnNumber(next, item)) ? config.numberId : undefined });
     };
     return (
         <div className="space-y-4 rounded-xl border bg-card p-4">
@@ -46,7 +53,7 @@ export function WhatsAppStepSettings({ config, onChange }: { config: Record<stri
                 </Select>
                 <p className="text-xs text-muted-foreground">Goes to the lead&apos;s phone (for an opportunity, its lead&apos;s). Leads marked Do not WhatsApp, or who replied STOP, don&apos;t get it. Meta charges for templates.</p>
             </div>
-            {chosen && numbers.length > 1 ? (
+            {chosen && (numbers.length > 1 || (numberId && !numbers.some((item) => item.id === numberId))) ? (
                 <div className="space-y-2">
                     <Label htmlFor="step-whatsapp-number">Send from</Label>
                     <Select value={numberId || AUTO} onValueChange={(value) => onChange({ ...config, numberId: value === AUTO ? undefined : value })}>
@@ -54,13 +61,16 @@ export function WhatsAppStepSettings({ config, onChange }: { config: Record<stri
                         <SelectContent>
                             <SelectItem value={AUTO}>The number the lead already chats with, or the default</SelectItem>
                             {numbers.map((item) => <SelectItem key={item.id} value={item.id}>{[item.displayPhone, item.verifiedName].filter(Boolean).join(" · ")}</SelectItem>)}
-                            {numberId && !numbers.some((item) => item.id === numberId) ? <SelectItem value={numberId}>A number that isn&apos;t connected</SelectItem> : null}
+                            {numberId && !numbers.some((item) => item.id === numberId) ? <SelectItem value={numberId}>A number this template can&apos;t use</SelectItem> : null}
                         </SelectContent>
                     </Select>
                 </div>
             ) : null}
-            {chosen ? <TemplateBlanks template={chosen} variables={stepVariables(config)} onChange={(variables) => onChange({ ...config, variables })} /> : null}
-            {chosen?.fields.length ? <p className="text-xs text-muted-foreground">If the lead has nothing in one of these fields, the message isn&apos;t sent and the next steps carry on.</p> : null}
+            {chosen?.notSetUp?.length ? <p role="alert" className="text-sm text-status-warning-foreground">{chosen.notSetUp.join(", ")}: not set on this template yet. Set it in Settings › WhatsApp › Templates; until then this automation can&apos;t go live.</p> : null}
+            {chosen?.note ? <p className="text-xs text-muted-foreground">{chosen.note}</p> : null}
+            {chosen ? <TemplateBlanks template={chosen} variables={stepVariables(config)} onChange={(variables) => onChange({ ...config, variables })} own={chosen.variables} templateId={chosen.id} /> : null}
+            {chosen?.fields.length ? <p className="text-xs text-muted-foreground">An automation always uses what is chosen here; nobody is asked. If a field is empty for the lead and has no text for that case, the message isn&apos;t sent and the next steps carry on.</p> : null}
+            {chosen?.loginCode ? <p className="text-xs text-muted-foreground">A login code is sent at any hour, as soon as the automation reaches this step.</p> : (
             <div className="flex items-start justify-between gap-3">
                 <div className="space-y-0.5">
                     <Label htmlFor="step-whatsapp-day">Only between 9 am and 9 pm</Label>
@@ -68,6 +78,7 @@ export function WhatsAppStepSettings({ config, onChange }: { config: Record<stri
                 </div>
                 <Switch id="step-whatsapp-day" checked={config.anyTime !== true} onCheckedChange={(checked) => onChange({ ...config, anyTime: !checked })} />
             </div>
+            )}
         </div>
     );
 }

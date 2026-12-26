@@ -31,7 +31,8 @@ export function DetailMenuItems({ items }: { items: DetailMenuItem[] }) {
 
 export function DetailPageHeader({ title, subtitle, meta, onBack, backLabel = "Back", quickActions, addItems = [], menuItems = [] }: {
   title: string;
-  // Short facts after the name, e.g. the company; cut off before anything else when space is short.
+  // Short facts after the name, e.g. the company; cut off, then hidden, before anything else when
+  // space is short. Show the same fact elsewhere on the page.
   subtitle?: React.ReactNode;
   // Inline controls next to the name: status and owner pickers.
   meta?: React.ReactNode;
@@ -44,18 +45,21 @@ export function DetailPageHeader({ title, subtitle, meta, onBack, backLabel = "B
 }) {
   return (
     <div className="sticky top-[var(--app-header-offset,56px)] z-20 -mx-2.5 mb-4 border-b bg-background px-2.5 py-2 md:-mx-4 md:px-4">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 xl:flex-nowrap">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        {/* The buttons go below when the name would get less than this. */}
+        <div className="flex min-w-0 flex-1 items-center gap-2 md:basis-96">
           <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label={backLabel} className="shrink-0 text-muted-foreground">
             <ArrowLeft className="size-4" />
           </Button>
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 md:flex-nowrap">
             <h1 title={title} className="min-w-0 max-w-full truncate text-lg font-semibold leading-tight">{title}</h1>
             {meta ? <div className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-1 md:flex-nowrap">{meta}</div> : null}
-            {subtitle ? <p className="min-w-0 shrink-[999] truncate text-sm text-muted-foreground max-md:w-full max-md:text-xs">{subtitle}</p> : null}
+            {/* Takes only the room that is left, and hides when that would show just a letter or two. */}
+            {subtitle ? <div className="@container min-w-0 grow basis-full md:basis-0"><p className="hidden truncate text-sm text-muted-foreground @[4rem]:block max-md:text-xs">{subtitle}</p></div> : null}
           </div>
         </div>
-        <div className="hidden shrink-0 flex-wrap items-center gap-2 md:flex">
+        {/* On one line with the name; with very large text it moves below the name and wraps. */}
+        <div className="hidden max-w-full shrink-0 flex-wrap items-center gap-2 md:flex">
           {quickActions}
           {addItems.some((item) => !item.hidden) ? (
             <DropdownMenu>

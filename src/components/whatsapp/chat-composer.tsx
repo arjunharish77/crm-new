@@ -1,21 +1,26 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, LayoutTemplate, Mic, Paperclip, Search, SendHorizontal, X } from "lucide-react";
+import { ArrowLeft, LayoutTemplate, Lock, Mic, Paperclip, Search, SendHorizontal, X } from "lucide-react";
 import { toast } from "sonner";
 import { ErrorState } from "@/components/common/error-state";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { OfferEndInputs, PlaceInputs } from "@/components/whatsapp/blank-inputs";
+import { useChatOpportunity } from "@/components/whatsapp/chat-about";
+import { TemplateBubble } from "@/components/whatsapp/template-parts";
 import { canRecord, VoiceRecorder } from "@/components/whatsapp/voice-recorder";
 import { apiFetch } from "@/lib/api";
-import type { ChatPage, ChatTemplate } from "@/lib/whatsapp/chat-types";
-import { checkFile, FILE_ACCEPT, FILE_ERRORS, fileSize, MAX_CAPTION_LENGTH } from "@/lib/whatsapp/files";
+import { NEEDS_SETUP_NOTE } from "@/lib/whatsapp/blanks";
+import { templateTitle, type ChatPage, type ChatTemplate, type ChatTemplateForm } from "@/lib/whatsapp/chat-types";
+import { checkFile, FILE_ACCEPT, FILE_ERRORS, fileSize, HEADER_FILE_HELP, headerAccept, headerFileFits, MAX_CAPTION_LENGTH } from "@/lib/whatsapp/files";
 import { MAX_TEXT_LENGTH } from "@/lib/whatsapp/rules";
-import { missingTemplateValues, renderTemplate } from "@/lib/whatsapp/templates";
+import { expiryWords, locationValue, missingTemplateValues, renderTemplate } from "@/lib/whatsapp/templates";
 
 // What someone was writing stays with its chat while they look at another one. In memory only.
 const drafts = new Map<string, string>();
@@ -32,6 +37,17 @@ async function sendFile(chatId: string, file: File, values: Record<string, unkno
     throw new Error(answer?.code === "USER_MESSAGE" ? answer.message : response?.status === 413 ? FILE_ERRORS.FILE_TOO_LARGE : "The file couldn't be sent. Try again.");
 }
 
+// A template with a file the person chose for its heading (W15): the message as JSON text and each file by its blank.
+async function sendTemplateFiles(chatId: string, message: Record<string, unknown>, uploads: Record<string, File>) {
+    const form = new FormData();
+    form.set("message", JSON.stringify(message));
+    for (const [blank, file] of Object.entries(uploads)) form.set(`file:${blank}`, file);
+    const response = await fetch(`/api/communications/whatsapp/chats/${chatId}/messages`, { method: "POST", body: form }).catch(() => null);
+    if (response?.ok) return;
+    const answer = await response?.json().catch(() => null);
+    throw new Error(answer?.code === "USER_MESSAGE" ? answer.message : response?.status === 413 ? FILE_ERRORS.FILE_TOO_LARGE : "The template couldn't be sent. Try again.");
+}
+
 /**
  * Sends one message after another, in the order they were written. A message that failed keeps its key,
  * so sending the same words again can't deliver them twice when only the answer was lost.
@@ -40,14 +56,16 @@ function useSend(chatId: string) {
     const [waiting, setWaiting] = useState(0);
     const queue = useRef<Promise<unknown>>(Promise.resolve());
     const failedKeys = useRef(new Map<string, string>());
-    const send = (message: Record<string, unknown>, file: File | null = null): Promise<boolean> => {
-        const content = JSON.stringify(file ? { ...message, file: [file.name, file.size, file.lastModified] } : message);
+    const send = (message: Record<string, unknown>, file: File | null = null, uploads: Record<string, File> = {}): Promise<boolean> => {
+        const chosen = Object.entries(uploads);
+        const content = JSON.stringify(file ? { ...message, file: [file.name, file.size, file.lastModified] } : chosen.length ? { ...message, files: chosen.map(([blank, item]) => [blank, item.name, item.size, item.lastModified]) } : message);
         const idempotencyKey = failedKeys.current.get(content) ?? newKey();
         failedKeys.current.delete(content);
         setWaiting((current) => current + 1);
         const result = queue.current.then(async () => {
             try {
                 if (file) await sendFile(chatId, file, { ...message, idempotencyKey });
+                else if (chosen.length) await sendTemplateFiles(chatId, { ...message, idempotencyKey }, uploads);
                 else await apiFetch(`/communications/whatsapp/chats/${chatId}/messages`, { method: "POST", body: JSON.stringify({ ...message, idempotencyKey }) });
                 return true;
             } catch (error) {
@@ -165,39 +183,136 @@ export function ChatComposer({ page, replyTo, onPending, onDone }: {
     );
 }
 
+/** Whether the person sending may change this blank. A template from an older answer has no such note: every blank is theirs. */
+const blankOf = (template: ChatTemplate, key: string) => template.blanks?.find((blank) => blank.key === key) ?? { key, editable: true, masked: false };
+
 function TemplatePicker({ page, onBack, onDone }: { page: ChatPage; onBack: () => void; onDone: (sent: boolean) => void }) {
     const { chat } = page;
-    const [templates, setTemplates] = useState<ChatTemplate[] | null>(null);
+    const [form, setForm] = useState<ChatTemplateForm | null>(null);
     const [failed, setFailed] = useState(false);
     const [attempt, setAttempt] = useState(0);
     const [term, setTerm] = useState("");
-    const [chosen, setChosen] = useState<ChatTemplate | null>(null);
-    const [values, setValues] = useState<Record<string, string>>({});
+    const [chosenId, setChosenId] = useState<string | null>(null);
+    // What the person typed into the blanks they may change; everything else is shown as the server filled it.
+    const [typed, setTyped] = useState<Record<string, string>>({});
+    // A file the person chose for a heading in place of the default one (only where the admin allows it).
+    const [files, setFiles] = useState<Record<string, File>>({});
     const { sending, send } = useSend(chat.id);
     const numberId = chat.number.id, leadId = chat.leadId;
+    // The opportunity the chat was opened from (its own page), until the sender chooses another (W13).
+    const openedFrom = useChatOpportunity(leadId);
+    const [opportunityId, setOpportunityId] = useState<string | null>(openedFrom);
     useEffect(() => {
         let stale = false;
         setFailed(false);
-        apiFetch<{ templates: ChatTemplate[] }>(`/communications/whatsapp/templates?${new URLSearchParams({ numberId, ...(leadId ? { leadId } : {}) })}`)
-            .then((result) => { if (!stale) setTemplates(result.templates); }, () => { if (!stale) setFailed(true); });
+        apiFetch<ChatTemplateForm>(`/communications/whatsapp/templates?${new URLSearchParams({ numberId, ...(leadId ? { leadId } : {}), ...(opportunityId ? { opportunityId } : {}) })}`)
+            // A late answer for an earlier choice never replaces a newer one.
+            .then((result) => { if (!stale) setForm(result); }, () => { if (!stale) setFailed(true); });
         return () => { stale = true; };
-    }, [numberId, leadId, attempt]);
+    }, [numberId, leadId, opportunityId, attempt]);
 
-    if (chosen) {
-        const missing = missingTemplateValues(chosen.components, values);
+    const templates = form?.templates ?? null;
+    const chosen = chosenId ? templates?.find((template) => template.id === chosenId) ?? null : null;
+    if (chosen && form) {
+        const editable = chosen.fields.filter((field) => blankOf(chosen, field.key).editable);
+        const values = Object.fromEntries(chosen.fields.map((field) => [field.key, blankOf(chosen, field.key).editable ? (field.kind === "file" ? files[field.key]?.name : typed[field.key]) ?? chosen.values[field.key] ?? "" : chosen.values[field.key] ?? ""]));
+        const missing = missingTemplateValues(chosen.components, values, chosen.category);
+        // A fixed blank with nothing in it for this lead: only an admin can help (a fallback text).
+        const stuck = missing.filter((field) => !blankOf(chosen, field.key).editable);
+        const several = form.opportunities.length > 1 && (chosen.usesOpportunity || editable.length > 0);
+        const mustChoose = !!chosen.usesOpportunity && form.chooseOpportunity;
+        const submit = () => {
+            if (sending || missing.length || mustChoose) return;
+            // Only the blanks this person may change travel with the request; the server fills the rest.
+            // A file goes with the request only when the person chose one; otherwise the server uses the default file.
+            void send({ kind: "TEMPLATE", templateId: chosen.id, values: Object.fromEntries(editable.filter((field) => field.kind !== "file").map((field) => [field.key, values[field.key]])), ...(chosen.usesOpportunity && form.opportunityId ? { opportunityId: form.opportunityId } : {}) },
+                null, Object.fromEntries(editable.filter((field) => field.kind === "file" && files[field.key]).map((field) => [field.key, files[field.key]]))).then(onDone);
+        };
+        const chooseFile = (key: string, media: "IMAGE" | "VIDEO" | "DOCUMENT", next: File | null | undefined) => {
+            if (!next) return;
+            const check = checkFile(next.name, next.size);
+            if (!check.ok) { toast.error(FILE_ERRORS[check.code]); return; }
+            if (!headerFileFits(media, check.type.mimeType, check.type.kind)) { toast.error(`This template takes another type of file here. ${HEADER_FILE_HELP[media]}`); return; }
+            setFiles((current) => ({ ...current, [key]: next }));
+        };
+        /** A fixed value in words: a place by its name, address and point; an offer's end; a file by its name. */
+        const fixedWords = (kind: string | undefined, value: string) => {
+            if (kind === "location") { const place = locationValue(value); return place ? [place.name, place.address, `${place.latitude}, ${place.longitude}`].filter(Boolean).join(" · ") : ""; }
+            return kind === "expiry" ? expiryWords(value) ?? "" : value;
+        };
         return (
-            <form className="flex max-h-[80%] flex-col border-t" onSubmit={(event) => { event.preventDefault(); if (!sending && !missing.length) void send({ kind: "TEMPLATE", templateId: chosen.id, values: Object.fromEntries(chosen.fields.map((field) => [field.key, values[field.key] ?? ""])) }).then(onDone); }}>
-                <PickerHead title={templateTitle(chosen.name)} onBack={() => setChosen(null)} backLabel="All templates" />
+            <form className="flex max-h-[80%] flex-col border-t" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+                <PickerHead title={templateTitle(chosen.name)} onBack={() => { setChosenId(null); setTyped({}); setFiles({}); }} backLabel="All templates" />
                 <div className="min-h-0 space-y-3 overflow-y-auto px-4 pb-3">
-                    <TemplatePreview template={chosen} values={values} />
-                    {chosen.fields.map((field) => (
-                        <div key={field.key} className="space-y-1">
-                            <Label htmlFor={`whatsapp-${field.key}`}>{field.label.charAt(0).toUpperCase() + field.label.slice(1)}</Label>
-                            <Input id={`whatsapp-${field.key}`} value={values[field.key] ?? ""} maxLength={1024} onChange={(event) => setValues((current) => ({ ...current, [field.key]: event.target.value }))} />
+                    {several ? (
+                        <div className="space-y-1">
+                            <Label htmlFor="whatsapp-opportunity">Which opportunity?</Label>
+                            <Select value={form.opportunityId ?? ""} onValueChange={(id) => setOpportunityId(id)}>
+                                <SelectTrigger id="whatsapp-opportunity" className="w-full"><SelectValue placeholder="Choose the opportunity this is about" /></SelectTrigger>
+                                <SelectContent>{form.opportunities.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent>
+                            </Select>
                         </div>
-                    ))}
+                    ) : null}
+                    <TemplatePreview template={chosen} values={values} address={(blank) => (files[blank] ? null : `/api/communications/whatsapp/templates/${chosen.id}/files?key=${encodeURIComponent(blank)}`)} />
+                    {chosen.note ? <p className="text-xs text-muted-foreground">{chosen.note}</p> : null}
+                    {chosen.fields.map((field) => {
+                        const blank = blankOf(chosen, field.key);
+                        const label = field.label.charAt(0).toUpperCase() + field.label.slice(1);
+                        if (!blank.editable) {
+                            return (
+                                <div key={field.key} className="space-y-0.5">
+                                    <p className="text-sm font-medium">{label}</p>
+                                    <p className="flex min-w-0 items-start gap-1.5 rounded-md bg-muted px-2 py-1 text-sm"><Lock className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden /><span className="min-w-0 break-words">{fixedWords(field.kind, values[field.key]) || "Nothing for this lead"}</span></p>
+                                    <p className="text-xs text-muted-foreground">{blank.masked ? "Hidden from you. The customer gets the real value." : "Set by your admin."}</p>
+                                </div>
+                            );
+                        }
+                        if (field.kind === "file" && field.media) {
+                            const media = field.media, picked = files[field.key];
+                            return (
+                                <div key={field.key} className="space-y-1">
+                                    <Label htmlFor={`whatsapp-${field.key}`}>{label}</Label>
+                                    <p className="flex min-w-0 items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-sm"><Paperclip className="size-3.5 shrink-0 text-muted-foreground" aria-hidden /><span className="min-w-0 flex-1 truncate">{picked?.name ?? blank.file?.name ?? "No file yet"}</span><span className="shrink-0 text-xs text-muted-foreground">{fileSize(picked?.size ?? blank.file?.size ?? null)}</span>
+                                        {picked ? <IconButton type="button" label={blank.file ? "Use the usual file again" : "Remove the file"} onClick={() => setFiles((current) => { const next = { ...current }; delete next[field.key]; return next; })}><X className="size-4" /></IconButton> : null}
+                                    </p>
+                                    <input id={`whatsapp-${field.key}`} type="file" accept={headerAccept(media)} className="block w-full text-xs text-muted-foreground file:mr-2 file:rounded-md file:border file:bg-card file:px-2 file:py-1 file:text-xs file:font-medium" aria-describedby={`whatsapp-${field.key}-help`}
+                                        onChange={(event) => { chooseFile(field.key, media, event.target.files?.[0]); event.target.value = ""; }} />
+                                    <p id={`whatsapp-${field.key}-help`} className="text-xs text-muted-foreground">{blank.file ? "Choose another file for this message, or leave it. " : ""}{HEADER_FILE_HELP[media]}</p>
+                                </div>
+                            );
+                        }
+                        if (field.kind === "location") {
+                            return <div key={field.key} className="space-y-1"><p className="text-sm font-medium">{label}</p><PlaceInputs label={label} value={values[field.key]} onChange={(json) => setTyped((current) => ({ ...current, [field.key]: json }))} /></div>;
+                        }
+                        if (field.kind === "expiry") {
+                            return (
+                                <div key={field.key} className="space-y-1">
+                                    <p className="text-sm font-medium">{label}</p>
+                                    <OfferEndInputs label={label} value={values[field.key]} onChange={(next) => setTyped((current) => ({ ...current, [field.key]: next }))} />
+                                    <p className="text-xs text-muted-foreground">A date and time is in the workspace&apos;s time zone.</p>
+                                </div>
+                            );
+                        }
+                        return (
+                            <div key={field.key} className="space-y-1">
+                                <Label htmlFor={`whatsapp-${field.key}`}>{label}</Label>
+                                <Input id={`whatsapp-${field.key}`} value={values[field.key]} maxLength={field.maxLength ?? 1024} onChange={(event) => setTyped((current) => ({ ...current, [field.key]: event.target.value }))} />
+                                {form.insertable.length ? (
+                                    <Select value="" onValueChange={(source) => { const item = form.insertable.find((option) => option.source === source); if (item) setTyped((current) => ({ ...current, [field.key]: [values[field.key], item.value].filter(Boolean).join(" ").slice(0, field.maxLength ?? 1024) })); }}>
+                                        <SelectTrigger size="sm" aria-label={`Insert a field into ${field.label}`} className="w-full"><SelectValue placeholder="Insert a field" /></SelectTrigger>
+                                        <SelectContent>
+                                            {[...new Set(form.insertable.map((item) => item.group))].map((group) => (
+                                                <SelectGroup key={group}><SelectLabel>{group}</SelectLabel>{form.insertable.filter((item) => item.group === group).map((item) => <SelectItem key={item.source} value={item.source}>{item.label}: {item.value.length > 40 ? `${item.value.slice(0, 40)}…` : item.value}</SelectItem>)}</SelectGroup>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                ) : null}
+                            </div>
+                        );
+                    })}
+                    {stuck.length && !mustChoose ? <p role="alert" className="text-sm text-status-warning-foreground">This lead has nothing in a field this template uses. Ask a workspace admin to add a text for that case.</p> : null}
                 </div>
-                <div className="border-t p-3"><Button type="submit" className="w-full" disabled={sending || missing.length > 0}>{sending ? "Sending…" : missing.length ? "Fill in every blank to send" : "Send template"}</Button></div>
+                <div className="border-t p-3"><Button type="submit" className="w-full" disabled={sending || missing.length > 0 || mustChoose}>{sending ? "Sending…" : mustChoose ? "Choose the opportunity to send" : stuck.length ? "This template can't be sent to this lead" : missing.length ? "Fill in every blank to send" : "Send template"}</Button></div>
             </form>
         );
     }
@@ -218,9 +333,11 @@ function TemplatePicker({ page, onBack, onDone }: { page: ChatPage; onBack: () =
                     : !shown.length ? <p className="p-4 text-center text-sm text-muted-foreground">{templates.length ? "No template matches." : "There are no approved templates for this number yet. Ask a workspace admin to add one."}</p>
                     : <ul>{shown.map((template) => (
                         <li key={template.id}>
-                            <button type="button" onClick={() => { setValues(template.values); setChosen(template); }} className="w-full rounded-md px-2 py-2 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                            {/* One an admin hasn't set up yet is shown, greyed, with what is missing. */}
+                            <button type="button" aria-disabled={template.setupNeeded || undefined} onClick={() => { if (template.setupNeeded) { toast.info(NEEDS_SETUP_NOTE); return; } setTyped({}); setFiles({}); setChosenId(template.id); }}
+                                className={`w-full rounded-md px-2 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${template.setupNeeded ? "cursor-default opacity-60" : "hover:bg-muted"}`}>
                                 <span className="flex items-baseline justify-between gap-2"><span className="min-w-0 truncate text-sm font-medium">{templateTitle(template.name)}</span><span className="shrink-0 text-xs text-muted-foreground">{template.language}</span></span>
-                                <span className="line-clamp-2 text-xs text-muted-foreground">{renderTemplate(template.components, template.values).body}</span>
+                                <span className="line-clamp-2 text-xs text-muted-foreground">{template.setupNeeded ? NEEDS_SETUP_NOTE : renderTemplate(template.components, template.values, template.category).body}</span>
                             </button>
                         </li>
                     ))}</ul>}
@@ -234,16 +351,13 @@ function PickerHead({ title, onBack, backLabel }: { title: string; onBack: () =>
 }
 
 /** "fee_reminder_2" as people read it. */
-export const templateTitle = (name: string) => { const words = name.replace(/_+/g, " ").trim(); return words.charAt(0).toUpperCase() + words.slice(1); };
+export { templateTitle };
 
-export function TemplatePreview({ template, values }: { template: Pick<ChatTemplate, "components">; values: Record<string, string> }) {
-    const text = renderTemplate(template.components, values);
-    return (
-        <div className="space-y-1 rounded-lg bg-primary/10 px-3 py-2 text-sm" aria-label="Preview" role="group">
-            {text.header ? <p className="break-words font-semibold">{text.header}</p> : null}
-            <p className="whitespace-pre-wrap break-words">{text.body}</p>
-            {text.footer ? <p className="text-xs text-muted-foreground">{text.footer}</p> : null}
-            {text.buttons.length ? <ul className="flex flex-wrap gap-1 pt-1">{text.buttons.map((button, index) => <li key={index} className="rounded-md border bg-card px-2 py-0.5 text-xs">{button}</li>)}</ul> : null}
-        </div>
-    );
+/**
+ * A template as WhatsApp would show it, with these values. `values`: words; a file by its name, a place as
+ * an object or JSON text, an offer's end as "after:48h" (W15). `address`: where a file blank's file can be
+ * read from, when it has one to show.
+ */
+export function TemplatePreview({ template, values, address }: { template: Pick<ChatTemplate, "components"> & { category?: string }; values: Record<string, unknown>; address?: (blank: string) => string | null }) {
+    return <TemplateBubble parts={renderTemplate(template.components, values, template.category)} label="Preview" address={address} />;
 }

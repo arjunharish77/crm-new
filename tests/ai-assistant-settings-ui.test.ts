@@ -49,6 +49,16 @@ describe("AI assistant settings: modules and labels (AI-02 to AI-05)", () => {
     expect(aiModuleLabel("OPPORTUNITY")).toBe("Opportunities");
     expect(aiModuleLabel("REPORTS")).toBe("Reports");
     expect(aiModuleLabel("OTHER")).toBe("OTHER");
+    expect(aiModuleLabel("CONNECTION_TEST")).toBe("Connection test");
+  });
+
+  it("a test that a spend limit refused is not drawn as a broken connection, and the usage figures are read again after a test", () => {
+    const run = PAGE.slice(PAGE.indexOf("const testConnection"), PAGE.indexOf("const saveTemplate"));
+    expect(run).toContain("void loadUsage();");
+    expect(PAGE).toContain('testResult.ok ? "default" : testResult.blocked ? "info" : "destructive"');
+    expect(PAGE).toContain("It counts towards the spend limits and shows in Usage and cost.");
+    // Only saved settings are tested, so the limits and the price are the ones the workspace really has.
+    expect(run).toContain("if (hasUnsavedSettings ||");
   });
 
   it("no duplicate ids, no clickable badges, labelled prompt-template inputs, sentence-case tabs", () => {

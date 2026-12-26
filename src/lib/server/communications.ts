@@ -24,6 +24,7 @@ import { isPermanentSendError, PermanentSendError, sendSmtpEmail } from "@/lib/s
 import { appBaseUrlString } from "@/lib/app-url";
 import { getTenantTimeZone, timeZoneFromFeatureFlags, zonedWallClockParts, zonedWallClockToUTC } from "@/lib/server/date-format";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { leadMarketingCounts } from "@/lib/server/marketing-frequency";
 import { bestEffort } from "@/lib/db/transaction-safety";
 import { withUserManagementContext } from "@/lib/server/user-management-context";
 import { withTransaction } from "@/lib/db/transaction";
@@ -833,6 +834,16 @@ async function checkFatigueCap(
       channelScoped: true,
     },
   ];
+  // One limit per lead whichever way a WhatsApp message goes out (owner's answer 12, 25 Dec 2026). For a lead,
+  // each limit also counts the templates that campaigns and automations sent through the workspace's own
+  // WhatsApp account: the limits over every channel always, WhatsApp's own daily limit when this message is a
+  // WhatsApp one. The counting is the account route's own (leadMarketingCounts), so the two routes agree.
+  if (entityType === "LEAD") {
+    if (!checks.some((check) => check.cap)) return null;
+    const have = (await leadMarketingCounts(tenantId, [entityId], channel, client)).get(entityId) ?? { day: 0, week: 0, month: 0, channelDay: 0 };
+    const counted: Record<string, number> = { DAILY_CAP: have.day, WEEKLY_CAP: have.week, MONTHLY_CAP: have.month, CHANNEL_DAILY_CAP: have.channelDay };
+    return checks.find((check) => check.cap && counted[check.label] >= check.cap)?.label ?? null;
+  }
   for (const check of checks) {
     if (!check.cap) continue;
     const since = new Date(Date.now() - check.sinceMs).toISOString();

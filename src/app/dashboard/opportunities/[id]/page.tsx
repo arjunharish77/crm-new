@@ -163,9 +163,10 @@ export default function OpportunityDetailPage() {
     // "Add note" / "Add task" open a dialog (they used to be a form inline above the history).
     const [aiOpen, setAiOpen] = useState(false);
     // One custom field changed on the Details tab.
-    const saveCustomField = async (key: string, value: unknown) => {
-        const saved = await apiFetch<Opportunity>(`/opportunities/${opportunityId}`, { method: "PATCH", body: JSON.stringify({ customFields: { [key]: value } }) });
-        setOpportunity((current) => (current ? { ...current, customFields: (saved as any)?.customFields ?? { ...(current as any).customFields, [key]: value } } : current));
+    // `also`: dependent choices cleared in the same save (they no longer belong to the new value).
+    const saveCustomField = async (key: string, value: unknown, also: Record<string, null> = {}) => {
+        const saved = await apiFetch<Opportunity>(`/opportunities/${opportunityId}`, { method: "PATCH", body: JSON.stringify({ customFields: { ...also, [key]: value } }) });
+        setOpportunity((current) => (current ? { ...current, customFields: (saved as any)?.customFields ?? { ...(current as any).customFields, ...also, [key]: value } } : current));
     };
     const [addMode, setAddMode] = useState<ComposerMode | null>(null);
     const focusComposer = (mode: ComposerMode) => setAddMode(mode);
@@ -285,7 +286,7 @@ export default function OpportunityDetailPage() {
                 quickActions={<>
                     {logActivityButton}
                     <SendEmailButton blockedReason={emailComposer.blockedReason} loading={emailComposer.loading} onOpen={emailComposer.openComposer} />
-                    {opportunity.leadId ? <WhatsAppButton leadId={opportunity.leadId} hasPhone={hasLeadPhone} /> : null}
+                    {opportunity.leadId ? <WhatsAppButton leadId={opportunity.leadId} hasPhone={hasLeadPhone} opportunityId={opportunity.id} /> : null}
                     <ContextualFormsPanel placement="OPPORTUNITY_DETAIL" context={{ leadId: opportunity.leadId, opportunityId: opportunity.id }} entityData={opportunity} onSaved={loadData} />
                 </>}
                 addItems={addItems}
@@ -414,7 +415,7 @@ export default function OpportunityDetailPage() {
                     <button type="button" onClick={callLead} className="flex min-w-11 flex-col items-center gap-0.5 px-1 py-1 text-xs"><Phone className="size-5" aria-hidden />Call</button>
                 ) : null}
                 <SendEmailButton variant="bar" blockedReason={emailComposer.blockedReason} loading={emailComposer.loading} onOpen={emailComposer.openComposer} />
-                {opportunity.leadId ? <WhatsAppButton variant="bar" leadId={opportunity.leadId} hasPhone={hasLeadPhone} /> : null}
+                {opportunity.leadId ? <WhatsAppButton variant="bar" leadId={opportunity.leadId} hasPhone={hasLeadPhone} opportunityId={opportunity.id} /> : null}
                 {telephonyEnabled || canLogActivity ? <button type="button" onClick={() => (telephonyEnabled ? setShowLogOutcomeDialog(true) : setShowActivityDialog(true))} className="flex min-w-11 flex-col items-center gap-0.5 px-1 py-1 text-xs"><Plus className="size-5" aria-hidden />{telephonyEnabled ? "Disposition" : "Log"}</button> : null}
                 {canAddNote ? <button type="button" onClick={() => focusComposer("note")} className="flex min-w-11 flex-col items-center gap-0.5 px-1 py-1 text-xs"><NotebookPen className="size-5" aria-hidden />Note</button> : null}
                 <DropdownMenu>

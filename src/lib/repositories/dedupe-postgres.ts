@@ -3,6 +3,7 @@ import { execute, query, queryOne } from "@/lib/db/query";
 import { createAuditLog, leadStatusNames } from "@/lib/server/crm";
 import { hiddenFieldsOf, maskCaseForUser, maskLinkedLead, maskLinkedOpportunity } from "@/lib/server/record-privacy";
 import { phonePartsOfStored } from "@/lib/phone";
+import { PHONE_REVIEW_REASON } from "@/lib/phone-normalization";
 import { stripPhoneParts } from "@/lib/repositories/leads-postgres";
 
 type TenantUser = {
@@ -488,15 +489,20 @@ function hiddenMergeFields(user: TenantUser, entityType: EntityType, records: Re
 }
 
 const LEAD_MERGE_FIELDS = ["name", "email", "phone", "company", "source", "status", "ownerId", "tags"];
-// The parts follow whichever phone survives; they are written with it but never offered on the merge screen.
-const LEAD_MERGE_WRITE_FIELDS = [...LEAD_MERGE_FIELDS, "phoneCountryCode", "phoneNational"];
+// The parts and the "needs review" mark follow whichever phone survives; they are written with it but
+// never offered on the merge screen.
+const LEAD_MERGE_WRITE_FIELDS = [...LEAD_MERGE_FIELDS, "phoneCountryCode", "phoneNational", "phoneReviewReason"];
 
 // A phone that splits into parts is stored as E.164 so the three columns agree; a legacy value
 // that does not (flagged for review) keeps its text with both parts empty.
-function leadPhoneWriteFor(phone: unknown) {
+// The review mark goes with the number: a kept number that can't be dialled is marked (with the
+// reason its own lead had, when it had one), so the lead shows on the phone review page and nothing
+// tries to call or message it; a good number never keeps the other lead's mark.
+function leadPhoneWriteFor(phone: unknown, reviewReasonOfItsLead?: unknown) {
   const parts = phonePartsOfStored(phone);
-  if (!parts) return { phone, phoneCountryCode: null, phoneNational: null };
-  return { phone: `+${parts.phoneCountryCode}${parts.phoneNational}`, ...parts };
+  if (parts) return { phone: `+${parts.phoneCountryCode}${parts.phoneNational}`, ...parts, phoneReviewReason: null };
+  const unreadable = typeof phone === "string" && phone.trim() !== "";
+  return { phone, phoneCountryCode: null, phoneNational: null, phoneReviewReason: unreadable ? (typeof reviewReasonOfItsLead === "string" && reviewReasonOfItsLead ? reviewReasonOfItsLead : PHONE_REVIEW_REASON) : null };
 }
 const OPPORTUNITY_MERGE_FIELDS = ["title", "amount", "expectedCloseDate", "priority", "ownerId", "stageId", "tags"];
 const CASE_MERGE_FIELDS = [
@@ -654,7 +660,12 @@ export async function mergeRecordsForTenant(
     const source = fixed.includes(field) ? survivor.id : chosen === survivor.id || chosen === loser.id ? chosen : suggested[field];
     return [field, (source === loser.id ? loser : survivor)[field]];
   }));
-  if (entityType === "LEAD") Object.assign(finalChoices, leadPhoneWriteFor(finalChoices.phone));
+  if (entityType === "LEAD") {
+    // The same choice as for the phone above, to know whose review mark goes with it.
+    const phoneFrom = hidden.has("phone") ? undefined : input.keepFrom?.phone;
+    const phoneSource = (phoneFrom === survivor.id || phoneFrom === loser.id ? phoneFrom : suggested.phone) === loser.id ? loser : survivor;
+    Object.assign(finalChoices, leadPhoneWriteFor(finalChoices.phone, phoneSource.phoneReviewReason));
+  }
   const now = new Date().toISOString();
 
   const assignments = columns.map((c, i) => `"${c}" = $${i + 1}`).join(", ");
@@ -736,7 +747,7 @@ export async function unmergeForTenant(user: TenantUser, mergeAuditId: string) {
   const columns = audit.entityType === "LEAD" ? LEAD_MERGE_WRITE_FIELDS : mergeFieldsForEntityType(audit.entityType);
   // Older snapshots have no parts, so they are recomputed from the restored phone.
   const survivorBefore = audit.entityType === "LEAD"
-    ? { ...audit.survivorSnapshotBefore, ...leadPhoneWriteFor(audit.survivorSnapshotBefore?.phone) }
+    ? { ...audit.survivorSnapshotBefore, ...leadPhoneWriteFor(audit.survivorSnapshotBefore?.phone, audit.survivorSnapshotBefore?.phoneReviewReason) }
     : audit.survivorSnapshotBefore;
   const assignments = columns.map((c, i) => `"${c}" = $${i + 1}`).join(", ");
   await execute(`update "${table}" set ${assignments}, "updatedAt" = $${columns.length + 1} where "tenantId" = $${columns.length + 2} and id = $${columns.length + 3}`, [

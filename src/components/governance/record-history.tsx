@@ -13,7 +13,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { cn } from "@/lib/utils";
 
-const ICONS: Record<ChangeEntry["action"], string> = { CREATE: "CirclePlus", UPDATE: "Pencil", DELETE: "Trash2", MERGE: "Merge", UNMERGE: "Split" };
+const ICONS: Record<ChangeEntry["action"], string> = { CREATE: "CirclePlus", UPDATE: "Pencil", DELETE: "Trash2", MERGE: "Merge", UNMERGE: "Split", RESTORE: "ArchiveRestore" };
 
 export function entryToRow(entry: ChangeEntry, noun: string): FeedRowModel {
   const summaryIsComplete = entry.action === "UPDATE" && entry.changes.length === 1 && entry.changes[0].type !== "LONG_TEXT";

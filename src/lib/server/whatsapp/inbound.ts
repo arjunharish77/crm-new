@@ -1,13 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
 import { queryAsSystem, queryOneAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
 import { makesLead, metaErrorCode, nextStatus, optOutRequest, type MessageStatus } from "@/lib/whatsapp/rules";
+import { eventKindOf } from "@/lib/whatsapp/connection-log";
 import { parseMetaWebhook, readWebhookBody, type WhatsAppEvent } from "@/lib/whatsapp/meta-events";
 import { logEvent } from "@/lib/server/logger";
 import { asWorkspace, inWorkspace, whatsAppState } from "@/lib/server/whatsapp/access";
+import { forgetUploads } from "@/lib/server/whatsapp/template-files";
+import { WITHOUT_SEALED_SQL } from "@/lib/server/whatsapp/template-send";
 import { openConnectionSecrets, sameToken, type ConnectionRow } from "@/lib/server/whatsapp/connections";
 import { applyBatch, doneItems, failureCode } from "@/lib/server/whatsapp/event-batch";
 import { signatureMatches } from "@/lib/server/whatsapp/meta-client";
 import { chatRecipients, ensureConversation, findConversation, leadsWithPhone, linkLead, loadConversation, lockNumber, notifyNewMessage, signalChat, syncTimeline, updateContact, type Conversation } from "@/lib/server/whatsapp/store";
+import { syncWaiting } from "@/lib/server/whatsapp/waiting";
 
 // Receiving. The route checks the signature over the raw body and stores the event before it answers;
 // processing happens right after, or in the worker, and is safe to repeat.
@@ -56,9 +60,10 @@ export async function receiveWebhook(connectionId: string, rawBody: Buffer, sign
   let stored: { id: string } | null;
   try {
     stored = await queryOneAsSystem<{ id: string }>(
-      `insert into public."WhatsAppWebhookEvent" (id, "tenantId", "connectionId", "payloadHash", payload) values ($1, $2, $3, $4, $5)
+      // "kind": what sort of event it is, in words from a fixed list (never content). It outlives the body, which is cleared once processed.
+      `insert into public."WhatsAppWebhookEvent" (id, "tenantId", "connectionId", "payloadHash", payload, kind) values ($1, $2, $3, $4, $5, $6)
        on conflict ("connectionId", "payloadHash") do nothing returning id`,
-      [randomUUID(), row.tenantId, row.id, payloadHash, JSON.stringify(body.payload)]);
+      [randomUUID(), row.tenantId, row.id, payloadHash, JSON.stringify(body.payload), eventKindOf(body.payload)]);
   } catch (error) {
     // Only content the database can't hold. A database that is down must still make Meta send it again.
     if (!unstorable(error)) throw error;
@@ -179,12 +184,16 @@ async function applyMessage(tx: Queryable, tenantId: string, numberId: string, e
   // A clock ahead of ours must not keep the reply time open longer than it is.
   const at = event.at.getTime() > Date.now() ? new Date() : event.at;
   await tx.query(
-    `insert into public."WhatsAppMessage" (id, "tenantId", "conversationId", direction, kind, body, media, "replyToProviderId", "providerMessageId", status, source, "occurredAt")
-     values ($1, $2, $3, 'IN', $4, $5, $6, $7, $8, 'RECEIVED', 'CUSTOMER', $9)`,
+    // "createdAt" is when the message reached us, taken as it is stored (the chat is locked by then) and not
+    // when this transaction began: "waiting for a reply" compares it with when a person's reply was written.
+    `insert into public."WhatsAppMessage" (id, "tenantId", "conversationId", direction, kind, body, media, "replyToProviderId", "providerMessageId", status, source, "occurredAt", "createdAt")
+     values ($1, $2, $3, 'IN', $4, $5, $6, $7, $8, 'RECEIVED', 'CUSTOMER', $9, clock_timestamp())`,
     [randomUUID(), tenantId, conversation.id, event.kind, event.body, event.media ? JSON.stringify({ ...event.media, state: "PENDING" }) : null, event.replyTo, event.providerId, at]);
   await tx.query(
     `update public."WhatsAppConversation" set "lastInboundAt" = greatest("lastInboundAt", $3), "lastReceivedAt" = clock_timestamp(), "lastMessageAt" = greatest("lastMessageAt", $3), "updatedAt" = now() where "tenantId" = $1 and id = $2`,
     [tenantId, conversation.id, at]);
+  // The customer waits for a reply from now, or still does from an earlier message nobody answered.
+  await syncWaiting(tx, tenantId, conversation.id);
   // Typed, or the tap of a "Stop" button under a template.
   const asked = optOutRequest(event.kind, event.body);
   if (asked === "STOP") await recordStop(tx, conversation);
@@ -220,22 +229,35 @@ async function recordStart(tx: Queryable, { tenantId, id, contactPhone }: Conver
 
 async function applyStatus(tx: Queryable, tenantId: string, event: Extract<WhatsAppEvent, { type: "STATUS" }>) {
   // Our own id comes back with each update, so it is matched even when Meta's answer to the send was lost.
-  const message = (await tx.query<{ id: string; conversationId: string; status: MessageStatus; occurredAt: Date }>(
-    `select id, "conversationId", status, "occurredAt" from public."WhatsAppMessage" where "tenantId" = $1 and direction = 'OUT' and (id = $2 or "providerMessageId" = $3)
+  const message = (await tx.query<{ id: string; conversationId: string; status: MessageStatus; occurredAt: Date; source: string; templateId: string | null; files: Record<string, { shared?: boolean }> | null }>(
+    `select id, "conversationId", status, "occurredAt", source, "templateId", "templateSnapshot" -> 'files' as files from public."WhatsAppMessage" where "tenantId" = $1 and direction = 'OUT' and (id = $2 or "providerMessageId" = $3)
       order by (id = $2) desc limit 1 for update`, [tenantId, event.reference, event.providerId])).rows[0];
   if (!message) return;
+  // A message that is waiting to be sent has not been given to Meta in this try: a status for it is about
+  // an earlier try Meta refused (a campaign message tried again after Resume). Taking it would mark a
+  // message "sent" that never goes out.
+  if (message.status === "QUEUED") return;
   const status = nextStatus(message.status, event.status);
   await tx.query(
     `update public."WhatsAppMessage" set status = $3, "providerMessageId" = coalesce("providerMessageId", $4), "claimId" = null, "leaseExpiresAt" = null, "nextAttemptAt" = null,
         "errorCode" = case when $3 = 'FAILED' then coalesce($5, "errorCode") else null end, pricing = coalesce($6, pricing),
         "sentAt" = case when $7 = 'FAILED' then "sentAt" else least("sentAt", $8) end, "deliveredAt" = case when $7 in ('DELIVERED', 'READ') then least("deliveredAt", $8) else "deliveredAt" end,
-        "readAt" = case when $7 = 'READ' then least("readAt", $8) else "readAt" end, "updatedAt" = now()
+        "readAt" = case when $7 = 'READ' then least("readAt", $8) else "readAt" end, "updatedAt" = now(),
+        -- Meta has it (or has refused it): a login code that was sealed for the moment of sending goes now, also
+        -- when the process that sent it died before it could take the code out itself.
+        "templateSnapshot" = ${WITHOUT_SEALED_SQL}
       where "tenantId" = $1 and id = $2`,
     [tenantId, message.id, status, event.providerId, event.status === "FAILED" ? metaErrorCode(event.errorCode) : null, event.pricing ? JSON.stringify(event.pricing) : null, event.status, event.at]);
   let conversation = await loadConversation(tx, tenantId, message.conversationId, true);
   if (!conversation) return;
+  // Meta took the message and then couldn't use its file: the kept upload is no good, so the next message uploads the file again.
+  const shared = Object.entries(message.files ?? {}).filter(([, file]) => file?.shared).map(([key]) => key);
+  if (event.status === "FAILED" && message.templateId && shared.length && metaErrorCode(event.errorCode) === "FILE_REFUSED") await forgetUploads(tx, tenantId, message.templateId, shared, conversation.numberId);
   if (event.contact.userId && !conversation.contactUserId) conversation = await updateContact(tx, conversation, { ...event.contact, name: null });
-  if (status === "FAILED" && message.status !== "FAILED") await syncTimeline(tx, tenantId, conversation.id, message.occurredAt);
+  // A person's reply that Meta reports as failed is no answer any more (and one reported delivered after all is one again).
+  if (message.source === "USER" && (status === "FAILED") !== (message.status === "FAILED")) await syncWaiting(tx, tenantId, conversation.id);
+  // The message's entry on the lead's timeline says how far it got.
+  if (status !== message.status) await syncTimeline(tx, tenantId, conversation.id, message.id);
   await signalChat(tx, conversation);
 }
 

@@ -8,6 +8,7 @@ import { getLeadForTenant } from "@/lib/repositories/leads-postgres";
 import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
 import { checkTelephonyComplianceForCall } from "@/lib/server/telephony-webhook";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { reportsTo } from "@/lib/server/reporting-line";
 
 type TenantUser = {
   id: string;
@@ -322,11 +323,7 @@ export async function getNextCampaignCallForAgent(user: TenantUser, campaignId: 
   if (campaign.status !== "ACTIVE") throw new Error("CAMPAIGN_NOT_ACTIVE");
   if (campaign.dialledBy === "BOT") throw new Error("CAMPAIGN_DIALLED_BY_BOT");
 
-  if (campaign.assignedTeamId) {
-    const team = await getTeamForTenant(tenantId, campaign.assignedTeamId);
-    const allowed = isQueueSupervisor(user, team) || (await isTeamMember(user, campaign.assignedTeamId));
-    if (!allowed) throw new Error("FORBIDDEN");
-  }
+  if (!(await mayTakeCampaignCalls(user, tenantId, campaign.assignedTeamId ?? null))) throw new Error("FORBIDDEN");
 
   const maxAttempts = Number(campaign.retryPolicy?.maxAttempts ?? 3);
   const retryDelayMinutes = Number(campaign.retryPolicy?.retryDelayMinutes ?? 60);
@@ -385,6 +382,56 @@ export async function getNextCampaignCallForAgent(user: TenantUser, campaignId: 
   return null;
 }
 
+// Who may log the outcome of a campaign member (owner decision 8, 25 Dec 2026). Before, the request was
+// checked only by workspace, so anyone with Telephony could close a member that was with someone else.
+//   - a workspace admin: always;
+//   - the agent the member is assigned to (the person who took the call with "Get next call");
+//   - that agent's managers: anyone above them in the reporting line, as record access defines it
+//     (reportsTo: not a partner login, not an installed app);
+//   - a member nobody has taken yet: whoever may take calls from the campaign, the rule
+//     getNextCampaignCallForAgent applies (no team on the campaign: anyone with Telephony, as before).
+export function campaignMemberOutcomeAllowed(facts: { isAdmin: boolean; assignedTo: string | null; userId: string; managesAssignee: boolean; mayTakeCampaignCalls: boolean }): boolean {
+  if (facts.isAdmin) return true;
+  if (!facts.assignedTo) return facts.mayTakeCampaignCalls;
+  return facts.assignedTo === facts.userId || facts.managesAssignee;
+}
+
+export const CAMPAIGN_MEMBER_MESSAGES: Record<string, string> = {
+  CALL_CAMPAIGN_MEMBER_NOT_FOUND: "This campaign call wasn't found.",
+  CALL_CAMPAIGN_MEMBER_FORBIDDEN: "This campaign call is with someone else, so you can't log its outcome. Only they, their manager or an admin can.",
+};
+
+async function mayTakeCampaignCalls(user: TenantUser, tenantId: string, assignedTeamId: string | null) {
+  if (!assignedTeamId) return true;
+  const team = await getTeamForTenant(tenantId, assignedTeamId);
+  return isQueueSupervisor(user, team) || (await isTeamMember(user, assignedTeamId));
+}
+
+/** Throws CALL_CAMPAIGN_MEMBER_NOT_FOUND (also for another workspace's member) or CALL_CAMPAIGN_MEMBER_FORBIDDEN. */
+export async function assertCanLogCampaignMemberOutcome(user: TenantUser, memberId: string) {
+  await assertTenantModule(user, "TELEPHONY");
+  const tenantId = requireTenantId(user);
+  const member = await queryOne<{ id: string; campaignId: string; assignedTo: string | null; assignedTeamId: string | null }>(
+    `select m.id, m."campaignId", m."assignedTo", c."assignedTeamId"
+     from "CallCampaignMember" m join "CallCampaign" c on c."tenantId" = m."tenantId" and c.id = m."campaignId"
+     where m."tenantId" = $1 and m.id = $2`,
+    [tenantId, String(memberId)],
+  );
+  if (!member) throw new Error("CALL_CAMPAIGN_MEMBER_NOT_FOUND");
+  const isAdmin = hasCallCampaignAdminAccess(user);
+  const assignedTo = member.assignedTo ? String(member.assignedTo) : null;
+  const mine = assignedTo === user.id;
+  const allowed = campaignMemberOutcomeAllowed({
+    isAdmin,
+    assignedTo,
+    userId: user.id,
+    managesAssignee: !isAdmin && !!assignedTo && !mine ? await reportsTo(user, assignedTo) : false,
+    mayTakeCampaignCalls: !isAdmin && !assignedTo ? await mayTakeCampaignCalls(user, tenantId, member.assignedTeamId) : false,
+  });
+  if (!allowed) throw new Error("CALL_CAMPAIGN_MEMBER_FORBIDDEN");
+  return member;
+}
+
 export async function recordCallCampaignAttemptOutcome(
   user: TenantUser,
   memberId: string,
@@ -392,6 +439,8 @@ export async function recordCallCampaignAttemptOutcome(
 ) {
   await assertTenantModule(user, "TELEPHONY");
   const tenantId = requireTenantId(user);
+  // Checked here as well as before the outcome is saved (dispositions.ts), so no caller can skip it.
+  await assertCanLogCampaignMemberOutcome(user, memberId);
   const now = new Date().toISOString();
   const status = outcome.callbackAt ? "CALLBACK_SCHEDULED" : "COMPLETED";
   await execute(

@@ -60,7 +60,7 @@ function runJob(job: Job, options: { duplicateEmails?: string[]; user?: Record<s
       return { id: "job-1", tenantId: "tenant-a", userId: "user-1", module: job.module, filePath: "leads.csv", mapping: { fields: job.fields, duplicateMode: job.duplicateMode, defaultPhoneCountry: "IN" }, rows: job.rows, progress: null, attempts: 1 };
     }
     if (text.includes("set progress = $2")) return { cancelRequested: false };
-    if (text.includes('from "Lead"') && text.includes("email = $1")) return (options.duplicateEmails ?? []).includes(String(params[0])) ? { id: "lead-existing" } : null;
+    if (text.includes('from "Lead"') && text.includes("lower(btrim(email)) = lower(btrim($1))")) return (options.duplicateEmails ?? []).includes(String(params[0])) ? { id: "lead-existing" } : null;
     if (text.includes('from "Opportunity"') && text.includes("title = $2")) return null;
     if (text.includes('select * from "Lead"')) return { id: "lead-existing", email: "a@pupil.example" };
     if (text.includes('update "Lead" set')) return { id: "lead-existing", email: "a@pupil.example" };
@@ -70,6 +70,9 @@ function runJob(job: Job, options: { duplicateEmails?: string[]; user?: Record<s
     }
     return null;
   });
+  // The duplicates of a batch of rows are asked for in one query since 26 Dec 2026 (lib/server/import-duplicates.ts).
+  dbMocks.query.mockImplementation(async (sql: string, params: unknown[]) =>
+    String(sql).includes('from "Lead" l') ? (params[0] as string[]).map((email, index) => ({ ord: index + 1, key: email.trim().toLowerCase(), id: (options.duplicateEmails ?? []).includes(email) ? "lead-existing" : null })) : []);
   authAdminMocks.getCurrentUserById.mockResolvedValue(options.user ?? importer);
   return processImportJob("job-1");
 }

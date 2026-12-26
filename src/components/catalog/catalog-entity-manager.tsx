@@ -12,6 +12,7 @@ import { useEffect, useState } from "react";
 import { ChevronRight, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { useAbortableRequest } from "@/hooks/use-abortable-request";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -89,7 +90,9 @@ export function CatalogEntityManager({
 
   const canLoad = !requiresParent || !!parentId;
 
+  const nextSignal = useAbortableRequest();
   const load = () => {
+    const signal = nextSignal();
     if (!canLoad) {
       setItems([]);
       setLoading(false);
@@ -100,10 +103,10 @@ export function CatalogEntityManager({
     const params = new URLSearchParams();
     if (parentId) params.set("parentId", parentId);
     const query = params.toString();
-    apiFetch<any[]>(`/catalog/${entityKey}${query ? `?${query}` : ""}`)
-      .then((data) => setItems(Array.isArray(data) ? data : []))
-      .catch(() => setLoadError(`Could not load ${title.toLowerCase()}.`))
-      .finally(() => setLoading(false));
+    apiFetch<any[]>(`/catalog/${entityKey}${query ? `?${query}` : ""}`, { signal })
+      .then((data) => { if (!signal.aborted) setItems(Array.isArray(data) ? data : []); })
+      .catch(() => { if (!signal.aborted) setLoadError(`Could not load ${title.toLowerCase()}.`); })
+      .finally(() => { if (!signal.aborted) setLoading(false); });
   };
 
   useEffect(() => {

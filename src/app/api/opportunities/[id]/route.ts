@@ -80,10 +80,10 @@ export async function DELETE(
     if (error instanceof Error && error.message.startsWith("FEATURE_DISABLED")) {
       return badRequest("Opportunities is not enabled for this workspace");
     }
-    // Tasks, notes and commission entries keep their opportunity, so it can't be deleted while
-    // they point at it (was a 500).
+    // Commission entries keep their opportunity, so it can't be deleted while they point at it
+    // (was a 500). Its tasks and notes go to the recycle bin with it.
     if ((error as { code?: string })?.code === "23503") {
-      return NextResponse.json({ message: "This opportunity is still linked to tasks, notes or commission entries, so it can't be deleted." }, { status: 409 });
+      return NextResponse.json({ message: "This opportunity is still linked to commission entries, so it can't be deleted." }, { status: 409 });
     }
 
     return serverError("Failed to delete opportunity", error);

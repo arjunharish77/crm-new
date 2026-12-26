@@ -114,6 +114,20 @@ async function enqueueDeduped(jobName: CrmJobName, jobId: string, data: Record<s
   return { alreadyQueued: false as const, jobId };
 }
 
+/** Whether the import's or export's own job is still in the queue, waiting or running. */
+export async function isTransferInQueue(kind: "import" | "export", id: string) {
+  const job = await getQueueForJob(kind === "import" ? "imports.process" : "exports.process").getJob(`${kind}-${id}`);
+  return !!job && ["active", "waiting", "delayed", "waiting-children"].includes(await job.getState());
+}
+
+// An import or export still "Queued" after a while: its push to the queue failed, or the queue lost it.
+// Nothing happens while its job is still in the queue.
+export async function requeueLostTransfer(kind: "import" | "export", id: string, tenantId: string | null) {
+  return kind === "import"
+    ? enqueueDeduped("imports.process", `import-${id}`, { importJobId: id, tenantId })
+    : enqueueDeduped("exports.process", `export-${id}`, { exportRequestId: id, tenantId });
+}
+
 export async function enqueueRuleScoringRecompute(input: { tenantId: string; userId: string }) {
   return enqueueDeduped("scoring.recomputeRules", `scoring-rules-${input.tenantId}`, {
     tenantId: input.tenantId,

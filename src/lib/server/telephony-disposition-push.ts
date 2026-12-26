@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { execute, queryOne, queryOneAsSystem, type Queryable } from "@/lib/db/query";
+import { execute, query, queryOne, queryOneAsSystem, type Queryable } from "@/lib/db/query";
 import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { customFieldsByRecord } from "@/lib/repositories/custom-field-values-postgres";
 import { formatPhone, isPhoneFormat } from "@/lib/phone";
@@ -21,6 +21,9 @@ import { openClickToCallHeaders, openConnectorApiKey, telephonyHeaderContext } f
 import { UnsafeDestinationError } from "@/lib/server/outbound-request-guard";
 import { isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { errorDetail, logEvent } from "@/lib/server/logger";
+import { createUserNotification } from "@/lib/server/notifications";
+import { toldRecently } from "@/lib/server/told-recently";
+import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
 
 export const TELEPHONY_DISPOSITION_EVENT = "TELEPHONY_DISPOSITION";
 
@@ -188,6 +191,23 @@ export async function buildDispositionRequest(
   return buildProviderRequest(template, tokens);
 }
 
+// An outcome that won't be tried again: the admins hear it once a day, not once per call. The call log
+// shows which calls it was ("Outcome not sent").
+async function tellAdminsOutcomeNotSent(tenantId: string, callLogId: string, attempts: number, code: string) {
+  const admins = await query<{ id: string }>(
+    `select u.id from "User" u join "Role" r on r.id = u."roleId"
+     where u."tenantId"::text = $1 and u."deletedAt" is null and coalesce(u.status, 'ACTIVE') = 'ACTIVE' and ${TENANT_ADMIN_ROLE_SQL}`, [tenantId]);
+  const why = code === "UNSAFE_DESTINATION" ? "the address isn't allowed" : code.startsWith("HTTP_") ? `it answered with error ${code.slice(5)}` : "it didn't answer";
+  for (const admin of admins) {
+    if (await toldRecently({ userId: admin.id, type: "telephony.outcomeNotSent", key: "tenantId", id: tenantId, hours: 24 }).catch(() => false)) continue;
+    await createUserNotification({
+      tenantId, userId: admin.id, category: "INTEGRATIONS", title: "Call outcomes aren't reaching your phone system",
+      message: `A call's outcome couldn't be sent after ${attempts} ${attempts === 1 ? "try" : "tries"}: ${why}. It's saved in the CRM. Check the outcome address in Settings › Phone system; the call log shows the calls marked "Outcome not sent".`,
+      data: { type: "telephony.outcomeNotSent", tenantId, callLogId },
+    });
+  }
+}
+
 type DeliveryRow = { id: string; tenantId: string; payload: { dispositionId: string; callLogId: string }; retryCount: number };
 
 // One try of an outcome push, run by the outbox worker. Five tries (1, 5, 30 and 120 minutes
@@ -253,6 +273,8 @@ export async function deliverDispositionPush(row: DeliveryRow): Promise<void> {
     if (unsafe || code === "DISPOSITION_NOT_FOUND" || attempt >= MAX_ATTEMPTS) {
       await finish("FAILED", { retryCount: attempt, httpStatus, responseBody, error: code, entry });
       await patchCallPush(tenantId, callLogId, { status: "FAILED", attempts: attempt, httpStatus, at }).catch(() => undefined);
+      // An outcome that was deleted meanwhile isn't a fault of the phone system.
+      if (code !== "DISPOSITION_NOT_FOUND") await tellAdminsOutcomeNotSent(tenantId, callLogId, attempt, code).catch((error) => logEvent("warn", "TELEPHONY_DISPOSITION_NOTICE_FAILED", { tenantId, error: errorDetail(error) }));
       return;
     }
     const nextRetryAt = new Date(Date.now() + RETRY_MINUTES[attempt - 1] * 60_000).toISOString();

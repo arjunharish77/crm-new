@@ -14,6 +14,7 @@ vi.mock("@/lib/db/query", () => ({
   executeAsSystem: executeMock,
 }));
 
+vi.mock("@/lib/server/communications", async (original) => ({ ...(await original<typeof import("@/lib/server/communications")>()), queueCommunicationForTenant: vi.fn(async () => undefined) }));
 vi.mock("@/lib/server/inbuilt-reports", () => ({
   getFunnelByStageReportForTenant: vi.fn(async () => ({
     reportKey: "funnel_conversion_by_stage",
@@ -57,7 +58,7 @@ describe("direct Postgres report infrastructure", () => {
     expect(insertCall![1][5]).toEqual(["admin@example.com"]);
   });
 
-  it("processes due schedules and writes pending delivery rows", async () => {
+  it("processes due schedules and records what was sent", async () => {
     const now = new Date("2026-01-01T00:00:00.000Z");
     queryMock.mockResolvedValueOnce([
       {
@@ -77,7 +78,7 @@ describe("direct Postgres report infrastructure", () => {
       const text = String(sql);
       if (text.includes('update "ReportSchedule" set "nextRunAt"')) return { id: "schedule-1" }; // the run is claimed (round-2 plan B11)
       if (text.includes('from "User"')) return { id: "user-1", tenantId: "tenant-1", email: "admin@example.com", rolePermissions: {} };
-      if (text.includes('insert into "ReportEmailDelivery"')) return { id: "delivery-1", status: "PENDING" };
+      if (text.includes('insert into "ReportEmailDelivery"')) return { id: "delivery-1", status: "FAILED" };
       return null;
     });
     executeMock.mockResolvedValue(undefined);
@@ -85,7 +86,7 @@ describe("direct Postgres report infrastructure", () => {
     const { processDueReportSchedules } = await import("@/lib/repositories/report-schedules-postgres");
     const result = await processDueReportSchedules(now);
 
-    expect(result).toEqual({ processed: [{ scheduleId: "schedule-1", deliveryId: "delivery-1", status: "PENDING" }] });
+    expect(result).toEqual({ processed: [{ scheduleId: "schedule-1", deliveryId: "delivery-1", status: "SENT" }] });
     expect(queryOneMock.mock.calls.some((call) => String(call[0]).includes('insert into "ReportEmailDelivery"'))).toBe(true);
     expect(executeMock.mock.calls.some((call) => String(call[0]).includes('update "ReportSchedule"'))).toBe(true);
   });

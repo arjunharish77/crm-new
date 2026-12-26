@@ -279,7 +279,7 @@ export function getSmartViewQuickActions(module: SmartViewModule): Array<{ value
 
     if (module === "ACTIVITIES") {
         return [
-            { value: "create_follow_up", label: "Create follow-up" },
+            { value: "create_follow_up", label: "Add follow-up task" },
             { value: "mark_done", label: "Mark done" },
             { value: "link_record", label: "Link record" },
         ];

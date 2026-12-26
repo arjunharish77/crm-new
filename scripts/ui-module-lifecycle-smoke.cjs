@@ -1,9 +1,10 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
+const UI_BASE=require('./ui-lib.cjs').BASE;
 // Browser check for Module 21 lifecycle screens against the running dev server (localhost:3000)
 // with fixture API responses: trial end date in the module dialog, approving an access request
 // as a trial, Create Tenant bundles, the bundle editor's dependency guard, and the tenant admin
-// Settings -> Modules page (request + withdraw), plus 320px / 200% text layout.
-const { chromium } = require(process.env.CRM_PLAYWRIGHT_MODULE || "playwright");
+// Settings -> Modules page (request + withdraw), plus the layout at 320px (normal text) and at 200% text on a desktop width.
+const { chromium, pick } = require("./ui-lib.cjs");
 const fs = require("fs");
 const assert = require("node:assert/strict");
 
@@ -16,7 +17,7 @@ const bundles = [
   { key: "FULL", name: "Full", description: "Every module.", modules: catalog.map((m) => m.key), sortOrder: 3 },
 ];
 const flags = { opportunityEnabled: true, automationEnabled: true, salesGroupsEnabled: true, formBuilderEnabled: true, advancedReporting: true, apiAccessEnabled: false, payoutsEnabled: true, gamificationEnabled: true };
-const BASE = process.env.CRM_BASE_URL || "http://localhost:3000";
+const BASE = require("./ui-lib.cjs").BASE;
 const checks = [];
 
 const overflowing = require("./ui-overflow.cjs");
@@ -26,7 +27,7 @@ async function main() {
   const out = "ui-audit-2026-09/module-lifecycle";
   fs.mkdirSync(out, { recursive: true });
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });/* The proxy only checks that a session cookie is there; every API answer below is a fixture. */await page.context().addCookies([{name:'token',value:'fixture',url:'http://localhost:3000'}]);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });/* The proxy only checks that a session cookie is there; every API answer below is a fixture. */await page.context().addCookies([{name:'token',value:'fixture',url:UI_BASE}]);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const writes = [];
@@ -59,13 +60,13 @@ async function main() {
     const section = page.getByRole("combobox", { name: "Workspace section", exact: true });
     if (await section.isVisible().catch(() => false)) await section.selectOption("modules");
     else await page.getByRole("tab", { name: "Modules", exact: true }).click();
-    await page.getByText("Pending requests from this workspace", { exact: true }).waitFor();
+    await page.getByText("Requests from this workspace", { exact: true }).waitFor();
     assert.ok(await page.getByText("“We use a partner app”", { exact: true }).isVisible());
-    assert.ok(await page.getByText(/Trial ends .* then suspended \(data kept\)\./).isVisible());
+    assert.ok(await page.getByText(/Trial ends .* then it is suspended \(data kept\)\./).isVisible());
     checks.push("Tenant Modules shows the pending request and the trial end");
     await page.getByRole("button", { name: "Approve…", exact: true }).click();
     const dialog = page.getByRole("dialog");
-    await dialog.getByLabel("Grant as").selectOption("TRIAL");
+    await pick(page, dialog.getByLabel("Grant as"), "Trial");
     await dialog.getByLabel("Trial ends on").fill("2026-11-15");
     await dialog.getByLabel("Note to the requester (optional)").fill("Try it for 6 weeks");
     await dialog.getByRole("button", { name: "Approve", exact: true }).click();
@@ -93,13 +94,15 @@ async function main() {
     // --- Create Tenant: bundles fill the switches.
     await page.goto(`${BASE}/platform-admin/tenants`);
     await page.getByRole("button", { name: "Create workspace", exact: true }).first().click();
-    await page.getByLabel("Start from a bundle").selectOption("STARTER");
-    await page.getByText(`${core.length} of ${catalog.length} modules enabled — review selection`, { exact: true }).waitFor();
-    await page.getByLabel("Start from a bundle").selectOption("ADMISSIONS");
-    await page.getByText(`14 of ${catalog.length} modules enabled — review selection`, { exact: true }).waitFor();
-    await page.getByText(`14 of ${catalog.length} modules enabled — review selection`, { exact: true }).click();
+    // The bundle box is one of the app's pick lists and the summary line was reworded (25 Dec 2026).
+    const bundle = page.getByRole("combobox", { name: "Start from a bundle" });
+    await pick(page, bundle, `Starter (${core.length} modules)`);
+    await page.getByText(`${core.length} of ${catalog.length} modules on. Open to review them`, { exact: true }).waitFor();
+    await pick(page, bundle, "Admissions (14 modules)");
+    await page.getByText(`14 of ${catalog.length} modules on. Open to review them`, { exact: true }).waitFor();
+    await page.getByText(`14 of ${catalog.length} modules on. Open to review them`, { exact: true }).click();
     await page.getByRole("switch", { name: "AI Copilot", exact: true }).check();
-    assert.equal(await page.getByLabel("Start from a bundle").inputValue(), "");
+    assert.equal((await bundle.innerText()).trim(), "Custom selection");
     checks.push("Bundles fill the module switches; an edit shows 'Custom selection'");
     await page.keyboard.press("Escape");
 
@@ -115,15 +118,19 @@ async function main() {
     const bundleWrite = lastWrite("/module-bundles/ADMISSIONS");
     assert.ok(bundleWrite.body.modules.includes("PAYOUTS") && bundleWrite.body.modules.includes("PARTNERS") && core.every((k) => bundleWrite.body.modules.includes(k)));
     checks.push("Bundle editor blocks a broken dependency and saves a valid bundle with core modules");
+    // 320 px at normal text size, then text at 200% at desktop width; the two are not combined (owner's decision, 25 Dec 2026).
     await page.setViewportSize({ width: 320, height: 900 });
-    await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
     await page.getByRole("button", { name: "Edit Admissions", exact: true }).click();
     await page.waitForTimeout(300);
-    assert.deepEqual(await overflowing(page), [], "bundle editor overflows at 320px / 200%");
+    assert.deepEqual(await overflowing(page), [], "bundle editor overflows at 320px");
     await page.screenshot({ path: `${out}/bundle-editor-320.png`, fullPage: true });
-    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
     await page.setViewportSize({ width: 1280, height: 900 });
-    checks.push("Bundle editor fits 320px at 200% text");
+    await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+    await page.waitForTimeout(300);
+    assert.deepEqual(await overflowing(page), [], "bundle editor overflows at 1280px / 200% text");
+    await page.screenshot({ path: `${out}/bundle-editor-1280-text200.png`, fullPage: true });
+    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+    checks.push("Bundle editor fits 320px, and 1280px at 200% text");
 
     // --- Tenant admin: Settings -> Modules.
     me = { id: "tenant-admin", tenantId: "t1", name: "Tenant Admin", isTenantAdmin: true, role: { name: "Admin", permissions: { modules: { admin: "full" }, recordAccess: "ALL" } }, features: flags, moduleEntitlements: { MARKETPLACE: "DISABLED", TELEPHONY: "TRIAL" } };
@@ -133,19 +140,23 @@ async function main() {
     await page.getByRole("button", { name: "Request Marketplace", exact: true }).click();
     await page.getByLabel("Message (optional)").fill("Need our partner app");
     await page.getByRole("button", { name: "Send request", exact: true }).click();
-    await page.getByRole("button", { name: "Withdraw request", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Withdraw the request for Marketplace", exact: true }).waitFor();
     assert.deepEqual(lastWrite("/settings/modules/requests").body, { moduleKey: "MARKETPLACE", message: "Need our partner app" });
     checks.push("Tenant admin sees statuses/trial end and can request a module");
+    // 320 px at normal text size, then text at 200% at desktop width; the two are not combined (owner's decision, 25 Dec 2026).
     await page.setViewportSize({ width: 320, height: 900 });
+    await page.waitForTimeout(300);
+    assert.deepEqual(await overflowing(page), [], "tenant modules page overflows at 320px");
+    await page.screenshot({ path: `${out}/tenant-modules-320.png`, fullPage: true });
+    await page.setViewportSize({ width: 1280, height: 900 });
     await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
     await page.waitForTimeout(300);
-    assert.deepEqual(await overflowing(page), [], "tenant modules page overflows at 320px / 200%");
-    await page.screenshot({ path: `${out}/tenant-modules-320.png`, fullPage: true });
+    assert.deepEqual(await overflowing(page), [], "tenant modules page overflows at 1280px / 200% text");
+    await page.screenshot({ path: `${out}/tenant-modules-1280-text200.png`, fullPage: true });
     await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await page.getByRole("button", { name: "Withdraw request", exact: true }).click();
+    await page.getByRole("button", { name: "Withdraw the request for Marketplace", exact: true }).click();
     await page.getByRole("button", { name: "Request Marketplace", exact: true }).waitFor();
-    checks.push("Pending request can be withdrawn; page fits 320px at 200% text");
+    checks.push("Pending request can be withdrawn; page fits 320px, and 1280px at 200% text");
 
     assert.deepEqual(errors, []);
     checks.push("No browser exceptions");

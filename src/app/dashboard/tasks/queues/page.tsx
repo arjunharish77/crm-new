@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { useAbortableRequest } from "@/hooks/use-abortable-request";
+import { useLatest } from "@/hooks/use-latest";
 import { useAuth } from "@/providers/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -83,19 +85,25 @@ export default function TaskQueuesPage() {
     }, []);
     useEffect(() => { if (user && !isPartner) loadQueues(); }, [user, isPartner, loadQueues]);
 
+    const nextTasksSignal = useAbortableRequest();
     const fetchQueueTasks = useCallback((queueId: string) => {
+        const signal = nextTasksSignal();
         setLoadingTasks(true);
         setTasksError(false);
-        apiFetch(`/task-queues/${queueId}/tasks`)
-            .then((data) => setQueueTasks(Array.isArray(data) ? data : []))
-            .catch(() => setTasksError(true))
-            .finally(() => setLoadingTasks(false));
-    }, []);
+        apiFetch(`/task-queues/${queueId}/tasks`, { signal })
+            .then((data) => { if (!signal.aborted) setQueueTasks(Array.isArray(data) ? data : []); })
+            .catch(() => { if (!signal.aborted) setTasksError(true); })
+            .finally(() => { if (!signal.aborted) setLoadingTasks(false); });
+    }, [nextTasksSignal]);
 
     useEffect(() => {
         if (selectedQueueId) fetchQueueTasks(selectedQueueId);
         else setQueueTasks([]);
     }, [selectedQueueId, fetchQueueTasks]);
+
+    // After a change: the queue that is open by then.
+    const latestQueueId = useLatest(selectedQueueId);
+    const reloadTasks = () => { if (latestQueueId.current) fetchQueueTasks(latestQueueId.current); };
 
     const selectedTeam = teams.find((team) => team.id === selectedQueueId) ?? null;
     const recordAccess = user?.role && typeof user.role === "object" ? (user.role as any).permissions?.recordAccess : null;
@@ -106,7 +114,7 @@ export default function TaskQueuesPage() {
         try {
             await apiFetch(`/tasks/${taskId}/claim`, { method: "POST" });
             toast.success("Task claimed");
-            if (selectedQueueId) fetchQueueTasks(selectedQueueId);
+            reloadTasks();
         } catch (error: any) {
             toast.error(error?.message || "The task couldn't be claimed");
         }
@@ -116,7 +124,7 @@ export default function TaskQueuesPage() {
         try {
             await apiFetch(`/tasks/${taskId}/unclaim`, { method: "POST" });
             toast.success("Task released");
-            if (selectedQueueId) fetchQueueTasks(selectedQueueId);
+            reloadTasks();
         } catch (error: any) {
             toast.error(error?.message || "The task couldn't be released");
         }
@@ -126,7 +134,7 @@ export default function TaskQueuesPage() {
         try {
             await apiFetch(`/tasks/${taskId}/reassign`, { method: "POST", body: JSON.stringify({ targetUserId }) });
             toast.success("Task reassigned");
-            if (selectedQueueId) fetchQueueTasks(selectedQueueId);
+            reloadTasks();
         } catch (error: any) {
             toast.error(error?.message || "The task couldn't be reassigned");
         }
@@ -138,7 +146,7 @@ export default function TaskQueuesPage() {
         try {
             const result = await apiFetch(`/task-queues/${selectedQueueId}/auto-assign`, { method: "POST" });
             toast.success(`${plural(result.assigned?.length ?? 0, "task", "tasks")} assigned${result.remainingUnclaimed ? `, ${result.remainingUnclaimed} left unclaimed (no active team members)` : ""}`);
-            fetchQueueTasks(selectedQueueId);
+            reloadTasks();
         } catch (error: any) {
             toast.error(error?.message || "The queue couldn't be shared out");
         } finally {

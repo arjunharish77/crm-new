@@ -101,6 +101,8 @@ export async function resetDemoDataForTenant(tenantId: string): Promise<ResetDem
     // that still has a demo Opportunity attached never blocks on its own account.
     await execute('delete from "Opportunity" where "tenantId" = $1 and "isDemoData" = true', [tenantId]);
     await execute('delete from "Lead" where "tenantId" = $1 and "isDemoData" = true', [tenantId]);
+    // Demo records someone deleted by hand must not come back from the recycle bin.
+    await execute(`delete from "RecycleBinItem" where "tenantId" = $1 and (snapshot->'record'->>'isDemoData') = 'true'`, [tenantId]);
     return { ok: true };
   } catch (error) {
     if (isForeignKeyViolation(error)) {

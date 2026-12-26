@@ -1,4 +1,5 @@
 import { Mail, MessageSquareText, Send } from "lucide-react";
+import type { CampaignResults } from "@/lib/whatsapp/campaigns";
 
 // Shared by the message campaign pages and the Journeys & costs page.
 export type Channel = "EMAIL" | "WHATSAPP" | "SMS";
@@ -22,7 +23,15 @@ export type Campaign = {
     quietHours?: Record<string, any>;
     updatedAt?: string;
     stats?: Record<string, number>;
-    launchState?: { startedAt?: string; done?: boolean; keptPausedAfterSuspension?: boolean; suspendedDays?: number | null } | null;
+    launchState?: {
+        startedAt?: string; done?: boolean; keptPausedAfterSuspension?: boolean; suspendedDays?: number | null;
+        /** Through the WhatsApp account: why the campaign stopped by itself, or what it is waiting for. */
+        hold?: { reason?: string; at?: string } | null; waiting?: { reason?: string; until?: string | null } | null; launcherLeft?: boolean;
+    } | null;
+    /** `whatsapp`: our number and template, for a campaign through the workspace's own WhatsApp account (W11). */
+    fallbackConfig?: { whatsapp?: { numberId?: string; templateId?: string } | null } | null;
+    /** That campaign's figures, read from its chat messages. */
+    whatsapp?: CampaignResults;
 };
 
 export const CHANNELS: { value: Channel; label: string; icon: typeof Mail }[] = [

@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { parseMetaWebhook, readWebhookBody, templateStatusOf } from "@/lib/whatsapp/meta-events";
-import { DEAD_TOKEN_PAUSE_MS, isStopRequest, leadChatFor, makesLead, metaErrorCode, nextStatus, optOutRequest, replyWindow, sendErrorMessage, tokenKnownDead } from "@/lib/whatsapp/rules";
+import { DEAD_TOKEN_PAUSE_MS, isStopRequest, leadChatFor, makesLead, metaErrorCode, nextStatus, optOutRequest, replyWindow, sendErrorMessage, TIMELINE_STATUS, tokenKnownDead } from "@/lib/whatsapp/rules";
 import { metaTemplateParameters, missingTemplateValues, renderTemplate, templateBlockedReason, templateFields } from "@/lib/whatsapp/templates";
 
 const USER = "IN.13491208655302741918";
 const webhook = (value: Record<string, unknown>, field = "messages") => ({ object: "whatsapp_business_account", entry: [{ id: "waba-1", changes: [{ field, value: { messaging_product: "whatsapp", metadata: { display_phone_number: "918000000000", phone_number_id: "num-1" }, ...value } }] }] });
 const only = (value: Record<string, unknown>, field?: string) => parseMetaWebhook(webhook(value, field)).events.map((item) => item.event);
+
+describe("a message's entry on the lead's timeline", () => {
+  it("has one word for each status, and \"Sent\" for a message Meta has accepted", () => {
+    expect([TIMELINE_STATUS.ACCEPTED, TIMELINE_STATUS.SENT, TIMELINE_STATUS.DELIVERED, TIMELINE_STATUS.READ, TIMELINE_STATUS.RECEIVED, TIMELINE_STATUS.FAILED])
+      .toEqual(["Sent", "Sent", "Delivered", "Read", "Received", "Not delivered"]);
+    // The words go into SQL as they are.
+    expect(Object.values(TIMELINE_STATUS).every((word) => /^[A-Za-z ]+$/.test(word))).toBe(true);
+  });
+});
 
 describe("the 24-hour reply window", () => {
   const now = new Date("2026-12-22T12:00:00Z");
@@ -115,15 +124,19 @@ describe("templates", () => {
     const ok = { status: "APPROVED", category: "UTILITY", components };
     expect(templateBlockedReason(ok)).toBeNull();
     expect(templateBlockedReason({ ...ok, status: "PAUSED" })).toMatch(/paused/);
-    expect(templateBlockedReason({ ...ok, category: "AUTHENTICATION" })).toMatch(/Login-code/);
-    expect(templateBlockedReason({ ...ok, components: [{ type: "HEADER", format: "IMAGE" }, ...components.slice(1)] })).toMatch(/picture/);
-    expect(templateBlockedReason({ ...ok, components: [components[1], { type: "BUTTONS", buttons: [{ type: "FLOW", text: "Fill" }] }] })).toMatch(/button/);
+    // W15 (25 Dec 2026): a login code goes only from an automation; a picture on top and a form button can be sent.
+    expect(templateBlockedReason({ ...ok, category: "AUTHENTICATION" })).toMatch(/only by an automation/);
+    expect(templateBlockedReason({ ...ok, components: [{ type: "HEADER", format: "IMAGE" }, ...components.slice(1)] })).toBeNull();
+    expect(templateBlockedReason({ ...ok, components: [{ type: "HEADER", format: "GIF" }, ...components.slice(1)] })).toMatch(/heading/);
+    expect(templateBlockedReason({ ...ok, components: [components[1], { type: "BUTTONS", buttons: [{ type: "FLOW", text: "Fill" }] }] })).toBeNull();
+    expect(templateBlockedReason({ ...ok, components: [components[1], { type: "BUTTONS", buttons: [{ type: "ORDER_DETAILS", text: "Pay" }] }] })).toMatch(/button/);
   });
 
   it("doesn't offer a template with a part the CRM can't fill: Meta would refuse it when sent", () => {
     const ok = { status: "APPROVED", category: "MARKETING", components };
-    expect(templateBlockedReason({ ...ok, components: [components[1], { type: "CAROUSEL" }] })).toMatch(/carousel/);
-    expect(templateBlockedReason({ ...ok, components: [components[1], { type: "limited_time_offer" }] })).toMatch(/limited-time offer/);
+    // W15: a carousel and a limited-time offer can be sent when their parts are known (tests/whatsapp-template-types.test.ts).
+    expect(templateBlockedReason({ ...ok, components: [components[1], { type: "CAROUSEL" }] })).toMatch(/cards can't be read/);
+    expect(templateBlockedReason({ ...ok, components: [components[1], { type: "limited_time_offer" }] })).toBeNull();
     expect(templateBlockedReason({ ...ok, components: [components[1], { type: "SOMETHING_NEW" }] })).toMatch(/doesn't support yet/);
   });
 });

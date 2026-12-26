@@ -23,7 +23,7 @@ import { formatWorkspaceRelativeTime } from '@/lib/date-format';
 export function resolveNotificationLink(data: any): string | null {
     if (!data || typeof data !== 'object') return null;
     if (data.event === 'REPORT_SCHEDULE_APPROVAL') return '/dashboard/approvals';
-    if (data.event === 'REPORT_SCHEDULES_PAUSED' || data.event === 'REPORT_SCHEDULE_HANDED_OVER' || data.event === 'REPORT_SCHEDULE_REJECTED') return '/dashboard/reports/schedules';
+    if (data.event === 'REPORT_SCHEDULES_PAUSED' || data.event === 'REPORT_SCHEDULE_HANDED_OVER' || data.event === 'REPORT_SCHEDULE_REJECTED' || data.event === 'REPORT_SCHEDULE_APPROVAL_TAKEN_BACK') return '/dashboard/reports/schedules';
     if (data.viewId) return `/dashboard/views?viewId=${data.viewId}`;
     if (data.entityType === 'APPLICATION' && data.entityId) return `/dashboard/applications/${encodeURIComponent(data.entityId)}`;
     if (data.entityType === 'OPPORTUNITY' && data.entityId) return `/dashboard/opportunities/${data.entityId}`;

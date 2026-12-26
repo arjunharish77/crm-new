@@ -2,6 +2,7 @@
 
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
+import { AI_CONNECTION_TEST } from "@/lib/ai-spend-words";
 import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 
 // UI audit 2026-12-16 (AI-01, bug): the page used to return its load-error state from inside
@@ -38,5 +39,6 @@ export const AI_MODULES = [
 ] as const;
 
 export function aiModuleLabel(key: string): string {
+    if (key === AI_CONNECTION_TEST) return "Connection test";
     return AI_MODULES.find((item) => item.key === key)?.label ?? key;
 }

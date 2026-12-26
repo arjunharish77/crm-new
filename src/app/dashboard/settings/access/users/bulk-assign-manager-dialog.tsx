@@ -34,6 +34,8 @@ interface BulkAssignManagerDialogProps {
     isAllSelected: boolean;
     totalCount: number;
     onSuccess: () => void;
+    /** Some of the people were changed and some refused: the list is read again, the selection kept. */
+    onPartial?: () => void;
 }
 
 const formSchema = z.object({
@@ -49,6 +51,7 @@ export function BulkAssignManagerDialog({
     isAllSelected,
     totalCount,
     onSuccess,
+    onPartial,
 }: BulkAssignManagerDialogProps) {
     const [loading, setLoading] = useState(false);
     const [managers, setManagers] = useState<User[]>([]);
@@ -106,8 +109,9 @@ export function BulkAssignManagerDialog({
                 failures: failures.map((failure) => ({ label: nameOf(failure.id), reason: failure.reason })),
                 skipped: { count: userIds.length - targets.length, why: "can't be their own manager" },
             });
-            if (failures.length === 0) handleClose();
-            onSuccess();
+            // Something was refused: the window stays for another try, so the selection must stay too.
+            if (failures.length === 0) { handleClose(); onSuccess(); }
+            else onPartial?.();
         } catch (error: any) {
             toast.error(error?.message || "Failed to assign manager. Your selection has been kept; try again.");
         } finally {

@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "crypto";
 import { execute, executeAsSystem, query, queryAsSystem, queryOne, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
 import { redactForLog } from "@/lib/log-redaction";
+import { PhoneValidationError } from "@/lib/phone";
 import {
   ENGAGEMENT_TRIGGER_TYPES,
   OPEN_ESTIMATE_CAVEAT,
@@ -519,10 +520,26 @@ export async function processDueAutomationFallbacks(options: { limit?: number } 
       else if (outcome === "SKIPPED") result.skipped += 1;
     } catch (error) {
       result.failed += 1;
+      await putOffFallback(item.tenantId, item.outboxId, error).catch(() => undefined);
       logEvent("error", "automation_fallback_failed", { tenantId: item.tenantId, messageRef: item.outboxId, error: redactForLog(error instanceof Error ? error.message : String(error)).slice(0, 200) });
     }
   }
   return result;
+}
+
+// A fallback that couldn't be sent goes to the back of the line, and is given up when trying again can't help
+// (no usable number, a template that is no longer valid) or after a week. It used to stay first in line and be
+// tried every minute for ever: 100 of them stopped every other fallback (BE-16).
+async function putOffFallback(tenantId: string, outboxId: string, error: unknown) {
+  const name = error instanceof Error ? error.name : "";
+  const final = error instanceof PhoneValidationError ? "INVALID_RECIPIENT" : name === "AutomationTemplateStepInvalidError" ? "TEMPLATE_NOT_VALID" : null;
+  await withTransaction(WORKER(tenantId), (client) => execute(
+    `update "AutomationMessageLink"
+     set "fallbackState" = case when $3::text is not null or "createdAt" < now() - interval '7 days' then 'SKIPPED' else "fallbackState" end,
+         "fallbackReason" = case when $3::text is not null then $3 when "createdAt" < now() - interval '7 days' then 'NOT_SENT_IN_TIME' else "fallbackReason" end,
+         "fallbackDueAt" = now() + interval '10 minutes', "updatedAt" = clock_timestamp()
+     where "tenantId" = $1 and "outboxId" = $2 and "fallbackState" = 'DUE'`,
+    [tenantId, outboxId, final], client));
 }
 
 async function skipFallback(client: Queryable, tenantId: string, outboxId: string, reason: string) {

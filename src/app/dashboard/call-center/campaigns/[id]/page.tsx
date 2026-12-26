@@ -41,6 +41,9 @@ function CallCampaignWorkspacePageContent() {
     const [fetchError, setFetchError] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
     const [showLogOutcome, setShowLogOutcome] = useState(false);
+    // Set when the server refuses this call's outcome: it is with someone else by now (another agent took
+    // it after its retry time). The Disposition button goes, and the reason is shown in its place.
+    const [refused, setRefused] = useState<string | null>(null);
     const [dispositionGroupId, setDispositionGroupId] = useState<string | null>(null);
     const [campaign, setCampaign] = useState<{ name: string; status: string; description?: string | null } | null>(null);
     const { call, calling } = useClickToCall();
@@ -55,6 +58,7 @@ function CallCampaignWorkspacePageContent() {
     const getNext = async () => {
         setLoading(true);
         setFetchError(null);
+        setRefused(null);
         try {
             const next = await apiFetch<NextCall>(`/call-campaigns/${campaignId}/next-call`, { method: "POST" });
             if (!next) {
@@ -123,18 +127,21 @@ function CallCampaignWorkspacePageContent() {
                             <PhoneCall className="size-4" />
                             Call
                         </Button>
-                        <Button variant="outline" onClick={() => setShowLogOutcome(true)}>
-                            Disposition
-                        </Button>
+                        {refused ? null : (
+                            <Button variant="outline" onClick={() => setShowLogOutcome(true)}>
+                                Disposition
+                            </Button>
+                        )}
                         <Button variant="ghost" disabled={loading} onClick={getNext}>
                             <SkipForward className="size-4" />
                             Skip to next
                         </Button>
                     </div>
+                    {refused ? <p role="status" className="mt-3 rounded-lg border bg-muted px-3 py-2 text-sm">{refused}</p> : null}
                 </Card>
             )}
 
-            {current && (
+            {current && !refused && (
                 <LogCallOutcomeDialog
                     open={showLogOutcome}
                     onClose={() => setShowLogOutcome(false)}
@@ -145,6 +152,10 @@ function CallCampaignWorkspacePageContent() {
                     onLogged={() => {
                         setShowLogOutcome(false);
                         setCurrent(null);
+                    }}
+                    onRefused={(message) => {
+                        setShowLogOutcome(false);
+                        setRefused(message);
                     }}
                 />
             )}

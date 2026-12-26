@@ -74,12 +74,22 @@ vi.mock("@/lib/db/query", () => ({
     if (sql.includes('select name, email from "User"')) {
       return state.users.find((u) => u.id === params[0]) ?? null;
     }
-    if (sql.includes('coalesce(sum("estimatedCostUsd"), 0) as total')) {
-      const [tenantId, since] = params;
-      const total = state.usageLogs
-        .filter((log) => log.tenantId === tenantId && log.status === "SUCCESS" && log.createdAt >= since)
-        .reduce((sum, log) => sum + (Number(log.estimatedCostUsd) || 0), 0);
-      return { total: String(total) };
+    if (sql.includes('as "daySettled"')) {
+      // What the limits count (ai-spend.ts): SUCCESS and FAILED rows with a cost; a row still in
+      // flight (FAILED with the marker) is the reservation of a request running now.
+      const [tenantId, dayStart, monthStart] = params;
+      const counted = state.usageLogs.filter((log) => log.tenantId === tenantId && ["SUCCESS", "FAILED"].includes(log.status) && log.createdAt >= monthStart);
+      const inFlight = (log: any) => log.status === "FAILED" && log.errorMessage === "AI_REQUEST_IN_PROGRESS";
+      const sum = (rows: any[]) => String(rows.reduce((total, log) => total + (Number(log.estimatedCostUsd) || 0), 0));
+      return {
+        daySettled: sum(counted.filter((log) => log.createdAt >= dayStart && !inFlight(log))),
+        dayInFlight: sum(counted.filter((log) => log.createdAt >= dayStart && inFlight(log))),
+        monthSettled: sum(counted.filter((log) => !inFlight(log))),
+        monthInFlight: sum(counted.filter(inFlight)),
+      };
+    }
+    if (sql.includes('as "refusedToday"')) {
+      return { refusedToday: String(state.usageLogs.filter((log) => log.status === "BLOCKED_BUDGET").length), latest: state.usageLogs.at(-1)?.status === "BLOCKED_BUDGET" ? state.usageLogs.at(-1).errorMessage : null };
     }
     if (sql.includes('count(*) as requests, coalesce(sum')) {
       return { requests: state.usageLogs.length, tokensIn: 0, tokensOut: 0, cost: 0, avgLatencyMs: 0, failures: 0 };
@@ -114,15 +124,43 @@ vi.mock("@/lib/db/query", () => ({
       const template = state.templates.find((t) => t.id === params[4]);
       if (template) template.isActive = params[0];
     }
-    if (sql.includes('insert into "AiUsageLog"')) {
-      state.usageLogs.push({
-        id: params[0], tenantId: params[1], userId: params[2], module: params[3], promptTemplateKey: params[4],
-        entityType: params[5], entityId: params[6], tokensIn: params[7], tokensOut: params[8],
-        estimatedCostUsd: params[9], latencyMs: params[10], status: params[11], errorMessage: params[12], createdAt: params[13],
-      });
-    }
+    if (sql.includes('insert into "AiUsageLog"') || sql.includes('update "AiUsageLog"')) writeUsageLog(sql, params);
     return 1;
   }),
+}));
+
+// The two shapes of usage row: the old full insert (refusals) and the reservation that is settled later.
+function writeUsageLog(sql: string, params: any[]) {
+  if (sql.includes('update "AiUsageLog"')) {
+    const row = state.usageLogs.find((log) => log.tenantId === params[0] && log.id === params[1]);
+    if (row) Object.assign(row, { status: params[2], tokensIn: params[3], tokensOut: params[4], estimatedCostUsd: params[5], latencyMs: params[6], errorMessage: params[7] });
+  } else if (sql.includes('"tokensIn"')) {
+    state.usageLogs.push({
+      id: params[0], tenantId: params[1], userId: params[2], module: params[3], promptTemplateKey: params[4],
+      entityType: params[5], entityId: params[6], tokensIn: params[7], tokensOut: params[8],
+      estimatedCostUsd: params[9], latencyMs: params[10], status: params[11], errorMessage: params[12], createdAt: params[13],
+    });
+  } else {
+    state.usageLogs.push({
+      id: params[0], tenantId: params[1], userId: params[2], module: params[3], promptTemplateKey: params[4],
+      entityType: params[5], entityId: params[6], estimatedCostUsd: params[7], status: params[8], errorMessage: params[9], createdAt: params[10],
+    });
+  }
+}
+
+// The check-and-reserve step runs in a transaction under the workspace's lock (ai-spend.ts). Here the
+// "transaction" writes straight into the same in-memory rows; the lock itself is checked on a real
+// database (scripts/owner-answers-smoke.ts).
+const lockMock = vi.hoisted(() => ({ keys: [] as string[] }));
+vi.mock("@/lib/db/transaction", () => ({
+  withTransaction: vi.fn(async (_context: unknown, fn: (tx: { query: (sql: string, params?: any[]) => Promise<{ rows: any[] }> }) => Promise<unknown>) =>
+    fn({
+      query: async (sql: string, params: any[] = []) => {
+        if (sql.includes("pg_advisory_xact_lock")) lockMock.keys.push(String(params[0]));
+        if (sql.includes('insert into "AiUsageLog"')) writeUsageLog(sql, params);
+        return { rows: [] };
+      },
+    })),
 }));
 
 const createAuditLogMock = vi.fn(async () => undefined);
@@ -266,6 +304,25 @@ describe("AI Assistant module", () => {
       expect(state.usageLogs.at(-1)).toMatchObject({ status: "SUCCESS", tokensIn: 10, tokensOut: 5 });
     });
 
+    // Old parked minor (22 Dec 2026): current Claude models refuse a request that sets a temperature.
+    it.each([
+      ["gpt-4o-mini", 0.4],
+      ["openai/gpt-oss-120b", 0.4],
+      ["claude-opus-5-5", undefined],
+      ["anthropic/claude-sonnet-5-6", undefined],
+      ["us.anthropic.claude-haiku-5-5", undefined],
+      ["Claude-Fable-5-2", undefined],
+    ])("sends model %s the temperature %s", async (model, temperature) => {
+      enableProvider({ model });
+      mockFetchOnce({ ok: true, json: { choices: [{ message: { content: "ok" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } } });
+      const { testAiProviderConnection } = await import("@/lib/server/ai-assistant");
+      expect((await testAiProviderConnection(TENANT_USER)).ok).toBe(true);
+      const body = JSON.parse(String((global.fetch as any).mock.calls[0][1].body));
+      expect(body.model).toBe(model);
+      expect(body.temperature).toBe(temperature);
+      expect("temperature" in body).toBe(temperature !== undefined);
+    });
+
     it("does not expose the API key echoed by a rejected provider request", async () => {
       enableProvider();
       mockFetchOnce({ ok: false, status: 401, text: "Rejected sk-real-secret" });
@@ -379,6 +436,74 @@ describe("AI Assistant module", () => {
     });
   });
 
+  // Owner's answer of 26 Dec 2026: "Test connection" is counted and held to the spend limits like any other request.
+  describe("Test connection is counted", () => {
+    const test = async () => (await import("@/lib/server/ai-assistant")).testAiProviderConnection(TENANT_USER);
+    it("sets its cost aside before the provider is called, and settles one usage row to the real cost", async () => {
+      enableProvider({ model: "gpt-4o-mini", dailySpendLimitUsd: 1, maxTokensPerRequest: 1024 });
+      let whileRunning: any = null;
+      global.fetch = vi.fn(async () => {
+        whileRunning = { ...state.usageLogs[0] };
+        return new Response(JSON.stringify({ choices: [{ message: { content: "OK" } }], usage: { prompt_tokens: 1000, completion_tokens: 100 } }), { status: 200 });
+      }) as any;
+      expect(await test()).toEqual({ ok: true, message: 'Connected. Sample response: "OK"' });
+      expect(whileRunning).toMatchObject({ tenantId: "tenant-1", userId: "user-1", module: "CONNECTION_TEST", status: "FAILED", errorMessage: "AI_REQUEST_IN_PROGRESS" });
+      // The whole output allowance (1,024 tokens at $0.60 a million) and the short prompt.
+      expect(whileRunning.estimatedCostUsd).toBeGreaterThan(1024 * 0.6 / 1_000_000);
+      expect(state.usageLogs).toHaveLength(1);
+      expect(state.usageLogs[0]).toMatchObject({ module: "CONNECTION_TEST", status: "SUCCESS", tokensIn: 1000, tokensOut: 100, errorMessage: null });
+      expect(state.usageLogs[0].estimatedCostUsd).toBeCloseTo((1000 * 0.15 + 100 * 0.6) / 1_000_000, 12);
+    });
+    it("keeps the amount set aside when the provider doesn't say what it used, and when the connection breaks after sending", async () => {
+      enableProvider({ model: "gpt-4o-mini", dailySpendLimitUsd: 1, maxTokensPerRequest: 1024 });
+      global.fetch = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: "OK" } }] }), { status: 200 })) as any;
+      await test();
+      expect(state.usageLogs[0]).toMatchObject({ status: "SUCCESS", tokensIn: null, tokensOut: null });
+      expect(state.usageLogs[0].estimatedCostUsd).toBeGreaterThan(1024 * 0.6 / 1_000_000);
+      global.fetch = vi.fn(async () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } }); }) as any;
+      await test().catch(() => undefined);
+      expect(state.usageLogs[1].status).toBe("FAILED");
+      expect(state.usageLogs[1].estimatedCostUsd).toBeGreaterThan(1024 * 0.6 / 1_000_000);
+    });
+    it.each([
+      [{ dailySpendLimitUsd: 0 }, "The connection wasn't tested: this workspace's AI spend limit for today is used up. It starts again at midnight, or raise it under Limits on this page.", "AI_BUDGET_DAY_REACHED"],
+      [{ monthlySpendLimitUsd: 0 }, "The connection wasn't tested: this workspace's AI spend limit for this month is used up. It starts again on the 1st, or raise it under Limits on this page.", "AI_BUDGET_MONTH_REACHED"],
+      [{ dailySpendLimitUsd: 0.000001 }, "The connection wasn't tested: what is left of this workspace's AI spend limit for today doesn't cover a test. It starts again at midnight, or raise it under Limits on this page.", "AI_BUDGET_DAY_NOT_ENOUGH_LEFT"],
+    ])("a limit refuses it before the provider is called, and it says the connection wasn't tested (%o)", async (limits, message, code) => {
+      enableProvider(limits);
+      global.fetch = vi.fn();
+      expect(await test()).toEqual({ ok: false, blocked: true, message });
+      expect(global.fetch).not.toHaveBeenCalled();
+      expect(state.usageLogs).toHaveLength(1);
+      expect(state.usageLogs[0]).toMatchObject({ module: "CONNECTION_TEST", status: "BLOCKED_BUDGET", errorMessage: code });
+    });
+    it("a broken connection is not a refusal: the test is a failed request that cost nothing, or what nobody can know", async () => {
+      enableProvider({ dailySpendLimitUsd: 1 });
+      mockFetchOnce({ ok: false, status: 401, text: "wrong key" });
+      const wrongKey = await test();
+      expect([wrongKey.ok, wrongKey.blocked, wrongKey.message.includes("401")]).toEqual([false, undefined, true]);
+      expect(state.usageLogs[0]).toMatchObject({ module: "CONNECTION_TEST", status: "FAILED", estimatedCostUsd: null });
+      global.fetch = vi.fn().mockRejectedValue(Object.assign(new Error("Timed out"), { name: "AbortError" }));
+      expect((await test()).message).toBe("AI provider request timed out.");
+      expect(state.usageLogs[1].status).toBe("FAILED");
+      expect(state.usageLogs[1].estimatedCostUsd).toBeGreaterThan(0);
+    });
+    it("with no provider set up there is nothing to send and nothing to count", async () => {
+      enableProvider({ enabled: false, providerMode: "DISABLED", dailySpendLimitUsd: 0 });
+      global.fetch = vi.fn();
+      expect(await test()).toEqual({ ok: false, message: "AI Assistant is not enabled/configured for this tenant." });
+      expect([state.usageLogs.length, (global.fetch as any).mock.calls.length]).toEqual([0, 0]);
+    });
+    it("the CRM's own database failing is an error of ours, never shown as the provider's answer", async () => {
+      enableProvider();
+      global.fetch = vi.fn();
+      const { withTransaction } = await import("@/lib/db/transaction");
+      vi.mocked(withTransaction).mockRejectedValueOnce(new Error("connection terminated"));
+      await expect(test()).rejects.toThrow("connection terminated");
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+  });
+
   describe("guardrails", () => {
     it.each(["draft", "report"])("%s applies the configured module policy", async (kind) => {
       enableProvider({ allowedModules: [] });
@@ -422,6 +547,130 @@ describe("AI Assistant module", () => {
       expect(state.usageLogs.some((log) => log.status === "BLOCKED_BUDGET")).toBe(true);
     });
 
+    // Owner decision 9 (25 Dec 2026): the limits are counted strictly.
+    describe("spend limits, counted strictly", () => {
+      const lead = () => state.leads.push({ tenantId: "tenant-1", id: "lead-1", ownerId: null, name: "Alice" });
+      const today = () => new Date().toISOString();
+
+      it("sets the expected cost aside under the workspace's lock before calling the provider, then settles it to the real cost", async () => {
+        enableProvider({ dailySpendLimitUsd: 5, model: "claude-sonnet-5-5" });
+        lead();
+        lockMock.keys.length = 0;
+        let duringCall: any = null;
+        global.fetch = vi.fn(async () => {
+          duringCall = { ...state.usageLogs.at(-1) };
+          return new Response(JSON.stringify({ choices: [{ message: { content: "Summary" } }], usage: { prompt_tokens: 1000, completion_tokens: 500 } }), { status: 200 });
+        }) as any;
+        const { summarizeRecord } = await import("@/lib/server/ai-assistant");
+        await summarizeRecord(TENANT_USER, "LEAD", "lead-1");
+
+        expect(lockMock.keys).toEqual(["ai-spend:tenant-1"]);
+        // While the provider works, the row holds the reservation: at least the whole output allowance.
+        expect(duringCall).toMatchObject({ status: "FAILED", errorMessage: "AI_REQUEST_IN_PROGRESS" });
+        expect(duringCall.estimatedCostUsd).toBeGreaterThan((1024 / 1_000_000) * 10);
+        // Afterwards the same row holds what the request really cost.
+        expect(state.usageLogs).toHaveLength(1);
+        expect(state.usageLogs[0]).toMatchObject({ id: duringCall.id, status: "SUCCESS", tokensIn: 1000, tokensOut: 500, errorMessage: null });
+        expect(state.usageLogs[0].estimatedCostUsd).toBeCloseTo(0.007, 10);
+      });
+
+      it("counts a request that failed after the provider used tokens", async () => {
+        enableProvider({ dailySpendLimitUsd: 5, model: "claude-sonnet-5-5" });
+        lead();
+        mockFetchOnce({ ok: true, json: { choices: [{ finish_reason: "length", message: { content: "" } }], usage: { prompt_tokens: 2000, completion_tokens: 1024 } } });
+        const { summarizeRecord } = await import("@/lib/server/ai-assistant");
+        await expect(summarizeRecord(TENANT_USER, "LEAD", "lead-1")).rejects.toMatchObject({ code: "AI_PROVIDER_OUTPUT_LIMIT" });
+        expect(state.usageLogs).toHaveLength(1);
+        expect(state.usageLogs[0]).toMatchObject({ status: "FAILED", tokensIn: 2000, tokensOut: 1024 });
+        expect(state.usageLogs[0].estimatedCostUsd).toBeCloseTo((2000 / 1_000_000) * 2 + (1024 / 1_000_000) * 10, 10);
+        expect(state.usageLogs[0].errorMessage).toContain("AI_PROVIDER_OUTPUT_LIMIT");
+      });
+
+      it("keeps the amount set aside when nobody can know what a failed request cost (a timeout)", async () => {
+        enableProvider({ dailySpendLimitUsd: 5 });
+        lead();
+        let reserved = 0;
+        global.fetch = vi.fn(async () => {
+          reserved = state.usageLogs.at(-1).estimatedCostUsd;
+          throw Object.assign(new Error("Timed out"), { name: "AbortError" });
+        }) as any;
+        const { summarizeRecord } = await import("@/lib/server/ai-assistant");
+        await expect(summarizeRecord(TENANT_USER, "LEAD", "lead-1")).rejects.toMatchObject({ code: "AI_PROVIDER_TIMEOUT" });
+        expect(reserved).toBeGreaterThan(0);
+        expect(state.usageLogs[0]).toMatchObject({ status: "FAILED", estimatedCostUsd: reserved });
+        expect(state.usageLogs[0].errorMessage).not.toBe("AI_REQUEST_IN_PROGRESS");
+      });
+
+      it.each([
+        ["the provider refused the request", () => mockFetchOnce({ ok: false, status: 500, text: "internal error" })],
+        ["the provider could not be reached", () => { global.fetch = vi.fn().mockRejectedValueOnce(new Error("network down")) as any; }],
+      ])("releases the amount when %s", async (_label, arrange) => {
+        enableProvider({ dailySpendLimitUsd: 5 });
+        lead();
+        arrange();
+        const { summarizeRecord } = await import("@/lib/server/ai-assistant");
+        await expect(summarizeRecord(TENANT_USER, "LEAD", "lead-1")).rejects.toBeTruthy();
+        expect(state.usageLogs).toHaveLength(1);
+        expect(state.usageLogs[0]).toMatchObject({ status: "FAILED", estimatedCostUsd: null });
+        expect(state.usageLogs[0].errorMessage).not.toBe("AI_REQUEST_IN_PROGRESS");
+      });
+
+      it("counts failed requests that cost something, and requests still running, against the limit", async () => {
+        enableProvider({ dailySpendLimitUsd: 1 });
+        lead();
+        state.usageLogs.push({ tenantId: "tenant-1", status: "FAILED", errorMessage: "AI_PROVIDER_OUTPUT_LIMIT", estimatedCostUsd: "0.6", createdAt: today() });
+        state.usageLogs.push({ tenantId: "tenant-1", status: "FAILED", errorMessage: "AI_REQUEST_IN_PROGRESS", estimatedCostUsd: "0.39999", createdAt: today() });
+        global.fetch = vi.fn();
+        const { summarizeRecord } = await import("@/lib/server/ai-assistant");
+        const error = await summarizeRecord(TENANT_USER, "LEAD", "lead-1").catch((caught) => caught);
+        expect(error).toMatchObject({ code: "AI_BUDGET_EXCEEDED" });
+        // Refused only because of the request still running: the message says to try again.
+        expect(error.message).toMatch(/Other AI requests are running/);
+        expect(global.fetch).not.toHaveBeenCalled();
+        expect(state.usageLogs.at(-1)).toMatchObject({ status: "BLOCKED_BUDGET", errorMessage: "AI_BUDGET_DAY_NOT_ENOUGH_LEFT", estimatedCostUsd: null });
+      });
+
+      it("says in plain words that the limit is used up, and when it starts again", async () => {
+        enableProvider({ dailySpendLimitUsd: 1 });
+        lead();
+        state.usageLogs.push({ tenantId: "tenant-1", status: "SUCCESS", estimatedCostUsd: "1.5", createdAt: today() });
+        global.fetch = vi.fn();
+        const { summarizeRecord } = await import("@/lib/server/ai-assistant");
+        const error = await summarizeRecord(TENANT_USER, "LEAD", "lead-1").catch((caught) => caught);
+        expect(error.message).toBe("This workspace has used up its AI spend limit for today. It starts again at midnight. An admin can raise it in Settings › Messaging & AI › AI assistant.");
+        expect(state.usageLogs.at(-1)).toMatchObject({ status: "BLOCKED_BUDGET", errorMessage: "AI_BUDGET_DAY_REACHED" });
+      });
+
+      it("takes no lock and refuses nothing when the workspace has no limit", async () => {
+        enableProvider();
+        lead();
+        lockMock.keys.length = 0;
+        state.usageLogs.push({ tenantId: "tenant-1", status: "SUCCESS", estimatedCostUsd: "999", createdAt: today() });
+        mockFetchOnce({ ok: true, json: { choices: [{ message: { content: "Summary" } }], usage: { prompt_tokens: 10, completion_tokens: 5 } } });
+        const { summarizeRecord } = await import("@/lib/server/ai-assistant");
+        await expect(summarizeRecord(TENANT_USER, "LEAD", "lead-1")).resolves.toMatchObject({ text: "Summary" });
+        expect(lockMock.keys).toEqual([]);
+      });
+
+      it("shows admins the figure the limit counts", async () => {
+        enableProvider({ dailySpendLimitUsd: 1, monthlySpendLimitUsd: 10 });
+        state.usageLogs.push({ tenantId: "tenant-1", status: "SUCCESS", estimatedCostUsd: "0.25", createdAt: today() });
+        state.usageLogs.push({ tenantId: "tenant-1", status: "FAILED", errorMessage: "AI_PROVIDER_TIMEOUT", estimatedCostUsd: "0.5", createdAt: today() });
+        state.usageLogs.push({ tenantId: "tenant-1", status: "FAILED", errorMessage: "AI_REQUEST_IN_PROGRESS", estimatedCostUsd: "0.125", createdAt: today() });
+        state.usageLogs.push({ tenantId: "tenant-1", status: "BLOCKED_BUDGET", errorMessage: "AI_BUDGET_DAY_NOT_ENOUGH_LEFT", estimatedCostUsd: null, createdAt: today() });
+        const { getAiUsageDashboard } = await import("@/lib/server/ai-assistant");
+        const { budget, recent } = await getAiUsageDashboard(TENANT_USER);
+        expect(budget.spendToday).toBeCloseTo(0.875, 10);
+        expect(budget.spendThisMonth).toBeCloseTo(0.875, 10);
+        expect(budget.reservedNow).toBeCloseTo(0.125, 10);
+        expect(budget.refusedToday).toBe(1);
+        // Under the limit, yet the newest request was refused by it: the page must say so.
+        expect(budget.dailyAlert).toBe(true);
+        expect(budget.monthlyAlert).toBe(false);
+        expect(recent.find((row: any) => row.status === "IN_PROGRESS")).toBeTruthy();
+      });
+    });
+
     it("MODULE_DISABLED (AI_COPILOT off) rejects before touching provider settings at all", async () => {
       state.moduleEnabled = false;
       const { summarizeRecord } = await import("@/lib/server/ai-assistant");
@@ -441,6 +690,30 @@ describe("AI Assistant module", () => {
       const masked = await buildRecordContextPack(TENANT_USER, "LEAD", "lead-1", ["email"]);
       expect(masked.email).toBeUndefined();
       expect(masked.name).toBe("Alice");
+    });
+
+    // Old parked minor (final-review messaging M-2): a score stored while model scoring was on kept
+    // going into the AI's context after it was switched off.
+    it("leaves stored model scores out of the context while model scoring is off", async () => {
+      state.leads.push({ tenantId: "tenant-1", id: "lead-1", ownerId: null, name: "Alice", status: "NEW", score: 80 });
+      state.scores.push({ recordId: "lead-1", scoreBand: "HOT", conversionProbability: 0.9 });
+      const { buildRecordContextPack } = await import("@/lib/server/ai-assistant");
+
+      expect((await buildRecordContextPack(TENANT_USER, "LEAD", "lead-1", [])).predictiveScore).toMatchObject({ scoreBand: "HOT" });
+
+      vi.stubEnv("MODEL_SCORING_ENABLED", "false");
+      const queryMock = (await import("@/lib/db/query")).query as unknown as ReturnType<typeof vi.fn>;
+      queryMock.mockClear();
+      try {
+        const context = await buildRecordContextPack(TENANT_USER, "LEAD", "lead-1", []);
+        expect(context.predictiveScore).toBeNull();
+        expect(JSON.stringify(context)).not.toContain("HOT");
+        expect(queryMock.mock.calls.some((call: unknown[]) => String(call[0]).includes('from "RecordScore"'))).toBe(false);
+        // The rule score on the lead itself is not a model score and stays.
+        expect(context.score).toBe(80);
+      } finally {
+        vi.stubEnv("MODEL_SCORING_ENABLED", "true");
+      }
     });
 
     // F03 fix (WP04): buildRecordContextPack previously fetched by tenant only (no record-access

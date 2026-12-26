@@ -20,11 +20,12 @@ export function loadEmailDomainsEnabled(): Promise<boolean> {
     if (asking && asking.scope === scope) return asking.answer;
     const answer: Promise<boolean> = fetch("/api/communications/domains/settings", { credentials: "same-origin" })
         .then(async (response) => {
+            // A server error (5xx) isn't an answer: whoever asked hears that it failed, and the next page asks again.
+            if (response.status >= 500) throw new Error("EMAIL_DOMAINS_SWITCH_UNAVAILABLE");
             const body: { enabled?: boolean } | null = response.ok ? await response.json() : null;
             const enabled = body?.enabled === true;
-            // A server error (5xx) is "hidden for now", not the answer: the next page asks again.
-            // An answer that arrives after the person changed is not kept for the next one either.
-            if (response.status < 500 && sessionCacheScope() === scope) cached = { scope, enabled };
+            // An answer that arrives after the person changed is not kept for the next one.
+            if (sessionCacheScope() === scope) cached = { scope, enabled };
             return enabled;
         })
         .finally(() => { if (asking?.answer === answer) asking = null; });

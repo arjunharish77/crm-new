@@ -1,8 +1,9 @@
-import { promises as fs } from "fs";
+import { createReadStream, promises as fs } from "fs";
 import crypto from "crypto";
 import os from "os";
 import path from "path";
-import { deleteS3Object, getS3Object, putS3Object } from "@/lib/storage/s3-storage";
+import { Readable } from "stream";
+import { deleteS3Object, getS3Object, getS3ObjectStream, headS3Object, putS3Object } from "@/lib/storage/s3-storage";
 
 const DEFAULT_STORAGE_ROOT = path.join(process.cwd(), "storage");
 export type FileStorageDriver = "local" | "s3";
@@ -146,6 +147,22 @@ export async function readPrivateFile(relativePath: string) {
   const driver = getFileStorageDriver();
   if (driver === "s3") return getS3Object(normalizeStorageKey(relativePath));
   return fs.readFile(resolveLocalStoragePath(relativePath));
+}
+
+/**
+ * A large file for a download, piece by piece instead of whole in memory: its size, and `open` for all
+ * of it or for bytes `start` to `end` (inclusive). A missing file fails here, before anything is sent.
+ */
+export async function openPrivateFile(relativePath: string): Promise<{ size: number; open: (range?: { start: number; end: number }) => Promise<ReadableStream<Uint8Array>> }> {
+  if (getFileStorageDriver() === "s3") {
+    const key = normalizeStorageKey(relativePath);
+    const head = await headS3Object(key);
+    if (!head) throw Object.assign(new Error("PRIVATE_FILE_NOT_FOUND"), { code: "ENOENT" });
+    return { size: head.byteSize, open: (range) => getS3ObjectStream(key, range) };
+  }
+  const absolute = resolveLocalStoragePath(relativePath);
+  const { size } = await fs.stat(absolute);
+  return { size, open: async (range) => Readable.toWeb(createReadStream(absolute, range)) as ReadableStream<Uint8Array> };
 }
 
 export async function deletePrivateFile(relativePath: string) {

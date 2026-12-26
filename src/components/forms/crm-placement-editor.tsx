@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -28,6 +29,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useFeature } from "@/components/auth/feature-gate";
 import { isPlacementEnabled } from "@/lib/forms/module-entitlements";
+import { inWords, newRecordsAsked } from "@/lib/forms/record-questions";
 
 const CRM_PLACEMENTS = [
     { value: "LEAD_DETAIL", label: "Lead detail", helper: "Visible on an existing lead record." },
@@ -114,6 +116,8 @@ type PlacementRule = {
     conditions: Array<Record<string, any>>;
     userConditionLogic: "AND" | "OR";
     userConditions: Array<Record<string, any>>;
+    // Lead detail only: the form also makes the opportunity, activity or task it asks about.
+    alsoCreate: boolean;
 };
 
 const PLACEMENT_KEYS = ["placements", "placementRules"] as const;
@@ -187,8 +191,12 @@ export function CrmPlacementEditor({ initialForm, onSaved }: { initialForm: any;
             conditions: Array.isArray(existing?.conditions) ? existing.conditions : [],
             userConditionLogic: existing?.userConditionLogic || "AND",
             userConditions: Array.isArray(existing?.userConditions) ? existing.userConditions : [],
+            alsoCreate: existing?.alsoCreate === true,
         };
     };
+
+    // What this form asks about that a lead's page has no record of.
+    const newRecords = newRecordsAsked(Array.isArray(config.fields) ? config.fields : []).filter((module) => module !== "opportunity" || opportunityEnabled);
 
     const updateRule = (placement: string, patch: Partial<PlacementRule>) => {
         const current = ruleFor(placement);
@@ -296,6 +304,22 @@ export function CrmPlacementEditor({ initialForm, onSaved }: { initialForm: any;
                                             <Input aria-label="Order" type="number" value={rule.order} onChange={(event) => updateRule(placement.value, { order: Number(event.target.value || 0) })} />
                                         </div>
                                     </div>
+
+                                    {placement.value === "LEAD_DETAIL" && newRecords.length > 0 && (
+                                        <div className="space-y-1">
+                                            <label className="flex items-center gap-2 text-sm font-medium">
+                                                <Checkbox
+                                                    checked={rule.alsoCreate}
+                                                    aria-describedby="placement-also-create-help"
+                                                    onCheckedChange={(checked) => updateRule(placement.value, { alsoCreate: checked === true })}
+                                                />
+                                                Also create {inWords(newRecords.map((module) => `the ${module}`))}
+                                            </label>
+                                            <p id="placement-also-create-help" className="text-xs text-muted-foreground">
+                                                Every save with answers about {inWords(newRecords.map((module) => (module === "task" ? "a task" : `an ${module}`)))} adds a new one to the lead. When this is off, only the lead is saved and those answers are left out.
+                                            </p>
+                                        </div>
+                                    )}
 
                                     <div className="space-y-1.5">
                                         <Label>Visible here to</Label>

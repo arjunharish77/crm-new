@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, queryAsSystem } from "@/lib/db/query";
+import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { withTransaction } from "@/lib/db/transaction";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
 import { createUserNotification } from "@/lib/server/notifications";
@@ -202,6 +203,10 @@ export function buildWhere(user: TenantUser, filters: TaskFilters = {}, today?: 
   return { sql: `where ${clauses.join(" and ")}`, values };
 }
 
+// Whether the lead has a number that can be dialled, for "Call" in a list. The number itself isn't sent:
+// the server dials from the record.
+const LEAD_CAN_BE_CALLED = `(coalesce(phone, '') <> '' and "phoneReviewReason" is null) as "canBeCalled"`;
+
 async function rowsByIds(table: string, columns: string, ids: string[], tenantId?: string | null) {
   if (!ids.length) return [];
   return query<any>(
@@ -219,7 +224,7 @@ async function hydrate(user: TenantUser, tasks: any[]) {
   const parentTaskIds = [...new Set(tasks.map((task) => task.parentTaskId).filter(Boolean))];
   const [users, leads, opportunities, activities, parentTasks, checklistItems, dependencies, subtaskCounts] = await Promise.all([
     rowsByIds("User", "id, name, email", userIds),
-    rowsByIds("Lead", "id, name, email, company", leadIds, user.tenantId),
+    rowsByIds("Lead", "id, name, email, company, " + LEAD_CAN_BE_CALLED, leadIds, user.tenantId),
     rowsByIds("Opportunity", 'id, title, amount, "opportunityTypeId"', opportunityIds, user.tenantId),
     rowsByIds("Activity", 'id, notes, outcome, "typeId"', activityIds, user.tenantId),
     rowsByIds("Task", "id, title, status", parentTaskIds, user.tenantId),
@@ -525,13 +530,15 @@ export async function skipTaskOccurrenceForTenant(user: TenantUser, id: string) 
 // both the real-time call sites below and the periodic worker scan can safely call this
 // without needing their own separate "already logged?" check.
 async function logTaskSlaBreach(task: any, breachType: "FIRST_ACTION" | "COMPLETION") {
-  await execute(
+  const first = await queryOne<{ id: string }>(
     `insert into "TaskSlaBreach" (id, "tenantId", "taskId", "breachType", "ownerId", "breachedAt", "createdAt")
      values ($1, $2, $3, $4, $5, $6, $6)
-     on conflict ("tenantId", "taskId", "breachType") do nothing`,
+     on conflict ("tenantId", "taskId", "breachType") do nothing
+     returning id`,
     [randomUUID(), task.tenantId, task.id, breachType, task.ownerId, new Date().toISOString()],
-  ).catch(() => undefined);
-  if (task.escalateToUserId) {
+  ).catch(() => null);
+  // Told once per breach: the scheduled job used to tell them again every minute (found 25 Dec 2026).
+  if (first && task.escalateToUserId) {
     await createUserNotification({
       tenantId: task.tenantId,
       userId: task.escalateToUserId,
@@ -994,6 +1001,9 @@ export async function deleteTaskForTenant(user: TenantUser, id: string) {
   return existing;
 }
 
+// The scheduled jobs below work on rows of every workspace; each row is handled as its own workspace.
+const inWorkspace = <T>(tenantId: string, work: () => Promise<T>) => runWithTenantContext({ tenantId, userId: null, roleId: null }, work);
+
 // WP07 (F04): BACKGROUND_JOB, disposition B -- worker-invoked recurring job, discovers due
 // tasks across every tenant at once (per-task updates further down keep the ordinary
 // query()/execute() path in this pass -- see plan doc's noted bounded scope for this category).
@@ -1001,10 +1011,11 @@ export async function processDueTaskReminders(now = new Date()) {
   const tasks = await queryAsSystem<any>(
     `select ${TASK_COLUMNS} from "Task"
      where status not in ('COMPLETED', 'CANCELLED') and "reminderAt" <= $1
+     order by "reminderAt" asc
      limit 100`,
     [now.toISOString()],
   );
-  const processed = [];
+  const processed: Array<{ taskId: string }> = [];
   // The due time in the owner's workspace zone (the worker runs in UTC); one lookup per workspace per run.
   const zones = new Map<string, string>();
   const zoneFor = async (tenantId: string) => {
@@ -1012,26 +1023,31 @@ export async function processDueTaskReminders(now = new Date()) {
     return zones.get(tenantId)!;
   };
   for (const task of tasks) {
-    // reminderFiredAt is kept (unlike overdue's own emitted-flag) because
-    // processTaskReminderEscalations needs to know when the clock for escalation started.
-    const metadata = { ...(task.metadata ?? {}), reminderFiredAt: now.toISOString() };
-    await execute('update "Task" set "reminderAt" = null, metadata = $1, "updatedAt" = $2 where id = $3', [metadata, now.toISOString(), task.id]);
-    await emitTaskAutomation({ id: task.ownerId, tenantId: task.tenantId }, "REMINDER", task);
-    // Reminders always notify the owner directly -- previously a reminder only fired an
-    // automation event, so a tenant with no "notify_user" automation configured got no
-    // notification of any kind. This delivers over the existing Postgres LISTEN/NOTIFY ->
-    // SSE pipeline with no extra plumbing.
-    if (task.ownerId) {
-      await createUserNotification({
-        tenantId: task.tenantId,
-        userId: task.ownerId,
-        title: "Task reminder",
-        message: `Reminder: "${task.title}"${task.dueAt ? ` is due ${formatTenantDateTime(task.dueAt, await zoneFor(task.tenantId))}` : ""}.`,
-        data: { taskId: task.id, leadId: task.leadId, opportunityId: task.opportunityId },
-        category: "TASKS",
-      }).catch(() => undefined);
-    }
-    processed.push({ taskId: task.id });
+    await inWorkspace(task.tenantId, async () => {
+      // reminderFiredAt is kept (unlike overdue's own emitted-flag) because
+      // processTaskReminderEscalations needs to know when the clock for escalation started.
+      // Runs can overlap: whoever clears the reminder sends it.
+      const claimed = await queryOne(
+        `update "Task" set "reminderAt" = null, metadata = coalesce(metadata, '{}'::jsonb) || $1::jsonb, "updatedAt" = $2 where id = $3 and "reminderAt" <= $2 returning id`,
+        [{ reminderFiredAt: now.toISOString() }, now.toISOString(), task.id]);
+      if (!claimed) return;
+      await emitTaskAutomation({ id: task.ownerId, tenantId: task.tenantId }, "REMINDER", task);
+      // Reminders always notify the owner directly -- previously a reminder only fired an
+      // automation event, so a tenant with no "notify_user" automation configured got no
+      // notification of any kind. This delivers over the existing Postgres LISTEN/NOTIFY ->
+      // SSE pipeline with no extra plumbing.
+      if (task.ownerId) {
+        await createUserNotification({
+          tenantId: task.tenantId,
+          userId: task.ownerId,
+          title: "Task reminder",
+          message: `Reminder: "${task.title}"${task.dueAt ? ` is due ${formatTenantDateTime(task.dueAt, await zoneFor(task.tenantId))}` : ""}.`,
+          data: { taskId: task.id, leadId: task.leadId, opportunityId: task.opportunityId },
+          category: "TASKS",
+        }).catch(() => undefined);
+      }
+      processed.push({ taskId: task.id });
+    });
   }
   return { processed };
 }
@@ -1045,25 +1061,30 @@ export async function processTaskReminderEscalations(now = new Date()) {
        and "escalateToUserId" is not null
        and coalesce(metadata->>'reminderFiredAt', '') <> ''
        and coalesce(metadata->>'escalationSentAt', '') = ''
+       -- Only those whose waiting time is over. Skipping the others afterwards let 100 long waits block everyone's.
+       and case when metadata->>'reminderFiredAt' ~ '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$'
+             then (metadata->>'reminderFiredAt')::timestamptz + make_interval(mins => "escalateAfterMinutes") <= $1 else false end
+     order by "updatedAt" asc
      limit 100`,
+    [now.toISOString()],
   );
-  const processed = [];
+  const processed: Array<{ taskId: string; breachType?: string }> = [];
   for (const task of tasks) {
-    const firedAt = new Date(task.metadata.reminderFiredAt).getTime();
-    const dueAt = firedAt + Number(task.escalateAfterMinutes) * 60 * 1000;
-    if (dueAt > now.getTime()) continue;
-
-    const metadata = { ...(task.metadata ?? {}), escalationSentAt: now.toISOString() };
-    await execute('update "Task" set metadata = $1, "updatedAt" = $2 where id = $3', [metadata, now.toISOString(), task.id]);
-    await createUserNotification({
-      tenantId: task.tenantId,
-      userId: task.escalateToUserId,
-      title: "Task reminder escalation",
-      message: `"${task.title}" is still not complete since its reminder fired.`,
-      data: { taskId: task.id, ownerId: task.ownerId, leadId: task.leadId, opportunityId: task.opportunityId },
-      category: "TASKS",
-    }).catch(() => undefined);
-    processed.push({ taskId: task.id });
+    await inWorkspace(task.tenantId, async () => {
+      const claimed = await queryOne(
+        `update "Task" set metadata = coalesce(metadata, '{}'::jsonb) || $1::jsonb, "updatedAt" = $2 where id = $3 and coalesce(metadata->>'escalationSentAt', '') = '' returning id`,
+        [{ escalationSentAt: now.toISOString() }, now.toISOString(), task.id]);
+      if (!claimed) return;
+      await createUserNotification({
+        tenantId: task.tenantId,
+        userId: task.escalateToUserId,
+        title: "Task reminder escalation",
+        message: `"${task.title}" is still not complete since its reminder fired.`,
+        data: { taskId: task.id, ownerId: task.ownerId, leadId: task.leadId, opportunityId: task.opportunityId },
+        category: "TASKS",
+      }).catch(() => undefined);
+      processed.push({ taskId: task.id });
+    });
   }
   return { processed };
 }
@@ -1076,18 +1097,24 @@ export async function processOverdueTaskAutomations(now = new Date()) {
        and "dueAt" <= $1
        and coalesce(metadata->>'overdueAutomationEmittedAt', '') = ''
        and "tenantId" in (select id from "Tenant" where status = 'ACTIVE')
+     order by "dueAt" asc
      limit 100`,
     [now.toISOString()],
   );
-  const processed = [];
+  const processed: Array<{ taskId: string; breachType?: string }> = [];
   for (const task of tasks) {
-    const metadata = {
-      ...(task.metadata ?? {}),
-      overdueAutomationEmittedAt: now.toISOString(),
-    };
-    await execute('update "Task" set metadata = $1, "updatedAt" = $2 where id = $3', [metadata, now.toISOString(), task.id]);
-    await emitTaskAutomation({ id: task.ownerId, tenantId: task.tenantId }, "OVERDUE", { ...task, metadata, overdue: true });
-    processed.push({ taskId: task.id });
+    await inWorkspace(task.tenantId, async () => {
+      const metadata = {
+        ...(task.metadata ?? {}),
+        overdueAutomationEmittedAt: now.toISOString(),
+      };
+      const claimed = await queryOne(
+        `update "Task" set metadata = coalesce(metadata, '{}'::jsonb) || $1::jsonb, "updatedAt" = $2 where id = $3 and coalesce(metadata->>'overdueAutomationEmittedAt', '') = '' returning id`,
+        [{ overdueAutomationEmittedAt: now.toISOString() }, now.toISOString(), task.id]);
+      if (!claimed) return;
+      await emitTaskAutomation({ id: task.ownerId, tenantId: task.tenantId }, "OVERDUE", { ...task, metadata, overdue: true });
+      processed.push({ taskId: task.id });
+    });
   }
   return { processed };
 }
@@ -1106,13 +1133,17 @@ export async function processTaskSlaBreaches(now = new Date()) {
        and "firstActionAt" is null
        and "firstActionSlaTarget" is not null
        and "firstActionSlaTarget" <= $1
+       and not exists (select 1 from "TaskSlaBreach" b where b."tenantId" = "Task"."tenantId" and b."taskId" = "Task".id and b."breachType" = 'FIRST_ACTION')
+     order by "firstActionSlaTarget" asc
      limit 100`,
     [nowIso],
   );
-  const processed = [];
+  const processed: Array<{ taskId: string; breachType?: string }> = [];
   for (const task of firstActionMissed) {
-    await logTaskSlaBreach(task, "FIRST_ACTION");
-    processed.push({ taskId: task.id, breachType: "FIRST_ACTION" });
+    await inWorkspace(task.tenantId, async () => {
+      await logTaskSlaBreach(task, "FIRST_ACTION");
+      processed.push({ taskId: task.id, breachType: "FIRST_ACTION" });
+    });
   }
 
   const overdueOpen = await queryAsSystem<any>(
@@ -1121,13 +1152,16 @@ export async function processTaskSlaBreaches(now = new Date()) {
        and "slaTarget" is not null
        and "slaTarget" <= $1
        and "slaStatus" is distinct from 'BREACHED'
+     order by "slaTarget" asc
      limit 100`,
     [nowIso],
   );
   for (const task of overdueOpen) {
-    await execute('update "Task" set "slaStatus" = $1, "updatedAt" = $2 where id = $3', ["BREACHED", nowIso, task.id]);
-    await logTaskSlaBreach(task, "COMPLETION");
-    processed.push({ taskId: task.id, breachType: "COMPLETION" });
+    await inWorkspace(task.tenantId, async () => {
+      await execute('update "Task" set "slaStatus" = $1, "updatedAt" = $2 where id = $3', ["BREACHED", nowIso, task.id]);
+      await logTaskSlaBreach(task, "COMPLETION");
+      processed.push({ taskId: task.id, breachType: "COMPLETION" });
+    });
   }
   return { processed };
 }

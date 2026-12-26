@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { getPartnerInvoicePdfSignedUrl } from "@/lib/server/partner-invoices";
 import { forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { recordDirectDownload } from "@/lib/server/download-audit";
 
 export async function GET(
   request: Request,
@@ -21,6 +22,8 @@ export async function GET(
     }
 
     if ("file" in result && result.file) {
+      // Shown in Settings › Security & compliance › Export activity (owner decision 10, 25 Dec 2026).
+      await recordDirectDownload(user, "PARTNER_INVOICE", id);
       const contentType = result.contentType || "application/pdf";
       const friendlyName = (result.invoiceNumber || id).replace(/[^a-zA-Z0-9._-]/g, "-");
       return new NextResponse(new Uint8Array(result.file), {

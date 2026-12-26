@@ -389,8 +389,8 @@ export async function sendManualRecordEmail(user: ComposerUser, raw: unknown): P
  * Do not Email, template, route, sender) and the content composed and sanitized again.
  */
 export async function executeApprovedManualEmail(requester: { id: string; tenantId: string | null }, payload: Record<string, unknown>) {
-  const { getCurrentUserById } = await import("@/lib/repositories/auth-admin-postgres");
-  const loaded = (await getCurrentUserById(requester.id)) as (ComposerUser & { status?: string | null; deletedAt?: string | null }) | null;
+  const { getActingUserById } = await import("@/lib/server/acting-user");
+  const loaded = (await getActingUserById(requester.id)) as (ComposerUser & { status?: string | null; deletedAt?: string | null }) | null;
   if (!loaded || !requester.tenantId || loaded.tenantId !== requester.tenantId || loaded.deletedAt || (loaded.status && loaded.status !== "ACTIVE")) {
     throw new ManualEmailError("APPROVAL_REQUESTER_INVALID");
   }

@@ -3,7 +3,7 @@ import { hostname } from "os";
 import { withTransaction } from "@/lib/db/transaction";
 import { queryAsSystem, type Queryable } from "@/lib/db/query";
 import { redactForLog } from "@/lib/log-redaction";
-import { getCurrentUserById } from "@/lib/repositories/auth-admin-postgres";
+import { getActingUserById } from "@/lib/server/acting-user";
 import { loadEffectivePurposes } from "@/lib/server/comm-preferences";
 import { campaignRightsFor } from "@/lib/communication-campaigns/state-machine";
 import {
@@ -92,7 +92,7 @@ export type AudienceOwner = AudienceUser & { status?: string | null; deletedAt?:
  */
 export async function loadExecutionOwner(tenantId: string, userId: string | null): Promise<{ owner: AudienceOwner } | { hold: AudienceHoldReason }> {
   if (!userId) return { hold: "OWNER_INACTIVE" };
-  const user = (await getCurrentUserById(userId)) as AudienceOwner | null;
+  const user = (await getActingUserById(userId)) as AudienceOwner | null;
   if (!user || user.tenantId !== tenantId || user.deletedAt || (user.status ?? "ACTIVE") !== "ACTIVE") return { hold: "OWNER_INACTIVE" };
   if (!campaignRightsFor(user).manage) return { hold: "OWNER_FORBIDDEN" };
   return { owner: user };

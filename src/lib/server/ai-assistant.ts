@@ -16,6 +16,12 @@ import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import { decryptSecretAtRest, encryptSecretAtRest, looksSealedSecret, type SecretContext } from "@/lib/server/secret-encryption";
 import { credentialRef } from "@/lib/server/secret-locations";
 import { mergeSecretBag } from "@/lib/server/secret-bag-merge";
+import { getTenantTimeZone } from "@/lib/server/date-format";
+import {
+  AI_SPEND_IN_PROGRESS, AI_SPEND_IN_PROGRESS_SQL, AI_SPEND_IN_PROGRESS_STALE_MS, AiSpendBlockedError, aiSpendTestBlockedMessage, aiSpendWindows, estimateAiInputTokens,
+  failedRequestCost, readAiSpend, reserveAiSpend, settleAiSpend, type AiFailureUsage,
+} from "@/lib/server/ai-spend";
+import { AI_CONNECTION_TEST } from "@/lib/ai-spend-words";
 
 type Channel = "EMAIL" | "WHATSAPP" | "SMS";
 
@@ -179,10 +185,24 @@ export async function upsertAiProviderSettingsForTenant(user: TenantUser, input:
 
 export class AiProviderError extends Error {
   code: string;
-  constructor(code: string, message: string, readonly diagnostics?: Record<string, string | number | boolean>) {
+  // What the failed request cost at the provider (ai-spend.ts): nothing, the tokens it reported, or
+  // nobody can know. The spend limits count the last two.
+  constructor(code: string, message: string, readonly diagnostics?: Record<string, string | number | boolean>, readonly usage: AiFailureUsage = "NONE") {
     super(message);
     this.code = code;
   }
+}
+
+/** The tokens a provider's answer says it used, when it says so. */
+function reportedUsage(data: any): AiFailureUsage {
+  const tokensIn = Number(data?.usage?.prompt_tokens);
+  const tokensOut = Number(data?.usage?.completion_tokens);
+  if (!Number.isFinite(tokensIn) && !Number.isFinite(tokensOut)) return "UNKNOWN";
+  return { tokensIn: Math.max(0, tokensIn || 0), tokensOut: Math.max(0, tokensOut || 0) };
+}
+
+function maxOutputTokens(settings: any): number {
+  return Math.min(AI_MAX_TOKENS_PER_REQUEST, settings.maxTokensPerRequest || 1024);
 }
 
 function aiFailureLogMessage(error: unknown): string {
@@ -192,16 +212,29 @@ function aiFailureLogMessage(error: unknown): string {
     : message;
 }
 
-type ChatCompletionResult = { text: string; tokensIn: number; tokensOut: number };
+/** `usage`: "UNKNOWN" when the provider answered without saying what it used (some self-hosted ones do). */
+type ChatCompletionResult = { text: string; tokensIn: number; tokensOut: number; usage: AiFailureUsage };
 
 const AI_RESPONSE_MAX_BYTES = 1024 * 1024;
 
+// The sampling settings sent with a chat request. Current Claude models answer 400 to a request that
+// sets a temperature (found 22 Dec 2026 in the voice-bot test), so a workspace that points this
+// OpenAI-style connection at a Claude model gets none, under whatever name its gateway uses
+// ("claude-...", "anthropic/claude-...", "anthropic.claude-..."). Every other model keeps 0.4.
+export function chatSamplingParams(model: unknown): { temperature?: number } {
+  return /claude/i.test(String(model ?? "")) ? {} : { temperature: 0.4 };
+}
+
+const providerIsSetUp = (settings: any) => Boolean(settings.enabled && settings.providerMode !== "DISABLED" && settings.endpointUrl);
+
 async function callChatCompletion(settings: any, messages: Array<{ role: string; content: string }>): Promise<ChatCompletionResult> {
-  if (!settings.enabled || settings.providerMode === "DISABLED" || !settings.endpointUrl) {
+  if (!providerIsSetUp(settings)) {
     throw new AiProviderError("AI_NOT_CONFIGURED", "AI Assistant is not enabled/configured for this tenant.");
   }
 
   const apiKey = settings.secretConfig?.apiKey ? String(settings.secretConfig.apiKey) : null;
+  // True once the provider has answered 2xx: from then on it has done the work, whatever happens next.
+  let answered = false;
 
   try {
     // The tenant-configured AI provider endpoint gets the tenant's own provider API key, so the
@@ -221,8 +254,8 @@ async function callChatCompletion(settings: any, messages: Array<{ role: string;
       body: JSON.stringify({
         model: settings.model || "default",
         messages,
-        max_tokens: Math.min(AI_MAX_TOKENS_PER_REQUEST, settings.maxTokensPerRequest || 1024),
-        temperature: 0.4,
+        max_tokens: maxOutputTokens(settings),
+        ...chatSamplingParams(settings.model),
         ...(groqReasoningModel ? { reasoning_effort: "low" } : {}),
       }),
     }, { timeoutMs: Math.min(AI_MAX_TIMEOUT_MS, settings.timeoutMs || 30000), maxResponseBytes: AI_RESPONSE_MAX_BYTES });
@@ -236,6 +269,7 @@ async function callChatCompletion(settings: any, messages: Array<{ role: string;
       throw new AiProviderError("AI_PROVIDER_ERROR", `AI provider returned ${response.status}: ${safeBody.slice(0, 300)}`);
     }
 
+    answered = true;
     const data = JSON.parse(response.text);
     const text = data?.choices?.[0]?.message?.content;
     if (typeof text !== "string" || !text.trim()) {
@@ -247,33 +281,52 @@ async function callChatCompletion(settings: any, messages: Array<{ role: string;
         completionTokens: Math.max(0, Number(data?.usage?.completion_tokens) || 0),
       };
       if (data?.choices?.[0]?.finish_reason === "length") {
-        throw new AiProviderError("AI_PROVIDER_OUTPUT_LIMIT", "The AI provider reached the output token limit before producing an answer. Increase the output token limit or use a model with a smaller reasoning budget.", diagnostics);
+        throw new AiProviderError("AI_PROVIDER_OUTPUT_LIMIT", "The AI provider reached the output token limit before producing an answer. Increase the output token limit or use a model with a smaller reasoning budget.", diagnostics, reportedUsage(data));
       }
-      throw new AiProviderError("AI_PROVIDER_EMPTY_RESPONSE", "AI provider returned an empty response.", diagnostics);
+      throw new AiProviderError("AI_PROVIDER_EMPTY_RESPONSE", "AI provider returned an empty response.", diagnostics, reportedUsage(data));
     }
 
     return {
       text: text.trim(),
       tokensIn: Number(data?.usage?.prompt_tokens) || 0,
       tokensOut: Number(data?.usage?.completion_tokens) || 0,
+      usage: reportedUsage(data),
     };
   } catch (error) {
     if (error instanceof AiProviderError) throw error;
+    // A request that timed out, an answer too long to read, or one that can't be read as JSON: the
+    // provider may well have done the work, and nobody can know how much.
     if (error instanceof OutboundTimeoutError) {
-      throw new AiProviderError("AI_PROVIDER_TIMEOUT", "AI provider request timed out.");
+      throw new AiProviderError("AI_PROVIDER_TIMEOUT", "AI provider request timed out.", undefined, "UNKNOWN");
     }
-    throw new AiProviderError("AI_PROVIDER_UNREACHABLE", "Could not reach the configured AI provider.");
+    // So may one whose connection broke after the request had gone out.
+    const failure = error as { code?: string; cause?: { code?: string } } | null;
+    const brokeOff = ["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"].includes(String(failure?.cause?.code ?? failure?.code ?? ""));
+    const maybeBilled = answered || brokeOff || (error instanceof Error && error.message === "OUTBOUND_RESPONSE_TOO_LARGE");
+    throw new AiProviderError("AI_PROVIDER_UNREACHABLE", "Could not reach the configured AI provider.", undefined, maybeBilled ? "UNKNOWN" : "NONE");
   }
 }
 
-export async function testAiProviderConnection(user: TenantUser) {
+/**
+ * "Test connection" in the settings: a real request to the saved provider, counted like every other one
+ * (owner's answer of 26 Dec 2026): its cost is set aside first, a spend limit can refuse it, and it has its row
+ * in Usage and cost, as a connection test. `blocked`: a limit refused it, so nothing was sent and the
+ * connection itself is neither good nor bad.
+ */
+export async function testAiProviderConnection(user: TenantUser): Promise<{ ok: boolean; message: string; blocked?: true }> {
   const tenantId = await requireAiEnabled(user);
   const settings = await getRawAiProviderSettings(tenantId);
   try {
-    const result = await callChatCompletion(settings, [{ role: "user", content: "Reply with the single word: OK" }]);
+    const messages = [{ role: "user", content: "Reply with the single word: OK" }];
+    // Nothing to ask and nothing to count when no provider is set up: callChatCompletion says so.
+    const result = providerIsSetUp(settings)
+      ? await callChatCompletionCounted(settings, { tenantId, userId: user.id, module: AI_CONNECTION_TEST }, messages, aiSpendTestBlockedMessage)
+      : await callChatCompletion(settings, messages);
     return { ok: true, message: `Connected. Sample response: "${result.text.slice(0, 80)}"` };
   } catch (error) {
-    return { ok: false, message: error instanceof Error ? error.message : "Connection test failed" };
+    // Only the provider's own answers are the result of a test. Our database failing is an error of ours (500).
+    if (!(error instanceof AiProviderError)) throw error;
+    return error.code === "AI_BUDGET_EXCEEDED" ? { ok: false, blocked: true, message: error.message } : { ok: false, message: error.message };
   }
 }
 
@@ -317,12 +370,36 @@ function estimateCostUsd(model: string | null, tokensIn: number, tokensOut: numb
   return estimateAiCostUsd(model, tokensIn, tokensOut).costUsd;
 }
 
-async function getSpendSinceUsd(tenantId: string, since: Date) {
-  const row = await queryOne<{ total: string }>(
-    `select coalesce(sum("estimatedCostUsd"), 0) as total from "AiUsageLog" where "tenantId" = $1 and status = 'SUCCESS' and "createdAt" >= $2`,
-    [tenantId, since.toISOString()],
-  );
-  return Number(row?.total ?? 0);
+// One provider request, counted (ai-spend.ts): the expected cost is set aside first, under the
+// workspace's lock, and the row is settled to what the request really cost. Throws AI_BUDGET_EXCEEDED
+// before the provider is called when a limit doesn't cover the request.
+type CountedRequest = { tenantId: string; userId: string; module: string; promptTemplateKey?: string | null; entityType?: string | null; entityId?: string | null };
+
+async function callChatCompletionCounted(settings: any, request: CountedRequest, messages: Array<{ role: string; content: string }>, blockedMessage?: (decision: AiSpendBlockedError["decision"]) => string): Promise<ChatCompletionResult> {
+  const price = (tokensIn: number, tokensOut: number) => estimateCostUsd(settings.model ?? null, tokensIn, tokensOut);
+  let reservation;
+  try {
+    reservation = await reserveAiSpend({
+      ...request,
+      expectedUsd: price(estimateAiInputTokens(messages), maxOutputTokens(settings)),
+      dailyLimitUsd: settings.dailySpendLimitUsd ?? null,
+      monthlyLimitUsd: settings.monthlySpendLimitUsd ?? null,
+    });
+  } catch (error) {
+    if (error instanceof AiSpendBlockedError) throw new AiProviderError("AI_BUDGET_EXCEEDED", blockedMessage ? blockedMessage(error.decision) : error.message);
+    throw error;
+  }
+  const startedAt = Date.now();
+  try {
+    const result = await callChatCompletion(settings, messages);
+    // Without the provider's figures the amount set aside stays counted; as nothing, a limit would never be reached.
+    await settleAiSpend(reservation, { status: "SUCCESS", ...failedRequestCost(result.usage, reservation.reservedUsd, price), latencyMs: Date.now() - startedAt });
+    return result;
+  } catch (error) {
+    const usage: AiFailureUsage = error instanceof AiProviderError ? error.usage : "UNKNOWN";
+    await settleAiSpend(reservation, { status: "FAILED", ...failedRequestCost(usage, reservation.reservedUsd, price), latencyMs: Date.now() - startedAt, errorMessage: aiFailureLogMessage(error) });
+    throw error;
+  }
 }
 
 async function logUsage(input: {
@@ -353,14 +430,15 @@ async function logUsage(input: {
 export async function getAiUsageDashboard(user: TenantUser) {
   const tenantId = await requireAiEnabled(user);
   const now = new Date();
-  const dayStart = new Date(now); dayStart.setUTCHours(0, 0, 0, 0);
-  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  // The workspace's own day and month, the same windows the limits use (ai-spend.ts).
+  const timeZone = await getTenantTimeZone(tenantId);
+  const windows = aiSpendWindows(now, timeZone);
 
-  const [totals, byModule, byUser, recent, settings] = await Promise.all([
+  const [totals, byModule, byUser, recentRows, settings, spend, refused] = await Promise.all([
     queryOne<any>(
       `select count(*) as requests, coalesce(sum("tokensIn"),0) as "tokensIn", coalesce(sum("tokensOut"),0) as "tokensOut",
               coalesce(sum("estimatedCostUsd"),0) as cost, coalesce(avg("latencyMs"),0) as "avgLatencyMs",
-              count(*) filter (where status = 'FAILED') as failures
+              count(*) filter (where status = 'FAILED' and not ${AI_SPEND_IN_PROGRESS_SQL}) as failures
        from "AiUsageLog" where "tenantId" = $1`,
       [tenantId],
     ),
@@ -380,10 +458,32 @@ export async function getAiUsageDashboard(user: TenantUser) {
       [tenantId],
     ),
     getRawAiProviderSettings(tenantId),
+    readAiSpend(tenantId, windows),
+    // Requests refused by a limit today, and which limit refused the newest request of the month (if it
+    // was refused at all): a limit refuses a request it can't cover, so spend can stop short of it.
+    queryOne<{ refusedToday: string; latest: string | null }>(
+      `select count(*) filter (where status = 'BLOCKED_BUDGET' and "createdAt" >= $2) as "refusedToday",
+              (select case when status = 'BLOCKED_BUDGET' then coalesce("errorMessage", 'AI_BUDGET') else null end
+                 from "AiUsageLog" where "tenantId" = $1 and "createdAt" >= $3 and status in ('SUCCESS', 'FAILED', 'BLOCKED_BUDGET')
+                 order by "createdAt" desc limit 1) as latest
+       from "AiUsageLog" where "tenantId" = $1 and "createdAt" >= $2`,
+      [tenantId, windows.dayStart.toISOString(), windows.monthStart.toISOString()],
+    ),
   ]);
 
-  const spendToday = await getSpendSinceUsd(tenantId, dayStart);
-  const spendThisMonth = await getSpendSinceUsd(tenantId, monthStart);
+  // A request still running shows as such; one that never came back is a failure with its amount kept.
+  const recent = recentRows.map((row) => {
+    if (row.status !== "FAILED" || row.errorMessage !== AI_SPEND_IN_PROGRESS) return row;
+    const running = now.getTime() - new Date(row.createdAt).getTime() < AI_SPEND_IN_PROGRESS_STALE_MS;
+    return running ? { ...row, status: "IN_PROGRESS", errorMessage: null } : { ...row, errorMessage: "The request never finished. The amount set aside for it stays counted." };
+  });
+
+  // The figures an admin sees are exactly what the limits count: settled requests and those running now.
+  const spendToday = spend.day.settledUsd + spend.day.inFlightUsd;
+  const spendThisMonth = spend.month.settledUsd + spend.month.inFlightUsd;
+  const dailyLimit = settings.dailySpendLimitUsd != null ? Number(settings.dailySpendLimitUsd) : null;
+  const monthlyLimit = settings.monthlySpendLimitUsd != null ? Number(settings.monthlySpendLimitUsd) : null;
+  const latestRefusal = String(refused?.latest ?? "");
 
   return {
     totals,
@@ -393,11 +493,16 @@ export async function getAiUsageDashboard(user: TenantUser) {
     budget: {
       spendToday,
       spendThisMonth,
+      reservedNow: spend.month.inFlightUsd,
+      refusedToday: Number(refused?.refusedToday ?? 0),
+      timeZone,
+      dayStartedAt: windows.dayStart.toISOString(),
+      monthStartedAt: windows.monthStart.toISOString(),
       costIsEstimate: priceForModel(settings.model ?? null).estimated,
       dailySpendLimitUsd: settings.dailySpendLimitUsd,
       monthlySpendLimitUsd: settings.monthlySpendLimitUsd,
-      dailyAlert: settings.dailySpendLimitUsd != null && spendToday >= Number(settings.dailySpendLimitUsd),
-      monthlyAlert: settings.monthlySpendLimitUsd != null && spendThisMonth >= Number(settings.monthlySpendLimitUsd),
+      dailyAlert: dailyLimit != null && (spendToday >= dailyLimit || latestRefusal.startsWith("AI_BUDGET_DAY")),
+      monthlyAlert: monthlyLimit != null && (spendThisMonth >= monthlyLimit || latestRefusal.startsWith("AI_BUDGET_MONTH")),
     },
   };
 }
@@ -604,11 +709,15 @@ export async function buildRecordContextPack(user: TenantUser, entityTypeInput: 
        order by "createdAt" desc limit 5`,
       [tenantId, entityType, entityId],
     ),
-    query<any>(
-      `select "scoreBand", "conversionProbability", "winProbability", "stallRisk", "topDrivers", "nextBestAction" from "RecordScore"
-       where "tenantId" = $1 and "recordType" = $2 and "recordId" = $3 order by "calculatedAt" desc limit 1`,
-      [tenantId, entityType, entityId],
-    ),
+    // Model scores are read only while model scoring is switched on: a score stored before it was
+    // switched off is not shown on the record any more, so it must not reach the AI's answer either.
+    isModelScoringEnabled()
+      ? query<any>(
+          `select "scoreBand", "conversionProbability", "winProbability", "stallRisk", "topDrivers", "nextBestAction" from "RecordScore"
+           where "tenantId" = $1 and "recordType" = $2 and "recordId" = $3 order by "calculatedAt" desc limit 1`,
+          [tenantId, entityType, entityId],
+        )
+      : Promise.resolve([] as any[]),
   ]);
 
   const activities = activityRows.map(({ typeId, ...activity }) => {
@@ -694,17 +803,8 @@ async function enforceAiRequestPolicy(user: TenantUser, settings: any, module: s
     throw new AiProviderError("AI_RATE_LIMITED", `You've reached your AI request limit. Try again in about ${minutes} minute${minutes === 1 ? "" : "s"}.`);
   }
 
-  const dayStart = new Date(); dayStart.setUTCHours(0, 0, 0, 0);
-  const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
-  if (settings.dailySpendLimitUsd != null && (await getSpendSinceUsd(tenantId, dayStart)) >= Number(settings.dailySpendLimitUsd)) {
-    await logUsage({ tenantId, userId: user.id, module, entityType: normalizedEntityType, entityId, status: "BLOCKED_BUDGET" });
-    throw new AiProviderError("AI_BUDGET_EXCEEDED", "This tenant's daily AI spend limit has been reached.");
-  }
-  if (settings.monthlySpendLimitUsd != null && (await getSpendSinceUsd(tenantId, monthStart)) >= Number(settings.monthlySpendLimitUsd)) {
-    await logUsage({ tenantId, userId: user.id, module, entityType: normalizedEntityType, entityId, status: "BLOCKED_BUDGET" });
-    throw new AiProviderError("AI_BUDGET_EXCEEDED", "This tenant's monthly AI spend limit has been reached.");
-  }
-
+  // The spend limits are checked where the provider is called (callChatCompletionCounted): the check
+  // needs the prompt, and it sets the expected cost aside in the same step.
 }
 
 async function runBuiltInPrompt(
@@ -725,22 +825,12 @@ async function runBuiltInPrompt(
   const context = await buildRecordContextPack(user, normalizedEntityType, entityId, blockedFields);
   const rendered = renderTemplate(template.template, { entityType: normalizedEntityType, context: JSON.stringify(context, null, 2), ...extraVariables });
 
-  const startedAt = Date.now();
-  try {
-    const result = await callChatCompletion(settings, [{ role: "user", content: rendered }]);
-    const estimatedCostUsd = estimateCostUsd(settings.model, result.tokensIn, result.tokensOut);
-    await logUsage({
-      tenantId, userId: user.id, module, promptTemplateKey: module, entityType: normalizedEntityType, entityId,
-      tokensIn: result.tokensIn, tokensOut: result.tokensOut, estimatedCostUsd, latencyMs: Date.now() - startedAt, status: "SUCCESS",
-    });
-    return { text: result.text };
-  } catch (error) {
-    await logUsage({
-      tenantId, userId: user.id, module, promptTemplateKey: module, entityType: normalizedEntityType, entityId,
-      latencyMs: Date.now() - startedAt, status: "FAILED", errorMessage: aiFailureLogMessage(error),
-    });
-    throw error;
-  }
+  const result = await callChatCompletionCounted(
+    settings,
+    { tenantId, userId: user.id, module, promptTemplateKey: module, entityType: normalizedEntityType, entityId },
+    [{ role: "user", content: rendered }],
+  );
+  return { text: result.text };
 }
 
 export async function runRecordWorkflow(user: TenantUser, workflow: AiRecordWorkflow, entityType: string, entityId: string) {
@@ -800,22 +890,14 @@ export async function draftCommunicationVariants(
       instructions: input.instructions || "(none)",
       context: JSON.stringify(context, null, 2),
     });
-    const startedAt = Date.now();
     try {
-      const result = await callChatCompletion(settings, [{ role: "user", content: `${rendered}\n\n(Provide variant ${i + 1} of ${variantCount}; make it distinct from any earlier variant.)` }]);
-      const estimatedCostUsd = estimateCostUsd(settings.model, result.tokensIn, result.tokensOut);
-      await logUsage({
-        tenantId, userId: user.id, module: "DRAFT_COMMUNICATION", promptTemplateKey: "draft_follow_up",
-        entityType: input.entityType, entityId: input.entityId, tokensIn: result.tokensIn, tokensOut: result.tokensOut,
-        estimatedCostUsd, latencyMs: Date.now() - startedAt, status: "SUCCESS",
-      });
+      const result = await callChatCompletionCounted(
+        settings,
+        { tenantId, userId: user.id, module: "DRAFT_COMMUNICATION", promptTemplateKey: "draft_follow_up", entityType: input.entityType, entityId: input.entityId },
+        [{ role: "user", content: `${rendered}\n\n(Provide variant ${i + 1} of ${variantCount}; make it distinct from any earlier variant.)` }],
+      );
       variants.push(result.text);
     } catch (error) {
-      await logUsage({
-        tenantId, userId: user.id, module: "DRAFT_COMMUNICATION", promptTemplateKey: "draft_follow_up",
-        entityType: input.entityType, entityId: input.entityId, latencyMs: Date.now() - startedAt, status: "FAILED",
-        errorMessage: aiFailureLogMessage(error),
-      });
       if (variants.length === 0) throw error;
       break;
     }
@@ -918,20 +1000,11 @@ export async function generateNlReportDefinition(user: TenantUser, prompt: strin
   const template = await resolvePromptTemplate(tenantId, "nl_report_definition");
   const rendered = renderTemplate(template.template, { catalog: JSON.stringify(catalog), prompt });
 
-  const startedAt = Date.now();
-  let result: ChatCompletionResult;
-  try {
-    result = await callChatCompletion(settings, [{ role: "system", content: AI_REPORT_CONTRACT + "\nCurrent UTC date: " + new Date().toISOString().slice(0, 10) }, { role: "user", content: rendered }]);
-  } catch (error) {
-    await logUsage({ tenantId, userId: user.id, module: "NL_REPORT", latencyMs: Date.now() - startedAt, status: "FAILED", errorMessage: aiFailureLogMessage(error) });
-    throw error;
-  }
-
-  const estimatedCostUsd = estimateCostUsd(settings.model, result.tokensIn, result.tokensOut);
-  await logUsage({
-    tenantId, userId: user.id, module: "NL_REPORT", promptTemplateKey: "nl_report_definition",
-    tokensIn: result.tokensIn, tokensOut: result.tokensOut, estimatedCostUsd, latencyMs: Date.now() - startedAt, status: "SUCCESS",
-  });
+  const result = await callChatCompletionCounted(
+    settings,
+    { tenantId, userId: user.id, module: "NL_REPORT", promptTemplateKey: "nl_report_definition" },
+    [{ role: "system", content: AI_REPORT_CONTRACT + "\nCurrent UTC date: " + new Date().toISOString().slice(0, 10) }, { role: "user", content: rendered }],
+  );
 
   let definition: unknown;
   try {

@@ -69,10 +69,12 @@ const FIGURES: Record<CampaignEngine, string> = {
     ) f on true`,
   LEGACY: `left join lateral (
       select nullif(count(distinct (r."entityType", r."entityId")), 0)::int as audience,
-             nullif(count(*) filter (where o.status = 'SENT'), 0)::int as sent,
+             nullif(count(*) filter (where o.status = 'SENT' or w.status in ('ACCEPTED', 'SENT', 'DELIVERED', 'READ')), 0)::int as sent,
              (c."launchState"->>'startedAt') as "sentAt"
         from "MarketingCampaignRecipient" r
         left join "CommunicationOutbox" o on o."tenantId" = r."tenantId" and o.id = r."outboxId"
+        -- A campaign through the workspace's own WhatsApp account (W11): its message is a chat message.
+        left join public."WhatsAppMessage" w on w."tenantId" = r."tenantId" and w.id = r.metadata ->> 'whatsappMessageId'
        where r."tenantId" = c."tenantId" and r."campaignId" = c.id
     ) f on true`,
 };

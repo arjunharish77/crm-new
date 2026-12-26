@@ -18,6 +18,41 @@ const TYPES: Record<string, FileType> = {
   ppt: doc("application/vnd.ms-powerpoint"), pptx: doc("application/vnd.openxmlformats-officedocument.presentationml.presentation"),
 };
 export const FILE_ACCEPT = Object.keys(TYPES).map((extension) => `.${extension}`).join(",");
+
+/**
+ * What the picture, video or file on top of a template takes (W15; Meta's template reference, read 26 Dec
+ * 2026): a JPG or PNG picture, an MP4 or 3GP video, or a document. The size limits are the chat's.
+ */
+export type HeaderMedia = "IMAGE" | "VIDEO" | "DOCUMENT";
+export function headerFileFits(media: HeaderMedia, mimeType: string, kind: FileKind): boolean {
+  if (media === "IMAGE") return mimeType === "image/jpeg" || mimeType === "image/png";
+  if (media === "VIDEO") return kind === "VIDEO";
+  return kind === "DOCUMENT";
+}
+/** For a file picker: the endings a heading of this kind takes. */
+export const headerAccept = (media: HeaderMedia) => Object.entries(TYPES).filter(([, type]) => headerFileFits(media, type.mimeType, type.kind)).map(([extension]) => `.${extension}`).join(",");
+/** In words, for the line under a file picker. */
+export const HEADER_FILE_HELP: Record<HeaderMedia, string> = { IMAGE: "A JPG or PNG picture, up to 5 MB.", VIDEO: "An MP4 video, up to 16 MB.", DOCUMENT: "A PDF, Word, Excel, PowerPoint or text file, up to 25 MB." };
+/**
+ * The sample of a heading's picture, video or file that Meta reviews a new template with (owner, 26 Dec
+ * 2026). It is given to Meta through its Resumable Upload API, which takes fewer types than a heading can
+ * later be sent with: PDF, JPG, PNG and MP4 only (Meta's "Upload a file" guide, read 26 Dec 2026). The size
+ * limits are the heading's own.
+ */
+const SAMPLE_TYPES = new Set(["application/pdf", "image/jpeg", "image/png", "video/mp4"]);
+export const sampleFileFits = (media: HeaderMedia, mimeType: string, kind: FileKind) => SAMPLE_TYPES.has(mimeType) && headerFileFits(media, mimeType, kind);
+/** For a file picker: the endings a sample of this kind may have. */
+export const sampleAccept = (media: HeaderMedia) => Object.entries(TYPES).filter(([, type]) => sampleFileFits(media, type.mimeType, type.kind)).map(([extension]) => `.${extension}`).join(",");
+export const SAMPLE_FILE_HELP: Record<HeaderMedia, string> = { IMAGE: "A JPG or PNG picture, up to 5 MB.", VIDEO: "An MP4 video, up to 16 MB.", DOCUMENT: "A PDF, up to 25 MB." };
+export const SAMPLE_NAMES: Record<HeaderMedia, string> = { IMAGE: "picture", VIDEO: "video", DOCUMENT: "file" };
+/** What is wrong with the chosen sample, by its name and size, in words for the form; null when Meta would take it. */
+export function sampleFileProblem(media: HeaderMedia, file: { name: string; size: number } | null | undefined): string | null {
+  if (!file) return `Choose a sample ${SAMPLE_NAMES[media]}: Meta reviews the template with it.`;
+  const checked = checkFile(file.name, file.size);
+  if (!checked.ok && checked.code === "FILE_EMPTY") return "The sample file is empty.";
+  if (!checked.ok || !sampleFileFits(media, checked.type.mimeType, checked.type.kind)) return `The sample ${SAMPLE_NAMES[media]} can't be used. Meta takes ${SAMPLE_FILE_HELP[media].charAt(0).toLowerCase()}${SAMPLE_FILE_HELP[media].slice(1)}`;
+  return null;
+}
 export const MAX_CAPTION_LENGTH = 1024;
 /** Meta's largest file from a customer. */
 export const MAX_RECEIVED_BYTES = 100 * MB;

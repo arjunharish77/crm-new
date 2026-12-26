@@ -1,14 +1,15 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
+const UI_BASE=require('./ui-lib.cjs').BASE;
 // Browser check for Platform Admin -> Data Retention against a running dev server with fixture
 // API responses: tenant names shown, empty periods shown as Off, edit saves empty as null,
 // adding a tenant policy, "Enforce now" previews and asks before changing anything, the old
-// /dashboard/admin/retention URL redirects, and 320px / 200% text layout.
-const { chromium } = require(process.env.CRM_PLAYWRIGHT_MODULE || "playwright");
+// /dashboard/admin/retention URL redirects, and the layout at 320px (normal text) and at 200% text on a desktop width.
+const { chromium } = require("./ui-lib.cjs");
 const fs = require("fs");
 const assert = require("node:assert/strict");
 const overflowing = require("./ui-overflow.cjs");
 
-const BASE = process.env.CRM_BASE_URL || "http://localhost:3000";
+const BASE = require("./ui-lib.cjs").BASE;
 const checks = [];
 
 async function main() {
@@ -16,7 +17,7 @@ async function main() {
   const out = "ui-audit-2026-09/retention";
   fs.mkdirSync(out, { recursive: true });
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });/* The proxy only checks that a session cookie is there; every API answer below is a fixture. */await page.context().addCookies([{name:'token',value:'fixture',url:'http://localhost:3000'}]);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });/* The proxy only checks that a session cookie is there; every API answer below is a fixture. */await page.context().addCookies([{name:'token',value:'fixture',url:UI_BASE}]);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const writes = [];
@@ -83,25 +84,34 @@ async function main() {
     assert.ok(await dialog.getByText("40 audit entries deleted", { exact: true }).isVisible());
     assert.equal(writes.filter((write) => write.path === "/api/platform-admin/retention/enforce").length, 0);
     checks.push("Enforce now previews the changes and posts nothing before confirmation");
+    // 320 px at normal text size, then text at 200% at desktop width; the two are not combined (owner's decision, 25 Dec 2026).
     await page.setViewportSize({ width: 320, height: 900 });
+    await page.waitForTimeout(300);
+    assert.deepEqual(await overflowing(page), [], "retention dialog overflows at 320px");
+    await page.screenshot({ path: `${out}/enforce-dialog-320.png` });
+    await page.setViewportSize({ width: 1280, height: 900 });
     await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
     await page.waitForTimeout(300);
-    assert.deepEqual(await overflowing(page), [], "retention dialog overflows at 320px / 200%");
-    await page.screenshot({ path: `${out}/enforce-dialog-320.png` });
+    assert.deepEqual(await overflowing(page), [], "retention dialog overflows at 1280px / 200% text");
+    await page.screenshot({ path: `${out}/enforce-dialog-1280-text200.png` });
     await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
-    await page.setViewportSize({ width: 1280, height: 900 });
     await dialog.getByRole("button", { name: "Anonymize and delete now", exact: true }).click();
     await page.getByText(/Enforced for 1 workspace: 12 leads anonymized/).first().waitFor();
     assert.equal(writes.filter((write) => write.path === "/api/platform-admin/retention/enforce").length, 1);
     checks.push("Confirming enforces and reports what changed");
 
+    // 320 px at normal text size, then text at 200% at desktop width; the two are not combined (owner's decision, 25 Dec 2026).
     await page.setViewportSize({ width: 320, height: 900 });
-    await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
     await page.getByRole("button", { name: "Edit", exact: true }).first().click();
     await page.waitForTimeout(300);
-    assert.deepEqual(await overflowing(page), [], "retention page overflows at 320px / 200%");
+    assert.deepEqual(await overflowing(page), [], "retention page overflows at 320px");
     await page.screenshot({ path: `${out}/retention-320.png`, fullPage: true });
-    checks.push("Retention page (with the editor open) fits 320px at 200% text");
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+    await page.waitForTimeout(300);
+    assert.deepEqual(await overflowing(page), [], "retention page overflows at 1280px / 200% text");
+    await page.screenshot({ path: `${out}/retention-1280-text200.png`, fullPage: true });
+    checks.push("Retention page (with the editor open) fits 320px, and 1280px at 200% text");
 
     assert.deepEqual(errors, []);
     checks.push("No browser exceptions");

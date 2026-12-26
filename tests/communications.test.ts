@@ -534,9 +534,11 @@ describe("communications connectors", () => {
         // decision 14 Dec 2026), read inside the mocked legacyPreferenceBlock.
         .mockResolvedValueOnce({ exclusionWindows: [] }) // checkExclusionWindow
         .mockResolvedValueOnce({ dailyCapPerContact: 1, weeklyCapPerContact: null, monthlyCapPerContact: null, channelCaps: {} }) // checkFatigueCap settings
-        .mockResolvedValueOnce({ count: 1 }) // DAILY_CAP count -- already at the cap
         .mockResolvedValueOnce({ id: "outbox-1", tenantId: "tenant-1", channel: "EMAIL", recipient: "lead@example.com", status: "SUPPRESSED" }) // insert outbox
         .mockResolvedValueOnce({ id: "event-1", entityType: "LEAD", entityId: "lead-1" }); // recordDeliveryEvent
+      // A lead's counts come from the read both WhatsApp routes share (owner's answer 12): the outbox, then the
+      // WhatsApp account. One message today in the outbox: already at the cap.
+      queryMock.mockImplementation(async (sql: string) => (String(sql).includes('from "CommunicationOutbox"') && String(sql).includes("group by 1") ? [{ id: "lead-1", day: 1, week: 1, month: 1, channelDay: 1 }] : []));
 
       const { queueCommunicationForTenant } = await import("@/lib/server/communications");
       const row = await queueCommunicationForTenant(
@@ -545,8 +547,33 @@ describe("communications connectors", () => {
       );
 
       expect(row.status).toBe("SUPPRESSED");
-      const eventInsert = queryOneMock.mock.calls[5];
+      const eventInsert = queryOneMock.mock.calls[4];
       expect(eventInsert[1][6]).toMatchObject({ reason: "DAILY_CAP" });
+    });
+
+    it("counts what went out through the workspace's own WhatsApp account towards the same cap (owner's answer 12)", async () => {
+      queryOneMock
+        .mockResolvedValueOnce(null) // isSuppressed
+        .mockResolvedValueOnce({ exclusionWindows: [] }) // checkExclusionWindow
+        .mockResolvedValueOnce({ dailyCapPerContact: 1, weeklyCapPerContact: null, monthlyCapPerContact: null, channelCaps: {} }) // checkFatigueCap settings
+        .mockResolvedValueOnce({ id: "outbox-1", tenantId: "tenant-1", channel: "EMAIL", recipient: "lead@example.com", status: "SUPPRESSED" }) // insert outbox
+        .mockResolvedValueOnce({ id: "event-1", entityType: "LEAD", entityId: "lead-1" }); // recordDeliveryEvent
+      // Nothing in the outbox; one template today from a campaign through the WhatsApp account.
+      queryMock.mockImplementation(async (sql: string) => (String(sql).includes('public."WhatsAppMessage" m') && String(sql).includes("m.source = 'AUTOMATION'") ? [{ id: "lead-1", day: 1, week: 1, month: 1, channelDay: 0 }] : []));
+
+      const { queueCommunicationForTenant } = await import("@/lib/server/communications");
+      const row = await queueCommunicationForTenant(
+        { id: "admin-1", tenantId: "tenant-1" },
+        { channel: "EMAIL", recipient: "lead@example.com", body: "Hello", sourceType: "MARKETING_CAMPAIGN", entityType: "LEAD", entityId: "lead-1" },
+      );
+
+      expect(row.status).toBe("SUPPRESSED");
+      expect(queryOneMock.mock.calls[4][1][6]).toMatchObject({ reason: "DAILY_CAP" });
+      const reads = queryMock.mock.calls.filter(([sql]) => String(sql).includes("group by 1"));
+      expect(reads).toHaveLength(2);
+      // Both reads are for this lead and this message's channel; a person's own chat messages are never counted.
+      expect(reads.map(([, params]) => params)).toEqual([["tenant-1", ["lead-1"], "EMAIL"], ["tenant-1", ["lead-1"], "EMAIL"]]);
+      expect(String(reads[1][0])).toContain("m.direction = 'OUT' and m.source = 'AUTOMATION' and m.status <> 'FAILED'");
     });
 
     it("blocks a marketing send during a tenant-wide exclusion window", async () => {

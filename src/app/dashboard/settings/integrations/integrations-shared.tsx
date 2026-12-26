@@ -138,6 +138,8 @@ export interface ImportPreview {
     wouldFail: number;
     isDestructive: boolean;
     sampleErrors: { row: number; message: string }[];
+    // Every row that won't be imported, by reason, with a few example rows (25 Dec 2026).
+    failReasons?: { reason: string; count: number; examples: { row: number; message: string }[] }[];
     flagCellsSkipped?: number;
     // Phones written without "+" read as international numbers (21 Dec 2026).
     phonesReadAsInternational?: number;

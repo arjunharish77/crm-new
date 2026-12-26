@@ -1,6 +1,8 @@
+import { AdminChangeRefusedError } from "@/lib/server/admin-guard";
 import { NextResponse } from "next/server";
 import { PhoneValidationError } from "@/lib/phone";
 import { FormValidationError } from "@/lib/forms/form-schema";
+import { FieldRuleError, FieldRuleSettingsError } from "@/lib/field-rules";
 import { randomBytes } from "crypto";
 import { getTenantContext } from "@/lib/db/tenant-context";
 import { errorDetail, logEvent } from "@/lib/server/logger";
@@ -96,6 +98,7 @@ const MARKETPLACE_ERROR_MESSAGES: Record<string, string> = {
   APP_NAME_REQUIRED: "A name is required",
   DUPLICATE_APP_NAME: "An app with this name already exists",
   MARKETPLACE_APP_NOT_FOUND: "App not found",
+  APP_NOT_INSTALLED: "This app is not installed for this workspace",
   APP_INSTALL_NOT_PENDING: "This install request is no longer pending",
   APP_INSTALL_NOT_INSTALLED: "This app is not currently installed",
   APP_INSTALL_NOT_SUSPENDED: "This app is not currently suspended",
@@ -118,6 +121,7 @@ const MARKETPLACE_ERROR_MESSAGES: Record<string, string> = {
   OWNER_USER_NOT_FOUND_IN_TENANT: "The selected owning user was not found in this workspace",
   APP_INSTALL_NOT_FOUND: "App install not found",
   SYNC_CONFIG_NOT_FOUND: "Sync settings not found",
+  SYNC_SENDS_NOTHING: "This app only writes to the CRM, so nothing is sent to it. Change the sync direction first.",
   INVALID_SYNC_DIRECTION: "Invalid sync direction",
   INVALID_CONFLICT_RESOLUTION: "Invalid conflict resolution strategy",
   INVALID_ENABLED_MODULE: "Invalid module in enabledModules",
@@ -214,6 +218,11 @@ export function serverError(message = "Internal server error", error?: unknown) 
   if (error instanceof PhoneValidationError) return userMessage(error.message, 400);
   // Answers that break the published form's rules; the renderer shows each message beside its question.
   if (error instanceof FormValidationError) return NextResponse.json({ code: "USER_MESSAGE", message: "Some answers need fixing.", fieldErrors: error.fieldErrors }, { status: 400 });
+  // A custom field value that breaks the workspace's rule for that field, or doesn't belong to its
+  // parent dropdown's value (lib/field-rules.ts): the message per field, for the form to show beside it.
+  if (error instanceof FieldRuleError) return NextResponse.json({ code: "USER_MESSAGE", message: error.message, fieldErrors: error.fieldErrors }, { status: 400 });
+  // An admin's rule or dependency settings that can't be saved.
+  if (error instanceof FieldRuleSettingsError) return userMessage(error.message, 400);
   // The single choke point that makes the general per-user/per-tenant rate limit (rate-
   // limit.ts's assertGeneralRateLimit, thrown from requireCurrentUser) produce a real 429 +
   // Retry-After across every one of this app's route handlers -- nearly all of them already
@@ -228,6 +237,8 @@ export function serverError(message = "Internal server error", error?: unknown) 
   if (error instanceof Error && error.message in DISPOSITION_SETTING_MESSAGES) return NextResponse.json({ code: "USER_MESSAGE", message: DISPOSITION_SETTING_MESSAGES[error.message] }, { status: error.message === "DISPOSITION_FIELD_NOT_FOUND" ? 404 : 400 });
   // Permission template actions, owner changes, notes on a view-only record (template-access.ts).
   if (error instanceof AccessDeniedError) return forbidden(error.userMessage);
+  // The last admin, your own account, a role in use (admin-guard.ts).
+  if (error instanceof AdminChangeRefusedError) return userMessage(error.message, 409);
   // A report over more records than the server may hold at once (report-too-large.ts).
   if (error instanceof ReportTooLargeError) return userMessage(error.message, 422);
   // WP-10: an administrator-set temporary password must be replaced first (thrown from
@@ -329,6 +340,19 @@ export function serverError(message = "Internal server error", error?: unknown) 
   }
   if (error instanceof Error && error.message.startsWith("DUPLICATE_RULE_BLOCK: ")) {
     return NextResponse.json({ code: "DUPLICATE_RULE_BLOCK", message: `Duplicate blocked by rule: ${error.message.slice("DUPLICATE_RULE_BLOCK: ".length)}` }, { status: 409 });
+  }
+
+  if (error instanceof Error && error.message === "CAMPAIGN_BODY_OR_TEMPLATE_REQUIRED") return userMessage("Write a message or choose a template.", 400);
+  // A record that was deleted meanwhile, or belongs to another workspace (every repository throws
+  // <WHAT>_NOT_FOUND): an answer in words, not a fault of ours. Kept in the log, not sent to Sentry.
+  if (error instanceof Error && /^[A-Z][A-Z0-9_]*_NOT_FOUND$/.test(error.message)) {
+    logEvent("warn", message, { error: error.message });
+    return NextResponse.json({ code: "USER_MESSAGE", message: "This no longer exists, or you don't have access to it." }, { status: 404 });
+  }
+  // The same, found out by the database: a new row pointing at a record that isn't there.
+  if ((error as { code?: unknown } | null | undefined)?.code === "23503" && error instanceof Error && error.message.startsWith("insert or update on table")) {
+    logEvent("warn", message, { error: error.message });
+    return userMessage("Something this refers to no longer exists. Refresh the page and try again.", 400);
   }
 
   // Round-2 plan O5: a structured log line (with the request id the user can quote as the

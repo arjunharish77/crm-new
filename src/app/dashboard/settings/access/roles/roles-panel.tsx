@@ -62,13 +62,18 @@ export function RolesPanel({ embedded }: { embedded?: boolean }) {
         fetchRoles();
     }, [fetchRoles]);
 
-    const handleDelete = async (id: string) => {
-        if (!(await confirm({ title: "Delete this role?", description: "People with this role will need another one.", confirmLabel: "Delete role", destructive: true }))) {
+    const handleDelete = async (role: Role) => {
+        const people = role._count?.users ?? 0;
+        if (people) {
+            toast.error(`${people === 1 ? "1 person has" : `${people} people have`} the role ${role.name}. Give them another role in Users first.`);
+            return;
+        }
+        if (!(await confirm({ title: `Delete the role ${role.name}?`, description: "Nobody has this role. This can't be undone.", confirmLabel: "Delete role", destructive: true }))) {
             return;
         }
 
         try {
-            await apiFetch(`/roles/${id}`, { method: "DELETE" });
+            await apiFetch(`/roles/${role.id}`, { method: "DELETE" });
             toast.success("Role deleted");
             fetchRoles();
         } catch (error: any) {
@@ -127,7 +132,7 @@ export function RolesPanel({ embedded }: { embedded?: boolean }) {
                                     <TableCell className="text-right" onClick={(event) => event.stopPropagation()}>
                                         <div className="flex justify-end gap-1">
                                             <Button variant="ghost" size="icon-sm" onClick={() => handleEdit(role)} aria-label={`Edit ${role.name}`}><Pencil className="size-4" /></Button>
-                                            <Button variant="ghost" size="icon-sm" className="text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => handleDelete(role.id)} aria-label={`Delete ${role.name}`}><Trash2 className="size-4" /></Button>
+                                            <Button variant="ghost" size="icon-sm" className="text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => handleDelete(role)} aria-label={`Delete ${role.name}`}><Trash2 className="size-4" /></Button>
                                         </div>
                                     </TableCell>
                                 </TableRow>

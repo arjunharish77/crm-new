@@ -11,6 +11,9 @@ import { DatabaseError } from "@/lib/db/errors";
 import * as pgAdminModules from "@/lib/repositories/admin-modules-postgres";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { ruleScoreForLead } from "@/lib/server/lead-rule-score";
+import { ruleFieldsFromRows } from "@/lib/field-rules";
+import { fieldRuleColumnsSql } from "@/lib/server/field-rule-columns";
+import { lockFieldForRules, removeFieldRuleSettings, syncFieldRuleSettings, touchesFieldRules } from "@/lib/server/field-rules";
 
 type TenantUser = {
   id: string;
@@ -40,12 +43,13 @@ function cleanPatch(input: Record<string, unknown>) {
   return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined));
 }
 
-async function insertReturning<T>(table: string, row: Record<string, unknown>, returning: string) {
+async function insertReturning<T>(table: string, row: Record<string, unknown>, returning: string, client?: Queryable) {
   const columns = Object.keys(row);
   const values = columns.map((column) => row[column]);
   const result = await queryOne<T & Record<string, unknown>>(
     `insert into "${table}" (${columns.map((column) => `"${column}"`).join(", ")}) values (${columns.map((_, index) => `$${index + 1}`).join(", ")}) returning ${returning}`,
     values,
+    client,
   );
   if (!result) throw new Error(`${table.toUpperCase()}_INSERT_FAILED`);
   return result as T;
@@ -635,18 +639,21 @@ export async function listCustomFieldsForTenant(user: TenantUser, objectType?: s
   const tenantId = requireTenantId(user);
   const objectId = objectType ? await getObjectDefinitionId(tenantId, objectType) : null;
   const fields = await query<any>(
-    `select id, "objectId", key, label, type, "isRequired", "isUnique", "isImmutable", "defaultValue", options, "order",
-            "isActive", "createdAt", "updatedAt", "isCustom", "entityType", "entityTypeId"
-     from "FieldDefinition"
-     where "tenantId" = $1 and "isCustom" = true and "deletedAt" is null
-       and ($2::text is null or "objectId" = $2)
-     order by "order" asc`,
+    `select fd.id, fd."objectId", fd.key, fd.label, fd.type, fd."isRequired", fd."isUnique", fd."isImmutable", fd."defaultValue", fd.options, fd."order",
+            fd."isActive", fd."createdAt", fd."updatedAt", fd."isCustom", fd."entityType", fd."entityTypeId", ${fieldRuleColumnsSql("fd")}
+     from "FieldDefinition" fd
+     where fd."tenantId" = $1 and fd."isCustom" = true and fd."deletedAt" is null
+       and ($2::text is null or fd."objectId" = $2)
+     order by fd."order" asc`,
     [tenantId, objectId],
   );
   const objects = await query<any>('select id, name from "ObjectDefinition" where "tenantId" = $1', [tenantId]);
   const objectNameMap = new Map(objects.map((object) => [object.id, object.name.toUpperCase()]));
 
-  return fields.map((field) => ({
+  // Each field's validation rules and what it depends on (MH-18); null when none are set.
+  return ruleFieldsFromRows(fields).map((field) => ({
+    rules: field.rules,
+    dependsOn: field.dependsOn,
     id: field.id,
     key: field.key,
     label: field.label,
@@ -680,7 +687,7 @@ export async function createCustomFieldForTenant(user: TenantUser, input: Record
   const now = new Date().toISOString();
   const normalizedType = normalizeFieldType(String(input.type ?? input.fieldType ?? "TEXT"));
 
-  return insertReturning<any>("FieldDefinition", {
+  const insert = (client?: Queryable) => insertReturning<any>("FieldDefinition", {
     id: randomUUID(),
     tenantId,
     objectId,
@@ -701,7 +708,14 @@ export async function createCustomFieldForTenant(user: TenantUser, input: Record
     isActive: input.isActive !== false,
     createdAt: now,
     updatedAt: now,
-  }, 'id, "objectId", key, label, type, "isRequired", options, "order", "isActive", "isCustom", "entityType", "entityTypeId"');
+  }, 'id, "objectId", key, label, type, "isRequired", options, "order", "isActive", "isCustom", "entityType", "entityTypeId"', client);
+  // Created with rules or a dependency: both are saved with the field, or neither is.
+  if (input.rules === undefined && input.dependsOn === undefined) return insert();
+  return withTransaction(user as any, async (tx) => {
+    const created = await insert(tx);
+    await syncFieldRuleSettings(user as any, tenantId, null, created, input, tx);
+    return created;
+  });
 }
 
 export async function updateCustomFieldForTenant(user: TenantUser, id: string, input: Record<string, unknown>) {
@@ -718,13 +732,22 @@ export async function updateCustomFieldForTenant(user: TenantUser, id: string, i
   if ("order" in input) payload.order = Number(input.order ?? 0);
   if ("isActive" in input) payload.isActive = input.isActive !== false;
 
-  return updateReturning<any>(
+  const save = (client?: Queryable) => updateReturning<any>(
     "FieldDefinition",
     payload,
     'where "tenantId" = $1 and id = $2',
     [tenantId, id],
     'id, "objectId", key, label, type, "isRequired", options, "order", "isActive", "isCustom", "entityType", "entityTypeId"',
+    client,
   );
+  // A save that can't touch rules, a dependency or the option names they use: exactly as before.
+  if (!touchesFieldRules(input)) return save();
+  return withTransaction(user as any, async (tx) => {
+    const before = await lockFieldForRules(tenantId, id, tx);
+    const updated = await save(tx);
+    if (before) await syncFieldRuleSettings(user as any, tenantId, before, updated, input, tx);
+    return updated;
+  });
 }
 
 export async function deleteCustomFieldForTenant(user: TenantUser, id: string) {
@@ -734,6 +757,7 @@ export async function deleteCustomFieldForTenant(user: TenantUser, id: string) {
     tenantId,
     id,
   ]);
+  await removeFieldRuleSettings(tenantId, id);
 }
 
 // Priority Module 12's "product catalog" item 3 -- an OpportunityType (e.g. "University 1")

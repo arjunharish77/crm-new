@@ -70,6 +70,13 @@ vi.mock("@/lib/server/crm", () => ({
   createAuditLog: crmMocks.createAuditLog,
 }));
 
+// The platform audit's writer opens its own database connection; here it only records the call.
+const platformAuditMocks = vi.hoisted(() => ({ record: vi.fn(async (..._args: unknown[]) => "audit-1") }));
+vi.mock("@/lib/server/platform-audit", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/server/platform-audit")>()),
+  recordPlatformAuditBestEffort: platformAuditMocks.record,
+}));
+
 vi.mock("@/lib/db/access-mode", () => ({
   getDataAccessMode: () => "postgres",
   isPostgresMode: () => true,
@@ -153,6 +160,16 @@ describe("POST /api/auth/login", () => {
     authRepoMocks.getLoginUserByEmail.mockResolvedValueOnce(null);
     const res = await POST(loginRequest({ email: "nobody@example.com", password: PASSWORD }));
     expect(res.status).toBe(401);
+  });
+
+  it("locks an unknown email like an account: the same answer after the usual number of wrong tries", async () => {
+    // Without Redis the limiter counts nothing, so the order of the checks is what is read here; the counting itself
+    // is checked with Redis by scripts/security-dashboards-smoke.ts.
+    const route = (await import("node:fs")).readFileSync("src/app/api/auth/login/route.ts", "utf8");
+    const unknown = route.indexOf("login-lockout:unknown:"), compared = route.indexOf("await comparePasswordAgainstDummy(password);");
+    expect(unknown).toBeGreaterThan(0);
+    expect(unknown).toBeLessThan(compared);
+    expect(route.match(/Too many failed login attempts\. Try again in \$\{Math\.ceil\(\w+\.resetSeconds \/ 60\)\} minute\(s\)\./g)).toHaveLength(2);
   });
 
   it("rejects login for a suspended tenant's user with a clear message, even with the correct password", async () => {
@@ -341,11 +358,15 @@ describe("POST /api/auth/login", () => {
     expect(diff).toMatchObject({ stage: "password_compare" });
   });
 
-  it("does not write an audit log for an unknown email (no tenant to attribute it to)", async () => {
+  it("does not write a workspace audit log for an unknown email (no tenant to attribute it to)", async () => {
     authRepoMocks.getLoginUserByEmail.mockResolvedValueOnce(null);
+    platformAuditMocks.record.mockClear();
     await POST(loginRequest({ email: "nobody@example.com", password: PASSWORD }));
 
     expect(crmMocks.createAuditLog).not.toHaveBeenCalled();
+    // Owner decision 10 (25 Dec 2026): it goes to the platform audit, for the Super Admin only.
+    expect(platformAuditMocks.record).toHaveBeenCalledTimes(1);
+    expect(platformAuditMocks.record.mock.calls[0][0]).toMatchObject({ action: "PLATFORM_SIGN_IN_UNKNOWN_EMAIL", actor: { kind: "ANONYMOUS" }, metadata: { email: "nobody@example.com" } });
   });
 
   it("does not throw the request when the audit log write itself fails", async () => {

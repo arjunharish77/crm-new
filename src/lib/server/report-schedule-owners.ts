@@ -1,6 +1,6 @@
 import { query, queryAsSystem, queryOne } from "@/lib/db/query";
 import { runWithTenantContext } from "@/lib/db/tenant-context";
-import { getCurrentUserById } from "@/lib/repositories/auth-admin-postgres";
+import { getActingUserById } from "@/lib/server/acting-user";
 import { customReportVisibilityClause } from "@/lib/repositories/reports-dashboards-postgres";
 import { assertScheduleAccess, nextRunAfter, normalizeRecipients } from "@/lib/repositories/report-schedules-postgres";
 import { createAuditLog } from "@/lib/server/crm";
@@ -97,7 +97,7 @@ export async function handOverSchedule(user: Admin, id: string, input: { ownerId
     [user.tenantId, id],
   );
   if (!schedule) throw new Error("SCHEDULE_NOT_FOUND");
-  const owner: any = typeof input.ownerId === "string" && input.ownerId ? await getCurrentUserById(input.ownerId) : null;
+  const owner: any = typeof input.ownerId === "string" && input.ownerId ? await getActingUserById(input.ownerId) : null;
   if (!isActiveOwner(owner) || owner.tenantId !== user.tenantId) throw new Error("SCHEDULE_OWNER_INVALID");
   const recipients = normalizeRecipients(Array.isArray(input.recipients) ? input.recipients.map(String) : undefined, owner.email);
   if (recipients.length === 0) throw new Error("RECIPIENTS_REQUIRED");

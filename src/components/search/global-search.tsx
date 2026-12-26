@@ -13,6 +13,7 @@ import {
     BarChart3,
     Settings,
     History,
+    Phone,
     Star,
     Megaphone,
     type LucideIcon,
@@ -38,6 +39,8 @@ const ACCOUNT_KEYWORDS: Record<string, string[]> = {
     "/dashboard/account/activity": ["audit", "history"],
 };
 import { isAbortError, useAbortableRequest } from "@/hooks/use-abortable-request";
+import { useClickToCall } from "@/hooks/use-click-to-call";
+import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { useModuleAccess } from "@/hooks/use-module-access";
 import { useReportFavourites } from "@/hooks/use-report-favourites";
 import { usePhoneDisplayFormat } from "@/components/common/phone-text";
@@ -54,6 +57,7 @@ interface SearchResult {
     company?: string;
     email?: string | null;
     phone?: string | null;
+    phoneReviewReason?: string | null; // Lead
     amount?: number;
     leadId?: string | null;
     opportunityId?: string | null;
@@ -122,6 +126,12 @@ export function resultsForType<T>(type: keyof typeof EMPTY_RESULTS, rows: T[], q
 
 const EMPTY_RESULTS = { leads: [], opportunities: [], activities: [], tasks: [], partners: [], cases: [], applications: [] };
 
+/** The one lead a search found, when it can be called; with several, the person opens the right one first. */
+export function leadToCall<T extends { phone?: string | null; phoneReviewReason?: string | null }>(leads: T[]): T | null {
+    const [lead] = leads;
+    return leads.length === 1 && lead.phone && !lead.phoneReviewReason ? lead : null;
+}
+
 /** Focuses a field with the cursor after its text, nothing selected. */
 export function focusAfterText(field: { value: string; focus: () => void; setSelectionRange: (start: number, end: number) => void }) {
     field.focus();
@@ -154,6 +164,8 @@ export function GlobalSearch({
     // True until the first focus, when search opened with text typed while it was being fetched.
     const typedAheadPending = useRef(initialQuery !== "");
     const nextSearchSignal = useAbortableRequest();
+    const telephonyEnabled = useModuleEnabled("TELEPHONY");
+    const { call: placeCall } = useClickToCall();
     const [loading, setLoading] = useState(false);
     const [searchError, setSearchError] = useState(false);
     const [recent, setRecent] = useState<RecentRecord[]>([]);
@@ -167,6 +179,7 @@ export function GlobalSearch({
         cases: SearchResult[];
         applications: SearchResult[];
     }>(EMPTY_RESULTS);
+    const callable = telephonyEnabled ? leadToCall(results.leads) : null;
 
     useEffect(() => {
         if (open) {
@@ -422,6 +435,11 @@ export function GlobalSearch({
                                         </div>
                                     </Command.Item>
                                 ))}
+                                {callable ? (
+                                    <Command.Item value={`call ${callable.id}`} onSelect={() => { onOpenChange(false); void placeCall(callable.phone, { leadId: callable.id, label: callable.name }); }}>
+                                        <span className="flex items-center gap-2 text-sm text-primary"><Phone className="size-3.5" aria-hidden />Call {callable.name}</span>
+                                    </Command.Item>
+                                ) : null}
                                 {seeAll("leads")}
                             </Command.Group>
                         )}

@@ -918,7 +918,7 @@ export async function createSendIntent(
               "sourceType", "sourceId", "entityType", "entityId", "createdBy", dispatcher, "idempotencyKey", "requestHash", category, "expiresAt",
               "entryPoint", "actorKind", "snapshotId", "contentSha256", "sendingDomainId", "consentPurposeKey", "consentBasis", "creditReservationId",
               "campaignRunId", "campaignVariantKey", "routingRuleId", "routingRuleVersion", "routingReason", "notBefore")
-           values ($1, $2, 'EMAIL', $3, $4, $5, '', '', $29::jsonb, 'QUEUED', greatest(clock_timestamp(), coalesce($28::timestamptz, clock_timestamp())),
+           values ($1, $2, 'EMAIL', $3, $4, $5, $30, '', $29::jsonb, 'QUEUED', greatest(clock_timestamp(), coalesce($28::timestamptz, clock_timestamp())),
               $6, $7, $8, $9, $10, 'COMM_SERVICE', $11, $12, $13, greatest(clock_timestamp(), coalesce($28::timestamptz, clock_timestamp())) + make_interval(secs => $14::int),
               $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28::timestamptz)
            on conflict ("tenantId", "idempotencyKey") where "idempotencyKey" is not null do nothing
@@ -935,7 +935,10 @@ export async function createSendIntent(
             // 22 Dec 2026: what the email tracks, so the reports and the click redirect know.
             JSON.stringify(item.tracking.opens || item.tracking.clicks
               ? { openTracking: item.tracking.opens, clickTracking: item.tracking.clicks, ...(item.tracking.catalogue.length ? { linkCatalogue: "MESSAGE" } : {}) }
-              : {})]);
+              : {}),
+            // The subject as sent, so the lead's Activity tab can show it on the email's line (owner, 25 Dec
+            // 2026). The body stays only in the sealed copy.
+            item.snapshot.subject]);
         if (!inserted.rows[0]) throw new RollbackIntent("CONCURRENT_DUPLICATE");
         // The email's own link catalogue (0208 scope MESSAGE): the only redirect targets its tokens may use.
         for (const entry of item.tracking.catalogue) {

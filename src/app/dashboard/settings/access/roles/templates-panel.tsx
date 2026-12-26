@@ -22,6 +22,7 @@ import { moveRadio } from "@/components/common/page-tabs";
 import { cn } from "@/lib/utils";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { humanizeEnum } from "@/lib/display/status";
+import { TEMPLATE_BASE_FIELDS, TEMPLATE_FIELD_RULES_HELP } from "@/lib/template-fields";
 
 type FieldAccess = "editable" | "readonly" | "hidden";
 type ActionKey = "view" | "create" | "edit" | "delete" | "import" | "export";
@@ -56,39 +57,8 @@ const ACTIONS: { key: ActionKey; label: string }[] = [
     { key: "export", label: "Export" },
 ];
 
-const BASE_FIELDS: Record<string, FieldDef[]> = {
-    lead: [
-        { key: "name", label: "Lead name", type: "Text" },
-        { key: "email", label: "Email", type: "Email" },
-        { key: "phone", label: "Phone", type: "Phone" },
-        { key: "company", label: "Company", type: "Text" },
-        { key: "source", label: "Source", type: "Dropdown" },
-        { key: "status", label: "Status", type: "Dropdown" },
-        { key: "score", label: "Score", type: "Number" },
-        { key: "ownerId", label: "Owner", type: "User" },
-        // Do-not-contact flags (owner decision 14 Dec 2026): hidden / read-only here governs the lead and
-        // opportunity cards and the bulk update in Manage Leads / Manage Opportunities.
-        { key: "doNotEmail", label: "Do not email", type: "Checkbox" },
-        { key: "doNotCall", label: "Do not call", type: "Checkbox" },
-        { key: "doNotSms", label: "Do not SMS", type: "Checkbox" },
-        { key: "doNotWhatsapp", label: "Do not WhatsApp", type: "Checkbox" },
-    ],
-    opportunity: [
-        { key: "title", label: "Opportunity title", type: "Text" },
-        { key: "amount", label: "Amount", type: "Number" },
-        { key: "stageId", label: "Stage", type: "Dropdown" },
-        { key: "priority", label: "Priority", type: "Dropdown" },
-        { key: "expectedCloseDate", label: "Expected close", type: "Date" },
-        { key: "ownerId", label: "Owner", type: "User" },
-    ],
-    activity: [
-        { key: "outcome", label: "Outcome", type: "Dropdown" },
-        { key: "notes", label: "Notes", type: "Long Text" },
-        { key: "dueAt", label: "Due at", type: "Date" },
-        { key: "completedAt", label: "Completed at", type: "Date" },
-        { key: "createdBy", label: "Created by", type: "User" },
-    ],
-};
+// The built-in fields, shared with the access check (lib/template-fields.ts).
+const BASE_FIELDS: Record<string, FieldDef[]> = TEMPLATE_BASE_FIELDS;
 
 const defaultPermissions = (): TemplatePermissions => ({ actions: {}, fieldPermissions: {} });
 
@@ -388,10 +358,11 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
                                         onChange={(e) => setFieldSearch(e.target.value)}
                                     />
                                 </div>
+                                <p id="pt-fields-help" className="text-xs text-muted-foreground">{TEMPLATE_FIELD_RULES_HELP}</p>
                                 {visibleFields.length === 0 ? (
                                     <p className="py-2 text-sm text-muted-foreground">No fields match that search.</p>
                                 ) : (
-                                    <div role="group" aria-labelledby="pt-fields-heading" className="grid gap-x-6 md:grid-cols-2">
+                                    <div role="group" aria-labelledby="pt-fields-heading" aria-describedby="pt-fields-help" className="grid gap-x-6 md:grid-cols-2">
                                         {visibleFields.map((field) => {
                                             const value = permissions.fieldPermissions?.[activeScope.key]?.[field.key] ?? "editable";
                                             return (

@@ -123,7 +123,7 @@ describe("Email domains switch", () => {
     it("isn't kept as off after a server error, but a refusal is the answer", async () => {
         asUser("t-1", "admin");
         fetchMock.mockResolvedValueOnce(answer({ message: "boom" }, 503));
-        expect(await loadEmailDomainsEnabled()).toBe(false);
+        await expect(loadEmailDomainsEnabled()).rejects.toThrow("EMAIL_DOMAINS_SWITCH_UNAVAILABLE");
         fetchMock.mockResolvedValueOnce(answer({ enabled: true }));
         expect(await loadEmailDomainsEnabled()).toBe(true);
         expect(fetchMock).toHaveBeenCalledTimes(2);

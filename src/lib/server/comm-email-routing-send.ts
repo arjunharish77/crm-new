@@ -87,8 +87,8 @@ export type RoutedSendDeps = {
 const defaultDeps: RoutedSendDeps = {
   createSendIntent,
   loadUser: async (userId: string) => {
-    const { getCurrentUserById } = await import("@/lib/repositories/auth-admin-postgres");
-    return (await getCurrentUserById(userId)) as never;
+    const { getActingUserById } = await import("@/lib/server/acting-user");
+    return (await getActingUserById(userId)) as never;
   },
 };
 

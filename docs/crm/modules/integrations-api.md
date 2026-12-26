@@ -8,7 +8,7 @@ Public API v1 and API keys, SCIM, webhooks (outbound subscriptions and inbound),
 - **API keys** (Settings › Security › API keys; module "API Access" must be on): own module permissions, expiry, IP allowlist, per-minute limit; created by an active workspace admin (writes need that creator to stay active); secret shown once; rotation with previous/current overlap; approval-gated rotation completed by the requester (A04).
 - **SCIM** Users/Groups for identity providers (B12/B13).
 - **Webhooks:** outbound subscriptions (signed, outbox with retries and circuit-safe delivery, samples + curl, E.164 phone default for new subscriptions, secret sealed); inbound webhooks with exact HMAC credential and scope (B11).
-- **Forms:** form builder (admins only), public forms at `/f/{slug}` (old `/public-form/{id}` redirects), contextual forms on records; server-side validation (required, conditional, Min/Max/Pattern with safe patterns), honeypot + configured spam check, rate limit 10/hour per IP and 2,000/hour per form, redirects to any `https://`, duplicates via workspace dedupe rules (Create always creates and marks duplicate; Skip skips lead changes but saves and links the submission and still creates the opportunity and task; timeline note for Skip and Update), `LEAD_CREATED` webhooks for form leads, branded with the tenant logo.
+- **Forms:** form builder (admins only), public forms at `/f/{slug}` (old `/public-form/{id}` redirects), contextual forms on records (they save and pre-fill custom fields since 26 Dec 2026, local); dependent questions offer only the choices of the earlier answer, in published forms, embeds and forms inside the CRM (25–26 Dec 2026, local; rules in [core-records](core-records.md)); server-side validation (required, conditional, Min/Max/Pattern with safe patterns), honeypot + configured spam check, rate limit 10/hour per IP and 2,000/hour per form, redirects to any `https://`, duplicates via workspace dedupe rules (Create always creates and marks duplicate; Skip skips lead changes but saves and links the submission and still creates the opportunity and task; timeline note for Skip and Update), `LEAD_CREATED` webhooks for form leads, branded with the tenant logo.
 - **External push** (Settings › Integrations › External push, `ExternalIntegration`): push leads/opportunities to another CRM (LeadSquared); endpoint URL **sealed** at rest and masked everywhere (`src/lib/url-masking.ts`, `SENSITIVE_URL_PARAMS`), re-entry required to change; push opens the real URL server-side.
 - **Marketplace** (`MarketplaceApp`, `TenantAppInstall`, `TenantAppSecret`): app credentials, signing secret rotation with a 24 h overlap, app actions in automations (act as the install owner, source APP), suspended workspaces refused.
 - **Unnati Vidya website → CRM:** signed inbound webhook / API push of enquiries (website setting "Send leads to the CRM": Off / when saved / after email verified, default after email verified); accepts the four contact flags.
@@ -17,6 +17,7 @@ Public API v1 and API keys, SCIM, webhooks (outbound subscriptions and inbound),
 
 - API key auth: `Authorization: Bearer <key-id>.<secret>` or signed headers `x-api-key-id`, `x-api-timestamp`, `x-api-signature` = hex HMAC-SHA256 of `<timestamp>.<METHOD>.<path>.<raw body>` (5-minute skew). `Idempotency-Key` (1–200 printable ASCII) on creates: same key + same body returns the stored 201; same key + different body 409; separate namespaces per operation. Errors 400/401/403/409 (`DUPLICATE_RULE_BLOCK`)/429 (`Retry-After`)/500; duplicate warnings returned as `duplicateWarnings` (rule ids/names only).
 - Duplicate rules (Settings › Duplicate rules): block or warn; lead fields name, email, phone, company, source, status; opportunity fields title, leadId, opportunityTypeId, stageId, priority; trimmed, case-insensitive, phones normalised; ≤ 50 rules × 5 fields; enforced on inserts/updates from every writer; no custom fields/fuzzy matching in rules.
+- **Dependent dropdowns** (25–26 Dec 2026, local). A change by an API key, a connected app or the inbound webhook that sets a parent dropdown without its dependent one, where the record's stored choice wouldn't belong to the new value, answers 400 with `code: "USER_MESSAGE"`, `message` and `fieldErrors` keyed by the parent field. Send the dependent field in the same request, with a choice that fits or empty. A form submission that answers a dependent question while its parent's question is shown and empty answers 400 with `fieldErrors` keyed by the child question. Compulsory custom fields are not demanded from the API (owner, 26 Dec 2026).
 - API keys have tenant-wide record scope under their permissions; contact flags via `"contactFlags"` scope (`false` withholds) with `contactFlagResults` in responses; a send naming a record must go to that record's email.
 - Phone in API responses: the stored value (E.164, `+919876543210`). The old API guide's note that migration 0148 returns `+countrycode-number` is stale (superseded by A9 phone v2, 0149).
 
@@ -26,12 +27,14 @@ Public API v1 and API keys, SCIM, webhooks (outbound subscriptions and inbound),
 - A04 (12 Dec 2026): approved API-key rotation is completed by the original requester, who receives the secret once.
 - Round-1 (3 Oct 2026): stop returning the app signing secret; rotate-signing-secret with a 24 h overlap; remove 3 direct-export routes.
 - Round-2 (4 Oct 2026) Q15–Q16: all connector categories in scope, **lead sources first** (Meta, Google and LinkedIn lead forms; IndiaMART, JustDial, Sulekha; education portals; form tools); Q12 G7 API reference page in scope; Q7 S1 shared webhook secret off now.
+- 25 and 26 Dec 2026, forms: published forms filter dependent choices ("A"); so does the Forms panel; the server refuses a dependent choice without its parent's answer; a compulsory question with nothing to choose is skipped and the form builder warns the admin.
 - 16 Dec 2026 (Piece 1): mask sensitive URL query values everywhere, store the endpoint URL sealed and require re-entry, wrap long URLs, replace the stale "stored in plaintext" banner.
 
 ## Done
 
 | Item | Status | Release |
 |---|---|---|
+| **Dependent questions in forms, and pairs that don't fit refused from outside (25–26 Dec 2026):** see above. `scripts/field-rules-smoke.ts` (145 checks), `scripts/form-on-record-smoke.ts` (67) | locally tested, reviewed | — |
 | Lead+opportunity form creation and external push (LeadSquared) | deployed | Aug 2026 |
 | Duplicate rules, lead/opportunity create APIs, idempotency | deployed | Sep 2026 |
 | Marketplace framework (Module 16), signing rotation | deployed | Sep–Oct 2026 |
@@ -45,14 +48,16 @@ Public API v1 and API keys, SCIM, webhooks (outbound subscriptions and inbound),
 
 - **Marketplace connectors (round-2 wave 8; MH-3 phase C):** lead-source connectors first (Shiksha, CollegeDunia, CollegeDekho, Careers360, Meta and Google lead ads, LinkedIn, IndiaMART, JustDial, Sulekha, email-parser inbox; source/sub-source/publisher stamping; per-source health tile), then email/calendar/meetings, native telephony, chat and automation platforms (Zapier, Make, Pabbly, n8n public apps), accounting and e-sign, KYC/storage/data quality, conversions and audiences, SSO/BI/education systems/help desk. Needs developer apps per provider (Google Cloud, Microsoft Entra, Meta, LinkedIn, Slack, Zoom, Zoho, Intuit…) and test accounts (round-2 §9; setup guide §9.5).
 - Connector framework (OAuth, registry, sync engine v2, per-install webhooks) — round-2 wave 5 phase 1 (planned).
-- BE-15 marketplace sync only looks at the 200 newest records (audit §4.1).
+- ~~BE-15 marketplace sync only looked at the 200 newest records (audit §4.1).~~ Built 25 Dec 2026 (locally tested, not released; owner: "A"). A sync sends every record changed since the app last had everything, oldest first, 200 at a time, and stops at 1,000 per part of the CRM per run (never between records changed at the same moment); the next run, a minute later, carries on. `lastSyncedAt` now says how far the app has everything: a failed run leaves it where it was, waits a cadence and sends the same records again. A newly connected app starts from the moment it was connected. Older records go only through "Send everything" in the app's sync settings, which shows the count, asks to confirm and is written to the audit log (`SYNC_EVERYTHING`). `src/lib/server/marketplace-sync.ts`, `/api/marketplace/installs/[id]/sync-everything`, `scripts/app-sync-smoke.ts` (18 checks).
+  - No migration: "more to send" is kept as the text `MORE_TO_SEND` beside an OK status, because the status column only allows OK and FAILED. Give it a status of its own when a migration is next made. `Lead` and `Opportunity` have no index on `updatedAt` (BE-20); fine at today's sizes.
+  - Fixed with it: the sync read as nobody in particular, so an app was sent more than it could ask for through its own API calls. It now reads as the app does (`buildAppScopedActor`): only the parts of the CRM it was granted, only the records its install may see (all, a team's, one person's), and without the fields hidden from it. Previews and the "Send everything" count use the same reader. An app whose install has no read grant for leads or opportunities is no longer sent them by the sync.
 - G7 / MH-20 OpenAPI reference page; Zapier, Pabbly and Make apps (audit §7.2).
 - MH-6 form builder upgrade: file upload, OTP-verified phone, CAPTCHA, versioned consent notice (with phase B B4-4), catalogue-driven dependent pickers, UTM/gclid/fbclid capture (phase C).
 - Form notification emails (hidden now) — later (phase A §7); re2 linear-time regex for patterns — phase C option.
 - Form builder and marketplace app endpoints don't map the contact flags; API-keys page has no `contactFlags` switch (WP-3M).
 - Security M5: public form submit `utm_*` cap (phase A NEEDS_CONTEXT; unverified).
 - Old push-history rows hold raw URLs (owner's call on cleanup) (Piece 1).
-- Form submission operations (review queue, approval before record creation, correction/resubmit) — LeadSquared checklist, not built; dynamic field components (lookup search, dependent dropdowns, file upload, computed fields) (checklist "Forms and CRM Placement").
+- Form submission operations (review queue, approval before record creation, correction/resubmit) — LeadSquared checklist, not built; dynamic field components (lookup search, ~~dependent dropdowns~~ (26 Dec 2026, local), file upload, computed fields) (checklist "Forms and CRM Placement").
 - MH-17 partner lead registration (G6) and partner performance (see [rewards.md](rewards.md)).
 - Old checklist (verified 22 Dec 2026): Module 9 — 3 done (dedupe centre, backup runbook, tests), 11 partly done; Module 16 — event bus done, quotas/permission diff/uninstall scan left; MCP server (Module 22) not built — verdicts in [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md), gaps in [BACKLOG](../BACKLOG.md#leadsquared-checklist-gaps-verified-22-dec-2026).
 
@@ -60,6 +65,7 @@ Public API v1 and API keys, SCIM, webhooks (outbound subscriptions and inbound),
 
 - API keys act with tenant-wide scope: issue keys with the narrowest module permissions.
 - External push and webhook URLs may carry secrets under parameter names not in `SENSITIVE_URL_PARAMS`.
+- Fixed locally, 25 Dec 2026: "Webhook delivery failing", "App delivery failing" and the automation webhook notice come once a day per address, app or automation, not once per event. An app delivery left half sent by a worker that stopped is taken up again. A failed app sync tells once and the next one sends what it held; removed or switched-off apps don't take the place of others.
 
 ## Where the code is
 

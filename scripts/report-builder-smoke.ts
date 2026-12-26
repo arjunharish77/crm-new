@@ -20,7 +20,9 @@ import { getCurrentUserById } from "../src/lib/repositories/auth-admin-postgres"
 import { createDashboardTabForTenant } from "../src/lib/repositories/dashboard-tabs-postgres";
 import { createDashboardWidgetForTenant } from "../src/lib/repositories/reports-dashboards-postgres";
 import { exportDashboardTabPdfForTenant, getDashboardWidgetDataForTenant } from "../src/lib/server/crm";
-import { updateUserPreferencesForTenant } from "../src/lib/repositories/user-preferences-postgres";
+import { getUserPreferencesForTenant, updateUserPreferencesForTenant } from "../src/lib/repositories/user-preferences-postgres";
+import { MAX_SAVED_FILTERS } from "../src/lib/saved-filters";
+import { changeSavedFiltersForUser, getSavedFiltersForUser } from "../src/lib/server/saved-filters";
 import { getDashboardStartingFilter, setDashboardStartingFilter } from "../src/lib/server/dashboard-filter-default";
 import { changeReportFavouritesForUser, getReportFavouritesForUser, MAX_FAVOURITE_REPORTS } from "../src/lib/server/report-favourites";
 import { createMetricForTenant, deleteMetricForTenant, getMetricHistoryForTenant, getMetricRecordsForTenant, getMetricValueForTenant, setMetricGovernanceForTenant, updateMetricDefinitionForTenant } from "../src/lib/server/metrics";
@@ -137,6 +139,21 @@ async function main() {
     equal(await changeReportFavouritesForUser(repA, { remove: ["forecast", "data_quality", "case_analytics", `custom:${shared}`] }), { standard: ["rep_performance"], saved: [] }, "stars come off");
     await refused(changeReportFavouritesForUser(repA, { add: Array.from({ length: MAX_FAVOURITE_REPORTS }, (_, n) => `report_${n}`) }), /FAVOURITES_LIMIT/, "there is a limit");
     await refused(changeReportFavouritesForUser(repA, null), /NOTHING_TO_CHANGE/, "an empty change is refused");
+
+    // --- Saved filters: also the person's own, one set per list, beside the stars.
+    const city = (value: string) => ({ name: "My city", groups: [{ id: "g1", logic: "AND", conditions: [{ id: "c1", field: "source", operator: "equals", value }] }] });
+    equal(await getSavedFiltersForUser(repA, "leads"), [], "no saved filters to start with");
+    await changeSavedFiltersForUser(repA, { list: "leads", save: city("Pune") });
+    await changeSavedFiltersForUser(repA, { list: "leads", import: [city("Pune")] });
+    equal((await changeSavedFiltersForUser(repA, { list: "leads", import: [city("Delhi")] })).map((filter) => filter.name), ["My city", "My city (2)"], "a browser's filters are added once, and never over another");
+    await Promise.all(["A", "B", "C"].map((name) => changeSavedFiltersForUser(repA, { list: "leads", save: { ...city(name), name } })));
+    equal((await getSavedFiltersForUser(repA, "leads")).map((filter) => filter.name).sort(), ["A", "B", "C", "My city", "My city (2)"], "filters saved at the same moment are all kept");
+    equal([await getSavedFiltersForUser(repA, "opportunities"), await getSavedFiltersForUser(admin, "leads")], [[], []], "each list has its own, and they are personal");
+    const otherPreferences = await updateUserPreferencesForTenant(repA, { density: "comfortable", savedFilters: {} } as any);
+    equal(["savedFilters" in otherPreferences, "savedFilters" in (await getUserPreferencesForTenant(repA)), (await getSavedFiltersForUser(repA, "leads")).length, (await getReportFavouritesForUser(repA)).standard], [false, false, 5, ["rep_performance"]], "other preferences leave filters and stars alone and don't carry the filters");
+    equal((await changeSavedFiltersForUser(repA, { list: "leads", remove: "My city" })).length, 4, "a filter can be deleted");
+    await refused(changeSavedFiltersForUser(repA, { list: "leads", import: Array.from({ length: MAX_SAVED_FILTERS }, (_, n) => ({ ...city("x"), name: `Filter ${n}` })) }), /SAVED_FILTER_LIMIT/, "there is a limit");
+    await refused(changeSavedFiltersForUser(repA, { list: "payouts", save: city("x") }), /LIST_UNKNOWN/, "only the four lists");
 
     // --- The filter dashboards start with.
     equal(await getDashboardStartingFilter(repA), null, "dashboards start on everything");

@@ -7,7 +7,7 @@ import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgr
 import { createTaskForTenant } from "@/lib/repositories/tasks-postgres";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
 import { removeCallFromQueue } from "@/lib/server/call-queues";
-import { recordCallCampaignAttemptOutcome } from "@/lib/server/call-campaigns";
+import { assertCanLogCampaignMemberOutcome, recordCallCampaignAttemptOutcome } from "@/lib/server/call-campaigns";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { getCallLogForUser } from "@/lib/server/call-log-access";
 import { logEvent } from "@/lib/server/logger";
@@ -514,6 +514,9 @@ export async function logCallDispositionForTenant(user: TenantUser, rawInput: Lo
   await assertTenantModule(user, "TELEPHONY");
   const tenantId = requireTenantId(user);
   if (!input.dispositionOutcomeId) throw new Error("DISPOSITION_OUTCOME_REQUIRED");
+  // A campaign call's outcome: only its agent, that agent's managers and admins (owner decision 8,
+  // 25 Dec 2026). Asked before anything is written, so a refused request leaves no outcome, task or activity.
+  if (input.campaignMemberId) await assertCanLogCampaignMemberOutcome(user, String(input.campaignMemberId));
 
   const chosen = await queryOne<any>(`select ${OUTCOME_COLUMNS} from "DispositionOutcome" where "tenantId" = $1 and id = $2`, [tenantId, input.dispositionOutcomeId]);
   if (!chosen) throw new Error("DISPOSITION_OUTCOME_NOT_FOUND");
@@ -571,12 +574,22 @@ export async function logCallDispositionForTenant(user: TenantUser, rawInput: Lo
   }
   // The lead the outcome belongs to: the lead itself, or the opportunity's lead.
   const leadId: string | null = input.leadId || opportunity?.leadId || null;
+  // An activity id that came with the request (the screens send none; the API accepts one) must be an
+  // activity of this workspace on the same lead or opportunity, which were checked just above. It used
+  // to be stored as sent, on the outcome and on its callback task. The call's own activity needs no check.
+  if (input.activityId && input.activityId !== call?.activityId) {
+    const linked = await queryOne<{ id: string }>(
+      `select id from "Activity" where "tenantId" = $1 and id = $2 and "deletedAt" is null and ("leadId" = $3 or "opportunityId" = $4) limit 1`,
+      [tenantId, String(input.activityId), leadId, input.opportunityId || null],
+    );
+    if (!linked) throw new Error("DISPOSITION_ACTIVITY_NOT_FOUND");
+  }
   const outcomeLabel = subOutcome ? `${outcome.name} > ${subOutcome.name}` : outcome.name;
 
   let taskId: string | null = null;
   if (input.callbackAt) {
     const task = await createTaskForTenant(user, {
-      title: input.nextAction ? `Callback: ${input.nextAction}` : `Callback -- ${outcomeLabel}`,
+      title: `Callback: ${input.nextAction || outcomeLabel}`,
       description: input.notes || null,
       priority: "MEDIUM",
       leadId,

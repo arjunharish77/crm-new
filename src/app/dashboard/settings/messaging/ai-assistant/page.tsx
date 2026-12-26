@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/layout/page-header";
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { CheckCircle2, XCircle, Loader2, Plus } from "lucide-react";
+import { CheckCircle2, CircleMinus, XCircle, Loader2, Plus } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { StatusBadge } from "@/components/common/status-badge";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -24,6 +24,7 @@ import { StandardDialog } from "@/components/common/standard-dialog";
 import { ListPager, usePagedList } from "@/components/common/list-pager";
 import { differs, UnsavedGuard } from "../../components/unsaved-guard";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
+import { AI_REQUEST_STATUS_WORDS, limitAlert, spendOfLimit, usd } from "@/lib/ai-spend-words";
 
 type AiSettings = {
     enabled: boolean;
@@ -53,7 +54,7 @@ export default function AiAssistantSettingsPage() {
     const [savedSettings, setSavedSettings] = useState("");
     const [loadError, setLoadError] = useState(false);
     const [testing, setTesting] = useState(false);
-    const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+    const [testResult, setTestResult] = useState<{ ok: boolean; message: string; blocked?: boolean } | null>(null);
     const [apiKeyInput, setApiKeyInput] = useState("");
 
     const [templates, setTemplates] = useState<any[]>([]);
@@ -114,6 +115,8 @@ export default function AiAssistantSettingsPage() {
             setTestResult({ ok: false, message: error?.message || "Connection test failed" });
         } finally {
             setTesting(false);
+            // The test is a request like any other: Usage and cost shows it (or its refusal) at once.
+            void loadUsage();
         }
     };
 
@@ -184,7 +187,7 @@ export default function AiAssistantSettingsPage() {
                     <p className="text-xs text-muted-foreground">The assistant calls <code className="break-all">POST {"{endpoint}"}/chat/completions</code>. Both provider modes work the same way; only the address differs.</p>
                 </div>
             </Section>
-            <Section title="Limits" layout="split" description="Leave a spend limit empty for no limit.">
+            <Section title="Limits" layout="split" description="Leave a spend limit empty for no limit. A request is refused when what is left of a limit doesn't cover its expected cost. Days and months follow the workspace's time zone.">
                 <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-3">
                     <div className="w-32 space-y-1.5">
                         <Label htmlFor="ai-field-5">Max tokens</Label>
@@ -260,9 +263,11 @@ export default function AiAssistantSettingsPage() {
                 </div>
                 {hasUnsavedSettings && <p className="text-sm text-muted-foreground">Save settings before testing the connection. The test uses the saved endpoint, model and API key.</p>}
                 {!settings.enabled && <p className="text-sm text-muted-foreground">Turn on the AI assistant and save a provider configuration to test it.</p>}
+                {settings.enabled && settings.providerMode !== "DISABLED" && !hasUnsavedSettings ? <p className="text-sm text-muted-foreground">A test is a small request to the provider. It counts towards the spend limits and shows in Usage and cost.</p> : null}
                 {testResult && (
-                    <Alert variant={testResult.ok ? "default" : "destructive"}>
-                        {testResult.ok ? <CheckCircle2 className="size-4" /> : <XCircle className="size-4" />}
+                    // A test that a spend limit refused is neither a good nor a broken connection, so it isn't red.
+                    <Alert variant={testResult.ok ? "default" : testResult.blocked ? "info" : "destructive"}>
+                        {testResult.ok ? <CheckCircle2 className="size-4" /> : testResult.blocked ? <CircleMinus className="size-4" /> : <XCircle className="size-4" />}
                         <AlertDescription>{testResult.message}</AlertDescription>
                     </Alert>
                 )}
@@ -310,11 +315,21 @@ export default function AiAssistantSettingsPage() {
             {usage.budget?.costIsEstimate && (
                 <p className="text-xs text-muted-foreground">Estimated: this model isn&apos;t in the price list, so a high rate is assumed.</p>
             )}
+            {/* What the spend limits count (owner decision 9, 25 Dec 2026): every request that cost something,
+                failed ones included, and the amounts set aside for requests running now, since the workspace's own midnight. */}
+            {usage.budget ? (
+                <p className="text-xs text-muted-foreground" data-ai-spend-counted>
+                    Counted towards the limits: today {spendOfLimit(usage.budget.spendToday, usage.budget.dailySpendLimitUsd)}; this month {spendOfLimit(usage.budget.spendThisMonth, usage.budget.monthlySpendLimitUsd)}.
+                    {Number(usage.budget.reservedNow) > 0 ? ` ${usd(usage.budget.reservedNow)} of it is set aside for requests running now.` : ""}
+                    {" "}Days and months follow the workspace&apos;s time zone{usage.budget.timeZone ? ` (${usage.budget.timeZone})` : ""}.
+                </p>
+            ) : null}
             {(usage.budget?.dailyAlert || usage.budget?.monthlyAlert) && (
                 <Alert variant="destructive">
                     <AlertDescription>
-                        {usage.budget.dailyAlert && `Today's spend ($${Number(usage.budget.spendToday).toFixed(2)}) has reached the daily limit. `}
-                        {usage.budget.monthlyAlert && `This month's spend ($${Number(usage.budget.spendThisMonth).toFixed(2)}) has reached the monthly limit.`}
+                        {usage.budget.dailyAlert && `${limitAlert("Today's", usage.budget.spendToday, usage.budget.dailySpendLimitUsd, "daily")} `}
+                        {usage.budget.monthlyAlert && `${limitAlert("This month's", usage.budget.spendThisMonth, usage.budget.monthlySpendLimitUsd, "monthly")} `}
+                        {Number(usage.budget.refusedToday) > 0 ? `${usage.budget.refusedToday} request${Number(usage.budget.refusedToday) === 1 ? " was" : "s were"} refused today.` : ""}
                     </AlertDescription>
                 </Alert>
             )}
@@ -338,7 +353,7 @@ export default function AiAssistantSettingsPage() {
                         {recentPages.items.map((row: any) => (
                             <div key={row.id} className="flex min-w-0 flex-wrap items-center justify-between border-b py-1 last:border-0">
                                 <span>{aiModuleLabel(row.module)} · {formatWorkspaceDateTime(row.createdAt)}</span>
-                                <StatusBadge tone={row.status === "SUCCESS" ? "success" : "danger"} label={row.status === "SUCCESS" ? "Succeeded" : row.status === "FAILED" ? "Failed" : String(row.status ?? "")} />
+                                <StatusBadge tone={row.status === "SUCCESS" ? "success" : row.status === "IN_PROGRESS" ? "neutral" : "danger"} label={AI_REQUEST_STATUS_WORDS[String(row.status ?? "")] ?? String(row.status ?? "")} />
                             </div>
                         ))}
                     </div>

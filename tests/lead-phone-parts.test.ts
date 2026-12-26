@@ -48,6 +48,19 @@ describe("lead phone parts", () => {
     expect(values).toEqual(expect.arrayContaining(["+919876543210", "91", "9876543210"]));
   });
 
+  // Old parked minor (final-review messaging M-4): create scored the typed text, every later save the
+  // stored E.164, so a phone rule gave a new lead a different score until it was next saved.
+  it("create scores the lead on the stored phone, as update and Recompute all do", async () => {
+    queryMock.mockImplementation(async (sql: string) => (String(sql).includes('from "LeadScoringRule"')
+      ? [{ fieldKey: "phone", operator: "CONTAINS", value: "+91", scoreChange: 40 }, { fieldKey: "phone", operator: "EQUALS", value: "+919876543210", scoreChange: 15 }]
+      : []));
+    await createLeadForTenant(user, { name: "Asha", phone: "098765 43210" });
+    const [sql, values] = writes()[0];
+    const scoreAt = String(sql).slice(String(sql).indexOf("(") + 1, String(sql).indexOf(")")).split(",").map((column) => column.trim().replace(/"/g, "")).indexOf("score");
+    expect(scoreAt).toBeGreaterThan(-1);
+    expect(values[scoreAt]).toBe(55);
+  });
+
   it("create without a phone writes all three as null", async () => {
     await createLeadForTenant(user, { name: "Asha" });
     const [, values] = writes()[0];

@@ -12,8 +12,11 @@ describe("a view's row menu", () => {
     expect(source).toContain('import { CreateTaskDialog } from "@/components/tasks/create-task-dialog"');
     expect(source).toContain("<CreateTaskDialog");
     expect(source).toContain('leadId={module === "LEADS" ? record.id : record.leadId || null}');
-    expect(source).toContain('opportunityId={module === "OPPORTUNITIES" ? record.id : null}');
-    expect(source).toContain("recordName={viewRecordLabel(record)}");
+    expect(source).toContain('opportunityId={module === "OPPORTUNITIES" ? record.id : record.opportunityId || null}');
+    // An activity has no name of its own: the task window names its opportunity or lead, or lets one be chosen.
+    expect(source).toContain('recordName={module === "ACTIVITIES" ? record.opportunity?.title || record.lead?.name : viewRecordLabel(record)}');
+    // It saves a task, so it is for people who may add tasks, whatever their access to the rows is.
+    expect(source).toContain('useModuleAccess()("tasks", "write")');
     // The list behind reloads after a task is added, as it did with the old form.
     expect(source).toContain("onCreated={onDone}");
   });
@@ -25,8 +28,13 @@ describe("a view's row menu", () => {
     expect(source).not.toContain("<DialogTitle>Create task</DialogTitle>");
   });
 
+  it("makes a follow-up of an activity a task, not another activity (one to-do list)", () => {
+    expect(source).toContain('activityId={module === "ACTIVITIES" ? record.id : null}');
+    expect(source).not.toContain("Follow-up to:");
+  });
+
   it("is one window per open menu, not one per row", () => {
-    expect(source).toMatch(/activeAction === "create_task" \? \(\s*<CreateTaskDialog\s+open\s/);
+    expect(source).toMatch(/activeAction === "create_task" \|\| activeAction === "create_follow_up" \? \(\s*<CreateTaskDialog\s+open\s/);
   });
 
   it("calls the action what the window is called", () => {

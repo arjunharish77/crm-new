@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { AudioLines, BellOff, Eye, Filter as FilterIcon, ListPlus, Mail, MoreHorizontal, Pencil, Phone, PhoneCall, Tag, Trash2, UserCog } from "lucide-react";
+import { AudioLines, BellOff, Eye, Filter as FilterIcon, History, ListPlus, Mail, MoreHorizontal, Pencil, PencilLine, Phone, PhoneCall, Tag, Trash2, UserCog } from "lucide-react";
 import { Lead } from "@/types/leads";
 import { PaginatedResponse } from "@/types/common";
 import { useTeams } from "@/components/records/use-teams";
@@ -62,6 +62,9 @@ import { EmailComposerDialog } from "@/components/communications/composer/email-
 // The quick preview (contact card, timeline) is downloaded when a row's preview is first opened.
 const loadRecordPreview = () => import("@/components/common/record-preview").then((loaded) => loaded.RecordPreview);
 const RecordPreview = lazyWindow(loadRecordPreview);
+// "Update a field" and "Recent bulk changes" are downloaded when first opened.
+const BulkFieldUpdateDialog = lazyWindow(() => import("@/components/records/bulk-field-update-dialog").then((loaded) => loaded.BulkFieldUpdateDialog));
+const BulkChangesDialog = lazyWindow(() => import("@/components/records/bulk-changes-dialog").then((loaded) => loaded.BulkChangesDialog));
 
 const CATEGORY_VIEWS = ["all", "OPEN", "CONVERTED", "LOST"] as const;
 type CategoryView = (typeof CATEGORY_VIEWS)[number];
@@ -296,6 +299,10 @@ export default function LeadsPage() {
     const voiceBotCalling = useVoiceBotCalling();
     const [voiceBotOpen, setVoiceBotOpen] = useState(false);
     const [contactFlagsOpen, setContactFlagsOpen] = useState(false);
+    const [fieldUpdateOpen, setFieldUpdateOpen] = useState(false);
+    const fieldUpdateOpened = useOpenedOnce(fieldUpdateOpen);
+    const [bulkChangesOpen, setBulkChangesOpen] = useState(false);
+    const bulkChangesOpened = useOpenedOnce(bulkChangesOpen);
 
     useRegisterShortcut({ id: "leads-refresh", combo: { key: "r" }, description: "Refresh this list", group: "Leads", handler: () => fetchData() });
     useRegisterShortcut({ id: "leads-select-all", combo: { key: "a" }, description: "Select all matching leads", group: "Leads", handler: () => handleSelectAllFiltered() });
@@ -321,17 +328,16 @@ export default function LeadsPage() {
     const handleDelete = () => withSelection(async (ids) => {
         const ok = await confirm({
             title: `Delete ${plural(ids.length, "lead", "leads")}?`,
-            description: "Their activities, tasks and history are removed with them. This can't be undone.",
+            description: `${ids.length === 1 ? "It goes to the recycle bin for 30 days with its tasks and notes, where an admin can restore it" : "They go to the recycle bin for 30 days with their tasks and notes, where an admin can restore them"}. A lead that still has opportunities isn't deleted.`,
             confirmLabel: `Delete ${plural(ids.length, "lead", "leads")}`,
             destructive: true,
             typedConfirmation: ids.length > 25 ? `DELETE ${ids.length}` : undefined,
         });
         if (!ok) return;
         try {
-            const result = await apiFetch<{ deleted?: number }>('/leads/bulk', { method: 'DELETE', body: JSON.stringify({ ids }) });
-            const deleted = Number(result?.deleted ?? ids.length);
-            if (deleted < ids.length) toast.warning(`${plural(deleted, "lead", "leads")} deleted; ${(ids.length - deleted).toLocaleString()} couldn't be deleted`);
-            else toast.success(`${plural(deleted, "lead", "leads")} deleted`);
+            const { deleted, failed } = await apiFetch<{ deleted: number; failed: Array<{ id: string; reason: string }> }>('/leads/bulk', { method: 'DELETE', body: JSON.stringify({ ids }) });
+            const names = new Map(data.map((lead) => [String(lead.id), lead.name]));
+            showBulkResult({ done: "deleted", succeeded: deleted, noun: ["lead", "leads"], failures: failed.map((failure) => ({ label: names.get(failure.id) || "A lead", reason: failure.reason })) });
             clearSelection();
             fetchData();
             fetchCounts();
@@ -415,6 +421,7 @@ export default function LeadsPage() {
                 title="Leads"
                 meta={<span className="tabular-nums">{formatCount(categoryCounts.all)} {categoryCounts.all === 1 ? "lead" : "leads"}</span>}
                 primaryAction={canCreate ? <CreateLeadDialog onSuccess={() => { fetchData(); fetchCounts(); }} /> : undefined}
+                menuItems={canEdit ? [{ label: "Recent bulk changes", icon: <History className="size-4" />, onSelect: () => setBulkChangesOpen(true) }] : undefined}
                 secondaryActions={<>
                     <ImportButton module="LEAD" />
                     {canExport ? <QueueExportButton
@@ -561,6 +568,7 @@ export default function LeadsPage() {
                 onClear={clearSelection}
                 actions={[
                     ...(canEdit ? [{ label: "Change status", icon: <Tag className="size-4" />, onClick: () => { setBulkStatus(""); setBulkStatusOpen(true); } }] : []),
+                    ...(canEdit ? [{ label: "Update a field", icon: <PencilLine className="size-4" />, onClick: () => setFieldUpdateOpen(true) }] : []),
                     ...(canAssign ? [{ label: "Assign", icon: <UserCog className="size-4" />, onClick: () => { setBulkAssignUserId(null); setBulkAssignReason(""); setBulkAssignOpen(true); } }] : []),
                     ...(canAddToList ? [{ label: "Add to list", icon: <ListPlus className="size-4" />, onClick: () => setAddToListOpen(true) }] : []),
                     ...(canEdit ? [{ label: "Do not contact", icon: <BellOff className="size-4" />, onClick: () => setContactFlagsOpen(true) }] : []),
@@ -580,6 +588,20 @@ export default function LeadsPage() {
                 recordLabel={(id) => data.find((lead) => String(lead.id) === id)?.name}
                 onDone={() => { clearSelection(); fetchData(); }}
             />
+
+            {fieldUpdateOpened ? (
+                <BulkFieldUpdateDialog
+                    open={fieldUpdateOpen}
+                    onClose={() => setFieldUpdateOpen(false)}
+                    module="LEAD"
+                    count={selectedCount}
+                    // "Select all matching" sends the list's own search and filters; the server finds the leads.
+                    selection={() => (isAllSelected ? { all: true, filters: effectiveFilters, q: search.trim() || null } : { ids: selectedRows.map(String) })}
+                    onChanged={() => { clearSelection(); fetchData(); fetchCounts(); }}
+                    onShowRecent={() => setBulkChangesOpen(true)}
+                />
+            ) : null}
+            {bulkChangesOpened ? <BulkChangesDialog open={bulkChangesOpen} onClose={() => setBulkChangesOpen(false)} module="LEAD" onChanged={() => { fetchData(); fetchCounts(); }} /> : null}
 
             <CallWithVoiceBotDialog
                 open={voiceBotOpen}

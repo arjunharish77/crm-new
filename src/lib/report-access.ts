@@ -3,6 +3,7 @@ import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { CALL_REPORT_KEYS } from "@/lib/call-report-keys";
 import { MORE_REPORT_KEYS, MORE_REPORTS } from "@/lib/more-report-keys";
 import { canUseApplications } from "@/lib/application-access";
+import { WHATSAPP_REPORT_KEYS, WHATSAPP_REPORTS } from "@/lib/whatsapp/reports";
 
 // Who sees which inbuilt report (owner decision Q4, 23 Dec 2026: one fixed split). Pure, so the
 // report library, dashboards and the server use the same rule; the server is what enforces it.
@@ -25,6 +26,8 @@ export const REPORT_AUDIENCE: Record<string, ReportAudience> = {
   ...Object.fromEntries(CALL_REPORT_KEYS.map((key) => [key, "EVERYONE" as const])),
   // Tasks, forms, applications, partners, campaigns, points and disputes keep theirs with their keys.
   ...Object.fromEntries(MORE_REPORT_KEYS.map((key) => [key, MORE_REPORTS[key].audience])),
+  // WhatsApp: a counsellor sees their own figures, a manager their people's (server/whatsapp/report-scope.ts).
+  ...Object.fromEntries(WHATSAPP_REPORT_KEYS.map((key) => [key, WHATSAPP_REPORTS[key].audience])),
 
   commission_payout_summary: "PAYOUTS",
 

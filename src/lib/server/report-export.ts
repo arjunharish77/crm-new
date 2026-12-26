@@ -15,6 +15,7 @@ import { parseReportFilters, type ReportFilters } from "@/lib/server/report-scop
 import { assertReportAccess, REPORT_ACCESS_DENIED, REPORT_ACCESS_MESSAGE } from "@/lib/server/reports/access";
 import { getCallRecordsForFile, getCallReportForFile } from "@/lib/server/reports/calls";
 import { printedCell } from "@/lib/server/widget-print";
+import { WHATSAPP_REPORT_KEYS } from "@/lib/whatsapp/reports";
 
 // Files made from the built-in reports. A file holds the same tables as the report's screen
 // (lib/report-presentation.ts): the same rows, column names and choices, with numbers left as
@@ -76,6 +77,11 @@ const LOADERS: Record<string, Loader> = {
   // They read their own filters too (direction, outcome, source, type); a log brings every record.
   ...Object.fromEntries(CALL_REPORT_KEYS.map((key): [string, Loader] => [key, (user, _filters, params) => getCallReportForFile(user, key, params)])),
   ...Object.fromEntries(MORE_REPORT_KEYS.map((key): [string, Loader] => [key, async (user, filters) => (await import("@/lib/server/reports/more")).getMoreReportForTenant(user, key, filters)])),
+  // WhatsApp reads its own filters too (our number, account, template, source).
+  ...Object.fromEntries(WHATSAPP_REPORT_KEYS.map((key): [string, Loader] => [key, async (user, _filters, params) => {
+    const [{ getWhatsAppReportForTenant }, { parseWhatsAppFilters }] = await Promise.all([import("@/lib/server/whatsapp/reports"), import("@/lib/server/whatsapp/report-scope")]);
+    return getWhatsAppReportForTenant(user as never, key, parseWhatsAppFilters(params, user.id));
+  }])),
 };
 
 /** The reports that can be written to a file (the email reports as well, by their own keys). */

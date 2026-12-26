@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Standalone CommonJS browser runner. */
 // Uses browser-only response fixtures. Does not create records, send calls or submit approvals.
-const { chromium } = require(process.env.CRM_PLAYWRIGHT_MODULE || 'playwright');
+const { chromium } = require('./ui-lib.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -10,7 +10,7 @@ async function main() {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CRM_CHROMIUM_PATH || undefined });
   const output = process.env.CRM_UI_OUTPUT || path.resolve('ui-audit-2026-09/phase-d-interactions');
   fs.mkdirSync(output, { recursive: true });
-  const base = process.env.CRM_UI_BASE_URL || 'http://localhost:3000';
+  const base = require('./ui-lib.cjs').BASE;
   const results = [];
   try {
     const context = await browser.newContext({ storageState: process.env.CRM_AUDIT_AUTH_STATE, viewport: { width: 390, height: 667 } });
@@ -20,7 +20,7 @@ async function main() {
       ['approvals', '/approvals', [], "The approvals couldn't be loaded.", 'Nothing waiting for you'],
       ['views', '/saved-views', [], "The views couldn't be loaded.", 'No views yet'],
       ['cases', '/cases', { data: [], meta: { total: 0 } }, "The cases couldn't be loaded.", 'No cases yet'],
-      ['call-center', '/call-center/workspace', emptyWorkspace, "The call center couldn't be refreshed.", 'Loading call center…'],
+      ['call-center', '/call-center/workspace', emptyWorkspace, "Your calls couldn't be loaded.", 'Loading call center…'],
     ];
     for (const [module, endpoint, success, message, emptyMessage] of (process.env.CRM_UI_ONLY_LONG_CONTENT ? [] : cases)) {
       const page = await context.newPage();
@@ -83,7 +83,7 @@ async function main() {
           const titleBounds = await page.locator('[data-slot="approval-title"]').evaluate(element => ({ width: element.clientWidth, content: element.scrollWidth, right: element.getBoundingClientRect().right }));
           assert.ok(titleBounds.content <= titleBounds.width + 1 && titleBounds.right <= width, 'The approval title must wrap inside its card, not be clipped by it.');
         }
-        const action = page.getByRole('button', { name: module === 'approvals' ? 'Approve' : 'Disposition', exact: true }).first();
+        const action = module === 'approvals' ? page.getByRole('button', { name: 'Approve', exact: true }).first() : page.getByRole('button', { name: /^Disposition for / }).first(); // the button now names its record
         await action.scrollIntoViewIfNeeded();
         const bounds = await action.boundingBox();
         assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width, module + ' action must not be clipped');

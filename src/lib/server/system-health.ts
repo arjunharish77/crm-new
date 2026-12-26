@@ -1,5 +1,6 @@
 import Redis from "ioredis";
 import { queryOneAsSystem } from "@/lib/db/query";
+import { QUEUE_NAME_BY_CLASS } from "@/lib/server/job-registry";
 
 // Round-2 plan O5: one place that checks the database, Redis, the worker's heartbeats and the
 // job queues. /api/health shows the summary (for Docker and the deploy script);
@@ -68,6 +69,27 @@ export async function queueCounts() {
   return result;
 }
 
+// Queues a Super Admin has paused (Super Admin › Failed jobs; job-queue-pause.ts). Read with this
+// module's own Redis connection, as BullMQ's Queue#isPaused reads it: the field `paused` of the
+// queue's meta hash. `null` for a queue: it couldn't be read. scripts/queue-pause-smoke.ts checks
+// that this agrees with BullMQ.
+export async function pausedQueues(options: { prefix?: string; queueNames?: Record<string, string> } = {}): Promise<Record<string, boolean | null>> {
+  const client = redisClient();
+  const unknown = Object.fromEntries(QUEUE_CLASSES.map((name) => [name, null])) as Record<string, boolean | null>;
+  if (!client) return unknown;
+  try {
+    const pipeline = client.pipeline();
+    for (const name of QUEUE_CLASSES) pipeline.hexists(`${options.prefix ?? "bull"}:${options.queueNames?.[name] ?? QUEUE_NAME_BY_CLASS[name]}:meta`, "paused");
+    const answers = await withTimeout(pipeline.exec(), 2000);
+    return Object.fromEntries(QUEUE_CLASSES.map((name, index) => {
+      const answer = answers?.[index];
+      return [name, !answer || answer[0] ? null : answer[1] === 1];
+    }));
+  } catch {
+    return unknown;
+  }
+}
+
 export async function failedJobsLastDay() {
   try {
     const row = await queryOneAsSystem<{ count: number }>(`select count(*)::int as count from "JobDeadLetter" where "failedAt" > now() - interval '24 hours'`);
@@ -78,7 +100,7 @@ export async function failedJobsLastDay() {
 }
 
 export async function healthSummary() {
-  const [database, redisStatus, worker] = await Promise.all([checkDatabase(), checkRedis(), workerHeartbeats()]);
+  const [database, redisStatus, worker, paused] = await Promise.all([checkDatabase(), checkRedis(), workerHeartbeats(), pausedQueues()]);
   const ok = database === "ok" && (redisStatus === "ok" || redisStatus === "not configured");
   return {
     ok,
@@ -88,5 +110,8 @@ export async function healthSummary() {
     worker: worker.status,
     version: process.env.CRM_VERSION || null,
     timestamp: new Date().toISOString(),
+    // After the fields monitors and the deploy script already read. A paused queue doesn't change
+    // `status`: the app is up (the uptime monitor looks for "status":"ok"); the ops check reports it.
+    pausedQueues: QUEUE_CLASSES.filter((name) => paused[name] === true),
   };
 }

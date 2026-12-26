@@ -96,11 +96,15 @@ export async function dispatchCaseSurveys(limit = 100, now = new Date()) {
   const lookbackIso = new Date(now.getTime() - 3 * 24 * 60 * 60_000).toISOString();
   const candidates = await queryAsSystem<any>(
     `select c.id, c."tenantId", c."caseNumber", c.subject, c."requesterEmail", c."requesterPhone", c."resolvedAt"
-     from "Case" c
+     from "Case" c join "Tenant" t on t.id = c."tenantId" and t.status = 'ACTIVE'
      where c."resolvedAt" is not null and c."resolvedAt" >= $1
+       -- Nobody to ask, or no service desk any more: left out here, or they would fill every run (BE-16).
+       and (coalesce(c."requesterEmail", '') <> '' or coalesce(c."requesterPhone", '') <> '')
+       and not exists (select 1 from "TenantModuleEntitlement" e where e."tenantId" = c."tenantId" and e."moduleKey" = 'SERVICE_DESK' and e.status in ('DISABLED', 'SUSPENDED'))
        and not exists (select 1 from "CaseSurveyResponse" r where r."caseId" = c.id)
-     order by c."resolvedAt" asc limit $2`,
-    [lookbackIso, limit],
+     -- A different order each run, so cases that can't be sent don't keep the others waiting.
+     order by md5(c.id || $3) limit $2`,
+    [lookbackIso, limit, now.toISOString()],
   );
 
   let sent = 0;

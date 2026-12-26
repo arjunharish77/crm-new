@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const queryMock = vi.fn();
 const queryOneMock = vi.fn();
 const executeMock = vi.fn();
+const objectDefinition = async (sql: string) => (String(sql).includes('"ObjectDefinition"') ? { id: "obj" } : null);
 
 vi.mock("@/lib/db/query", () => ({
   query: queryMock,
@@ -20,7 +21,8 @@ vi.mock("@/lib/db/transaction", () => ({ withTransaction: (_user: unknown, fn: (
 describe("direct Postgres activities repository", () => {
   beforeEach(() => {
     queryMock.mockReset();
-    queryOneMock.mockReset();
+    // As in the real database, the activity record type always has an id.
+    queryOneMock.mockReset().mockImplementation(objectDefinition);
     executeMock.mockReset();
   });
 
@@ -63,7 +65,8 @@ describe("direct Postgres activities repository", () => {
 describe("F03 fix: Activity field-permission enforcement (hidden/readonly)", () => {
   beforeEach(() => {
     queryMock.mockReset();
-    queryOneMock.mockReset();
+    // As in the real database, the activity record type always has an id.
+    queryOneMock.mockReset().mockImplementation(objectDefinition);
     executeMock.mockReset();
   });
 
@@ -122,7 +125,7 @@ describe("F03 fix: Activity field-permission enforcement (hidden/readonly)", () 
       const text = String(sql);
       if (text.startsWith('update "Activity"')) return { ...existingRow, outcome: "SUCCESS" };
       if (text.includes('from "Activity"')) return existingRow;
-      return null;
+      return objectDefinition(text);
     });
     queryMock.mockResolvedValue([]);
 
@@ -151,7 +154,7 @@ describe("disposition outcomes in the activities list", () => {
       if (sql.includes('from "Activity"')) return [activity("a1", "Outcome: Follow up > Renamed since"), activity("a2", "Outcome: Not interested > Fees\nNotes: x"), activity("a3", null)];
       return [];
     });
-    queryOneMock.mockReset().mockResolvedValue({ count: 3 });
+    queryOneMock.mockReset().mockResolvedValue({ count: 3, id: "obj" });
   };
   const list = async (user: object = {}) => {
     const { listActivitiesForTenant } = await import("@/lib/repositories/activities-postgres");

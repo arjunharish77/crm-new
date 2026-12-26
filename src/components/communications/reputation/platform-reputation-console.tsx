@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { useAbortableRequest } from "@/hooks/use-abortable-request";
+import { useLatest } from "@/hooks/use-latest";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { ErrorState } from "@/components/common/error-state";
 import { useReasonDialog } from "@/components/common/reason-dialog";
@@ -318,9 +320,12 @@ export function PlatformReputationConsole() {
         setFailed(false);
         try { setOverview(await apiFetch<Overview>(API)); } catch { setFailed(true); }
     }, []);
+    const nextDetailSignal = useAbortableRequest();
+    const latestSelected = useLatest(selected);
     const loadDetail = useCallback(async (tenantId: string) => {
-        try { setDetail(await apiFetch<Detail>(`${API}/${encodeURIComponent(tenantId)}`)); } catch (caught) { toast.error(reputationErrorText(caught)); }
-    }, []);
+        const signal = nextDetailSignal();
+        try { setDetail(await apiFetch<Detail>(`${API}/${encodeURIComponent(tenantId)}`, { signal })); } catch (caught) { if (!signal.aborted) toast.error(reputationErrorText(caught)); }
+    }, [nextDetailSignal]);
     useEffect(() => { void load(); }, [load]);
     useEffect(() => { if (selected) void loadDetail(selected); else setDetail(null); }, [selected, loadDetail]);
     if (failed) return <ErrorState title="Email reputation couldn't be loaded" onRetry={load} />;
@@ -351,7 +356,7 @@ export function PlatformReputationConsole() {
                 ) : <p className="text-sm text-muted-foreground">No workspace has sent through the Communications service yet.</p>}
             </Section>
             {selected && !detail ? <FormSkeleton rows={3} /> : null}
-            {detail ? <DetailPanel detail={detail} onChanged={async () => { await Promise.all([loadDetail(detail.tenant.id), load()]); }} /> : null}
+            {detail ? <DetailPanel detail={detail} onChanged={async () => { await Promise.all([latestSelected.current === detail.tenant.id ? loadDetail(detail.tenant.id) : undefined, load()]); }} /> : null}
             <SettingsPanel key={overview.settings.version} settings={overview.settings} onSaved={load} />
             <Section title="Recent changes" description="Automatic, observe-only and platform admin changes across workspaces.">
                 <HistoryList events={overview.recentEvents} showTenant />

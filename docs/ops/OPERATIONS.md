@@ -69,7 +69,7 @@ Images are built **on the VPS** (owner never publishes to GHCR; CI publishes onl
    (This is the command given to the owner for the 21 Dec releases and the one `deploy.sh` names in its LOCAL_IMAGE comment: `sudo CRM_VERSION=$SHA docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env build web`. Check `docker images unnatify-crm` afterwards.)
 4. Deploy: `sudo LOCAL_IMAGE=1 deploy/vps/scripts/deploy.sh $V`. `deploy.sh` checks the image exists locally (no pull), refuses if the G5 keyring isn't configured, asks the image which migrations are pending (DRIFT stops it), and with pending migrations takes an off-server pre-deploy backup, holds the backup lock, stops web and worker (Caddy maintenance page), migrates with `crm_owner` (`migrate` service), starts the new version, waits for health, and starts the previous version again on failure. History in `deploy/vps/.deploy-history`.
 5. Read back: `curl -s https://app.unnatify.com/api/health` shows the version; paste output to the ledger.
-6. After the release: any post-release steps from the module doc (for example a secrets rewrap: dry run → `--apply` → dry run).
+6. After the release: any post-release steps from the module doc (for example a secrets rewrap: dry run → `--apply` → dry run) and from §2.2.
 
 Rules learned in production:
 - `sudo` is needed for build and deploy (since B2-6 `.env.db-admin` is root 600); never `sudo` for git.
@@ -77,6 +77,66 @@ Rules learned in production:
 - Roll forward only after 0186/0195/0197; `rollback.sh` is not safe across those. Never deploy an image older than G5 step 1.
 - Recreate a single service to load a changed `.env`: `sudo $DC up -d --no-deps --no-build --pull never --force-recreate web` (add `worker` when it reads the same setting).
 - Keep the last two images for rollback (21 Dec: kept `sha-bff205c`, `sha-ae8d52b`; now also `sha-ac99871`); old images can be removed with the owner's approval.
+
+### 2.0 Disk clean-up after a release is accepted (25 Dec 2026)
+
+Every release leaves a 2 GB image and its build cache on the server. On 25 Dec 2026 the disk was at 136 GB of 193 GB, nearly all of it Docker (`/var/lib/containerd`); the clean-up below brought it to 73 GB. After a release is accepted:
+
+```bash
+sudo docker images --format 'table {{.Repository}}\t{{.Tag}}\t{{.Size}}\t{{.CreatedSince}}'
+sudo docker rmi unnatify-crm:sha-<each tag older than the rollback>
+sudo docker builder prune --filter until=72h
+df -h /
+```
+
+Keep: the running CRM image and its rollback, both `unnatify-comm` images, `vps-voice-bot` and `voice-bot-previous`, the two website images, `vps-ml-service`, the pinned `caddy`, `postgres` and `redis`, and `alpine` (the backup script uses it). `docker rmi` without `-f` refuses an image a container uses. Never run `docker volume prune` or `docker system prune --volumes` here: remove volumes only by name, after looking at what they hold.
+
+### 2.1 Checks on the laptop before a release (25 Dec 2026)
+
+- `npm run db:lint-migrations -- --since <the production commit>`: names, numbers, statements that remove data or lock for long; released files unchanged. A new migration that removes data, rewrites a table or builds an index on an existing table needs a comment directly above the statement: `-- migration-lint: allow <rule>: <reason>`. CI runs the same check.
+- `npm run release:notes`: prints migrations, settings, scheduled jobs, new checks, CI and deploy changes, and the rollback steps that follow from them. Paste it into the LEDGER entry and add what only people know.
+- Browser checks: 56 scripted checks of the screens (`scripts/ui-*.cjs`), about ten minutes, against a production build of the tree running locally with the demo workspace on its own database (never the shared development database, never production). Playwright is not part of the project; give its folder:
+
+  ```
+  CRM_UI_BASE_URL=http://localhost:<port> CRM_UI_EMAIL=<demo admin> CRM_UI_PASSWORD=<the demo password> \
+  CRM_PLAYWRIGHT_MODULE=<Playwright folder> CRM_CHROMIUM_PATH=<headless browser> bash scripts/ui-smokes.sh
+  ```
+
+  One line per check and a total; exit code 0 only when nothing failed; a log and a picture of the last page for each failure. One check alone: `bash scripts/ui-smokes.sh settings-smoke`. Only local addresses are accepted. Four checks that ask the AI assistant real questions are skipped unless `CRM_UI_AI=1`; run them only for a release that changes the AI assistant (owner, 25 Dec 2026). The checks test 320 px at normal text size and 200% text at desktop width; the two are not combined (owner, 25 Dec 2026). When a check fails because the screen was changed on purpose, bring the script up to date in the same change; otherwise fix the screen.
+- A paused job queue (Super Admin › Failed jobs) must be resumed before a rollback to a version older than 25 Dec 2026.
+
+### 2.2 Steps for one release
+
+**The release with migration 0212** (WhatsApp settings and reports, built 25–26 Dec 2026; goes out together with 0211).
+
+*Before the deploy: how large is the audit log?* 0212 builds an index on `"AuditLog"` inside the migration, and gives up after 60 seconds (then nothing has changed). Its other indexes are on small tables. Read the size:
+
+```bash
+DC="docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env"
+sudo $DC exec -T postgres psql -X -U crm_admin -d crm -v ON_ERROR_STOP=1 <<'SQL'
+set default_transaction_read_only = on;
+select reltuples::bigint as about_rows, pg_size_pretty(pg_total_relation_size(oid)) as size from pg_class where oid = 'public."AuditLog"'::regclass;
+SQL
+```
+
+Up to a few million rows: nothing to do. More than that: build the index beforehand, under the same name, while the CRM runs. This is a change to the production database and needs the owner's yes:
+
+```bash
+sudo $DC exec -T postgres psql -X -U crm_admin -d crm -v ON_ERROR_STOP=1 <<'SQL'
+create index concurrently if not exists "AuditLog_tenant_action_created" on public."AuditLog" ("tenantId", action, "createdAt");
+select indisvalid from pg_index where indexrelid = 'public."AuditLog_tenant_action_created"'::regclass;
+SQL
+```
+
+The last line must print `t`; the migration then finds the index in place. With `f` the build didn't finish: ask before going on, because the migration would accept the unfinished index.
+
+*After the deploy: put "Waiting for a reply" right once.* When `sudo $DC ps` shows web and worker of the new version only:
+
+```bash
+sudo $DC exec -T worker node_modules/.bin/tsx scripts/ops/whatsapp-waiting-repair.ts
+```
+
+It prints one line: how many workspaces it looked at and how many chats it corrected. It works the column `waitingSince` out again from each chat's own messages; it reads out, sends and changes no message, and can be run as often as wanted. **Run it again after any rollback and roll-forward:** an older version stores messages without keeping that column.
 
 ### Communications containers
 Deployed separately with `sudo deploy/vps/scripts/deploy-communications.sh <sha> --build` (built on the VPS from the same checkout; `--with-provisioner` includes the provisioner; `--allow-unready crm_ping` before the internal API is on). Running image: `unnatify-comm:sha-f99273c` (22 Dec 2026; previous `sha-f0458a2`). Settings in `deploy/vps/.env.communications` (from `communications.env.example`); secrets in `/opt/unnatify-secrets/comm/` (uid 10010, 0400) switched on by `COMM_*_HOST_FILE` lines in `.env`. Readiness: `readyz() { sudo $DC --profile comm exec -T "$1" node -e "fetch('http://127.0.0.1:8080/readyz').then(r=>r.text()).then(console.log)"; }`. Credential check: `apps/communications/src/ops/credential-check.ts` in the container. Kill switches (T1–T13 in the archived P2/P3 runbook) include `COMM_SES_SEND_MODE=off`, `COMM_TENANT_SEND_ENABLED=false`, `COMM_TENANT_DISPATCH_ENABLED=false`, platform route back to SMTP in the P1-4.7 console, per-workspace routing, the platform emergency stop.
@@ -88,6 +148,7 @@ Separate image and database; follow [../unnatividya/UNNATIVIDYA.md](../unnativid
 
 - **Nightly encrypted off-server backup** (`backup-offsite.sh`, `backup` compose service, phase B B1): `globals.sql`, `crm.dump`, `unnatividya.dump`, `files-in-s3.txt` (app files are in S3 since 13 Dec 2026, protected by bucket versioning) or a files tarball in local mode, `env.age` (without the master key or signing secret), `manifest.json`; each file `age`-encrypted, uploaded with SSE-KMS to `unnatify-crm-backups-433464105528` (Object Lock governance 30 days; backup IAM user can't delete). Last 2 sets also kept in `deploy/vps/backups/staging/`.
 - **Weekly automatic restore test** (`backup-restore-test.sh`) into a throwaway PostgreSQL: checks tenants/users counts, applied migrations, sealed values open with the live keyring (canary key ids `k202612`, `legacyv1`). Latest reported: 21 Dec 2026 (set `daily/20261219T213001Z`): 3 tenants, 18 users, 206 migrations (latest 0206), 5 sealed values, 49 s.
+- The restore test removes its throwaway container **and its data volume** (`docker rm -f -v`, fixed locally 25 Dec 2026, not yet released). Before the fix every run left a restored copy of the database (about 700 MB) on the disk with no container attached; five such copies (13, 15 and 19 Dec) were removed by the owner on 25 Dec 2026. Until the fix is released, check after a run with `sudo docker volume ls -qf dangling=true` and remove what it lists (the six `vps_` volumes are never in that list while their containers exist).
 - Pre-deploy backups `predeploy/<stamp>-<tag>` are taken by `deploy.sh`.
 - Targets: RPO 24 h; RTO 4 h (target only — the timed rebuild rehearsal was skipped by the owner on 13 Dec 2026, risk accepted). Point-in-time recovery (WAL archiving) deferred until about 10 customers.
 - Heartbeats to Better Stack (`BACKUP_HEARTBEAT_URL`, `RESTORE_HEARTBEAT_URL` in `.env.backup`) are set (22 Dec 2026); the Better Stack monitors and heartbeats are live — see [../runbooks/MONITORING.md](../runbooks/MONITORING.md).

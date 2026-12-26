@@ -8,7 +8,7 @@ import { assertOpportunityRecordsAction, assertTypedAction } from "@/lib/server/
 // DELETE /api/opportunities/bulk with { ids } in the body, like /api/leads/bulk: delete many
 // opportunities at once (Section 8 #5; the list used to send one DELETE per record).
 // Record access applies as for a single delete. Returns how many were deleted and, for the rest,
-// why not ("Not found", or still linked to tasks, notes or commission entries).
+// why not ("Not found", or still linked to commission entries).
 export async function DELETE(request: Request) {
   try {
     const user = await requireCurrentUser(request);

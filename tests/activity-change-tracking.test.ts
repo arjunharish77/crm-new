@@ -70,6 +70,7 @@ describe("updateActivityForTenant", () => {
       const text = String(sql);
       if (text.includes('from "ActivityType"')) return { id: "type-1", isSystem: false, systemKey: null };
       if (text.includes('from "Activity"')) return row;
+      if (text.includes('"ObjectDefinition"')) return { id: "obj" };
       return null;
     });
     customValues.load.mockResolvedValue(customMap({}));

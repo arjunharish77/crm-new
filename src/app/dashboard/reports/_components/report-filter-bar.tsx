@@ -227,7 +227,7 @@ export function ReportFilterBar({ support, value, onChange, names }: { support: 
             {support.owner ? (
                 <>
                     <div className="grid min-w-0 gap-1">
-                        <Label htmlFor="report-filter-owner" className="text-xs text-muted-foreground">{support.more ? "Person" : "Owner"}</Label>
+                        <Label htmlFor="report-filter-owner" className="text-xs text-muted-foreground">{support.more || support.whatsapp ? "Person" : "Owner"}</Label>
                         <Select value={value.owner || "__all"} onValueChange={(owner) => set({ owner: owner === "__all" ? "" : owner })}>
                             <SelectTrigger id="report-filter-owner" className="h-8 w-full sm:w-[200px]"><SelectValue /></SelectTrigger>
                             <SelectContent>

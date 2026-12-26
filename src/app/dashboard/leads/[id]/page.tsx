@@ -233,9 +233,10 @@ export default function LeadDetailPage() {
     // "Add note" / "Add task" open a dialog (they used to be a form inline above the history).
     const [aiOpen, setAiOpen] = useState(false);
     // One custom field changed on the Details tab.
-    const saveCustomField = async (key: string, value: unknown) => {
-        const saved = await apiFetch<Lead>(`/leads/${leadId}`, { method: "PATCH", body: JSON.stringify({ customFields: { [key]: value } }) });
-        setLead((current) => (current ? { ...current, customFields: (saved as any)?.customFields ?? { ...(current as any).customFields, [key]: value } } : current));
+    // `also`: dependent choices cleared in the same save (they no longer belong to the new value).
+    const saveCustomField = async (key: string, value: unknown, also: Record<string, null> = {}) => {
+        const saved = await apiFetch<Lead>(`/leads/${leadId}`, { method: "PATCH", body: JSON.stringify({ customFields: { ...also, [key]: value } }) });
+        setLead((current) => (current ? { ...current, customFields: (saved as any)?.customFields ?? { ...(current as any).customFields, ...also, [key]: value } } : current));
     };
     const [addMode, setAddMode] = useState<ComposerMode | null>(null);
     const focusComposer = (mode: ComposerMode) => setAddMode(mode);

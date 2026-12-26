@@ -1,7 +1,10 @@
 import { randomUUID } from "crypto";
+import { checkRecordValues, describeFieldRuleErrors, fieldRuleKind, FieldRuleError, leftBehindChoices, ruleFieldsFromRows, type FieldRuleMode, type LeftBehindChoice } from "@/lib/field-rules";
 import { matchOptionValue, matchOptionValues, type FieldOption } from "@/lib/option-match";
 import { execute, query, type Queryable } from "@/lib/db/query";
 import { DEFAULT_PHONE_COUNTRY, phoneForStorage, type CountryCode } from "@/lib/phone";
+import { getTenantTimeZone } from "@/lib/server/date-format";
+import { fieldRuleColumnsSql } from "@/lib/server/field-rule-columns";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 
 // Custom field values (voice bot plan wave A). Custom fields could be defined for a record type,
@@ -13,13 +16,16 @@ export type CustomFieldObject = "ACTIVITY" | "LEAD" | "OPPORTUNITY";
 
 const OBJECT_NAMES: Record<CustomFieldObject, string> = { ACTIVITY: "activity", LEAD: "lead", OPPORTUNITY: "opportunity" };
 
-type FieldDefinitionRow = { id: string; key: string; label: string; type: string; options: unknown; entityTypeId: string | null; isRequired: boolean; order: number };
+// `ruleConfig` and `dependency` are the field's validation rules and what it depends on (MH-18;
+// lib/field-rules.ts reads them): null for every field of a workspace that has set none up.
+type FieldDefinitionRow = { id: string; key: string; label: string; type: string; options: unknown; entityTypeId: string | null; isRequired: boolean; order: number; ruleConfig?: unknown; dependency?: unknown };
+export type CustomFieldDefinition = FieldDefinitionRow;
 
 // The custom fields of a record type; with `entityTypeId` (an activity or opportunity type), the
 // fields for every type plus that type's own ones.
 export async function listCustomFieldDefinitions(tenantId: string, object: CustomFieldObject, entityTypeId?: string | null, client?: Queryable) {
   return query<FieldDefinitionRow>(
-    `select fd.id, fd.key, fd.label, fd.type, fd.options, fd."entityTypeId", fd."isRequired", fd."order"
+    `select fd.id, fd.key, fd.label, fd.type, fd.options, fd."entityTypeId", fd."isRequired", fd."order", ${fieldRuleColumnsSql("fd")}
        from "FieldDefinition" fd
        join "ObjectDefinition" od on od.id = fd."objectId" and od."tenantId" = fd."tenantId"
       where fd."tenantId" = $1 and od.name = $2 and fd."isCustom" = true and fd."deletedAt" is null and fd."isActive" = true
@@ -85,8 +91,99 @@ function fromStoredValue(row: StoredValue) {
   return row.valueString;
 }
 
+/**
+ * A value as a save would store it and a read would give it back (a dropdown's own spelling, a date
+ * as a full time, a phone as E.164); null for an empty one. Throws as a save does for a value of the
+ * wrong kind. For telling "already has this value" without writing (the bulk field update preview).
+ */
+export function customValueAsStored(definition: { type: string; options: unknown }, value: unknown, options: { phoneCountry?: CountryCode } = {}): unknown {
+  const stored = toStoredValue(definition.type, optionSpelling(definition as FieldDefinitionRow, value), options);
+  if (!stored) return null;
+  // A multi-select is written as JSON text and read back as the list.
+  return typeof stored.valueJson === "string" ? JSON.parse(stored.valueJson) : fromStoredValue(stored);
+}
+
+type Pending = { definition: FieldDefinitionRow; stored: StoredValue | null };
+
+// The values of a write that are custom fields of the record, each in the column it is stored in.
+// A value of the wrong kind throws, or with `skipInvalid` is left out.
+function pendingWrites(definitions: FieldDefinitionRow[], values: Record<string, unknown>, options: { phoneCountry?: CountryCode; skipInvalid?: boolean }): Pending[] {
+  const pending: Pending[] = [];
+  for (const definition of definitions) {
+    if (!(definition.key in values)) continue;
+    try {
+      pending.push({ definition, stored: toStoredValue(definition.type, optionSpelling(definition, values[definition.key]), { phoneCountry: options.phoneCountry }) });
+    } catch (error) {
+      if (options.skipInvalid) continue;
+      throw error;
+    }
+  }
+  return pending;
+}
+
+// Whether a write has anything the rules look at: a field with a rule or a dependency, or, for a
+// writer held to answer 32 (imports, the API, bulk changes), a parent dropdown of another field.
+// False for every write of a workspace without rules, so nothing more is read for it.
+function heldToRules(definitions: FieldDefinitionRow[], pending: Pending[], mode: FieldRuleMode | undefined): boolean {
+  if (mode?.enforce === false || !pending.length) return false;
+  if (pending.some(({ definition }) => definition.ruleConfig || definition.dependency)) return true;
+  if (!mode?.refuseLeftBehindChoices) return false;
+  const writing = new Set(pending.map(({ definition }) => definition.id));
+  return definitions.some((definition) => {
+    const parentId = (definition.dependency as { parentId?: unknown } | null | undefined)?.parentId;
+    return typeof parentId === "string" && writing.has(parentId);
+  });
+}
+
+const needsTimeZone = (pending: Pending[]) => pending.some(({ definition }) => !!definition.ruleConfig && fieldRuleKind(definition.type) === "date");
+
+// The fields as the checks read them, worked out once for a list of definitions: a preview judges
+// thousands of rows against the same list (a save reads its own list each time).
+const ruleFieldsCache = new WeakMap<FieldDefinitionRow[], ReturnType<typeof ruleFieldsFromRows<FieldDefinitionRow>>>();
+function ruleFieldsOf(definitions: FieldDefinitionRow[]) {
+  let fields = ruleFieldsCache.get(definitions);
+  if (!fields) ruleFieldsCache.set(definitions, (fields = ruleFieldsFromRows(definitions)));
+  return fields;
+}
+
+/** Why a write of custom values is refused: the message per field key, and which of them are parents changed without their dependent dropdown. */
+export type CustomFieldRefusal = { errors: Record<string, string>; leftBehind: LeftBehindChoice[] };
+
+// The one judgement of a write against the workspace's rules, given the record's stored values.
+// The save below and the previews (checkCustomFieldWrite) both end here, so they can't disagree.
+function refusalOf(
+  definitions: FieldDefinitionRow[],
+  pending: Pending[],
+  values: Record<string, unknown>,
+  current: Record<string, unknown>,
+  mode: FieldRuleMode | undefined,
+  context: { now: Date; timeZone?: string },
+): CustomFieldRefusal | null {
+  const fields = ruleFieldsOf(definitions);
+  const next = Object.fromEntries(pending.map(({ definition, stored }) => [definition.key, stored ? fromStoredValue(stored) : null]));
+  const errors = checkRecordValues({ fields, next, current, raw: values, hiddenKeys: mode?.hiddenKeys, parentsFromWriteOnly: mode?.parentsFromWriteOnly, now: context.now, timeZone: context.timeZone });
+  const leftBehind: LeftBehindChoice[] = [];
+  if (mode?.refuseLeftBehindChoices) {
+    for (const item of leftBehindChoices({ fields, next, current, hiddenKeys: mode.hiddenKeys })) {
+      if (errors[item.parentKey]) continue;
+      errors[item.parentKey] = item.message;
+      leftBehind.push(item);
+    }
+  }
+  return Object.keys(errors).length ? { errors, leftBehind } : null;
+}
+
 // Saves the values given (by field key) for one record. Keys that aren't a custom field of this
 // record (and type) are ignored; an empty value removes the stored one. Returns the keys saved.
+//
+// This is the one place the workspace's validation rules and dependent dropdowns are enforced
+// (MH-18): every write of a custom value by a person or an outside system comes through here. A
+// value that breaks a rule throws FieldRuleError before anything is written (with `skipInvalid`,
+// that value alone is left out). Only values this write changes are checked (checkRecordValues).
+// An import, an API call or a bulk change that changes a parent dropdown without its dependent
+// dropdown is refused too when the stored choice wouldn't belong any more (owner's answer 32).
+// The CRM's own writers pass `rules: { enforce: false }`. Nothing is read or checked for a
+// workspace without rules.
 export async function saveCustomFieldValues(
   tenantId: string,
   object: CustomFieldObject,
@@ -95,22 +192,20 @@ export async function saveCustomFieldValues(
   values: Record<string, unknown> | null | undefined,
   client?: Queryable,
   // A public form skips a value of the wrong kind instead of refusing the whole submission.
-  options: { skipInvalid?: boolean } = {},
+  options: { skipInvalid?: boolean; rules?: FieldRuleMode } = {},
 ) {
   if (!values || typeof values !== "object") return [];
   const definitions = await listCustomFieldDefinitions(tenantId, object, entityTypeId, client);
   const needsCountry = definitions.some((definition) => String(definition.type).toUpperCase() === "PHONE" && definition.key in values);
   const phoneCountry = needsCountry ? await getTenantPhoneCountry(tenantId, client) : undefined;
   const saved: string[] = [];
-  for (const definition of definitions) {
-    if (!(definition.key in values)) continue;
-    let stored: StoredValue | null;
-    try {
-      stored = toStoredValue(definition.type, optionSpelling(definition, values[definition.key]), { phoneCountry });
-    } catch (error) {
-      if (options.skipInvalid) continue;
-      throw error;
-    }
+  let pending = pendingWrites(definitions, values, { phoneCountry, skipInvalid: options.skipInvalid });
+  const refusal = await brokenRules(tenantId, object, recordId, definitions, pending, values, options.rules, client);
+  if (refusal) {
+    if (!options.skipInvalid) throw new FieldRuleError(refusal.errors, describeFieldRuleErrors(definitions, refusal.errors), refusal.leftBehind.map((item) => item.parentKey));
+    pending = pending.filter(({ definition }) => !(definition.key in refusal.errors));
+  }
+  for (const { definition, stored } of pending) {
     if (!stored) {
       await execute(`delete from "CustomFieldValue" where "tenantId" = $1 and "recordId" = $2 and "fieldDefinitionId" = $3`, [tenantId, recordId, definition.id], client);
     } else {
@@ -127,6 +222,63 @@ export async function saveCustomFieldValues(
     saved.push(definition.key);
   }
   return saved;
+}
+
+// Why this write is refused (see refusalOf); null when it isn't. The record's stored values and the
+// workspace's time zone are read only when something being written is held to a rule.
+async function brokenRules(
+  tenantId: string,
+  object: CustomFieldObject,
+  recordId: string,
+  definitions: FieldDefinitionRow[],
+  pending: Pending[],
+  values: Record<string, unknown>,
+  mode: FieldRuleMode | undefined,
+  client?: Queryable,
+): Promise<CustomFieldRefusal | null> {
+  if (!heldToRules(definitions, pending, mode)) return null;
+  const current = (await loadCustomFieldValues(tenantId, object, [recordId], client)).get(recordId) ?? {};
+  return refusalOf(definitions, pending, values, current, mode, { now: new Date(), timeZone: needsTimeZone(pending) ? await getTenantTimeZone(tenantId, client) : undefined });
+}
+
+/**
+ * What saveCustomFieldValues would do with `values` on a record that holds `current`, without
+ * reading or writing anything: whether it would be refused and why (the same judgement, refusalOf),
+ * and the record's values afterwards. Throws as the save does for a value of the wrong kind. For
+ * previews that look at many records (the import preview): they load the stored values in
+ * batches and the workspace's phone country and time zone once (customFieldCheckContext).
+ */
+export function checkCustomFieldWrite(input: {
+  definitions: CustomFieldDefinition[];
+  values: Record<string, unknown> | null | undefined;
+  current: Record<string, unknown>;
+  mode?: FieldRuleMode;
+  phoneCountry?: CountryCode;
+  timeZone?: string;
+  now?: Date;
+}): { refusal: CustomFieldRefusal | null; after: Record<string, unknown> } {
+  const values = input.values && typeof input.values === "object" ? input.values : {};
+  const pending = pendingWrites(input.definitions, values, { phoneCountry: input.phoneCountry });
+  const refusal = heldToRules(input.definitions, pending, input.mode)
+    ? refusalOf(input.definitions, pending, values, input.current, input.mode, { now: input.now ?? new Date(), timeZone: input.timeZone })
+    : null;
+  if (refusal) return { refusal, after: input.current };
+  const after = { ...input.current };
+  for (const { definition, stored } of pending) {
+    if (!stored) delete after[definition.key];
+    else after[definition.key] = typeof stored.valueJson === "string" ? JSON.parse(stored.valueJson) : fromStoredValue(stored);
+  }
+  return { refusal: null, after };
+}
+
+/** What checkCustomFieldWrite needs from the workspace for these fields, each read only when a field calls for it. */
+export async function customFieldCheckContext(tenantId: string, definitions: CustomFieldDefinition[], client?: Queryable): Promise<{ phoneCountry?: CountryCode; timeZone?: string }> {
+  const phone = definitions.some((definition) => String(definition.type).toUpperCase() === "PHONE");
+  const dated = definitions.some((definition) => !!definition.ruleConfig && fieldRuleKind(definition.type) === "date");
+  return {
+    phoneCountry: phone ? await getTenantPhoneCountry(tenantId, client) : undefined,
+    timeZone: dated ? await getTenantTimeZone(tenantId, client) : undefined,
+  };
 }
 
 // The stored values of several records, as { recordId: { fieldKey: value } }, and each field's

@@ -19,6 +19,8 @@
     "db:migrate:local": "node scripts/db-migrate-local.js",
     "db:setup:tenant-role:local": "node scripts/db-setup-tenant-role-local.js",
     "db:check-migrations": "node scripts/check-migrations-applied.js",
+    "db:lint-migrations": "tsx scripts/check-migrations-lint.ts",
+    "release:notes": "tsx scripts/release-notes.ts",
     "db:import:local-data": "node scripts/db-import-local-data.js",
     "db:seed:local": "node scripts/db-seed-local.js",
     "demo:seed": "tsx scripts/demo-workspace.ts",

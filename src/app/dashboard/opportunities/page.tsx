@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ColumnDef } from "@tanstack/react-table";
-import { AudioLines, BarChart3 as AnalyticsIcon, BellOff, Eye, Filter as FilterIcon, Kanban as KanbanIcon, List as ListIcon, MoreHorizontal, Pencil, Trash2, UserCog } from "lucide-react";
+import { AudioLines, BarChart3 as AnalyticsIcon, BellOff, Eye, Filter as FilterIcon, History, Kanban as KanbanIcon, List as ListIcon, MoreHorizontal, Pencil, PencilLine, Trash2, UserCog } from "lucide-react";
 import { CallWithVoiceBotDialog, useVoiceBotCalling } from "@/components/voice-bots/call-with-voice-bot";
 import { Opportunity, OpportunityType } from "@/types/opportunities";
 import { PaginatedResponse } from "@/types/common";
@@ -25,6 +25,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { StandardDialog } from "@/components/common/standard-dialog";
+import { lazyWindow, useOpenedOnce } from "@/components/common/lazy-window";
 import { RecordPicker } from "@/components/common/record-picker";
 import { RecordPreviewPopover } from "@/components/common/record-preview-popover";
 import { ListToolbar } from "@/components/common/list-toolbar";
@@ -64,6 +65,10 @@ import { boardTypeToOpen } from "@/components/opportunities/board-type";
 
 // Stage charts load only when someone opens them (round-2 plan P4).
 const OpportunityStageAnalytics = dynamic(() => import("@/components/opportunities/opportunity-stage-analytics").then((mod) => mod.OpportunityStageAnalytics), { ssr: false });
+
+// "Update a field" and "Recent bulk changes" are downloaded when first opened.
+const BulkFieldUpdateDialog = lazyWindow(() => import("@/components/records/bulk-field-update-dialog").then((loaded) => loaded.BulkFieldUpdateDialog));
+const BulkChangesDialog = lazyWindow(() => import("@/components/records/bulk-changes-dialog").then((loaded) => loaded.BulkChangesDialog));
 
 const SELECTED_TYPE_STORAGE_KEY = "unnatify.opportunities.selectedTypeId";
 const BOARD_TYPE_STORAGE_KEY = "unnatify.opportunities.boardTypeId";
@@ -432,6 +437,10 @@ export default function OpportunitiesPage() {
     const voiceBotCalling = useVoiceBotCalling();
     const [voiceBotOpen, setVoiceBotOpen] = useState(false);
     const [contactFlagsOpen, setContactFlagsOpen] = useState(false);
+    const [fieldUpdateOpen, setFieldUpdateOpen] = useState(false);
+    const fieldUpdateOpened = useOpenedOnce(fieldUpdateOpen);
+    const [bulkChangesOpen, setBulkChangesOpen] = useState(false);
+    const bulkChangesOpened = useOpenedOnce(bulkChangesOpen);
     const clearSelection = () => { setSelectedRows([]); setIsAllSelected(false); };
     const getSelectedIds = async () => (isAllSelected ? fetchMatchingIds("/opportunities", listParams()) : selectedRows.map(String));
     const withSelection = async (run: (ids: string[]) => Promise<void>) => {
@@ -448,7 +457,7 @@ export default function OpportunitiesPage() {
     const handleDelete = () => withSelection(async (ids) => {
         const ok = await confirm({
             title: `Delete ${plural(ids.length, "opportunity", "opportunities")}?`,
-            description: "Their stage history goes with them. This can't be undone.",
+            description: `${ids.length === 1 ? "It goes to the recycle bin for 30 days with its tasks and notes, where an admin can restore it" : "They go to the recycle bin for 30 days with their tasks and notes, where an admin can restore them"}. One that still has commission entries isn't deleted.`,
             confirmLabel: `Delete ${plural(ids.length, "opportunity", "opportunities")}`,
             destructive: true,
             typedConfirmation: ids.length > 25 ? `DELETE ${ids.length}` : undefined,
@@ -525,6 +534,7 @@ export default function OpportunitiesPage() {
                     title="Opportunities"
                     meta={<span className="tabular-nums">{formatCount(counts.all)} {counts.all === 1 ? "opportunity" : "opportunities"}</span>}
                     primaryAction={canCreate ? <CreateOpportunityDialog onSuccess={() => { fetchData(); fetchCounts(); }} /> : undefined}
+                    menuItems={canEditScope ? [{ label: "Recent bulk changes", icon: <History className="size-4" />, onSelect: () => setBulkChangesOpen(true) }] : undefined}
                     secondaryActions={<>
                         <SegmentedControl
                             label="View"
@@ -632,6 +642,7 @@ export default function OpportunitiesPage() {
                     onSelectAllMatching={() => { setSelectedRows(data.map((item) => item.id)); setIsAllSelected(true); }}
                     onClear={clearSelection}
                     actions={[
+                        ...(canEditScope ? [{ label: "Update a field", icon: <PencilLine className="size-4" />, onClick: () => setFieldUpdateOpen(true) }] : []),
                         ...(canAssign ? [{ label: "Assign", icon: <UserCog className="size-4" />, onClick: () => { setBulkAssignUserId(null); setBulkAssignReason(""); setBulkAssignOpen(true); } }] : []),
                         ...(canEditScope ? [{ label: "Do not contact", icon: <BellOff className="size-4" />, onClick: () => setContactFlagsOpen(true) }] : []),
                         ...(voiceBotCalling.canBulkCall || (voiceBotCalling.canCall && selectedCount === 1)
@@ -650,6 +661,21 @@ export default function OpportunitiesPage() {
                     recordLabel={(id) => data.find((item) => String(item.id) === id)?.title}
                     onDone={() => { clearSelection(); fetchData(); }}
                 />
+
+                {fieldUpdateOpened ? (
+                    <BulkFieldUpdateDialog
+                        open={fieldUpdateOpen}
+                        onClose={() => setFieldUpdateOpen(false)}
+                        module="OPPORTUNITY"
+                        count={selectedCount}
+                        typeId={scopeTypeId}
+                        // "Select all matching" sends the list's own type, search and filters; the server finds the opportunities.
+                        selection={() => (isAllSelected ? { all: true, filters: filtersWithView(view), q: search.trim() || null, opportunityTypeId: scopeTypeId } : { ids: selectedRows.map(String) })}
+                        onChanged={() => { clearSelection(); fetchData(); fetchCounts(); }}
+                        onShowRecent={() => setBulkChangesOpen(true)}
+                    />
+                ) : null}
+                {bulkChangesOpened ? <BulkChangesDialog open={bulkChangesOpen} onClose={() => setBulkChangesOpen(false)} module="OPPORTUNITY" onChanged={() => { fetchData(); fetchCounts(); }} /> : null}
 
                 <CallWithVoiceBotDialog
                     open={voiceBotOpen}

@@ -604,6 +604,23 @@ export default function MarketplacePage() {
         }
     };
 
+    // A connected app gets only what changes. Sending it every record is asked for here, with the count.
+    const sendEverything = async () => {
+        if (!syncFor?.installId) return;
+        const install = syncFor.installId;
+        try {
+            const { counts } = await apiFetch<{ counts: Record<string, number> }>(`/marketplace/installs/${install}/sync-everything`);
+            const what = Object.entries(counts).map(([part, count]) => `${count.toLocaleString("en-IN")} ${part}`).join(" and ");
+            if (!what) { toast.error("Choose what this app syncs first"); return; }
+            if (!(await confirm({ title: `Send everything to ${syncFor.name}?`, description: `The ${what} this app may read go to it, 1,000 a minute, starting within a minute. Without this, the app only gets records that change.`, confirmLabel: "Send everything" }))) return;
+            await apiFetch(`/marketplace/installs/${install}/sync-everything`, { method: "POST" });
+            toast.success("Sending started");
+            viewSync(syncFor);
+        } catch (error: any) {
+            toast.error(error?.message || "Sending everything couldn't be started");
+        }
+    };
+
     const runDryRun = async () => {
         if (!syncFor?.installId) return;
         try {
@@ -1682,8 +1699,13 @@ export default function MarketplacePage() {
                             {syncConfig.lastSyncedAt && (
                                 <Alert variant={syncConfig.lastSyncStatus === "FAILED" ? "destructive" : "default"}>
                                     <AlertDescription>
-                                        Last synced {formatWorkspaceRelativeTime(syncConfig.lastSyncedAt)}; {syncConfig.lastSyncStatus}
-                                        {syncConfig.lastSyncError ? `: ${syncConfig.lastSyncError}` : ""}
+                                        {/* The time says how far the app has everything; a run that fails doesn't move it. */}
+                                        {new Date(syncConfig.lastSyncedAt).getFullYear() < 2000
+                                            ? "Sending every record to the app, oldest first."
+                                            : syncConfig.lastSyncStatus === "OK" && syncConfig.lastSyncError === "MORE_TO_SEND"
+                                                ? `Catching up: the app has every change up to ${formatWorkspaceRelativeTime(syncConfig.lastSyncedAt)}. The rest follows, 1,000 records a minute.`
+                                                : `The app has every change up to ${formatWorkspaceRelativeTime(syncConfig.lastSyncedAt)}.`}
+                                        {syncConfig.lastSyncStatus === "FAILED" ? ` The last try failed${syncConfig.lastSyncError ? `: ${syncConfig.lastSyncError}` : ""}. It is tried again.` : ""}
                                     </AlertDescription>
                                 </Alert>
                             )}
@@ -1731,7 +1753,9 @@ export default function MarketplacePage() {
                                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                                     <Button size="sm" disabled={runningSync} onClick={runSyncNow}>Sync now</Button>
                                     <Button variant="outline" size="sm" onClick={runDryRun}>Dry run</Button>
+                                    {syncConfig.syncDirection !== "APP_TO_CRM" ? <Button variant="outline" size="sm" onClick={sendEverything}>Send everything</Button> : null}
                                 </div>
+                                <p className="text-xs text-muted-foreground">A sync sends the records changed since the last one. Records from before the app was connected go only with &quot;Send everything&quot;.</p>
                                 {dryRunResult && (
                                     <pre className="max-h-48 overflow-auto rounded-lg border bg-muted p-2 text-xs">{JSON.stringify(dryRunResult, null, 2)}</pre>
                                 )}

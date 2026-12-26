@@ -896,6 +896,8 @@ export async function executeReassignment(
   entityId: string,
   newOwnerId: string,
   reason: string,
+  // false: the caller tells them once about many records (user-handover.ts).
+  tellPreviousOwner = true,
 ) {
   const tenantId = tenantIdFor(actor);
   const entityType = normalizeEntityType(entityTypeInput);
@@ -935,7 +937,7 @@ export async function executeReassignment(
     previousOwnerId,
   });
 
-  if (previousOwnerId && previousOwnerId !== newOwner.id && previousOwnerId !== actor.id) {
+  if (tellPreviousOwner && previousOwnerId && previousOwnerId !== newOwner.id && previousOwnerId !== actor.id) {
     await createUserNotification({
       tenantId,
       userId: previousOwnerId,
@@ -958,7 +960,7 @@ export async function reassignRecordOwner(
   user: ScopedActor,
   entityTypeInput: string,
   entityId: string,
-  input: { newOwnerId: string; reason: string },
+  input: { newOwnerId: string; reason: string; tellPreviousOwner?: boolean },
 ) {
   const tenantId = tenantIdFor(user);
   const entityType = normalizeEntityType(entityTypeInput);
@@ -993,13 +995,13 @@ export async function reassignRecordOwner(
       actionType: "DISTRIBUTION_REASSIGNMENT",
       targetType: entityType,
       targetId: entityId,
-      payload: { entityType, entityId, newOwnerId: input.newOwnerId, reason },
+      payload: { entityType, entityId, newOwnerId: input.newOwnerId, reason, ...(input.tellPreviousOwner === false ? { tellPreviousOwner: false } : {}) },
       reason,
     });
     return { pendingApproval: true as const, requestId };
   }
 
-  return executeReassignment(user, entityType, entityId, input.newOwnerId, reason);
+  return executeReassignment(user, entityType, entityId, input.newOwnerId, reason, input.tellPreviousOwner);
 }
 
 export type BulkReassignOutcome = {

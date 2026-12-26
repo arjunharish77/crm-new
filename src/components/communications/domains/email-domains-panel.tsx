@@ -5,6 +5,8 @@ import { Globe, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { useAbortableRequest } from "@/hooks/use-abortable-request";
+import { useLatest } from "@/hooks/use-latest";
 import { ErrorState } from "@/components/common/error-state";
 import { EmptyState } from "@/components/common/empty-state";
 import { StandardDialog } from "@/components/common/standard-dialog";
@@ -56,15 +58,21 @@ export function EmailDomainsPanel({ activation = 0 }: { activation?: number } = 
     }, []);
 
     const [detailFailedId, setDetailFailedId] = useState<string | null>(null);
+    const nextDetailSignal = useAbortableRequest();
+    // An answer about a domain is shown only while that domain is still the chosen one.
+    const latestSelectedId = useLatest(selectedId);
+    const showAnswer = (answer: DomainDetailView) => { if (latestSelectedId.current === answer.id) setDetail(answer); };
     const loadDetail = useCallback(async (id: string) => {
+        const signal = nextDetailSignal();
         setDetailFailedId(null);
         try {
-            setDetail(await apiFetch<DomainDetailView>(`/communications/domains/${encodeURIComponent(id)}`));
+            setDetail(await apiFetch<DomainDetailView>(`/communications/domains/${encodeURIComponent(id)}`, { signal }));
         } catch (caught: any) {
+            if (signal.aborted) return;
             setDetailFailedId(id);
             toast.error(caught?.message || "The domain couldn't be loaded");
         }
-    }, []);
+    }, [nextDetailSignal]);
 
     useEffect(() => { void loadList(); }, [loadList]);
     useEffect(() => { if (selectedId) void loadDetail(selectedId); else setDetail(null); }, [selectedId, loadDetail]);
@@ -101,7 +109,7 @@ export function EmailDomainsPanel({ activation = 0 }: { activation?: number } = 
         setChecking(true);
         try {
             const updated = await apiFetch<DomainDetailView>(`/communications/domains/${encodeURIComponent(detail.id)}/check`, { method: "POST" });
-            setDetail(updated);
+            showAnswer(updated);
             toast.success("Checked. We'll look again in a moment.");
         } catch (caught: any) {
             toast.error(caught?.message || "The check couldn't run");
@@ -115,7 +123,7 @@ export function EmailDomainsPanel({ activation = 0 }: { activation?: number } = 
         setRetrying(true);
         try {
             const updated = await apiFetch<DomainDetailView>(`/communications/domains/${encodeURIComponent(detail.id)}/retry`, { method: "POST", body: "{}" });
-            setDetail(updated);
+            showAnswer(updated);
             await loadList();
             toast.success("Setup restarted. The DNS records appear here in a few minutes.");
         } catch (caught: any) {
@@ -135,7 +143,7 @@ export function EmailDomainsPanel({ activation = 0 }: { activation?: number } = 
         });
         if (!ok) return;
         try {
-            setDetail(await apiFetch<DomainDetailView>(`/communications/domains/${encodeURIComponent(detail.id)}/removal-request`, { method: "POST", body: "{}" }));
+            showAnswer(await apiFetch<DomainDetailView>(`/communications/domains/${encodeURIComponent(detail.id)}/removal-request`, { method: "POST", body: "{}" }));
             await loadList();
             toast.success("Removal requested");
         } catch (caught: any) {

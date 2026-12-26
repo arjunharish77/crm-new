@@ -41,6 +41,7 @@ No service-desk-specific owner rulings recorded beyond the general ones: Communi
 ## Known issues / risks
 
 None recorded beyond the pending items.
+- Fixed locally, 25 Dec 2026: a case without an owner told every member of its queue again **every minute**; now once a day per person, hourly job, not to people who muted cases. Late-case warnings and surveys are no longer held up by cases of workspaces without the service desk or without a contact to ask.
 
 ## Where the code is
 

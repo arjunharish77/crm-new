@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { WhatsAppCampaignError } from "@/lib/whatsapp/campaigns";
 
 // Communications P3 WP-3A: the stable refusals the legacy /api/marketing/campaigns routes add.
 // - CAMPAIGN_ENGINE_MISMATCH: the campaign is an engine (COMM_V1) campaign; it is managed at
@@ -15,6 +16,8 @@ const LEGACY_CAMPAIGN_REFUSALS: Record<string, { status: number; message: string
 };
 
 export function legacyCampaignErrorResponse(error: unknown): NextResponse | null {
+  // A campaign through the workspace's own WhatsApp account (W11): refusals come with their own words.
+  if (error instanceof WhatsAppCampaignError) return NextResponse.json({ code: "USER_MESSAGE", errorCode: error.code, message: error.userMessage }, { status: error.status });
   const code = error instanceof Error ? error.message : "";
   const refusal = LEGACY_CAMPAIGN_REFUSALS[code];
   if (!refusal) return null;

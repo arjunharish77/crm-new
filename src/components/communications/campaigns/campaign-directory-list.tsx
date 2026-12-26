@@ -62,8 +62,12 @@ export function CampaignDirectoryList({ newCampaign }: { newCampaign?: React.Rea
   const [loading, setLoading] = useState(true);
   const [failure, setFailure] = useState<string | null>(null);
   const request = useRef(0);
+  // False until the address has been read, so a shared link asks once, with its filters.
+  const [ready, setReady] = useState(false);
+  useEffect(() => { setReady(true); }, []);
 
   const load = useCallback(async () => {
+    if (!ready) return;
     const current = ++request.current;
     setLoading(true);
     setFailure(null);
@@ -79,7 +83,7 @@ export function CampaignDirectoryList({ newCampaign }: { newCampaign?: React.Rea
     } finally {
       if (current === request.current) setLoading(false);
     }
-  }, [page, search, channel, status]);
+  }, [ready, page, search, channel, status]);
   useEffect(() => { void load(); }, [load]);
 
   const firstPage = () => setPage((current) => ({ ...current, pageIndex: 0 }));

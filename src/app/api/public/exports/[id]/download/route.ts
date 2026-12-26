@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getExportDownloadByToken } from "@/lib/server/exports";
-import { badRequest, safeContentDispositionFilename, serverError } from "@/lib/server/http";
+import { badRequest, forbidden, safeContentDispositionFilename, serverError } from "@/lib/server/http";
 
 // Public, token-verified -- no session required. Reached from a link minted by
 // POST /api/exports/[id]/signed-url.
@@ -16,6 +16,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       },
     });
   } catch (error) {
+    if (error instanceof Error && error.message === "EXPORT_NOT_ALLOWED") return forbidden("This download link no longer works");
     if (error instanceof Error && error.message === "EXPORT_NOT_READY") return badRequest("Export is not ready yet");
     if (error instanceof Error && error.message === "EXPORT_EXPIRED") return badRequest("This export file has expired and is no longer available");
     if (error instanceof Error && error.message === "EXPORT_REQUEST_NOT_FOUND") return badRequest("Export request was not found");

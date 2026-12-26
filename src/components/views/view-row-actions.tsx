@@ -11,7 +11,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { CalendarClock, CheckCircle2, ExternalLink, ListPlus, ListTodo, Mail, MoreHorizontal, Send, UserCog, Workflow } from "lucide-react";
+import { CalendarClock, CheckCircle2, ExternalLink, ListPlus, ListTodo, Mail, MoreHorizontal, Phone, UserCog, Workflow } from "lucide-react";
+import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { useClickToCall } from "@/hooks/use-click-to-call";
+import { useModuleAccess } from "@/hooks/use-module-access";
 import { CreateTaskDialog } from "@/components/tasks/create-task-dialog";
 import { SmartViewModule } from "@/types/smart-views";
 
@@ -63,10 +66,20 @@ export function viewRecordLabel(record: any): string {
     return String(record?.name || record?.title || record?.subject || record?.applicationNumber || [record?.firstName, record?.lastName].filter(Boolean).join(" ") || record?.email || "this record");
 }
 
+/** Whom "Call" rings for a row: the lead itself, or the lead an opportunity, activity or task belongs to. Null without a number that can be called. */
+export function viewRowCallTarget(module: SmartViewModule, record: any): { phone: string | null; leadId: string; opportunityId: string | null; label: string } | null {
+    const lead = module === "LEADS" ? record : record?.lead;
+    const leadId = module === "LEADS" ? record?.id : record?.lead?.id ?? record?.leadId;
+    // A number this person may not see is dialled by the server, from the record.
+    // Activities and tasks only say whether there is one (canBeCalled).
+    if (!lead || !leadId || lead.phoneReviewReason || (!lead.phone && !lead.phoneHidden && !lead.canBeCalled)) return null;
+    return { phone: lead.phone || null, leadId, opportunityId: module === "OPPORTUNITIES" ? record.id : record.opportunityId ?? null, label: viewRecordLabel(lead) };
+}
+
 export function ViewRowActionsMenu({
     module,
     record,
-    quickActions,
+    quickActions: viewActions,
     users,
     leadLists,
     activityTypes,
@@ -93,8 +106,15 @@ export function ViewRowActionsMenu({
     const [listId, setListId] = useState("");
     const [stageId, setStageId] = useState("");
     const [dueAtInput, setDueAtInput] = useState("");
+    const [messageSubject, setMessageSubject] = useState("");
     const [messageBody, setMessageBody] = useState("");
 
+    // Both open the task window, which only saves for someone who may add tasks.
+    const canAddTasks = useModuleAccess()("tasks", "write");
+    const quickActions = canAddTasks ? viewActions : viewActions.filter((action) => action !== "create_task" && action !== "create_follow_up");
+    const telephonyEnabled = useModuleEnabled("TELEPHONY");
+    const { call } = useClickToCall();
+    const callTarget = telephonyEnabled ? viewRowCallTarget(module, record) : null;
     const has = (action: ActionKey) => quickActions.includes(action);
     const close = () => setActiveAction(null);
 
@@ -141,7 +161,7 @@ export function ViewRowActionsMenu({
             : null;
 
     const recipientEmail = module === "LEADS" ? record.email : record.lead?.email;
-    const hasItems = !!detailRoute || !!relatedRoute || quickActions.some((action) => WORKING_ROW_ACTIONS.has(action));
+    const hasItems = !!detailRoute || !!relatedRoute || !!callTarget || quickActions.some((action) => WORKING_ROW_ACTIONS.has(action));
     const opportunityStages = module === "OPPORTUNITIES" ? stagesByOpportunityTypeId.get(record.opportunityTypeId) ?? [] : [];
 
     // No menu button that opens onto nothing.
@@ -162,6 +182,12 @@ export function ViewRowActionsMenu({
                                 <ExternalLink className="size-4" />
                                 Open record
                             </Link>
+                        </DropdownMenuItem>
+                    )}
+                    {callTarget && (
+                        <DropdownMenuItem onSelect={() => { void call(callTarget.phone, { leadId: callTarget.leadId, opportunityId: callTarget.opportunityId, label: callTarget.label }); }}>
+                            <Phone className="size-4" />
+                            Call
                         </DropdownMenuItem>
                     )}
                     {has("create_task") && (
@@ -189,7 +215,7 @@ export function ViewRowActionsMenu({
                         </DropdownMenuItem>
                     )}
                     {has("send_message") && (
-                        <DropdownMenuItem onSelect={() => { setMessageBody(""); setActiveAction("send_message"); }} disabled={!recipientEmail}>
+                        <DropdownMenuItem onSelect={() => { setMessageSubject(""); setMessageBody(""); setActiveAction("send_message"); }} disabled={!recipientEmail}>
                             <Mail className="size-4" />
                             Send message
                         </DropdownMenuItem>
@@ -200,24 +226,11 @@ export function ViewRowActionsMenu({
                             Change stage
                         </DropdownMenuItem>
                     )}
+                    {/* Follow-ups are tasks: one to-do list (owner, 23 Dec 2026). */}
                     {has("create_follow_up") && (
-                        <DropdownMenuItem
-                            onSelect={() => run(async () => {
-                                await apiFetch("/activities", {
-                                    method: "POST",
-                                    body: JSON.stringify({
-                                        typeId: record.typeId,
-                                        leadId: record.leadId || null,
-                                        opportunityId: record.opportunityId || null,
-                                        notes: `Follow-up to: ${record.notes || record.outcome || "previous activity"}`,
-                                        dueAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-                                    }),
-                                });
-                                toast.success("Follow-up activity created");
-                            })}
-                        >
-                            <Send className="size-4" />
-                            Create follow-up
+                        <DropdownMenuItem onSelect={() => setActiveAction("create_follow_up")}>
+                            <ListTodo className="size-4" />
+                            Add follow-up task
                         </DropdownMenuItem>
                     )}
                     {has("mark_done") && (
@@ -258,14 +271,15 @@ export function ViewRowActionsMenu({
             </DropdownMenu>
 
             {/* The shared task window, mounted only while open so a long list doesn't carry one per row. */}
-            {activeAction === "create_task" ? (
+            {activeAction === "create_task" || activeAction === "create_follow_up" ? (
                 <CreateTaskDialog
                     open
                     onClose={close}
                     onCreated={onDone}
-                    recordName={viewRecordLabel(record)}
+                    recordName={module === "ACTIVITIES" ? record.opportunity?.title || record.lead?.name : viewRecordLabel(record)}
                     leadId={module === "LEADS" ? record.id : record.leadId || null}
-                    opportunityId={module === "OPPORTUNITIES" ? record.id : null}
+                    opportunityId={module === "OPPORTUNITIES" ? record.id : record.opportunityId || null}
+                    activityId={module === "ACTIVITIES" ? record.id : null}
                 />
             ) : null}
 
@@ -410,19 +424,29 @@ export function ViewRowActionsMenu({
                 <DialogContent className="sm:max-w-[425px]">
                     <DialogHeader>
                         <DialogTitle>Send message</DialogTitle>
-                        <DialogDescription>Queues an email to {recipientEmail || "this record"}.</DialogDescription>
+                        <DialogDescription>An email to {recipientEmail || "this record"}.</DialogDescription>
                     </DialogHeader>
-                    <Textarea aria-label="Message" value={messageBody} onChange={(e) => setMessageBody(e.target.value)} placeholder="Message" rows={4} />
+                    <div className="space-y-3">
+                        <div className="space-y-1.5">
+                            <Label htmlFor="view-message-subject">Subject</Label>
+                            <Input id="view-message-subject" value={messageSubject} onChange={(e) => setMessageSubject(e.target.value)} maxLength={200} aria-required />
+                        </div>
+                        <div className="space-y-1.5">
+                            <Label htmlFor="view-message-body">Message</Label>
+                            <Textarea id="view-message-body" value={messageBody} onChange={(e) => setMessageBody(e.target.value)} rows={5} aria-required />
+                        </div>
+                    </div>
                     <DialogFooter>
                         <Button variant="outline" onClick={close}>Cancel</Button>
                         <Button
-                            disabled={submitting || !messageBody.trim() || !recipientEmail}
+                            disabled={submitting || !messageSubject.trim() || !messageBody.trim() || !recipientEmail}
                             onClick={() => run(async () => {
                                 const outcome = await apiFetch<any>("/communications/outbox", {
                                     method: "POST",
                                     body: JSON.stringify({
                                         channel: "EMAIL",
                                         recipient: recipientEmail,
+                                        subject: messageSubject.trim(),
                                         body: messageBody.trim(),
                                         entityType: module === "LEADS" ? "LEAD" : "OPPORTUNITY",
                                         entityId: record.id,

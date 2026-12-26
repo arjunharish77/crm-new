@@ -145,7 +145,7 @@ export function domainStateText(state: string) {
 /** p2-1 §1.9: explain DMARC alignment without ever asking for a DMARC change. */
 export function dmarcExplanation(dmarc: DnsAdvisory["dmarc"]): string {
   if (!dmarc || !dmarc.found) {
-    return "Your domain has no DMARC record. That's fine for verification. If you add one later, use your own reporting address; nothing here needs it.";
+    return "Your domain has no DMARC record. Verification works without it, but Gmail and Yahoo expect one from senders of bulk email. When you add one, use your own reporting address.";
   }
   const policy = dmarc.policy ? `p=${dmarc.policy}` : "a DMARC policy";
   const strictSpf = dmarc.aspf === "s";

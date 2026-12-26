@@ -98,7 +98,7 @@ const EDUCATION_NAMES = new Map<string, string>(educationLevels.map((level) => [
 const factText = (key: string, fact: unknown) => (key === "educationLevel" ? EDUCATION_NAMES.get(String(fact)) ?? String(fact) : key === "percentage" ? `${fact}%` : Array.isArray(fact) ? fact.join(", ") : String(fact));
 
 const PERMISSION_MODULE = { LEAD: "leads", OPPORTUNITY: "opportunities", ACTIVITY: "activities" } as const;
-const SHOWN_ACTIONS = new Set(["CREATE", "UPDATE", "DELETE", "ASSIGN", "AUTOMATION_UPDATE", "MERGE", "UNMERGE"]);
+const SHOWN_ACTIONS = new Set(["CREATE", "UPDATE", "DELETE", "ASSIGN", "AUTOMATION_UPDATE", "MERGE", "UNMERGE", "RESTORE"]);
 // A paused or resumed case clock is a change of its "SLA paused" field.
 const ACTION_ALIASES: Record<string, string> = { SLA_PAUSE: "UPDATE", SLA_RESUME: "UPDATE" };
 
@@ -167,6 +167,7 @@ function rawChanges(row: AuditRowLike, action: string): RawChange[] | null {
     case "MERGE":
       return snapshotChanges(before, after);
     case "UNMERGE":
+    case "RESTORE":
       return [];
     case "UPDATE": {
       const changes: RawChange[] = [];
@@ -261,6 +262,7 @@ function reasonOf(row: AuditRowLike, action: string, ctx: HistoryContext) {
     return `Merged with ${ctx.records.get(loserId) ?? (ctx.hiddenRecords.has(loserId) ? CANT_OPEN_LEAD : "another record")}`;
   }
   if (action === "UNMERGE") return "Merge undone";
+  if (action === "RESTORE") return "Restored from the recycle bin";
   if (action === "ASSIGN" && typeof diff?.reason === "string") return diff.reason;
   const reason = asObject(row.metadata)?.reason;
   return typeof reason === "string" ? reason : null;
@@ -322,7 +324,7 @@ export function toChangeEntry(row: AuditRowLike, ctx: HistoryContext, entity: { 
 // and the newest "after" are kept.
 export function groupChangeEntries(entries: ChangeEntry[], windowMs = 2000): ChangeEntry[] {
   const groups: ChangeEntry[] = [];
-  const solo = new Set(["DELETE", "MERGE", "UNMERGE"]);
+  const solo = new Set(["DELETE", "MERGE", "UNMERGE", "RESTORE"]);
   for (const entry of entries) {
     const last = groups[groups.length - 1];
     const joinable = !!last

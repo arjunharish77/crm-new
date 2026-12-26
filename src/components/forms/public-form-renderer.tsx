@@ -14,6 +14,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useSearchParams } from "next/navigation";
 import { type LogicRule } from "@/lib/forms/visibility";
 import { checkFormValues, formFieldKind, formFieldOptions, formVisibility, type FormLayout } from "@/lib/forms/form-schema";
+import type { FormDependentChoices } from "@/lib/forms/dependent-choices";
+import { DependentChoiceLines, DependentChoicesStatus, dependentHelpId, useDependentChoices } from "@/components/forms/use-dependent-choices";
 import { formAutofillHint } from "@/lib/forms/form-autofill";
 import { safeFormRedirectUrl } from "@/lib/forms/redirect-url";
 import { safeFormCss } from "@/lib/forms/custom-css";
@@ -36,6 +38,8 @@ interface FormConfig {
     sections?: Array<{ id: string; tabId: string; label: string; logic?: LogicRule }>;
     useMultiStep?: boolean;
     showSectionNames?: boolean;
+    // Dropdowns whose choices depend on another question of this form (lib/forms/dependent-choices.ts).
+    dependentChoices?: FormDependentChoices;
 }
 
 interface RendererProps {
@@ -63,6 +67,19 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
     const sections = config.sections?.length ? config.sections : [{ id: "section_1", tabId: tabs[0].id, label: "Section 1" }];
     const draftKey = `crm-form-draft:${slug}`;
 
+    // What is shown is worked out by the same code the server uses to check the answers
+    // (lib/forms/form-schema.ts): fields, sections and tabs, conditions and Opportunity Type
+    // scoping included. A section or tab with nothing left to show is hidden too.
+    const layout = useMemo<FormLayout>(() => ({ fields, tabs, sections }), [fields, tabs, sections]);
+    const visibility = useMemo(() => formVisibility(layout, formData), [layout, formData]);
+    // A dropdown that depends on another question offers only the choices of that question's answer,
+    // as the CRM's own forms do; a choice that no longer belongs is cleared and the person is told
+    // ("Course was cleared because University changed.", under the question and read out once by a
+    // screen reader). Shared with the form filled in inside the CRM (use-dependent-choices.tsx).
+    // The server checks the pair again when the form is sent.
+    const choices = useDependentChoices({ layout, choices: config.dependentChoices, values: formData, shown: visibility.fieldIds });
+    const optionsOf = (field: FormField) => choices.optionsOf(field);
+
     // Initialize pre-fill from URL params
     useEffect(() => {
         const initialData: Record<string, any> = {};
@@ -82,7 +99,8 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
 
         const savedDraft = typeof window !== "undefined" ? storageGet(draftKey) : null;
         const draftData = parseDraft(savedDraft);
-        setFormData(prev => ({ ...prev, ...initialData, ...draftData }));
+        // A saved or pre-filled choice that doesn't belong to its parent's answer is left out.
+        setFormData(prev => choices.settle({ ...prev, ...initialData, ...draftData }));
     }, [fields, searchParams]);
 
     useEffect(() => {
@@ -111,11 +129,6 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [activeTabId, submitted]);
 
-    // What is shown is worked out by the same code the server uses to check the answers
-    // (lib/forms/form-schema.ts): fields, sections and tabs, conditions and Opportunity Type
-    // scoping included. A section or tab with nothing left to show is hidden too.
-    const layout = useMemo<FormLayout>(() => ({ fields, tabs, sections }), [fields, tabs, sections]);
-    const visibility = useMemo(() => formVisibility(layout, formData), [layout, formData]);
     const visibleSections = sections.filter((section) => visibility.sectionIds.has(section.id));
     const visibleTabs = useMemo(() => tabs.filter((tab) => visibility.tabIds.has(tab.id)), [tabs, visibility]);
     const visibleFields = fields.filter((field) => visibility.fieldIds.has(field.id));
@@ -132,7 +145,7 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
         e.preventDefault();
 
         // The same checks the server makes. Answers to hidden questions are left out.
-        const checked = checkFormValues(layout, formData, { phoneCountry: phoneCountry(config.defaultPhoneCountry) });
+        const checked = checkFormValues(layout, formData, { phoneCountry: phoneCountry(config.defaultPhoneCountry), notNeeded: choices.notNeeded });
         setErrors(checked.fieldErrors);
         setSubmitError(null);
         const firstInvalid = visibleFields.find((field) => checked.fieldErrors[field.id]);
@@ -204,7 +217,7 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
         }, 0);
     }
     const errorEntries = visibleFields.filter((field) => errors[field.id]);
-    const describedBy = (field: FormField) => [field.helpText ? `${field.id}-help` : null, errors[field.id] ? `${field.id}-error` : null].filter(Boolean).join(" ") || undefined;
+    const describedBy = (field: FormField) => [field.helpText ? `${field.id}-help` : null, dependentHelpId(choices, field), errors[field.id] ? `${field.id}-error` : null].filter(Boolean).join(" ") || undefined;
     const fieldA11y = (field: FormField) => ({ "aria-invalid": errors[field.id] ? true : undefined, "aria-describedby": describedBy(field) });
 
     if (submitted) {
@@ -220,13 +233,18 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
     }
 
     const handleChange = (id: string, value: any) => {
-        setFormData(prev => ({ ...prev, [id]: value }));
-        if (errors[id]) setErrors((current) => { const next = { ...current }; delete next[id]; return next; });
+        // A choice that no longer belongs to the new answer is cleared, and the person is told.
+        const { next: settled, cleared } = choices.change(formData, id, value);
+        setFormData(settled);
+        if (errors[id] || cleared.some((item) => errors[item.fieldId])) {
+            setErrors((current) => { const next = { ...current }; delete next[id]; for (const item of cleared) delete next[item.fieldId]; return next; });
+        }
     };
 
     const clearDraft = () => {
         storageRemove(draftKey);
         setFormData({});
+        choices.forget();
         toast.success("Draft cleared");
     };
 
@@ -239,6 +257,7 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                     <label htmlFor={FORM_HONEYPOT_FIELD}>Leave this field empty</label>
                     <input id={FORM_HONEYPOT_FIELD} name={FORM_HONEYPOT_FIELD} type="text" tabIndex={-1} autoComplete="off" value={honeypot} onChange={(event) => setHoneypot(event.target.value)} />
                 </div>
+                <DependentChoicesStatus choices={choices} />
                 {errorEntries.length > 0 && (
                     <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm">
                         <p className="font-semibold text-destructive">{errorEntries.length === 1 ? "One answer needs fixing" : `${errorEntries.length} answers need fixing`}</p>
@@ -286,12 +305,12 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                         <div key={section.id} className="space-y-3">
                             {config.showSectionNames !== false && sectionHeading(section.label) ? <h3 className="text-sm font-semibold text-foreground">{sectionHeading(section.label)}</h3> : null}
                             <div className={config.layoutColumns === 1 ? "grid grid-cols-1 gap-4" : "grid grid-cols-1 @min-[440px]/public-form:grid-cols-2 gap-4"}>
-                {sectionFields.map((field) => { const kind = formFieldKind(field); return (
+                {sectionFields.map((field) => { const kind = formFieldKind(field); const required = field.required && !choices.notNeeded.has(field.id); return (
                     <div key={field.id} className={cn("min-w-0 break-words space-y-2 animate-in fade-in slide-in-from-top-2 duration-200", kind === "phone" && config.layoutColumns !== 1 && "@min-[440px]/public-form:col-span-2")}>
                         {kind !== 'hidden' && (
                             <Label htmlFor={field.id} className="text-sm font-semibold text-foreground">
                                 {field.label}
-                                {field.required && <span className="text-destructive ml-1" aria-hidden>*</span>}{field.required && <span className="sr-only"> (required)</span>}
+                                {required && <span className="text-destructive ml-1" aria-hidden>*</span>}{required && <span className="sr-only"> (required)</span>}
                             </Label>
                         )}
 
@@ -313,7 +332,7 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                                         <SelectValue placeholder={field.placeholder || "Select option…"} />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        {formFieldOptions(field).map((opt) => (
+                                        {optionsOf(field).map((opt) => (
                                             <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
                                         ))}
                                     </SelectContent>
@@ -357,7 +376,7 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                                 </div>
                             ) : kind === 'radio' ? (
                                 <div className="space-y-2 pt-1">
-                                    {formFieldOptions(field).map((opt) => (
+                                    {optionsOf(field).map((opt) => (
                                         <div key={opt.value} className="flex items-center space-x-2">
                                             <input
                                                 type="radio"
@@ -403,6 +422,7 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                             )}
                         </div>
                         {kind !== 'hidden' && field.helpText && <p id={`${field.id}-help`} className="text-xs text-muted-foreground mt-1">{field.helpText}</p>}
+                        {kind !== 'hidden' ? <DependentChoiceLines choices={choices} field={field} answered={!!formData[field.id]} className="mt-1" /> : null}
                         {errors[field.id] ? <p id={`${field.id}-error`} tabIndex={-1} className="text-xs font-medium text-destructive">{errors[field.id]}</p> : null}
                     </div>
                 ); })}

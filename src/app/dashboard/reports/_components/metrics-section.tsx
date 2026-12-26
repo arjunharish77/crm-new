@@ -25,6 +25,7 @@ import { useConfirm } from "@/components/common/dialogs-provider";
 import { EmptyState } from "@/components/common/empty-state";
 import { ErrorState } from "@/components/common/error-state";
 import { StandardDialog } from "@/components/common/standard-dialog";
+import { differs, UnsavedGuard } from "@/app/dashboard/settings/components/unsaved-guard";
 import { ReportChart } from "@/components/reports/report-chart";
 import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { mayExportRecords } from "@/lib/template-actions";
@@ -151,7 +152,7 @@ export function MetricsSection() {
                                     return (
                                         <li key={metric.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 p-4">
                                             <div className="min-w-0 flex-1 basis-60 space-y-0.5 text-sm">
-                                                <p className="flex flex-wrap items-center gap-2 break-words font-medium">{metric.name}{certified ? <Badge tone="success">Checked</Badge> : null}{retired ? <Badge tone="warning">No longer used</Badge> : null}</p>
+                                                <p className="flex flex-wrap items-center gap-2 font-medium"><span className="min-w-0 break-words">{metric.name}</span>{certified ? <Badge tone="success">Checked</Badge> : null}{retired ? <Badge tone="warning">No longer used</Badge> : null}</p>
                                                 {metric.description ? <p className="break-words text-muted-foreground">{metric.description}</p> : null}
                                                 <p className="break-words text-muted-foreground">{describeMetric(metric)}</p>
                                                 <p className="text-xs text-muted-foreground">Visible to: {sharing(metric)}{metric.grain ? ` · Keeps ${metric.grain === "DAILY" ? "a daily" : metric.grain === "WEEKLY" ? "a weekly" : "a monthly"} history` : ""}</p>
@@ -325,6 +326,8 @@ function MetricDialog({ metric, teams, onClose, onSaved }: { metric: Metric | nu
     });
     const [filters, setFilters] = useState<ReportFilterRow[]>(() => (metric?.filters ?? []).map((filter) => ({ ...filter, operator: filter.operator ?? "equals", value: filter.value ?? "" })));
     const [saving, setSaving] = useState(false);
+    // What the window opened with: Escape or a click outside asks before typed text is thrown away.
+    const [opened] = useState(() => ({ form, filters }));
     const leadStatuses = useLeadStatusOptions(filters);
     const lists = useMemo(() => ({ ...baseLists, leadStatuses }), [baseLists, leadStatuses]);
     const patch = (next: Partial<typeof form>) => setForm((current) => ({ ...current, ...next }));
@@ -381,6 +384,7 @@ function MetricDialog({ metric, teams, onClose, onSaved }: { metric: Metric | nu
                 <Button onClick={save} disabled={saving || !!incomplete || !catalog}>{saving ? "Saving…" : metric ? "Save changes" : "Create metric"}</Button>
             </>}
         >
+            <UnsavedGuard dirty={differs({ form, filters }, opened)} pending={saving} />
             {catalogError ? <ErrorState description="The fields could not be loaded." onRetry={loadCatalog} /> : !catalog ? <Skeleton className="h-72 rounded-xl" /> : (
                 <div className="@container/reports min-w-0 space-y-4 py-1">
                     <div className="grid gap-4 sm:grid-cols-2">

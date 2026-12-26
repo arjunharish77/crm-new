@@ -44,6 +44,36 @@ const ERRORS = {
   META_UNAVAILABLE: ["Meta didn't answer. Try again in a minute.", 502],
   TEMPLATE_VARIABLES_INVALID: ["One of the template's fields isn't valid.", 400],
   TEMPLATE_DRAFT_INVALID: ["Something in this template isn't valid. Check the notes under the form.", 400],
+  // The inbox page: assigning a chat changes its lead's owner; a chat that isn't a lead yet becomes one first.
+  CHAT_NOT_A_LEAD: ["This chat isn't a lead yet. Add it as a lead or link it to one first.", 409],
+  ASSIGNEE_NOT_FOUND: ["Choose someone who is active in this workspace.", 400],
+  ALREADY_OWNER: ["That person already owns this lead.", 409],
+  ASSIGN_REASON_REQUIRED: ["Say why you are assigning this chat.", 400],
+  ASSIGN_WAITING_APPROVAL: ["An owner change for this lead is already waiting for approval.", 409],
+  ASSIGN_LIMIT_REACHED: ["This lead's owner has been changed too often lately. Ask a workspace admin.", 409],
+  LEAD_NAME_REQUIRED: ["Give the lead a name.", 400],
+  LEAD_WITH_NUMBER_EXISTS: ["A lead with this number already exists. Link the chat to it instead.", 409],
+  // A template's blanks (W12, W13), templates per number (W14) and numbers per team (W16).
+  BLANK_LOCKED: ["A value of this template is set by your admin and can't be changed. Open the template again and send it as it is.", 400],
+  BLANK_EMPTY: ["This lead has nothing in a field this template uses, and the template has no fallback text for it. Ask a workspace admin.", 400],
+  TEMPLATE_NOT_SET_UP: ["An admin needs to set up this template's blanks.", 409],
+  OPPORTUNITY_REQUIRED: ["Choose which opportunity this message is about.", 400],
+  OPPORTUNITY_NOT_FOUND: ["This opportunity isn't available for this lead.", 404],
+  TEMPLATE_NOT_ON_NUMBER: ["This template may not be sent from this number. Choose another template, or ask a workspace admin.", 409],
+  NUMBER_NOT_FOR_TEAM: ["Your team can't start chats from this number. Choose another one, or ask a workspace admin.", 403],
+  TEAM_NOT_FOUND: ["One of these teams isn't in this workspace any more. Refresh and try again.", 400],
+  TEAM_DEFAULT_NOT_ALLOWED: ["A team's default number must be one that team may use. Add the team to the number first.", 400],
+  NUMBERS_INVALID: ["Choose numbers of this template's own WhatsApp account.", 400],
+  // Every template type (W15): a heading's file, a coupon or login code.
+  VALUE_TOO_LONG: ["A coupon code can have up to 20 characters (15 in a limited-time offer) and a login code up to 15. Shorten it.", 400],
+  HEADER_FILE_TYPE: ["This template takes another type of file here: a JPG or PNG picture, an MP4 video, or a document such as a PDF, as its heading says.", 400],
+  TEMPLATE_NO_FILE_BLANK: ["This template has no picture, video or file at this place.", 400],
+  // A picture, video or file heading written in the CRM (owner, 26 Dec 2026): Meta reviews it with a sample file, uploaded under the Meta app's id.
+  APP_ID_MISSING: ["This WhatsApp account has no App ID yet. Meta needs it to take the sample picture, video or file. Add it in Settings › WhatsApp › Accounts and numbers › Edit name or keys, then send the template again.", 409],
+  APP_ID_REFUSED: ["Meta doesn't know this App ID with this access token. Check the App ID in Settings › WhatsApp › Accounts and numbers › Edit name or keys: it is at the top of the app's page in Meta for Developers, and it must be the app the access token was made for.", 400],
+  SAMPLE_UPLOAD_NOT_ALLOWED: ["The access token isn't allowed to upload a file for this App ID. Check that the App ID is the one of the app the token was made for. If it is, give the token's system user that app (Manage app) in Meta Business settings, make a new token and enter it under Edit name or keys.", 400],
+  SAMPLE_FILE_TYPE: ["Meta reviews a template with a JPG or PNG picture, an MP4 video or a PDF. Choose a sample of that type.", 400],
+  SAMPLE_FILE_REFUSED: ["Meta didn't accept the sample file. Save it again as a JPG or PNG picture, an MP4 video or a PDF, and try once more.", 400],
 } as const;
 export type WhatsAppErrorCode = keyof typeof ERRORS | SendErrorCode | FileErrorCode;
 
@@ -82,6 +112,9 @@ const isAdmin = (user: WhatsAppUser) => user.isTenantAdmin === true || user.isPl
  * unlinked chats stay with admins, and nothing a partner does needs the admin level.
  */
 const isPartner = (user: WhatsAppUser) => user.isPartner === true || (!!user.role && typeof user.role === "object" && (user.role.permissions as { isPartnerRole?: unknown } | null | undefined)?.isPartnerRole === true);
+
+/** A partner login, for rules that leave partners as they are (numbers per team, W16). */
+export const isPartnerLogin = (user: WhatsAppUser): boolean => isPartner(user);
 
 /** Whether this person may use WhatsApp at all, before the workspace's switch is looked at. */
 export function mayUseWhatsApp(user: WhatsAppUser, need: "read" | "write" | "admin", partnersAllowed = false): boolean {

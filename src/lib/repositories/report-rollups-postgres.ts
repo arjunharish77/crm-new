@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, queryAsSystem } from "@/lib/db/query";
+import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { createUserNotification } from "@/lib/server/notifications";
 import { assertReportAccess } from "@/lib/server/reports/access";
 
@@ -155,6 +156,9 @@ export async function updateReportRefreshPolicyForTenant(
   });
 }
 
+// The scheduled jobs below work on rows of every workspace; each row is handled as its own workspace.
+const inWorkspace = <T>(tenantId: string, work: () => Promise<T>) => runWithTenantContext({ tenantId, userId: null, roleId: null }, work);
+
 // Scheduled half of "manual refresh, scheduled refresh" -- until now the only way a
 // ReportRefreshJob was ever created was the admin-triggered API route (reason 'MANUAL').
 // ReportRefreshState.refreshIntervalMinutes already existed in the schema but nothing ever
@@ -167,34 +171,40 @@ export async function processDueReportRollupRefreshes(limit = 50) {
   const due = await queryAsSystem<any>(
     `select s."tenantId", s."reportKey", s."scopeType", s."scopeId"
      from "ReportRefreshState" s
-     where s.status <> 'REFRESHING'
+     -- One left at REFRESHING by a worker that stopped is taken up again after an hour.
+     where (s.status <> 'REFRESHING' or s."updatedAt" < now() - interval '1 hour')
        and (
          s."lastSuccessfulAt" is null
          or s."lastSuccessfulAt" <= now() - (greatest(s."refreshIntervalMinutes", 1) || ' minutes')::interval
        )
+       -- One that failed waits an hour at least: it used to be tried, and reported, every minute.
+       and (s.status <> 'ERROR' or s."lastCompletedAt" is null
+         or s."lastCompletedAt" <= now() - (greatest(s."refreshIntervalMinutes", 60) || ' minutes')::interval)
        and not exists (
          select 1 from "ReportRefreshJob" j
          where j."tenantId" = s."tenantId"
            and j."reportKey" = s."reportKey"
            and j."scopeType" = s."scopeType"
            and (j."scopeId" = s."scopeId" or (j."scopeId" is null and s."scopeId" is null))
-           and j.status in ('PENDING', 'RUNNING')
+           and (j.status = 'PENDING' or (j.status = 'RUNNING' and j."startedAt" > now() - interval '1 hour'))
        )
-     order by s."lastSuccessfulAt" asc nulls first
+     order by coalesce(s."lastCompletedAt", s."lastSuccessfulAt") asc nulls first
      limit $1`,
     [limit],
   );
 
-  const enqueued = [];
+  const enqueued: Array<{ tenantId: string; reportKey: string; scopeType: string; scopeId: string | null; jobId: string }> = [];
   for (const state of due) {
-    const job = await queryOne<{ id: string }>(
-      `insert into "ReportRefreshJob"
-        (id, "tenantId", "reportKey", "scopeType", "scopeId", "periodStart", "periodEnd", "requestedBy", reason, status, "createdAt")
-       values ($1, $2, $3, $4, $5, null, null, null, 'SCHEDULED', 'PENDING', $6)
-       returning id`,
-      [randomUUID(), state.tenantId, state.reportKey, state.scopeType, state.scopeId, new Date().toISOString()],
-    );
-    if (job) enqueued.push({ tenantId: state.tenantId, reportKey: state.reportKey, scopeType: state.scopeType, scopeId: state.scopeId, jobId: job.id });
+    await inWorkspace(state.tenantId, async () => {
+      const job = await queryOne<{ id: string }>(
+        `insert into "ReportRefreshJob"
+          (id, "tenantId", "reportKey", "scopeType", "scopeId", "periodStart", "periodEnd", "requestedBy", reason, status, "createdAt")
+         values ($1, $2, $3, $4, $5, null, null, null, 'SCHEDULED', 'PENDING', $6)
+         returning id`,
+        [randomUUID(), state.tenantId, state.reportKey, state.scopeType, state.scopeId, new Date().toISOString()],
+      );
+      if (job) enqueued.push({ tenantId: state.tenantId, reportKey: state.reportKey, scopeType: state.scopeType, scopeId: state.scopeId, jobId: job.id });
+    });
   }
   return { enqueued };
 }
@@ -207,6 +217,13 @@ export async function processDueReportRollupRefreshes(limit = 50) {
 async function notifyReportRollupRefreshFailed(job: any, message: string) {
   let userId = job.requestedBy as string | null;
   if (!userId) {
+    // Told once when it starts failing, not after every try.
+    const previous = await queryOne<{ status: string }>(
+      `select status from "ReportRefreshJob"
+       where "tenantId" = $1 and "reportKey" = $2 and "scopeType" = $3 and "scopeId" is not distinct from $4 and id <> $5 and "completedAt" is not null
+       order by "completedAt" desc limit 1`,
+      [job.tenantId, job.reportKey, job.scopeType, job.scopeId, job.id]);
+    if (previous?.status === "FAILED") return;
     const owner = await queryOne<{ id: string }>(`select id from "User" where "tenantId" = $1 order by "createdAt" asc limit 1`, [job.tenantId]);
     userId = owner?.id ?? null;
   }
@@ -233,36 +250,39 @@ export async function processPendingReportRefreshJobs(limit = 25) {
     [limit],
   );
 
-  const processed = [];
+  const processed: Array<{ jobId: string; status: string; rollupId?: string; error?: string }> = [];
   for (const job of jobs) {
-    const startedAt = new Date().toISOString();
-    await execute('update "ReportRefreshJob" set status = $1, "startedAt" = $2 where id = $3', ["RUNNING", startedAt, job.id]);
-    try {
-      const rollup = await refreshReportRollupForTenant(
-        { id: REFRESH_WORKER_ID, tenantId: job.tenantId },
-        {
-          reportKey: job.reportKey,
-          scopeType: job.scopeType,
-          scopeId: job.scopeId,
-          periodStart: job.periodStart,
-          periodEnd: job.periodEnd,
-          reason: job.reason,
-        },
-      );
-      await execute(
-        'update "ReportRefreshJob" set status = $1, "completedAt" = $2, error = null where id = $3',
-        ["SUCCEEDED", new Date().toISOString(), job.id],
-      );
-      processed.push({ jobId: job.id, status: "SUCCEEDED", rollupId: (rollup as any).id });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown refresh error";
-      await execute(
-        'update "ReportRefreshJob" set status = $1, "completedAt" = $2, error = $3 where id = $4',
-        ["FAILED", new Date().toISOString(), message, job.id],
-      );
-      processed.push({ jobId: job.id, status: "FAILED", error: message });
-      await notifyReportRollupRefreshFailed(job, message).catch(() => undefined);
-    }
+    await inWorkspace(job.tenantId, async () => {
+      const startedAt = new Date().toISOString();
+      // Another run may have taken it since it was read.
+      if ((await execute(`update "ReportRefreshJob" set status = $1, "startedAt" = $2 where id = $3 and status = 'PENDING'`, ["RUNNING", startedAt, job.id])) === 0) return;
+      try {
+        const rollup = await refreshReportRollupForTenant(
+          { id: REFRESH_WORKER_ID, tenantId: job.tenantId },
+          {
+            reportKey: job.reportKey,
+            scopeType: job.scopeType,
+            scopeId: job.scopeId,
+            periodStart: job.periodStart,
+            periodEnd: job.periodEnd,
+            reason: job.reason,
+          },
+        );
+        await execute(
+          'update "ReportRefreshJob" set status = $1, "completedAt" = $2, error = null where id = $3',
+          ["SUCCEEDED", new Date().toISOString(), job.id],
+        );
+        processed.push({ jobId: job.id, status: "SUCCEEDED", rollupId: (rollup as any).id });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unknown refresh error";
+        await execute(
+          'update "ReportRefreshJob" set status = $1, "completedAt" = $2, error = $3 where id = $4',
+          ["FAILED", new Date().toISOString(), message, job.id],
+        );
+        processed.push({ jobId: job.id, status: "FAILED", error: message });
+        await notifyReportRollupRefreshFailed(job, message).catch(() => undefined);
+      }
+    });
   }
 
   return { processed };
@@ -350,11 +370,12 @@ function inferSourceWatermark(report: any): string | null {
 // currently REFRESHING, so an in-flight run isn't corrupted) rather than trying to map which
 // specific reportKey depends on which entity type. Better to over-invalidate (a handful of
 // unrelated reports refresh a bit sooner than strictly necessary) than under-invalidate (a
-// report keeps confidently showing FRESH while the data behind it has already changed).
+// report keeps confidently showing FRESH while the data behind it has already changed). One that
+// failed stays ERROR: it isn't shown as fresh, and as STALE it lost its wait and was tried every minute.
 export async function invalidateReportRollupsForTenant(tenantId: string | null | undefined) {
   if (!tenantId) return;
   await execute(
-    `update "ReportRefreshState" set status = 'STALE', "updatedAt" = $1 where "tenantId" = $2 and status <> 'REFRESHING'`,
+    `update "ReportRefreshState" set status = 'STALE', "updatedAt" = $1 where "tenantId" = $2 and status not in ('REFRESHING', 'ERROR')`,
     [new Date().toISOString(), tenantId],
   );
 }

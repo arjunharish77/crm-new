@@ -47,6 +47,7 @@ export function summarizeEntry(entry: ChangeEntry, noun: string) {
   if (entry.action === "DELETE") return `${noun} deleted`;
   if (entry.action === "MERGE") return entry.reason ?? "Merged";
   if (entry.action === "UNMERGE") return "Merge undone";
+  if (entry.action === "RESTORE") return `${noun} restored from the recycle bin`;
   if (entry.changes.length === 1) {
     const [change] = entry.changes;
     const after = formatChangeValue(change.type, change.after);

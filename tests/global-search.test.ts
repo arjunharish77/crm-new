@@ -47,7 +47,7 @@ describe("searchTenantData", () => {
     const { searchTenantData } = await import("@/lib/server/crm");
     const results = await searchTenantData(TENANT_USER, "acme");
 
-    expect(results.leads).toEqual([{ id: "lead-1", type: "lead", name: "Ada Lovelace", company: "Acme", email: "ada@acme.com", phone: "+91 98765 43210" }]);
+    expect(results.leads).toEqual([{ id: "lead-1", type: "lead", name: "Ada Lovelace", company: "Acme", email: "ada@acme.com", phone: "+91 98765 43210", phoneReviewReason: null }]);
     expect(results.opportunities).toEqual([{ id: "opp-1", type: "opportunity", title: "Acme Renewal", amount: 5000, leadName: "Ada Lovelace" }]);
     expect(results.activities).toEqual([{ id: "act-1", type: "activity", notes: "Called Acme about renewal", leadId: "lead-1", opportunityId: null }]);
     expect(results.tasks).toEqual([{ id: "task-1", type: "task", title: "Follow up with Acme" }]);

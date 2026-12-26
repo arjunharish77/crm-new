@@ -25,6 +25,9 @@ interface DynamicFieldProps {
     onChange: (value: any) => void;
     error?: string;
     helperText?: string;
+    // Said after a dropdown's saved value that isn't among the options on offer. The form passes its own
+    // words when the options were narrowed by another field's value (a dependent dropdown).
+    unlistedNote?: string;
 }
 
 function optionValue(opt: any) {
@@ -38,7 +41,7 @@ function optionLabel(opt: any) {
 // Phones show the @ keyboard and don't capitalise or correct an address.
 const EMAIL_INPUT = { inputMode: 'email', autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } as const;
 
-export function DynamicField({ field, value, onChange, error, helperText }: DynamicFieldProps) {
+export function DynamicField({ field, value, onChange, error, helperText, unlistedNote = "(not in the list)" }: DynamicFieldProps) {
     const label = `${field.label}${field.required ? ' *' : ''}`;
     const instanceId = React.useId();
     const fieldId = `dynamic-field-${instanceId}-${field.key}`;
@@ -116,7 +119,7 @@ export function DynamicField({ field, value, onChange, error, helperText }: Dyna
                             <SelectValue placeholder="None" />
                         </SelectTrigger>
                         <SelectContent>
-                            {unlisted ? <SelectItem value={unlisted}>{unlisted} (not in the list)</SelectItem> : null}
+                            {unlisted ? <SelectItem value={unlisted}>{unlisted} {unlistedNote}</SelectItem> : null}
                             {options.map((opt: any) => (
                                 <SelectItem key={optionValue(opt)} value={optionValue(opt)}>
                                     {optionLabel(opt)}

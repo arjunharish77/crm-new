@@ -31,6 +31,12 @@ import { DatabaseError } from "@/lib/db/errors";
 
 const user = { id: "user-1", tenantId: "tenant-a" };
 
+// The duplicate lookup asks for a batch of rows in one query since 26 Dec 2026 (lib/server/import-duplicates.ts):
+// one answer row per email asked about, in order.
+const answerDuplicateLookup = (existing: (email: string) => string | null) =>
+  dbMocks.query.mockImplementation(async (sql: string, params: unknown[]) =>
+    String(sql).includes('from "Lead" l') ? (params[0] as string[]).map((email, index) => ({ ord: index + 1, key: email.trim().toLowerCase(), id: existing(email) })) : []);
+
 describe("import governance", () => {
   beforeEach(() => {
     // jsonbParam is a plain passthrough function, not a vi.fn() -- excluded from this reset
@@ -71,10 +77,7 @@ describe("import governance", () => {
 
   describe("previewImportForTenant", () => {
     it("classifies rows as create/update/skip without writing anything", async () => {
-      dbMocks.queryOne.mockImplementation(async (sql: string, params: unknown[]) => {
-        if (String(sql).includes('from "Lead"') && params[0] === "existing@example.com") return { id: "lead-existing" };
-        return null;
-      });
+      answerDuplicateLookup((email) => (email === "existing@example.com" ? "lead-existing" : null));
 
       const preview = await previewImportForTenant(user, {
         module: "LEAD",
@@ -89,7 +92,7 @@ describe("import governance", () => {
     });
 
     it("flags itself as destructive when duplicateMode=UPDATE actually matches existing records", async () => {
-      dbMocks.queryOne.mockResolvedValue({ id: "lead-existing" });
+      answerDuplicateLookup(() => "lead-existing");
 
       const preview = await previewImportForTenant(user, {
         module: "LEAD",

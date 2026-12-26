@@ -1,7 +1,7 @@
 import type { TableExportKey } from "@/lib/table-export-keys";
 
 const MODULES: Record<string, string> = { LEADS: "Leads", OPPORTUNITIES: "Opportunities", ACTIVITIES: "Activities", TASKS: "Tasks", PARTNERS: "Partners", PAYOUTS: "Payouts", REPORTS: "Reports", FORMS: "Form submissions", AUDIT_LOGS: "Audit log", USERS: "Users" };
-export const TABLE_EXPORT_LABELS: Record<TableExportKey, string> = { CASES: "Cases", APPLICATIONS: "Applications", CALL_LOGS: "Phone system calls", VOICE_BOT_CALLS: "Voice bot calls", METRIC_RECORDS: "Metric records" };
+export const TABLE_EXPORT_LABELS: Record<TableExportKey, string> = { CASES: "Cases", APPLICATIONS: "Applications", CALL_LOGS: "Phone system calls", VOICE_BOT_CALLS: "Voice bot calls", METRIC_RECORDS: "Metric records", WHATSAPP_MESSAGES: "WhatsApp messages" };
 
 /** What an export is of, in words. Lists without an export module of their own travel as REPORTS / TABLE. */
 export function exportLabel(moduleName: string, filters?: Record<string, unknown> | null): string {

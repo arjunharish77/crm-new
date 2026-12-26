@@ -7,7 +7,7 @@ const opportunitiesRepoMocks = vi.hoisted(() => ({ getOpportunityForTenant: vi.f
 const tasksRepoMocks = vi.hoisted(() => ({ createTaskForTenant: vi.fn() }));
 const automationsMocks = vi.hoisted(() => ({ runAutomationsForEvent: vi.fn().mockResolvedValue([]) }));
 const callQueuesMocks = vi.hoisted(() => ({ removeCallFromQueue: vi.fn().mockResolvedValue(undefined) }));
-const callCampaignsMocks = vi.hoisted(() => ({ recordCallCampaignAttemptOutcome: vi.fn().mockResolvedValue(undefined) }));
+const callCampaignsMocks = vi.hoisted(() => ({ recordCallCampaignAttemptOutcome: vi.fn().mockResolvedValue(undefined), assertCanLogCampaignMemberOutcome: vi.fn().mockResolvedValue({ id: "member-1" }) }));
 const callLogAccessMocks = vi.hoisted(() => ({ getCallLogForUser: vi.fn() }));
 const activitiesRepoMocks = vi.hoisted(() => ({ createActivityForTenant: vi.fn(), ensureSystemActivityType: vi.fn() }));
 
@@ -300,6 +300,46 @@ describe("call disposition framework", () => {
       expect(leadsRepoMocks.getLeadForTenant).toHaveBeenCalledWith(user, "lead-9");
     });
 
+    // Old parked minor (final-review messaging M-12 family): an activity id from the request was stored
+    // unchecked, on the outcome and on its callback task, whatever workspace or record it belonged to.
+    describe("an activity id sent with the request", () => {
+      const arrange = (activityFound: boolean) => {
+        dbMocks.queryOne.mockImplementation(async (sql: string, params: unknown[] = []) => {
+          const text = String(sql);
+          if (text.includes('from "DispositionOutcome"')) return { id: "outcome-1", name: "Interested", groupId: "group-1", parentOutcomeId: null, subOutcomeRequired: false, requiredFields: [] };
+          if (text.includes('from "Activity"')) return activityFound && params[0] === "tenant-a" && params[2] === "lead-1" ? { id: params[1] } : null;
+          if (text.includes('insert into "CallDisposition"')) return { id: "disp-1", activityId: params[5] };
+          return null;
+        });
+        leadsRepoMocks.getLeadForTenant.mockResolvedValue({ id: "lead-1" });
+      };
+
+      it("is refused when it is not an activity of this workspace on the same lead, and nothing is saved", async () => {
+        arrange(false);
+        await expect(logCallDispositionForTenant(user, { dispositionOutcomeId: "outcome-1", leadId: "lead-1", activityId: "someone-elses-activity" })).rejects.toThrow("DISPOSITION_ACTIVITY_NOT_FOUND");
+        const check = dbMocks.queryOne.mock.calls.find((call) => String(call[0]).includes('from "Activity"'))!;
+        expect(String(check[0])).toContain('"tenantId" = $1');
+        expect(String(check[0])).toContain('("leadId" = $3 or "opportunityId" = $4)');
+        expect(check[1]).toEqual(["tenant-a", "someone-elses-activity", "lead-1", null]);
+        expect(dbMocks.queryOne.mock.calls.some((call) => String(call[0]).includes('insert into "CallDisposition"'))).toBe(false);
+        expect(tasksRepoMocks.createTaskForTenant).not.toHaveBeenCalled();
+      });
+
+      it("is kept when it is the lead's own activity", async () => {
+        arrange(true);
+        const row = await logCallDispositionForTenant(user, { dispositionOutcomeId: "outcome-1", leadId: "lead-1", activityId: "act-1" });
+        expect(row.activityId).toBe("act-1");
+      });
+
+      it("is not looked up when it is the call's own activity", async () => {
+        arrange(false);
+        callLogAccessMocks.getCallLogForUser.mockResolvedValueOnce({ id: "call-1", leadId: "lead-1", opportunityId: null, activityId: "act-9" });
+        const row = await logCallDispositionForTenant(user, { dispositionOutcomeId: "outcome-1", callLogId: "call-1", activityId: "act-9" });
+        expect(row.activityId).toBe("act-9");
+        expect(dbMocks.queryOne.mock.calls.some((call) => String(call[0]).includes('from "Activity"'))).toBe(false);
+      });
+    });
+
     it("refuses a call the user may not see", async () => {
       callLogAccessMocks.getCallLogForUser.mockRejectedValueOnce(new Error("FORBIDDEN"));
       dbMocks.queryOne.mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [], subOutcomeRequired: false });
@@ -347,6 +387,22 @@ describe("call disposition framework", () => {
         callbackAt: "2026-06-01T00:00:00.000Z",
         disposed: true,
       });
+    });
+
+    // Owner decision 8 (25 Dec 2026): asked before anything is written.
+    it("refuses a campaign member that is with someone else before saving anything", async () => {
+      callCampaignsMocks.assertCanLogCampaignMemberOutcome.mockRejectedValueOnce(new Error("CALL_CAMPAIGN_MEMBER_FORBIDDEN"));
+      dbMocks.queryOne.mockClear();
+      tasksRepoMocks.createTaskForTenant.mockClear();
+      callCampaignsMocks.recordCallCampaignAttemptOutcome.mockClear();
+
+      await expect(logCallDispositionForTenant(user, { dispositionOutcomeId: "outcome-1", leadId: "lead-1", campaignMemberId: "member-9", callbackAt: "2026-06-01T00:00:00.000Z" }))
+        .rejects.toThrow("CALL_CAMPAIGN_MEMBER_FORBIDDEN");
+
+      expect(callCampaignsMocks.assertCanLogCampaignMemberOutcome).toHaveBeenCalledWith(user, "member-9");
+      expect(dbMocks.queryOne).not.toHaveBeenCalled();
+      expect(tasksRepoMocks.createTaskForTenant).not.toHaveBeenCalled();
+      expect(callCampaignsMocks.recordCallCampaignAttemptOutcome).not.toHaveBeenCalled();
     });
 
     it("does not touch any campaign when no campaignMemberId is given", async () => {

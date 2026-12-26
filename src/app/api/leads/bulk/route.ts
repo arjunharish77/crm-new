@@ -21,8 +21,7 @@ export async function DELETE(request: Request) {
       return badRequest("At least one lead must be selected");
     }
 
-    const deleted = await deleteLeadsForTenant(user, ids);
-    return NextResponse.json({ success: true, deleted });
+    return NextResponse.json({ success: true, ...(await deleteLeadsForTenant(user, ids)) });
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") {
       return unauthorized();

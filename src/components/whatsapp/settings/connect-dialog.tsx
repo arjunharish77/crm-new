@@ -19,11 +19,15 @@ export function ConnectDialog({ connection, onClose, onSaved }: { connection: Co
     const [accountId, setAccountId] = useState(connection?.accountId ?? "");
     const [accessToken, setAccessToken] = useState("");
     const [appSecret, setAppSecret] = useState("");
+    const [appId, setAppId] = useState(connection?.appId ?? "");
     const [error, setError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
     const accountValid = /^\d{5,30}$/.test(accountId.trim());
-    const ready = !!name.trim() && (connection
-        ? name.trim() !== connection.name || !!accessToken.trim() || !!appSecret.trim()
+    const appIdValid = !appId.trim() || /^\d{5,30}$/.test(appId.trim());
+    // Sent only when it changed; emptied, it is taken away. The other keys stay as they are either way.
+    const appIdChanged = appId.trim() !== (connection?.appId ?? "");
+    const ready = !!name.trim() && appIdValid && (connection
+        ? name.trim() !== connection.name || !!accessToken.trim() || !!appSecret.trim() || appIdChanged
         : accountValid && !!accessToken.trim() && !!appSecret.trim());
 
     const save = async () => {
@@ -31,7 +35,7 @@ export function ConnectDialog({ connection, onClose, onSaved }: { connection: Co
         setSaving(true);
         setError(null);
         try {
-            const keys = { ...(accessToken.trim() ? { accessToken: accessToken.trim() } : {}), ...(appSecret.trim() ? { appSecret: appSecret.trim() } : {}) };
+            const keys = { ...(accessToken.trim() ? { accessToken: accessToken.trim() } : {}), ...(appSecret.trim() ? { appSecret: appSecret.trim() } : {}), ...(appIdChanged ? { appId: appId.trim() } : {}) };
             const saved = await apiFetch<Saved>(`/communications/whatsapp/connections${connection ? `/${connection.id}` : ""}`, connection
                 ? { method: "PATCH", body: JSON.stringify({ name: name.trim(), ...keys }) }
                 : { method: "POST", body: JSON.stringify({ name: name.trim(), accountId: accountId.trim(), ...keys }) });
@@ -60,6 +64,9 @@ export function ConnectDialog({ connection, onClose, onSaved }: { connection: Co
                 </Field>
                 <Field id="whatsapp-secret" label="App secret" hint="App settings › Basic. It proves that incoming messages really come from Meta.">
                     <Input id="whatsapp-secret" type="password" autoComplete="new-password" value={appSecret} onChange={(event) => setAppSecret(event.target.value)} />
+                </Field>
+                <Field id="whatsapp-app-id" label="App ID (optional)" hint="At the top of the app's page in Meta for Developers, digits only. Needed to write templates with a picture, video or file on top here.">
+                    <Input id="whatsapp-app-id" inputMode="numeric" value={appId} aria-invalid={!appIdValid || undefined} onChange={(event) => setAppId(event.target.value)} />
                 </Field>
             </form>
         </StandardDialog>

@@ -51,13 +51,11 @@ export function useLinkedApplications(record: RecordRef, enabled: boolean): Link
 
 export function useLinkedCases(record: RecordRef, enabled: boolean): LinkedRecords {
     return useLinked(enabled, `${record.entityType}:${record.entityId}`, async (signal) => {
-        const [result, options] = await Promise.all([
-            apiFetch<{ data?: any[]; meta?: { total?: number } }>(`/cases?${recordParam(record)}`, { signal }),
-            // Open to every internal user; the /case-statuses list is for admins only.
-            apiFetch<{ statuses?: any[] }>("/cases/options", { signal }).catch(() => null),
-        ]);
-        const names = new Map<string, string>((options?.statuses ?? []).map((status: any) => [status.id, status.name]));
+        const result = await apiFetch<{ data?: any[]; meta?: { total?: number } }>(`/cases?${recordParam(record)}`, { signal });
         const all = result?.data ?? [];
+        // Status names only when there is a case to show. Open to every internal user; the /case-statuses list is for admins only.
+        const options = all.length ? await apiFetch<{ statuses?: any[] }>("/cases/options", { signal }).catch(() => null) : null;
+        const names = new Map<string, string>((options?.statuses ?? []).map((status: any) => [status.id, status.name]));
         return {
             partial: Number(result?.meta?.total ?? 0) > all.length,
             rows: all.map((row) => ({

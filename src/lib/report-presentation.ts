@@ -4,6 +4,8 @@ import { CALL_PRESENTATIONS, firstResponseLimitText } from "@/lib/call-report-pr
 import { isMoreReportKey, MORE_REPORT_KEYS } from "@/lib/more-report-keys";
 import { MORE_PRESENTATIONS } from "@/lib/more-report-presentation";
 import { EMAIL_REPORT_DATASETS, isEmailReportKey } from "@/lib/communication-reports/datasets";
+import { isWhatsAppReportKey, WHATSAPP_REPORT_KEYS } from "@/lib/whatsapp/reports";
+import { WHATSAPP_PRESENTATIONS } from "@/lib/whatsapp-report-presentation";
 import { formatReportDay, formatReportValue, plainLabel, type ReportValueType } from "@/lib/report-format";
 
 // What each inbuilt report shows (UI review 23 Dec 2026, R13–R19): three to five headline figures,
@@ -1078,7 +1080,7 @@ function periodNotes(report: Row): string[] {
 export function presentReport(reportKey: string, payload: unknown, context: ReportContext = {}): ReportView {
     // An endpoint that answers with a bare list is a report with only rows.
     const report: Row = Array.isArray(payload) ? { rows: payload } : payload && typeof payload === "object" ? (payload as Row) : {};
-    const present = isCallReportKey(reportKey) ? CALL_PRESENTATIONS[reportKey] : isMoreReportKey(reportKey) ? MORE_PRESENTATIONS[reportKey] : isEmailReportKey(reportKey) ? presentEmailReport : Object.hasOwn(REPORTS, reportKey) ? REPORTS[reportKey] : presentUnknown;
+    const present = isCallReportKey(reportKey) ? CALL_PRESENTATIONS[reportKey] : isMoreReportKey(reportKey) ? MORE_PRESENTATIONS[reportKey] : isWhatsAppReportKey(reportKey) ? WHATSAPP_PRESENTATIONS[reportKey] : isEmailReportKey(reportKey) ? presentEmailReport : Object.hasOwn(REPORTS, reportKey) ? REPORTS[reportKey] : presentUnknown;
     const parts = present({ ...report, reportKey }, context);
     const tables = (parts.tables ?? []).filter((item) => item.rows.length > 0);
     return {
@@ -1093,6 +1095,6 @@ export function presentReport(reportKey: string, payload: unknown, context: Repo
 }
 
 /** The keys with their own presentation (the rest use the fallback). */
-export const PRESENTED_REPORTS: readonly string[] = [...Object.keys(REPORTS), ...CALL_REPORT_KEYS, ...MORE_REPORT_KEYS];
+export const PRESENTED_REPORTS: readonly string[] = [...Object.keys(REPORTS), ...CALL_REPORT_KEYS, ...MORE_REPORT_KEYS, ...WHATSAPP_REPORT_KEYS];
 
 export { formatReportDay };

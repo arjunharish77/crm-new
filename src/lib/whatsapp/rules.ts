@@ -19,6 +19,14 @@ export function replyWindow(lastInboundAt: Date | string | null | undefined, now
 const STATUS_RANK: Record<MessageStatus, number> = { RECEIVED: 0, QUEUED: 1, SENDING: 2, UNKNOWN: 3, ACCEPTED: 4, SENT: 5, DELIVERED: 6, READ: 7, FAILED: 8 };
 
 /** The status after an update. A failure counts only until the message is known to be delivered. */
+/**
+ * What a message's own entry on the lead's timeline says about it (owner, 25 Dec 2026: one entry for each
+ * message, with its latest status). "Sent to WhatsApp" and "Sent" are one word there.
+ */
+export const TIMELINE_STATUS: Record<MessageStatus, string> = {
+  RECEIVED: "Received", QUEUED: "Waiting to send", SENDING: "Sending", ACCEPTED: "Sent", SENT: "Sent", DELIVERED: "Delivered", READ: "Read", FAILED: "Not delivered", UNKNOWN: "Not confirmed",
+};
+
 export function nextStatus(current: MessageStatus, update: "SENT" | "DELIVERED" | "READ" | "FAILED"): MessageStatus {
   if (current === "RECEIVED") return current;
   if (update === "FAILED") return current === "DELIVERED" || current === "READ" ? current : "FAILED";
@@ -104,9 +112,15 @@ export const SEND_ERRORS = {
   NOT_ON_TEST_LIST: "Meta's test number can write only to phones on its list. Add this number under \"To\" on the app's API Setup page in Meta.",
   UNSUPPORTED: "WhatsApp doesn't accept this kind of message for this customer.",
   RATE_LIMITED: "Too many messages are going out. The message will be tried again.",
+  // Meta codes 131048 (its limit for this number, often after messages were blocked or reported) and 131064 (a limit after a
+  // template was used outside its category). Meta gives no fixed time, so the text names where to look instead of promising one.
+  SENDING_LIMIT: "Meta is limiting how many messages this WhatsApp account can send for now. See the account's limit and quality rating in WhatsApp Manager.",
+  CAMPAIGN_STOPPED: "The campaign was stopped before this message was sent.",
+  LEAD_GONE: "The lead was deleted before this campaign message was sent.",
   UNAVAILABLE: "WhatsApp had a problem and didn't take this message. Try again.",
   CONNECTION_OFF: "This WhatsApp connection is switched off.",
   TOO_LATE: "Sending was paused for more than a day, so this message was not sent.",
+  OFFER_ENDED: "The offer's end time has passed, so this message was not sent. Set a later end for the offer in Settings › WhatsApp › Templates.",
   NO_ANSWER: "WhatsApp didn't confirm this message, so it may or may not have arrived. It won't be sent again by itself.",
   REFUSED: "WhatsApp refused this message.",
 } as const;
@@ -120,12 +134,15 @@ export function sendErrorMessage(code: string | null | undefined): string | null
 const META_CODES: Record<number, SendErrorCode> = {
   1: "UNAVAILABLE", 2: "UNAVAILABLE", 131000: "UNAVAILABLE", 131016: "UNAVAILABLE",
   0: "TOKEN_INVALID", 190: "TOKEN_INVALID", 3: "PERMISSION_MISSING", 10: "PERMISSION_MISSING",
-  4: "RATE_LIMITED", 80007: "RATE_LIMITED", 130429: "RATE_LIMITED", 131048: "RATE_LIMITED", 131056: "RATE_LIMITED", 133016: "RATE_LIMITED",
+  4: "RATE_LIMITED", 80007: "RATE_LIMITED", 130429: "RATE_LIMITED", 131056: "RATE_LIMITED", 133016: "RATE_LIMITED",
+  // How many people the account may write to (Meta's messaging limit, a moving 24 hours). Waiting a few
+  // seconds doesn't help: a campaign stops and is resumed later (src/lib/whatsapp/campaigns.ts).
+  131048: "SENDING_LIMIT", 131064: "SENDING_LIMIT",
   131047: "WINDOW_CLOSED", 131026: "NOT_REACHABLE", 131021: "NOT_REACHABLE", 130472: "LIMITED_BY_META", 131049: "LIMITED_BY_META", 131050: "OPTED_OUT",
   131042: "PAYMENT_REQUIRED", 368: "ACCOUNT_BLOCKED", 131031: "ACCOUNT_BLOCKED", 130497: "ACCOUNT_BLOCKED",
   132000: "TEMPLATE_VALUES", 132005: "TEMPLATE_VALUES", 132007: "TEMPLATE_VALUES", 132012: "TEMPLATE_VALUES",
   132001: "TEMPLATE_UNAVAILABLE", 132015: "TEMPLATE_UNAVAILABLE", 132016: "TEMPLATE_UNAVAILABLE",
-  131053: "FILE_REFUSED",
+  131052: "FILE_REFUSED", 131053: "FILE_REFUSED",
   131051: "UNSUPPORTED", 131062: "UNSUPPORTED",
   131030: "NOT_ON_TEST_LIST",
 };

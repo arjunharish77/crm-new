@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { TIMELINE_STATUS } from "@/lib/whatsapp/rules";
 import type { Queryable } from "@/lib/db/query";
 import { ensureSystemActivityType, getObjectId } from "@/lib/repositories/activities-postgres";
 import { getTenantTimeZone } from "@/lib/server/date-format";
@@ -6,6 +7,7 @@ import { createUserNotification } from "@/lib/server/notifications";
 import { signalRecordChanged } from "@/lib/server/realtime-record-refs";
 import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
 import type { Contact } from "@/lib/whatsapp/meta-events";
+import { syncWaiting } from "@/lib/server/whatsapp/waiting";
 
 // The stored side of a chat: who it is with, its lead, its place on the lead's timeline and who hears about it.
 // Every function runs in the caller's transaction, already inside one workspace.
@@ -57,6 +59,8 @@ async function joinConversations(client: Queryable, keep: Conversation, drop: Co
   await client.query(`update public."WhatsAppMessage" set "conversationId" = $3, "updatedAt" = now() where "tenantId" = $1 and "conversationId" = $2`, [keep.tenantId, drop.id, keep.id]);
   await client.query(`update public."WhatsAppConversation" c set "lastReceivedAt" = greatest(c."lastReceivedAt", d."lastReceivedAt") from public."WhatsAppConversation" d where c."tenantId" = $1 and c.id = $2 and d."tenantId" = $1 and d.id = $3`, [keep.tenantId, keep.id, drop.id]);
   await client.query(`delete from public."WhatsAppConversation" where "tenantId" = $1 and id = $2`, [keep.tenantId, drop.id]);
+  // The kept chat now holds both chats' messages: whether the customer waits is read from all of them.
+  await syncWaiting(client, keep.tenantId, keep.id);
   return (await client.query<Conversation>(
     `update public."WhatsAppConversation" c set "contactUserId" = coalesce(c."contactUserId", $3), "contactPhone" = coalesce(c."contactPhone", $4), "contactName" = coalesce(c."contactName", $5),
         "contactUsername" = coalesce(c."contactUsername", $6), "leadId" = coalesce(c."leadId", $7), "lastInboundAt" = greatest(c."lastInboundAt", $8), "lastMessageAt" = greatest(c."lastMessageAt", $9), "optedOutAt" = coalesce(c."optedOutAt", $10), "updatedAt" = now()
@@ -112,47 +116,53 @@ export async function linkLead(client: Queryable, conversation: Conversation, le
   return { ...conversation, leadId };
 }
 
+// The timeline's word for a message's status, as SQL on alias m.
+const TIMELINE_STATUS_SQL = `case m.status ${Object.entries(TIMELINE_STATUS).map(([status, word]) => `when '${status}' then '${word}'`).join(" ")} end`;
+
 /**
- * The chat on its lead's timeline: one WhatsApp activity per day (workspace time zone), saying how many
- * messages went each way. The words stay in the chat, behind the chat's own permission check.
+ * The chat on its lead's timeline: one WhatsApp activity for each message, sent or received, that says how
+ * far it got (owner, 25 Dec 2026). Before that there was one a day with counts ("2 received, 1 sent"); a
+ * chat's old entries are split up the next time anything happens in it. The entry holds no words of the
+ * message: the timeline reads them from the message itself, for people who may read the chat.
+ * `touched`: the id of the one message whose status changed (an id, not its time: a JavaScript date loses the
+ * microseconds and would match nothing).
  */
-export async function syncTimeline(client: Queryable, tenantId: string, conversationId: string, touched?: Date) {
+export async function syncTimeline(client: Queryable, tenantId: string, conversationId: string, touched?: string) {
   const lead = (await client.query<{ leadId: string; userId: string | null }>(
     `select l.id as "leadId", coalesce((select u.id from "User" u where u.id = l."ownerId" and u."tenantId" = $1), (select u.id from "User" u where u."tenantId" = $1 order by u."createdAt" limit 1)) as "userId"
        from public."WhatsAppConversation" c join "Lead" l on l.id = c."leadId" and l."tenantId" = $1 and l."deletedAt" is null where c."tenantId" = $1 and c.id = $2`, [tenantId, conversationId])).rows[0];
   if (!lead?.userId) return;
-  const timeZone = await getTenantTimeZone(tenantId, client);
-  const day = `to_char(m."occurredAt" at time zone $3, 'YYYY-MM-DD')`;
-  const days = (await client.query<{ day: string }>(
-    `select distinct ${day} as day from public."WhatsAppMessage" m where m."tenantId" = $1 and m."conversationId" = $2
-        and (m."activityId" is null or m."occurredAt" = $4) order by 1`, [tenantId, conversationId, timeZone, touched ?? null])).rows;
-  if (!days.length) return;
-  const actor = { id: lead.userId, tenantId } as never;
-  const typeId = await ensureSystemActivityType(actor, "WHATSAPP", client);
-  const objectId = await getObjectId(actor, client);
-  for (const item of days) {
-    const totals = (await client.query<{ first: Date; last: Date; received: number; sent: number; failed: number; activityId: string | null }>(
-      `select min(m."occurredAt") as first, max(m."occurredAt") as last, count(*) filter (where m.direction = 'IN')::int as received,
-              count(*) filter (where m.direction = 'OUT' and m.status <> 'FAILED')::int as sent, count(*) filter (where m.status = 'FAILED')::int as failed,
-              (select a.id from "Activity" a where a."tenantId" = $1 and a."leadId" = $5 and a.id in
-                (select x."activityId" from public."WhatsAppMessage" x where x."tenantId" = $1 and x."conversationId" = $2 and to_char(x."occurredAt" at time zone $3, 'YYYY-MM-DD') = $4) limit 1) as "activityId"
-         from public."WhatsAppMessage" m where m."tenantId" = $1 and m."conversationId" = $2 and ${day} = $4`, [tenantId, conversationId, timeZone, item.day, lead.leadId])).rows[0];
-    const outcome = [totals.received ? `${totals.received} received` : "", totals.sent ? `${totals.sent} sent` : "", totals.failed ? `${totals.failed} not delivered` : ""].filter(Boolean).join(", ");
-    let activityId = totals.activityId;
-    if (activityId) {
-      await client.query(
-        `update "Activity" set outcome = $3, "activitySortAt" = greatest("activitySortAt", "createdAt", $4), "updatedAt" = now() where "tenantId" = $1 and id = $2`, [tenantId, activityId, outcome, totals.last]);
-    } else {
-      activityId = randomUUID();
-      await client.query(
-        `insert into "Activity" (id, "tenantId", "objectId", "typeId", "leadId", outcome, "completedAt", "slaStatus", "isRecurring", "createdBy", "createdAt", "updatedAt", "activitySortAt")
-         values ($1, $2, $3, $4, $5, $6, $7, 'PENDING', false, $8, $7, now(), $9)`,
-        [activityId, tenantId, objectId, typeId, lead.leadId, outcome, totals.first, lead.userId, totals.last]);
-    }
+  // Messages without an entry of their own: new ones, and all but the first of those that shared a day's
+  // entry. The first keeps that entry, so nothing is deleted and a task or note made from it stays with it.
+  const waits = `(m."activityId" is null or exists (select 1 from public."WhatsAppMessage" x where x."tenantId" = $1 and x."conversationId" = m."conversationId"
+      and x."activityId" = m."activityId" and (x."occurredAt", x.id) < (m."occurredAt", m.id)))`;
+  const waiting = (await client.query<{ count: number }>(
+    `select count(*)::int as count from public."WhatsAppMessage" m where m."tenantId" = $1 and m."conversationId" = $2 and ${waits}`, [tenantId, conversationId])).rows[0].count;
+  if (waiting) {
+    const actor = { id: lead.userId, tenantId } as never;
+    const typeId = await ensureSystemActivityType(actor, "WHATSAPP", client);
+    const objectId = await getObjectId(actor, client);
+    // One statement: the entries are made and their messages pointed at them together. "createdBy" must be a
+    // real user: the person who sent it, else the lead's owner; who really wrote is on the message.
     await client.query(
-      `update public."WhatsAppMessage" m set "activityId" = $5 where m."tenantId" = $1 and m."conversationId" = $2 and ${day} = $4 and m."activityId" is distinct from $5`,
-      [tenantId, conversationId, timeZone, item.day, activityId]);
+      `with picked as materialized (
+         select m.id as "messageId", gen_random_uuid()::text as "activityId", m."occurredAt", ${TIMELINE_STATUS_SQL} as outcome,
+                coalesce((select u.id from "User" u where u.id = m."sentBy" and u."tenantId" = $1), $6) as "userId"
+           from public."WhatsAppMessage" m where m."tenantId" = $1 and m."conversationId" = $2 and ${waits}
+       ), made as (
+         insert into "Activity" (id, "tenantId", "objectId", "typeId", "leadId", outcome, "completedAt", "slaStatus", "isRecurring", "createdBy", "createdAt", "updatedAt")
+         select "activityId", $1, $3, $4, $5, outcome, "occurredAt", 'PENDING', false, "userId", "occurredAt", now() from picked
+       )
+       update public."WhatsAppMessage" m set "activityId" = picked."activityId" from picked where m."tenantId" = $1 and m.id = picked."messageId"`,
+      [tenantId, conversationId, objectId, typeId, lead.leadId, lead.userId]);
   }
+  // Each entry says what its message says now, at the message's own time (a message waiting to be sent gets
+  // its time when it goes). All of the chat's when entries were just made, so a day's entry that became its
+  // first message's loses its counts.
+  await client.query(
+    `update "Activity" a set outcome = ${TIMELINE_STATUS_SQL}, "createdAt" = m."occurredAt", "completedAt" = m."occurredAt", "updatedAt" = now() from public."WhatsAppMessage" m
+      where a."tenantId" = $1 and a.id = m."activityId" and m."tenantId" = $1 and m."conversationId" = $2 and ($3::text is null or m.id = $3)
+        and (a.outcome is distinct from ${TIMELINE_STATUS_SQL} or a."createdAt" is distinct from m."occurredAt")`, [tenantId, conversationId, waiting ? null : touched ?? null]);
 }
 
 /** Whose chat it is (W3): the lead's owner, or every workspace admin when there is no active owner. */

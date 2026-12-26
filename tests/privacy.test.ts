@@ -157,18 +157,82 @@ describe("runPrivacyDeleteForLead", () => {
     );
   });
 
-  it("deletes the underlying stored file for every attached FileObject before removing the rows", async () => {
+  // Old parked minor (phase B ledger): the files were removed first, so a stop part-way left rows
+  // pointing at files that were gone. Rows go first now; files only once their rows are deleted.
+  const attachment = { id: "file-1", storageKey: "attachments/tenant-a/file-1.pdf" };
+  function leadWithFiles() {
     dbMocks.queryOne
       .mockResolvedValueOnce(leadRow())
       .mockResolvedValueOnce({ id: "req-1", status: "PROCESSING" });
     dbMocks.query.mockImplementation((sql: string) => {
-      if (sql.includes('from "FileObject"')) return Promise.resolve([{ id: "file-1", storageKey: "privacy-exports/tenant-a/file-1.json" }]);
+      if (sql.includes('from "WhatsAppMessage"')) return Promise.resolve([{ storageKey: "whatsapp/tenant-a/photo-1.jpg" }]);
+      if (sql.includes('from "FileObject"')) return Promise.resolve([attachment]);
       return Promise.resolve([]);
     });
+  }
+  const orderOf = (mock: { mock: { calls: unknown[][]; invocationCallOrder: number[] } }, match: (call: unknown[]) => boolean) =>
+    mock.mock.invocationCallOrder[mock.mock.calls.findIndex(match)];
 
-    await runPrivacyDeleteForLead(user, "lead-1");
+  it("removes each stored file only after the row that names it is deleted", async () => {
+    leadWithFiles();
 
-    expect(storageMocks.deletePrivateFile).toHaveBeenCalledWith("privacy-exports/tenant-a/file-1.json");
+    const result = await runPrivacyDeleteForLead(user, "lead-1");
+
+    expect(result.status).toBe("COMPLETED");
+    expect(storageMocks.deletePrivateFile).toHaveBeenCalledWith(attachment.storageKey);
+    expect(storageMocks.deletePrivateFile).toHaveBeenCalledWith("whatsapp/tenant-a/photo-1.jpg");
+    const attachmentRows = orderOf(dbMocks.execute, (call) => String(call[0]).includes('delete from "FileObject"') && String(call[0]).includes("'LEAD'"));
+    const chatRows = orderOf(dbMocks.execute, (call) => String(call[0]).includes('delete from "WhatsAppConversation"'));
+    const leadRowDeleted = orderOf(dbMocks.execute, (call) => String(call[0]).includes('delete from "Lead"'));
+    const firstFile = Math.min(...storageMocks.deletePrivateFile.mock.invocationCallOrder);
+    expect(attachmentRows).toBeLessThan(firstFile);
+    expect(chatRows).toBeLessThan(firstFile);
+    expect(leadRowDeleted).toBeLessThan(firstFile);
+  });
+
+  it("keeps the files when the erase stops before their rows are deleted", async () => {
+    leadWithFiles();
+    dbMocks.execute.mockImplementation((sql: string) => {
+      if (sql.includes('delete from "FileObject"')) return Promise.reject(new Error("connection lost"));
+      return Promise.resolve(0);
+    });
+
+    await expect(runPrivacyDeleteForLead(user, "lead-1")).rejects.toThrow("connection lost");
+
+    expect(storageMocks.deletePrivateFile).not.toHaveBeenCalled();
+    expect(dbMocks.execute.mock.calls.some((call) => String(call[0]).includes('update "PrivacyRequest"') || (Array.isArray(call[1]) && call[1].includes("FAILED")))).toBe(true);
+  });
+
+  it("still removes the files whose rows were deleted when the erase stops later", async () => {
+    leadWithFiles();
+    dbMocks.execute.mockImplementation((sql: string) => {
+      if (sql.includes('delete from "EmailLog"')) return Promise.reject(new Error("connection lost"));
+      return Promise.resolve(0);
+    });
+
+    await expect(runPrivacyDeleteForLead(user, "lead-1")).rejects.toThrow("connection lost");
+
+    expect(storageMocks.deletePrivateFile).toHaveBeenCalledWith(attachment.storageKey);
+    expect(storageMocks.deletePrivateFile).toHaveBeenCalledWith("whatsapp/tenant-a/photo-1.jpg");
+  });
+
+  it("says so when storage would not remove a file, instead of reading as complete", async () => {
+    leadWithFiles();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    storageMocks.deletePrivateFile.mockImplementation((key: string) => (key === attachment.storageKey ? Promise.reject(new Error("storage is down")) : Promise.resolve(undefined)));
+
+    const result = await runPrivacyDeleteForLead(user, "lead-1");
+
+    expect(result.status).toBe("PARTIAL");
+    expect(result.leadDeleted).toBe(true);
+    expect(result.blockedReason).toBe("1 stored file could not be removed from storage.");
+    expect(result.deletedCounts.storedFilesNotRemoved).toBe(1);
+    // The log line counts the files; it never names them.
+    const line = String(logged.mock.calls.find((call) => String(call[0]).includes("PRIVACY_DELETE_FILES_LEFT"))?.[0] ?? "");
+    expect(line).toContain('"filesLeft":1');
+    expect(line).not.toContain("file-1.pdf");
+    logged.mockRestore();
+    storageMocks.deletePrivateFile.mockReset().mockResolvedValue(undefined);
   });
 
   it("reports PARTIAL with a clear reason when an Opportunity delete is blocked, and keeps the Lead", async () => {

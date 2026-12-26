@@ -12,11 +12,20 @@ export type SystemHealth = {
   worker: "ok" | "stale" | "unknown";
   version: string | null;
   heartbeats: Record<string, string | null>;
-  queues: Record<string, { waiting?: number; active?: number; delayed?: number; failed?: number } | null>;
+  queues: Record<string, { waiting?: number; active?: number; delayed?: number; failed?: number; paused?: number } | null>;
   failedLastDay: number | null;
+  /** Queues a Super Admin has paused (missing in an answer from an older server). */
+  pausedQueues?: string[];
 };
 
 export const HEALTH_QUEUES = ["realtime", "operational", "heavy", "ml"] as const;
+
+export const HEALTH_QUEUE_LABELS: Record<string, string> = {
+  realtime: "Realtime",
+  operational: "Operational",
+  heavy: "Heavy (exports, imports, reports)",
+  ml: "Machine learning",
+};
 
 const PARTS: Record<string, { label: string; tone: StatusTone }> = {
   ok: { label: "Working", tone: "success" },
@@ -45,6 +54,7 @@ export function overallHealth(health: SystemHealth): { label: string; tone: Stat
   else if (health.worker !== "ok") reasons.push("The background worker has never reported in.");
   else if (HEALTH_QUEUES.some((name) => !health.heartbeats?.[name])) reasons.push("At least one queue's worker has never reported in.");
   if (health.redis === "ok" && HEALTH_QUEUES.some((name) => !health.queues?.[name])) reasons.push("At least one queue's counts couldn't be read.");
+  for (const name of health.pausedQueues ?? []) reasons.push(`The ${(HEALTH_QUEUE_LABELS[name] ?? name).toLowerCase()} queue is paused: its jobs wait until someone resumes it.`);
   if (health.failedLastDay === null || health.failedLastDay === undefined) reasons.push("Failed jobs couldn't be counted.");
   if (health.status === "degraded" && reasons.length === 0) reasons.push("One of the checks failed.");
   return reasons.length ? { label: "Needs attention", tone: "warning", reasons } : { label: "All good", tone: "success", reasons };

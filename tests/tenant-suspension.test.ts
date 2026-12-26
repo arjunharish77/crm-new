@@ -85,7 +85,11 @@ describe("a suspended workspace's queue", () => {
 
       // Delayed automation steps: PENDING and due more than 7 days ago.
       expect(sqlAt(3)).toContain(`update "AutomationQueue" set status = 'CANCELLED', "lastError" = $3`);
-      expect(sqlAt(3)).toContain(`status = 'PENDING' and "runAt" < $2`);
+      expect(sqlAt(3)).toContain(`"runAt" < $2`);
+      // Old parked minor (final-review data M4): a step a worker started and left (RUNNING, claim run
+      // out) is cancelled too; one with a live claim is not.
+      expect(sqlAt(3)).toContain(`(status = 'PENDING' or (status = 'RUNNING' and ("leaseExpiresAt" is null or "leaseExpiresAt" < $4::timestamptz)))`);
+      expect(sqlAt(3)).toContain(`"leaseExpiresAt" = null`);
       expect(paramsAt(3)).toEqual(["tenant-a", CUTOFF, "held over 7 days while suspended", NOW.toISOString()]);
       // ...and each shows in the automation's run history as CANCELLED with the reason.
       expect(sqlAt(4)).toContain(`insert into "AutomationExecution"`);
@@ -98,7 +102,9 @@ describe("a suspended workspace's queue", () => {
 
       // Webhook deliveries: PENDING and due (next retry, or creation if never tried) more than 7 days ago.
       expect(sqlAt(5)).toContain(`update "WebhookOutbox" set status = 'CANCELLED', error = $3`);
-      expect(sqlAt(5)).toContain(`status = 'PENDING' and coalesce("nextRetryAt", "createdAt") < $2`);
+      expect(sqlAt(5)).toContain(`coalesce("nextRetryAt", "createdAt") < $2`);
+      expect(sqlAt(5)).toContain(`(status = 'PENDING' or (status = 'SENDING' and ("leaseExpiresAt" is null or "leaseExpiresAt" < $4::timestamptz)))`);
+      expect(sqlAt(5)).toContain(`"leaseExpiresAt" = null`);
       expect(paramsAt(5)).toEqual(["tenant-a", CUTOFF, "held over 7 days while suspended", NOW.toISOString()]);
     });
 

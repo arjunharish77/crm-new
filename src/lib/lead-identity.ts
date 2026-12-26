@@ -36,6 +36,11 @@ export function duplicateFieldSql(field: string): string {
   return field === "phone" ? `regexp_replace(t."phone", '[^0-9]', '', 'g')` : `lower(btrim(t."${field}"))`;
 }
 
+/** The spellings an address may be stored under: as typed, and trimmed in small letters. */
+export function addressSpellings(addresses: Array<string | null | undefined>): string[] {
+  return [...new Set(addresses.flatMap((address) => (address?.trim() ? [address, address.trim().toLowerCase()] : [])))];
+}
+
 // The fallback when the workspace has no enabled lead rule: the email; the shared phone key only
 // when there is no email (siblings often share a parent's phone).
 export function formLeadIdentity(input: { email?: string | null; phone?: string | null }) {

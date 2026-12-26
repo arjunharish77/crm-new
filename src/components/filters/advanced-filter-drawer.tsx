@@ -29,8 +29,9 @@ import { OPERATORS_BY_TYPE, type FilterField, type FilterFieldType, type FilterO
 import { formatWorkspaceDateInput, workspaceDateInputToIso } from '@/lib/date-format';
 import { RELATIVE_DATE_TOKENS } from '@/lib/query-filters';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
-import { useAskText } from "@/components/common/dialogs-provider";
-import { storageGet, storageSet, userScopedKey } from "@/lib/storage";
+import { useAskText, useConfirm } from "@/components/common/dialogs-provider";
+import { useSavedFilters } from "@/hooks/use-saved-filters";
+import { cleanFilterName, type SavedFilter, type SavedFilterList } from "@/lib/saved-filters";
 import { PickOrType } from "@/components/records/pick-or-type";
 
 export interface FilterCondition {
@@ -46,11 +47,6 @@ export interface FilterGroup {
     conditions: FilterCondition[];
 }
 
-interface SavedFilterPreset {
-    name: string;
-    groups: FilterGroup[];
-}
-
 const USER_TOKEN_OPTIONS = [
     { label: 'Me', value: '@me' },
     { label: 'My team', value: '@myteam' },
@@ -58,25 +54,6 @@ const USER_TOKEN_OPTIONS = [
 
 function emptyGroups(): FilterGroup[] {
     return [{ id: 'g1', logic: 'AND', conditions: [{ id: 'c1', field: '', operator: 'equals', value: '' }] }];
-}
-
-function loadPresets(storageKey?: string): SavedFilterPreset[] {
-    if (!storageKey || typeof window === 'undefined') return [];
-    try {
-        const raw = storageGet(userScopedKey(`advanced-filters.${storageKey}`));
-        const parsed = raw ? JSON.parse(raw) : [];
-        return Array.isArray(parsed) ? parsed : [];
-    } catch {
-        return [];
-    }
-}
-
-function savePresets(storageKey: string, presets: SavedFilterPreset[]) {
-    try {
-        storageSet(userScopedKey(`advanced-filters.${storageKey}`), JSON.stringify(presets));
-    } catch {
-        // Private browsing / storage disabled -- the preset just doesn't persist this session.
-    }
 }
 
 interface AdvancedFilterDrawerProps {
@@ -87,11 +64,9 @@ interface AdvancedFilterDrawerProps {
     // Reopening previously always reset to one blank condition, discarding whatever was already
     // applied -- this preserves it instead, same as any other "edit what's already there" UI.
     initialGroups?: FilterGroup[];
-    // "Saved filters" (gap checklist sub-item) -- a per-browser-profile named-preset list,
-    // localStorage-backed like this module's own established DataTable-density/keyboard-
-    // shortcut-enablement precedent, scoped per module via this key so Leads/Opportunities/
-    // Activities/Lists presets never collide.
-    storageKey?: string;
+    // Which list the person's saved filters belong to. They are kept in the CRM, so they are the
+    // same on every device (hooks/use-saved-filters.ts).
+    storageKey?: SavedFilterList;
     // "Query preview/count" (gap checklist sub-item) -- the page supplies its own live count
     // lookup (typically its own list endpoint called with limit=1, reading back meta.total) so
     // this component stays data-source-agnostic.
@@ -103,14 +78,14 @@ interface AdvancedFilterDrawerProps {
 
 export function AdvancedFilterDrawer({ open, onClose, fields, onApply, initialGroups, storageKey, previewCount, suggestions }: AdvancedFilterDrawerProps) {
     const askText = useAskText();
+    const confirm = useConfirm();
     const [groups, setGroups] = useState<FilterGroup[]>(initialGroups?.length ? initialGroups : emptyGroups());
-    const [presets, setPresets] = useState<SavedFilterPreset[]>([]);
+    const { filters: presets, state: presetState, saving: savingPreset, retry: retryPresets, save: savePreset, remove: removePreset } = useSavedFilters(storageKey, open);
     const [preview, setPreview] = useState<{ status: 'idle' | 'loading' | 'ready' | 'error'; count: number | null }>({ status: 'idle', count: null });
 
     useEffect(() => {
         if (!open) return;
         setGroups(initialGroups?.length ? initialGroups : emptyGroups());
-        setPresets(loadPresets(storageKey));
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open]);
 
@@ -166,23 +141,16 @@ export function AdvancedFilterDrawer({ open, onClose, fields, onApply, initialGr
     const resetForField = (fieldKey: string) => ({ field: fieldKey, operator: suggestions?.[fieldKey] ? 'equals' : operatorsFor(fieldKey)[0]?.value || 'equals', value: '' });
     const valueArray = (value: unknown) => Array.isArray(value) ? value.map(String) : value ? [String(value)] : [];
 
+    const hasCondition = groups.some((group) => group.conditions.some((condition) => condition.field));
     const savePresetAsNew = async () => {
-        if (!storageKey) return;
-        const name = await askText({ title: "Save filter", label: "Filter name", confirmLabel: "Save", singleLine: true, required: true });
+        const typed = await askText({ title: "Save filter", label: "Filter name", description: "You'll find it here on any device you sign in on.", confirmLabel: "Save", singleLine: true, required: true });
+        const name = cleanFilterName(typed);
         if (!name) return;
-        const next = [...presets.filter((p) => p.name !== name), { name, groups }];
-        setPresets(next);
-        savePresets(storageKey, next);
+        if (presets.some((preset) => preset.name === name) && !(await confirm({ title: `Replace "${name}"?`, description: "You already have a saved filter with this name.", confirmLabel: "Replace" }))) return;
+        await savePreset({ name, groups });
     };
 
-    const applyPreset = (preset: SavedFilterPreset) => setGroups(preset.groups);
-
-    const deletePreset = (name: string) => {
-        if (!storageKey) return;
-        const next = presets.filter((p) => p.name !== name);
-        setPresets(next);
-        savePresets(storageKey, next);
-    };
+    const applyPreset = (preset: SavedFilter) => setGroups(preset.groups);
 
     const openerRef = useRef<HTMLElement | null>(null);
 
@@ -337,17 +305,20 @@ export function AdvancedFilterDrawer({ open, onClose, fields, onApply, initialGr
                     {storageKey && (
                         <div className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-muted/30 p-2">
                             <Bookmark className="size-3.5 shrink-0 text-muted-foreground" />
-                            {presets.length === 0 ? (
-                                <span className="text-xs text-muted-foreground">No saved filters yet.</span>
-                            ) : presets.map((preset) => (
+                            {presetState === "failed" ? (
+                                <span role="status" className="text-xs text-muted-foreground">Your saved filters couldn&apos;t be loaded. <button type="button" className="font-medium text-foreground underline" onClick={retryPresets}>Try again</button></span>
+                            ) : presets.length === 0 ? (
+                                <span className="text-xs text-muted-foreground">{presetState === "loading" ? "Loading your saved filters…" : "No saved filters yet."}</span>
+                            ) : null}
+                            {presets.map((preset) => (
                                 <span key={preset.name} className="flex items-center gap-1 rounded-full border bg-background px-2 py-0.5 text-xs">
                                     <button type="button" className="font-medium hover:underline" onClick={() => applyPreset(preset)}>{preset.name}</button>
-                                    <button type="button" aria-label={`Delete ${preset.name}`} className="text-muted-foreground hover:text-destructive" onClick={() => deletePreset(preset.name)}>
+                                    <button type="button" aria-label={`Delete ${preset.name}`} className="text-muted-foreground hover:text-destructive" disabled={savingPreset} onClick={() => removePreset(preset.name)}>
                                         <Trash2 className="size-3" />
                                     </button>
                                 </span>
                             ))}
-                            <Button variant="ghost" size="sm" className="ml-auto h-6 px-2 text-xs" onClick={savePresetAsNew}>Save filter…</Button>
+                            <Button variant="ghost" size="sm" className="ml-auto h-6 px-2 text-xs" disabled={!hasCondition || savingPreset || presetState !== "ready"} onClick={savePresetAsNew}>Save filter…</Button>
                         </div>
                     )}
 

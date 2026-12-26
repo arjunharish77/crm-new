@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Minus, Reply, X } from "lucide-react";
+import { ArrowLeft, Clock, Minus, X } from "lucide-react";
 import { toast } from "sonner";
 import { ErrorState } from "@/components/common/error-state";
 import { RecordPicker } from "@/components/common/record-picker";
@@ -12,16 +12,23 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChatComposer, type PendingMessage } from "@/components/whatsapp/chat-composer";
-import { MessageFile } from "@/components/whatsapp/message-file";
+import { MessageBubble, messageText } from "@/components/whatsapp/message-bubble";
 import { useChatSignal } from "@/components/whatsapp/use-chat-signal";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDate, formatWorkspaceDateParts, formatWorkspaceTime, isWorkspaceToday } from "@/lib/date-format";
 import { cn } from "@/lib/utils";
-import { kindName, statusName, timeLeft, type ChatMessage, type ChatNumber, type ChatPage } from "@/lib/whatsapp/chat-types";
+import { timeLeft, type ChatMessage, type ChatNumber, type ChatPage, type ChatSummary } from "@/lib/whatsapp/chat-types";
 import { mergeLatest } from "@/lib/whatsapp/merge-messages";
 
-export function ChatThread({ chatId, onBack, onChat, onClose, numbers, canSend, onRead }: {
-    chatId: string; onBack: () => void; onChat: (id: string) => void; onClose: () => void; numbers: ChatNumber[]; canSend: boolean; onRead: () => void;
+export function ChatThread({ chatId, onBack, onChat, onClose, numbers, canSend, onRead, beside = false, actions, notice }: {
+    chatId: string; onBack: () => void; onChat: (id: string) => void; numbers: ChatNumber[]; canSend: boolean; onRead: () => void;
+    /** Closes the window the chat is in. Left out on the inbox page, where the chat is part of the page. */
+    onClose?: () => void;
+    /** The list of chats is beside this one on a wide screen (the inbox page): "All chats" shows on a phone only. */
+    beside?: boolean;
+    /** The inbox page's own buttons in the heading (assign, add as a lead) and a line under it. `reload` reads the chat again. */
+    actions?: (chat: ChatSummary, reload: () => void) => React.ReactNode;
+    notice?: (chat: ChatSummary) => React.ReactNode;
 }) {
     const [page, setPage] = useState<ChatPage | null>(null);
     const [failure, setFailure] = useState<string | null>(null);
@@ -126,19 +133,21 @@ export function ChatThread({ chatId, onBack, onChat, onClose, numbers, canSend, 
     return (
         <>
             <header className="flex items-center gap-1 border-b px-2 py-2">
-                <IconButton label="All chats" onClick={onBack}><ArrowLeft className="size-4" /></IconButton>
+                <IconButton label="All chats" onClick={onBack} className={beside ? "md:hidden" : undefined}><ArrowLeft className="size-4" /></IconButton>
                 <div className="min-w-0 flex-1 px-1">
                     {!chat ? <Skeleton className="h-5 w-32" /> : chat.leadId ? (
                         <Link
                             href={`/dashboard/leads/${chat.leadId}`} className="block truncate text-base font-semibold hover:underline"
                             // On a phone the window covers the page the link opens.
-                            onClick={() => { if (window.matchMedia("(max-width: 767px)").matches) onClose(); }}
+                            onClick={() => { if (window.matchMedia("(max-width: 767px)").matches) onClose?.(); }}
                         >{chat.name}</Link>
                     ) : <h2 className="truncate text-base font-semibold">{chat.name}</h2>}
                     {about ? <p className="truncate text-xs text-muted-foreground">{about}</p> : null}
                 </div>
-                <IconButton label="Close" onClick={onClose}><Minus className="size-4" /></IconButton>
+                {chat && actions ? actions(chat, () => void load()) : null}
+                {onClose ? <IconButton label="Close" onClick={onClose}><Minus className="size-4" /></IconButton> : null}
             </header>
+            {chat && notice ? notice(chat) : null}
             {chat ? (
                 <div className="flex min-h-10 items-center justify-between gap-2 border-b bg-muted/50 px-4 py-1.5 text-xs">
                     {choices.length > 1 && chat.leadId && canSend ? (
@@ -185,7 +194,7 @@ export function ChatThread({ chatId, onBack, onChat, onClose, numbers, canSend, 
                             })}
                             {pending.map((message) => (
                                 <li key={message.key} className="flex flex-row-reverse">
-                                    <div className="max-w-[82%] space-y-1 rounded-lg bg-primary/10 px-3 py-2 text-sm"><p className="whitespace-pre-wrap break-words">{message.body}</p><p className="text-xs text-muted-foreground">Sending</p></div>
+                                    <div className="max-w-[82%] space-y-1 rounded-lg bg-primary/10 px-3 py-2 text-sm"><p className="whitespace-pre-wrap break-words">{message.body}</p><p className="flex justify-end text-xs text-muted-foreground" title="Sending"><Clock className="size-4" aria-hidden /><span className="sr-only">Sending</span></p></div>
                                 </li>
                             ))}
                         </ol>
@@ -208,30 +217,5 @@ export function ChatThread({ chatId, onBack, onChat, onClose, numbers, canSend, 
                 </>
             ) : null}
         </>
-    );
-}
-
-const messageText = (message: ChatMessage) => message.body || message.file?.name || kindName(message.kind) || "Message";
-
-function MessageBubble({ message, chatId, onShown, quoted, onReply }: { message: ChatMessage; chatId: string; onShown: () => void; quoted: ChatMessage | null; onReply: (() => void) | null }) {
-    const ours = message.direction === "OUT";
-    const failed = message.status === "FAILED";
-    const label = kindName(message.kind);
-    return (
-        <li className={cn("group flex items-end gap-1", ours && "flex-row-reverse")}>
-            <div className={cn("max-w-[82%] space-y-1 rounded-lg px-3 py-2 text-sm", ours ? "bg-primary/10" : "bg-muted", failed && "border border-destructive/40 bg-card")}>
-                <span className="sr-only">{ours ? "We wrote: " : "They wrote: "}</span>
-                {message.replyTo ? <p className="line-clamp-2 border-l-2 border-border-strong pl-2 text-xs text-muted-foreground">{quoted ? messageText(quoted) : "An earlier message"}</p> : null}
-                {message.file ? <MessageFile message={message} chatId={chatId} onShown={onShown} />
-                    : label ? <p className={cn(message.body ? "text-xs text-muted-foreground" : "italic text-muted-foreground")}>{label}</p> : null}
-                {message.body ? <p className="whitespace-pre-wrap break-words">{message.body}</p> : null}
-                {message.template?.buttons.length ? <ul aria-label="Buttons on this message" className="flex flex-wrap gap-1 pt-1">{message.template.buttons.map((button, index) => <li key={index} className="rounded-md border bg-card px-2 py-0.5 text-xs">{button}</li>)}</ul> : null}
-                <p className="text-xs text-muted-foreground">
-                    {[formatWorkspaceTime(message.at), ours ? (message.automatic ? "Automation" : message.senderName) : null, ours && !failed ? statusName[message.status] : null].filter(Boolean).join(" · ")}
-                </p>
-                {ours && message.error && (failed || message.status === "UNKNOWN" || message.status === "QUEUED") ? <p className={cn("text-xs", failed ? "text-destructive" : "text-muted-foreground")}>{failed ? `Not delivered. ${message.error}` : message.error}</p> : null}
-            </div>
-            {onReply ? <IconButton label="Reply to this message" onClick={onReply} className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"><Reply className="size-4" /></IconButton> : null}
-        </li>
     );
 }

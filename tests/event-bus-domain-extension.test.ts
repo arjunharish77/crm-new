@@ -88,8 +88,10 @@ describe("Case event domain", () => {
   it("fires CASE_SLA_BREACHED from the scheduled SLA sweep", async () => {
     const caseRow = { id: "case-1", tenantId: "tenant-a", statusId: "status-1" };
     dbMocks.query
+      .mockResolvedValueOnce([{ id: "tenant-a" }]) // workspaces with the service desk on
       .mockResolvedValueOnce([]) // warningCandidates -- none
       .mockResolvedValueOnce([caseRow]); // breachCandidates
+    dbMocks.queryOne.mockImplementation(async (sql: string) => (sql.includes('set "slaBreachedFiredAt"') ? { id: "case-1" } : null));
     const { processCaseSlaEscalations } = await import("@/lib/repositories/cases-postgres");
     await processCaseSlaEscalations(10);
 

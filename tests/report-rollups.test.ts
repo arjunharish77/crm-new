@@ -142,6 +142,7 @@ describe("report rollup freshness controls", () => {
         .mockResolvedValueOnce({ id: "state-1" }) // REFRESHING update
         .mockResolvedValueOnce({ id: "state-1" }) // existence check for ERROR patch
         .mockResolvedValueOnce({ id: "state-1", status: "ERROR" }) // ERROR update
+        .mockResolvedValueOnce(null) // the try before this one
         .mockResolvedValueOnce({ id: "owner-1" }); // fallback owner lookup
 
       await processPendingReportRefreshJobs(10);
@@ -149,6 +150,23 @@ describe("report rollup freshness controls", () => {
       expect(notificationsMocks.createUserNotification).toHaveBeenCalledWith(
         expect.objectContaining({ tenantId: "tenant-a", userId: "owner-1" }),
       );
+    });
+
+    it("says nothing when the scheduled try before this one failed too, and leaves a job another run took", async () => {
+      const job = { tenantId: "tenant-a", reportKey: "unknown_key", scopeType: "ORG", scopeId: null, requestedBy: null, reason: "SCHEDULED" };
+      dbMocks.query.mockResolvedValueOnce([{ ...job, id: "job-taken" }, { ...job, id: "job-4" }]);
+      dbMocks.execute.mockResolvedValueOnce(0);
+      dbMocks.queryOne
+        .mockResolvedValueOnce({ id: "state-1" })
+        .mockResolvedValueOnce({ id: "state-1" })
+        .mockResolvedValueOnce({ id: "state-1" })
+        .mockResolvedValueOnce({ id: "state-1", status: "ERROR" })
+        .mockResolvedValueOnce({ status: "FAILED" }); // the try before this one
+
+      const result = await processPendingReportRefreshJobs(10);
+
+      expect(result.processed.map((entry: any) => entry.jobId)).toEqual(["job-4"]);
+      expect(notificationsMocks.createUserNotification).not.toHaveBeenCalled();
     });
 
     it("skips notifying when no requester and no tenant user can be found", async () => {
@@ -160,6 +178,7 @@ describe("report rollup freshness controls", () => {
         .mockResolvedValueOnce({ id: "state-1" })
         .mockResolvedValueOnce({ id: "state-1" })
         .mockResolvedValueOnce({ id: "state-1", status: "ERROR" })
+        .mockResolvedValueOnce(null) // the try before this one
         .mockResolvedValueOnce(null); // no user found for the tenant at all
 
       await processPendingReportRefreshJobs(10);
@@ -194,12 +213,12 @@ describe("report rollup freshness controls", () => {
   // Gap checklist Module 17, item 24 ("analytics performance layer" -- cache invalidation as an
   // explicit concept, previously timer-only).
   describe("invalidateReportRollupsForTenant", () => {
-    it("marks every non-REFRESHING rollup state STALE for the tenant", async () => {
+    it("marks every rollup state STALE for the tenant, except one being made and one that failed (it keeps its wait)", async () => {
       await invalidateReportRollupsForTenant("tenant-a");
       expect(dbMocks.execute).toHaveBeenCalledTimes(1);
       const [sql, params] = dbMocks.execute.mock.calls[0];
       expect(sql).toContain("status = 'STALE'");
-      expect(sql).toContain('status <> \'REFRESHING\'');
+      expect(sql).toContain("status not in ('REFRESHING', 'ERROR')");
       expect(params[1]).toBe("tenant-a");
     });
 

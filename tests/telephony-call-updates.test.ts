@@ -29,7 +29,12 @@ const blank: NormalizedCallUpdate = {
 };
 
 // Rows are returned by the SQL that asks for them.
-function stubDb(rows: { byId?: unknown; byProviderId?: unknown; byLegacy?: unknown; leads?: unknown[] }) {
+function stubDb(rows: { byId?: unknown; byProviderId?: unknown; byLegacy?: unknown; leads?: unknown[]; records?: Record<string, string[]> }) {
+  // The signed endpoint's "is this id one of the workspace's records" check: `records` = tenant -> ids.
+  db.queryOneAsSystem.mockImplementation(async (text: string, params: unknown[] = []) => {
+    if (!/from "(Lead|Opportunity)" where "tenantId" = \$1 and id::text = \$2/.test(text)) return null;
+    return rows.records?.[String(params[0])]?.includes(String(params[1])) ? { id: String(params[1]) } : null;
+  });
   db.queryOne.mockImplementation(async (text: string) => {
     if (text.includes("where id = $1")) return rows.byId ?? null;
     if (text.includes('"providerCallId" = $2')) return rows.byProviderId ?? null;
@@ -186,10 +191,28 @@ describe("signed endpoint", () => {
     expect(webhook.recordTelephonyCallEvent.mock.calls[0][1].metadata).toMatchObject({ source: "signed-webhook" });
   });
   it("keeps an explicit leadId sent by the provider", async () => {
+    stubDb({ records: { "tenant-1": ["lead-2"] } });
     await ingestSignedCallUpdate("tenant-1", { provider: "exotel", callId: "E2", direction: "INBOUND", fromNumber: "9876543210", status: "ringing", leadId: "lead-2" });
     // No lead search by phone (findSingleLeadByPhone); the lead-owner fallback's owner lookup may run (22 Dec 2026).
     expect(db.query.mock.calls.some((call) => /limit 2(?!\d)/.test(String(call[0])))).toBe(false);
     expect(webhook.recordTelephonyCallEvent.mock.calls[0][1].leadId).toBe("lead-2");
+  });
+  // TR-M14 (old parked minor): the ids in a signed body were stored on the call unchecked.
+  it("leaves off a lead or opportunity id that is not one of the workspace's records", async () => {
+    stubDb({ records: { "tenant-1": ["lead-2", "opp-2"], "tenant-2": ["lead-other", "opp-other"] } });
+    await ingestSignedCallUpdate("tenant-1", { provider: "exotel", callId: "E5", status: "ringing", leadId: "lead-other", opportunityId: "opp-other" });
+    expect(webhook.recordTelephonyCallEvent.mock.calls[0][1].leadId).toBeUndefined();
+    expect(webhook.recordTelephonyCallEvent.mock.calls[0][1].opportunityId).toBeUndefined();
+
+    await ingestSignedCallUpdate("tenant-1", { provider: "exotel", callId: "E6", status: "ringing", leadId: "lead-2", opportunityId: "opp-2" });
+    expect(webhook.recordTelephonyCallEvent.mock.calls[1][1]).toMatchObject({ leadId: "lead-2", opportunityId: "opp-2" });
+    // Each check names the workspace the signature belongs to.
+    for (const call of db.queryOneAsSystem.mock.calls) expect(call[1]?.[0]).toBe("tenant-1");
+  });
+  it("an unknown lead id falls back to matching the caller by phone, as if none was sent", async () => {
+    stubDb({ leads: [{ id: "lead-1", ownerId: null }] });
+    await ingestSignedCallUpdate("tenant-1", { provider: "exotel", callId: "E7", direction: "INBOUND", fromNumber: "9876543210", status: "ringing", leadId: "no-such-lead" });
+    expect(webhook.recordTelephonyCallEvent.mock.calls[0][1].leadId).toBe("lead-1");
   });
   it("matches an existing call by the old provider and call id pair", async () => {
     stubDb({ byLegacy: { id: "log-7", provider: "exotel", callId: "E3", status: "ringing" } });

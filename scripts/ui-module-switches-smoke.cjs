@@ -1,9 +1,10 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
+const UI_BASE=require('./ui-lib.cjs').BASE;
 // Browser check for Module 21 switches against the running dev server (localhost:3000) with
 // fixture API responses: dependency banner/hints, the pre-disable impact dialog (save with
 // reason, cancel, client-side and server-side refusals), create-tenant dependency blocking, and
 // the Telephony / Data Platform disabled states a tenant user sees.
-const { chromium } = require(process.env.CRM_PLAYWRIGHT_MODULE || "playwright");
+const { chromium } = require("./ui-lib.cjs");
 const fs = require("fs");
 const assert = require("node:assert/strict");
 
@@ -12,7 +13,7 @@ const catalog = [...sql.matchAll(/\('([A-Z_]+)', '([^']+)', '([^']+)', '([^']+)'
 const statusOverrides = { PARTNERS: "DISABLED", JOURNEY_ORCHESTRATION: "DISABLED", MARKETING: "DISABLED" };
 const flags = { opportunityEnabled: true, automationEnabled: true, salesGroupsEnabled: true, formBuilderEnabled: true, advancedReporting: true, apiAccessEnabled: false, payoutsEnabled: true, gamificationEnabled: true };
 
-const BASE = process.env.CRM_BASE_URL || "http://localhost:3000";
+const BASE = require("./ui-lib.cjs").BASE;
 const checks = [];
 
 async function main() {
@@ -20,7 +21,7 @@ async function main() {
   const out = "ui-audit-2026-09/module-switches";
   fs.mkdirSync(out, { recursive: true });
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });/* The proxy only checks that a session cookie is there; every API answer below is a fixture. */await page.context().addCookies([{name:'token',value:'fixture',url:'http://localhost:3000'}]);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });/* The proxy only checks that a session cookie is there; every API answer below is a fixture. */await page.context().addCookies([{name:'token',value:'fixture',url:UI_BASE}]);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const patches = [];
@@ -54,8 +55,9 @@ async function main() {
     else await page.getByRole("tab", { name: "Modules", exact: true }).click();
     await page.getByText("Payouts won't work: Partners is disabled.", { exact: true }).waitFor();
     checks.push("Existing dependency violation shown as a banner");
-    assert.ok(await page.getByText("Requires Partners.", { exact: true }).isVisible());
-    assert.ok(await page.getByText("Requires Automations and Marketing Communications.", { exact: true }).isVisible());
+    // Shown beside the category since the 25 Dec 2026 rework: "Marketing · needs Automations and Marketing Communications".
+    assert.ok(await page.getByText(/ · needs Partners$/).first().isVisible());
+    assert.ok(await page.getByText(/ · needs Automations and Marketing Communications$/).isVisible());
     checks.push("Dependent modules show what they require");
 
     const choose = async (moduleName, status) => {
@@ -68,18 +70,22 @@ async function main() {
     await dialog.getByText("Opportunities (kept, but inaccessible):", { exact: false }).waitFor();
     assert.ok(await dialog.getByText("42", { exact: true }).isVisible());
     await dialog.getByLabel("Reason (optional, recorded in the audit log)").fill("Plan downgrade");
+    // 320 px at normal text size, then text at 200% at desktop width; the two are not combined (owner's decision, 25 Dec 2026).
     await page.setViewportSize({ width: 320, height: 900 });
-    await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
     await page.waitForTimeout(300);
     const overflow = await require("./ui-overflow.cjs")(page);
-    assert.deepEqual(overflow, [], "impact dialog overflows at 320px / 200% text");
+    assert.deepEqual(overflow, [], "impact dialog overflows at 320px");
     await page.screenshot({ path: `${out}/impact-dialog-320.png` });
-    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
     await page.setViewportSize({ width: 1280, height: 900 });
+    await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+    await page.waitForTimeout(300);
+    assert.deepEqual(await require("./ui-overflow.cjs")(page), [], "impact dialog overflows at 1280px / 200% text");
+    await page.screenshot({ path: `${out}/impact-dialog-1280-text200.png` });
+    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
     await dialog.getByRole("button", { name: "Save change", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
     assert.deepEqual(patches.at(-1), { path: "/api/platform-admin/tenants/fixture/modules/OPPORTUNITIES", body: { status: "DISABLED", reason: "Plan downgrade", trialEndsAt: null } });
-    checks.push("Impact dialog lists what stops, saves with the typed reason, fits 320px at 200% text");
+    checks.push("Impact dialog lists what stops, saves with the typed reason, fits 320px, and 1280px at 200% text");
 
     const before = patches.length;
     await choose("Automations", "Suspended");
@@ -108,9 +114,9 @@ async function main() {
     // --- Create tenant: dependency blocking before submit ---
     await page.goto(`${BASE}/platform-admin/tenants`);
     await page.getByRole("button", { name: "Create workspace", exact: true }).first().click();
-    await page.getByText(/^\d+ of 28 modules enabled — review selection$/).click();
+    await page.getByText(/^\d+ of 28 modules on\. Open to review them$/).click();
     await page.getByRole("switch", { name: "Partners", exact: true }).uncheck();
-    await page.getByText("Payouts won't work: Partners is disabled. Turn it off or enable what it requires.", { exact: true }).waitFor();
+    await page.getByText("Payouts won't work: Partners is disabled. Turn it off or turn on what it needs.", { exact: true }).waitFor();
     assert.ok(await page.getByRole("button", { name: "Create workspace", exact: true }).isDisabled());
     await page.getByRole("switch", { name: "Payouts", exact: true }).uncheck();
     assert.equal(await page.getByText("Payouts won't work", { exact: false }).count(), 0);

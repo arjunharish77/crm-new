@@ -17,6 +17,8 @@ import { ColumnDef } from "@tanstack/react-table";
 import { AudioLines, Check, Plus, RefreshCw, SearchX, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { useAbortableRequest } from "@/hooks/use-abortable-request";
+import { useLatest } from "@/hooks/use-latest";
 import { useRecordAccess } from "@/hooks/use-record-access";
 import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { DataTable } from "@/components/ui/data-table";
@@ -83,38 +85,45 @@ export default function LeadListDetailPage() {
     const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 25 });
 
     const debouncedSearch = useDebouncedValue(search.trim(), 250);
+    const nextListSignal = useAbortableRequest();
     const fetchList = useCallback(async () => {
+        const signal = nextListSignal();
         setLoading(true);
         setFetchError(null);
         try {
             const params = new URLSearchParams({ page: String(pagination.pageIndex + 1), limit: String(pagination.pageSize) });
             if (debouncedSearch) params.set("q", debouncedSearch);
-            const data = await apiFetch<LeadListDetail>(`/lead-lists/${listId}?${params.toString()}`);
+            const data = await apiFetch<LeadListDetail>(`/lead-lists/${listId}?${params.toString()}`, { signal });
             setList(data);
         } catch {
-            setFetchError("This list couldn't be loaded.");
+            if (!signal.aborted) setFetchError("This list couldn't be loaded.");
         } finally {
-            setLoading(false);
+            if (!signal.aborted) setLoading(false);
         }
-    }, [listId, pagination.pageIndex, pagination.pageSize, debouncedSearch]);
+    }, [listId, pagination.pageIndex, pagination.pageSize, debouncedSearch, nextListSignal]);
+
+    // After a change: the page and search that are open by then.
+    const latestFetchList = useLatest(fetchList);
 
     // The add picker searches on the server, 50 at a time (UI/UX plan §5.9: it loaded 5,000 leads).
     const [leadSearch, setLeadSearch] = useState("");
     const debouncedLeadSearch = useDebouncedValue(leadSearch.trim(), 250);
+    const nextLeadsSignal = useAbortableRequest();
     const fetchAllLeads = useCallback(async () => {
+        const signal = nextLeadsSignal();
         setLeadsLoading(true);
         setLeadsError(null);
         try {
             const params = new URLSearchParams({ page: "1", limit: "50" });
             if (debouncedLeadSearch) params.set("q", debouncedLeadSearch);
-            const response = await apiFetch<any>(`/leads?${params.toString()}`);
+            const response = await apiFetch<any>(`/leads?${params.toString()}`, { signal });
             setAllLeads(Array.isArray(response) ? response : response.data ?? []);
         } catch {
-            setLeadsError("Leads couldn't be loaded.");
+            if (!signal.aborted) setLeadsError("Leads couldn't be loaded.");
         } finally {
-            setLeadsLoading(false);
+            if (!signal.aborted) setLeadsLoading(false);
         }
-    }, [debouncedLeadSearch]);
+    }, [debouncedLeadSearch, nextLeadsSignal]);
 
     useEffect(() => {
         fetchList();
@@ -149,7 +158,7 @@ export default function LeadListDetailPage() {
             toast.success(`${added} lead${added === 1 ? "" : "s"} added${already ? ` (${already} already in the list)` : ""}`);
             setAddOpen(false);
             setSelectedToAdd([]);
-            fetchList();
+            void latestFetchList.current();
         } catch {
             toast.error("The leads couldn't be added");
         }
@@ -161,7 +170,7 @@ export default function LeadListDetailPage() {
             await apiFetch(`/lead-lists/${listId}/members/${leadId}`, { method: "DELETE" });
             toast.success("Lead removed from list");
             setSelectedRows((current) => current.filter((id) => id !== leadId));
-            fetchList();
+            void latestFetchList.current();
         } catch {
             toast.error("The lead couldn't be removed");
         }
@@ -174,7 +183,7 @@ export default function LeadListDetailPage() {
             await Promise.all(selectedRows.map((leadId) => apiFetch(`/lead-lists/${listId}/members/${leadId}`, { method: "DELETE" })));
             toast.success("Selected leads removed");
             setSelectedRows([]);
-            fetchList();
+            void latestFetchList.current();
         } catch {
             toast.error("The selected leads couldn't be removed");
         }

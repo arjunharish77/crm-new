@@ -80,6 +80,9 @@ export function OpportunityForm({ initialData, onSuccess, onCancel }: Opportunit
                     isRequired: field.isRequired,
                     options: field.fieldConfig?.options || [],
                     isCustom: true,
+                    // Validation rules and the dropdown its choices depend on (null when none).
+                    rules: field.rules ?? null,
+                    dependsOn: field.dependsOn ?? null,
                 })));
             })
             .catch(() => { if (active) setTypeFields([]); });

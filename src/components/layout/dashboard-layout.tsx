@@ -63,7 +63,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         observer.observe(chrome);
         update();
         return () => observer.disconnect();
-    }, [mounted]);
+        // The header is not drawn while the sign-in is being read, so this must run again when that ends;
+        // with [mounted] alone the measured height was never set and every page used the 48px default.
+    }, [mounted, authLoading]);
 
     const toggleDrawer = () => {
         if (isMobile) setMobileOpen(current => !current);

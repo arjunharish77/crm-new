@@ -60,6 +60,23 @@ describe("exportAccessDenial (SEC-5)", () => {
     expect(exportAccessDenial({ ...rep, moduleEntitlements: { OPPORTUNITIES: "DISABLED" } }, "OPPORTUNITIES")).toBe("MODULE_DISABLED:OPPORTUNITIES");
     expect(exportAccessDenial({ ...admin, moduleEntitlements: { PAYOUTS: "SUSPENDED" } }, "PAYOUTS")).toBe("MODULE_DISABLED:PAYOUTS");
   });
+
+  // The list of workspace modules each export needs moved to module-access.ts (25 Dec 2026), shared with
+  // the Access check page. What is refused is exactly what was refused before.
+  it("needs the same workspace modules as before the list moved", () => {
+    const allOff = { OPPORTUNITIES: "DISABLED", FORMS: "DISABLED", AUTOMATIONS: "DISABLED", REPORTS: "DISABLED", PAYOUTS: "DISABLED", PARTNERS: "DISABLED", VOICE_BOT: "DISABLED", TELEPHONY: "DISABLED" };
+    const answers = Object.fromEntries((["LEADS", "OPPORTUNITIES", "ACTIVITIES", "TASKS", "PARTNERS", "PAYOUTS", "REPORTS", "FORMS", "AUDIT_LOGS", "USERS"] as const).map((moduleName) => [moduleName, exportAccessDenial({ ...admin, moduleEntitlements: allOff }, moduleName)]));
+    expect(answers).toEqual({
+      LEADS: null, OPPORTUNITIES: "MODULE_DISABLED:OPPORTUNITIES", ACTIVITIES: null, TASKS: null, PARTNERS: "MODULE_DISABLED:PARTNERS", PAYOUTS: "MODULE_DISABLED:PAYOUTS",
+      REPORTS: null, FORMS: "MODULE_DISABLED:FORMS", AUDIT_LOGS: null, USERS: null,
+    });
+    // Payouts also needs Partners; nothing else needs a second module.
+    expect(exportAccessDenial({ ...admin, moduleEntitlements: { PARTNERS: "SUSPENDED" } }, "PAYOUTS")).toBe("MODULE_DISABLED:PARTNERS");
+    expect(exportAccessDenial({ ...admin, moduleEntitlements: { PAYOUTS: "DISABLED" } }, "PARTNERS")).toBeNull();
+    expect(exportAccessDenial({ ...admin, moduleEntitlements: { AUTOMATIONS: "DISABLED", VOICE_BOT: "DISABLED" } }, "OPPORTUNITIES")).toBeNull();
+    // A platform admin is not held to a workspace's modules, as before.
+    expect(exportAccessDenial({ ...admin, isPlatformAdmin: true, moduleEntitlements: allOff }, "OPPORTUNITIES")).toBeNull();
+  });
 });
 
 describe("createExportRequestForUser access", () => {

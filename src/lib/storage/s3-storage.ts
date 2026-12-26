@@ -126,6 +126,19 @@ export async function getS3Object(storageKey: string): Promise<Buffer<ArrayBuffe
   }
 }
 
+/** The object, or bytes `start` to `end` of it, as it arrives: never whole in memory. */
+export async function getS3ObjectStream(storageKey: string, range?: { start: number; end: number }): Promise<ReadableStream<Uint8Array>> {
+  const config = s3StorageConfig();
+  try {
+    const result = await clientFor(config).send(new GetObjectCommand({ Bucket: config.bucket, Key: s3ObjectKey(config, storageKey), ...(range ? { Range: `bytes=${range.start}-${range.end}` } : {}) }));
+    if (!result.Body) throw new Error("S3_OBJECT_EMPTY_BODY");
+    return result.Body.transformToWebStream() as ReadableStream<Uint8Array>;
+  } catch (error) {
+    if (isMissing(error)) throw Object.assign(new Error("PRIVATE_FILE_NOT_FOUND"), { code: "ENOENT" });
+    throw error;
+  }
+}
+
 /**
  * Size and stored SHA-256 (hex) of an object, or null when it does not exist. Used by the one-time
  * local-to-S3 copy to skip objects already uploaded. The checksum is only requested when asked for,

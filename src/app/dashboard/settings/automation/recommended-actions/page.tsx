@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { useCallback, useEffect, useState } from "react";
 import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
 import { apiFetch } from "@/lib/api";
+import { useAbortableRequest } from "@/hooks/use-abortable-request";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -130,17 +131,19 @@ function RulesPanel({ module, refreshToken, onArchived }: { module: Module; refr
     const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
     const conditionFields = (module: Module) => withoutModelScoreFields(CONDITION_FIELDS[module], modelScoringOn).map((field) => (module === "LEAD" && field.key === "status" ? { ...field, options: statusOptions } : field));
 
+    const nextSignal = useAbortableRequest();
     const fetchRules = useCallback(async () => {
+        const signal = nextSignal();
         setLoadError(false);
         try {
-            const rulesData = await apiFetch<Rule[]>(`/next-best-action/strategies/${module}/rules`);
+            const rulesData = await apiFetch<Rule[]>(`/next-best-action/strategies/${module}/rules`, { signal });
             setRules(Array.isArray(rulesData) ? rulesData : []);
         } catch {
-            setLoadError(true);
+            if (!signal.aborted) setLoadError(true);
         } finally {
-            setLoading(false);
+            if (!signal.aborted) setLoading(false);
         }
-    }, [module]);
+    }, [module, nextSignal]);
 
     // Also after a rule is restored from the archive (`refreshToken`).
     useEffect(() => {
@@ -368,16 +371,18 @@ function LimitsPanel({ module }: { module: Module }) {
     const conditionFields = withoutModelScoreFields(CONDITION_FIELDS[module], modelScoringOn).map((field) => (module === "LEAD" && field.key === "status" ? { ...field, options: statusOptions } : field));
     const noun = module === "LEAD" ? "leads" : "opportunities";
 
+    const nextSignal = useAbortableRequest();
     const fetchStrategy = useCallback(async () => {
+        const signal = nextSignal();
         setLoadError(false);
         try {
-            setStrategy((await apiFetch<Strategy | null>(`/next-best-action/strategies/${module}`)) ?? null);
+            setStrategy((await apiFetch<Strategy | null>(`/next-best-action/strategies/${module}`, { signal })) ?? null);
         } catch {
-            setLoadError(true);
+            if (!signal.aborted) setLoadError(true);
         } finally {
-            setLoading(false);
+            if (!signal.aborted) setLoading(false);
         }
-    }, [module]);
+    }, [module, nextSignal]);
 
     useEffect(() => {
         fetchStrategy();

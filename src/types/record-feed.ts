@@ -1,4 +1,5 @@
 import type { ChangeActor } from "@/lib/change-source";
+import type { ChatMessage } from "@/lib/whatsapp/chat-types";
 
 // Shared by the record feed / history APIs and their components.
 // Values arrive resolved (names, option labels, formatted phones) and typed; the browser formats
@@ -18,7 +19,7 @@ export type FieldChange = {
 export type ChangeEntry = {
   id: string;
   at: string;
-  action: "CREATE" | "UPDATE" | "DELETE" | "MERGE" | "UNMERGE";
+  action: "CREATE" | "UPDATE" | "DELETE" | "MERGE" | "UNMERGE" | "RESTORE";
   by: ChangeActor;
   reason: string | null;
   changes: FieldChange[];
@@ -39,6 +40,10 @@ export type FeedMessage = {
   hasContent: boolean;
 };
 
+// A WhatsApp message's own entry (owner, 25 Dec 2026): the message as the chat shows it, for "View message".
+// Absent for someone who may not read chats.
+export type FeedWhatsApp = { chatId: string; message: ChatMessage };
+
 export type FeedItem = {
   id: string;
   kind: "activity" | "note" | "deleted";
@@ -48,6 +53,7 @@ export type FeedItem = {
   // Where the item sorts when a later event moved it (P2 WP-L activitySortAt); absent = `at`.
   sortAt?: string;
   message?: FeedMessage;
+  whatsapp?: FeedWhatsApp;
   icon: string | null;
   color: string | null;
   title: string;

@@ -4,7 +4,9 @@ import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { randomUUID, createHmac } from "crypto";
 import { query, queryOne, execute, queryAsSystem, queryOneAsSystem, type Queryable } from "@/lib/db/query";
+import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { createUserNotification } from "@/lib/server/notifications";
+import { toldRecently } from "@/lib/server/told-recently";
 import { checkRateLimitWithAlert } from "@/lib/server/rate-limit";
 import { safeOutboundFetch } from "@/lib/server/safe-fetch";
 import { isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
@@ -176,7 +178,7 @@ async function deliverOne(row: {
   if (!throttle.allowed) {
     await execute(
       `update "WebhookOutbox" set status = 'PENDING', "nextRetryAt" = $1, "leaseExpiresAt" = null, "updatedAt" = $1 where id = $2`,
-      [new Date(Date.now() + 15_000).toISOString(), row.id],
+      [new Date(Date.now() + 60_000).toISOString(), row.id],
     );
     return;
   }
@@ -222,12 +224,13 @@ async function deliverOne(row: {
       [nextRetryCount, httpStatus, responseBody, errorMessage, now, row.id],
     );
     const owner = await queryOne<{ id: string }>(`select id from "User" where "tenantId" = $1 order by "createdAt" asc limit 1`, [row.tenantId]);
-    if (owner) {
+    // Once a day per address, not once per event: an address that is down gets every event of the day.
+    if (owner && !(await toldRecently({ userId: owner.id, type: "webhooks.deliveryFailed", key: "subscriptionId", id: subscription.id, hours: 24 }).catch(() => false))) {
       await createUserNotification({
         tenantId: row.tenantId,
         userId: owner.id,
         title: "Webhook delivery failing",
-        message: `Deliveries to ${subscription.url} have failed ${nextRetryCount} times in a row (last: ${errorMessage}). The endpoint has stopped retrying.`,
+        message: `An event for ${subscription.url} couldn't be delivered after ${nextRetryCount} tries (last: ${errorMessage}) and won't be tried again. The webhook's delivery list shows this one and any others.`,
         data: { type: "webhooks.deliveryFailed", subscriptionId: subscription.id, eventType: row.eventType },
         category: "INTEGRATIONS",
       }).catch(() => undefined);
@@ -327,6 +330,8 @@ async function reportAutomationWebhookFailure(row: AutomationDeliveryRow, attemp
   }
   const message = `"${automation?.name ?? "An automation"}" couldn't send a webhook to ${host} after ${attempts} ${attempts === 1 ? "try" : "tries"}. ${describeAutomationRunError(code)} The automation's run history lists each try.`;
   for (const admin of admins) {
+    // Once a day per automation: each run of it that fails is in its run history.
+    if (row.automationId && await toldRecently({ userId: admin.id, type: "automations.webhookDeliveryFailed", key: "automationId", id: row.automationId, hours: 24 }).catch(() => false)) continue;
     await createUserNotification({
       tenantId: row.tenantId,
       userId: admin.id,
@@ -360,9 +365,11 @@ export async function processWebhookOutboxRow(id: string) {
     [leaseExpiresAt, claimTime, id],
   );
   if (!claimed) return false;
-  if (claimed.eventType === TELEPHONY_DISPOSITION_EVENT) await deliverDispositionPush(claimed);
-  else if (claimed.targetUrl) await deliverAutomationWebhook(claimed);
-  else await deliverOne(claimed);
+  // As the event's own workspace: the worker has no request to take it from.
+  await runWithTenantContext({ tenantId: claimed.tenantId, userId: null, roleId: null }, () =>
+    claimed.eventType === TELEPHONY_DISPOSITION_EVENT ? deliverDispositionPush(claimed)
+      : claimed.targetUrl ? deliverAutomationWebhook(claimed)
+        : deliverOne(claimed));
   return true;
 }
 
@@ -380,7 +387,8 @@ export async function processWebhookOutbox(limit = 25) {
      join "Tenant" t on t.id = w."tenantId" and t.status = 'ACTIVE'
      where (w.status = 'PENDING' and (w."nextRetryAt" is null or w."nextRetryAt" <= $1))
         or (w.status = 'SENDING' and w."leaseExpiresAt" is not null and w."leaseExpiresAt" <= $1)
-     order by w."createdAt" asc limit $2`,
+     -- By when each may go: events held back by an address's own limit don't stay ahead of everyone else's.
+     order by coalesce(w."nextRetryAt", w."createdAt") asc limit $2`,
     [now, limit],
   );
   let processed = 0;

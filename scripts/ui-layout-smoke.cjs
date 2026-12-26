@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Standalone CommonJS runner with an optional external Playwright installation. */
 /* Local browser regression checks. Provide a test-account storage state; never commit it. */
-const { chromium } = require(process.env.CRM_PLAYWRIGHT_MODULE || 'playwright');
+const { chromium } = require('./ui-lib.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,7 +11,7 @@ async function main() {
     const context = await browser.newContext({ storageState: process.env.CRM_AUDIT_AUTH_STATE, viewport: { width: 390, height: 844 } });
     await context.addInitScript(() => localStorage.setItem('sidebar-open', 'true'));
     const page = await context.newPage();
-    const base = process.env.CRM_UI_BASE_URL || 'http://localhost:3000';
+    const base = require('./ui-lib.cjs').BASE;
     const output = process.env.CRM_UI_OUTPUT || path.resolve('ui-audit-2026-09/implementation');
     fs.mkdirSync(output, { recursive: true });
     const failures = [];

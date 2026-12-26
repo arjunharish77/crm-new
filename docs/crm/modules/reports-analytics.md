@@ -2,7 +2,7 @@
 
 ## What it is
 
-About 50 inbuilt reports (`inbuilt-reports.ts`), a custom report builder with drafts, a report library → viewer → builder structure, dashboards with tabs and a "My day" default, scheduled report deliveries (PDF/CSV, through the worker), report sharing (Everyone / Only me and admins), rollups, a standard filter bar, Voice Bot Performance, the **Email** dataset family (messages, delivery, credits, suppressions) and Communications campaign analytics (summary, runs, variants, links, credits, attributed conversions). Modules REPORTS, ANALYTICS, DASHBOARD.
+About 50 inbuilt reports (`inbuilt-reports.ts`), a custom report builder with drafts, a report library → viewer → builder structure, dashboards with tabs and a "My day" default, scheduled report deliveries (PDF/CSV, through the worker), report sharing (Everyone / Only me and admins), rollups, a standard filter bar, Voice Bot Performance, the **Email** dataset family (messages, delivery, credits, suppressions), seven **WhatsApp** reports (below) and Communications campaign analytics (summary, runs, variants, links, credits, attributed conversions). Modules REPORTS, ANALYTICS, DASHBOARD.
 
 ## How it works
 
@@ -36,7 +36,7 @@ About 50 inbuilt reports (`inbuilt-reports.ts`), a custom report builder with dr
 - Wave 3 (26 Oct 2026): **reports follow record access everywhere**; filter bar defaults as above, remembered and in the URL, saved defaults applied; **won/lost deals count by actual close date**; task/case field permissions moved to wave 4.
 - Round 1 (3 Oct 2026): report sharing (Everyone / Only me and admins); drafts for the report builder and dashboard edit mode; Reports = Library → Viewer → Builder (decision 30); "My day" dashboard (decision 18).
 - Phase A decision 26: export approvals apply to scheduled report deliveries.
-- **Approving a scheduled file approves its schedule (owner decision 24 Dec 2026, "B"; built locally):** a scheduled file with sensitive columns waits ("Waiting for approval") and the admins are told once. When one of them approves it in Approvals, that file is emailed and later runs go out without asking, until someone changes the report or the schedule: the saved report's published content, the format, the recipient, the frequency or day, or the owner. Another time of day or a new name changes nothing. A column marked sensitive later is asked about again. A run that comes due while an earlier one still waits replaces its ask. A rejection pauses the schedule and tells its owner; switching it on asks again. A file changed or paused after it asked can't be approved. The approval is kept on the schedule (`ReportSchedule.fileApproval`, migration 0210), never on the export request, whose data comes from the browser. Code: `src/lib/server/report-schedule-approvals.ts`, `sendApprovedReportFiles`. **There is no button to take an approval back**; pausing doesn't end it, changing the schedule does.
+- **Approving a scheduled file approves its schedule (owner decision 24 Dec 2026, "B"; built locally):** a scheduled file with sensitive columns waits ("Waiting for approval") and the admins are told once. When one of them approves it in Approvals, that file is emailed and later runs go out without asking, until someone changes the report or the schedule: the saved report's published content, the format, the recipient, the frequency or day, or the owner. Another time of day or a new name changes nothing. A column marked sensitive later is asked about again. A run that comes due while an earlier one still waits replaces its ask. A rejection pauses the schedule and tells its owner; switching it on asks again. A file changed or paused after it asked can't be approved. The approval is kept on the schedule (`ReportSchedule.fileApproval`, migration 0210), never on the export request, whose data comes from the browser. Code: `src/lib/server/report-schedule-approvals.ts`, `sendApprovedReportFiles`. **Taking an approval back (25 Dec 2026, locally tested):** admins see "Approved files with sensitive columns" on the schedules page, with "Take back". The next run asks again, a file still being made is not sent, and the schedule's owner is told (`src/app/api/reports/schedules/approved`, `…/[id]/approval`; smoke now 55 checks). Pausing doesn't end an approval; changing the schedule does.
 - **The file in a scheduled report's email opens only for its owner, signed in (owner decision 24 Dec 2026, "A"; built locally):** the email links to `/dashboard/reports/files/<delivery>`, which asks for sign-in, checks that the file was made for this person, and starts the download. Nobody else gets it, admins and a schedule's new owner included. The old public address (`/api/public/report-deliveries/<delivery>/download`) hands out nothing and leads to that page, so emails already sent keep working for their owner. Files are still kept 7 days (`EXPORT_FILE_RETENTION_DAYS`). Code: `getReportDeliveryDownload`, `src/lib/server/report-delivery-http.ts`.
 - P3-Q15: attribution = last eligible click within 7 days, "attributed, not caused"; opens labelled estimates.
 
@@ -47,6 +47,7 @@ About 50 inbuilt reports (`inbuilt-reports.ts`), a custom report builder with dr
 | Reporting rollups and schedules (0008, 0009), advanced reports, dashboard tabs/drafts (0133, 0134), report sharing (0131) | deployed | Jul–Oct 2026 |
 | Wave 3: B1 report scope in SQL, B19 workspace days, C9 filter bar, record-access decision, `closedAt` (0138) | deployed | 28 Oct 2026 |
 | Worker PDF fix | deployed | `c606f5e` |
+| **Seven WhatsApp reports (W17; 25–26 Dec 2026):** see the section below. `scripts/whatsapp-reports-smoke.ts` (300 checks) | locally tested, reviewed | — |
 | Email datasets, Email setup/health (WP-M), campaign analytics + attribution (WP-3L, 0199) | deployed | `sha-7eafaae` |
 
 ## Pending
@@ -73,7 +74,15 @@ About 50 inbuilt reports (`inbuilt-reports.ts`), a custom report builder with dr
   - A report that would load more than 300,000 records of one kind says so at once and asks for a shorter period, a person or a team (`REPORT_ROW_LIMIT` in `src/lib/server/report-too-large.ts`). At this size that is most reports over all time and some over a year; 60 and 180 days take 1 to 6 seconds. Smaller workspaces never reach it.
   - Fixed on the way: with many records created at the same moment (an import), Funnel explorer counted some twice and left others out, and showed moves back to an earlier stage that never happened.
 - H5 unused `ReportDefinition` table (no code uses it, confirmed 23 Dec 2026): remove or document (round-2 §7.7).
-- MH-19 targets, quotas and forecasting (phase G): needs new tables and an owner go-ahead.
+- **Counsellor targets (part of MH-19): design approved by the owner on 25 Dec 2026 ("yes"), planned, not built.** To build after the release of the 25 Dec night work, as its own release (new table, its own migration).
+  - Three numbers per counsellor per calendar month (workspace time zone): calls made (outgoing, connected or not, as in the call reports), applications started that the counsellor owns, applications that reached an enrolled stage (counted for the current owner). Workspaces without applications get only calls.
+  - A team's target is the sum of its people's unless a manager types another number.
+  - Reports › Targets: a grid per month with "Copy last month". Admins set anyone's; managers their team's and reporting line's; past months admins only. Every change in the audit log.
+  - Progress: own figures on "My day" ("42 of 60 calls"); a Targets report per person and team for managers.
+  - Bulk import (owner's request): CSV with email, month, calls, applications, enrolments; people matched by email whatever the capitals and spaces; a preview says which rows can't be set; an empty cell leaves the target as it is; a template with the current people can be downloaded.
+  - Not in the first version: weekly or daily targets, targets per source or programme, alerts, forecasting.
+- MH-19, the rest (quotas and forecasting, phase G): needs an owner go-ahead.
+- **One public-holiday list for reports** (deferred by owner, 26 Dec 2026): First response and the WhatsApp reply times would both skip its days. Today neither knows public holidays, so one on a weekday counts as a working day; the WhatsApp report says so. (Voice bots has a holiday list of its own that no report reads.)
 - Old checklist: all 7 reporting items (#288–#294) are built — locally tested, browser checked, 23 Dec 2026; verdicts in [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md). M-3 is settled: score bands are hidden while model scoring is off.
 
 ## Calls, dispositions and counsellor performance: CP1–CP12 (owner, 23 Dec 2026)
@@ -132,6 +141,27 @@ Owner request: "add more inbuilt reports related to productivity, calls, counsel
 
 All five questions were answered before the build.
 
+## WhatsApp reports (W17, 26 Dec 2026)
+
+In the library group "WhatsApp", shown only when WhatsApp is on. They use the normal report engine: filter bar, files, schedules and stars, plus their own filters for our number, account, template and source. Partner logins and people who may not read chats are refused. **Status: locally tested, reviewed.**
+
+| Report | Shows |
+|---|---|
+| WhatsApp messages | Sent, delivered, read, replied, not delivered, received; by day, by our number, by source |
+| WhatsApp templates | For each template: "Delivered, of sent", "Read, of sent", "Read, of delivered", "Replied, of sent", "Replied, of read" (at most 100%: people who hide their read receipts can reply without showing as read), and the counts |
+| WhatsApp by person and team | The same figures per person and team |
+| WhatsApp messages not delivered | Reasons in words, most common first |
+| WhatsApp reply times | How long customers waited for a person's reply (usual, average, slowest tenth, bands), **by the clock and in working hours** side by side; who replied; not answered; "Waiting now", which is the inbox's own figure |
+| WhatsApp opt-outs | STOP replies and leads switched to Do not WhatsApp; each lead counts once a day |
+| WhatsApp billing categories | Counts per Meta category and how many were billable. No amounts |
+
+- **Whose figure:** a message a person wrote is its sender's; every other message is the chat's, and a chat is its lead's present owner's. So after a reassignment the earlier customer and campaign messages count for the new owner, and a lead shared with a counsellor counts for its owner only.
+- **Rules:** days are the workspace's; Sent includes delivered and read; "replied" means the customer wrote within 7 days, as in campaign results; a wait ends with the inbox's own "answer", a person's reply that didn't fail.
+- **Working hours** are those of the lead's owner's team, else the workspace's hours for reports, else no figure (the report says how many waits that is and where to set the hours).
+- A report over more than 1,000,000 messages asks for a shorter period. 240,000 messages take about a second.
+- Not offered as dashboard widgets. The reports' own filters are not kept in the address.
+- Code: `src/lib/whatsapp/reports.ts`, `src/lib/server/whatsapp/{report-scope,reports}.ts`, `src/lib/whatsapp-report-presentation.ts`.
+
 ## Known issues / risks
 
 - Calculated metrics can be created and deleted but have no edit screen.
@@ -140,6 +170,8 @@ All five questions were answered before the build.
 - Cases and telephony series follow their own module scopes; check before comparing numbers across modules.
 - **Fixed by the release review of 24 Dec 2026 (each with a test):** the whole Call log and Disposition log file, and a scheduled file of them, wait for export approval like their drill-down; "Average first response" on Rep performance is weighted by leads answered (tile, widget and Counsellor performance agree); dispositions follow their lead and opportunity when records are merged and return on un-merge; Data quality counts stored values, so a viewer with phone, name or amount hidden no longer sees everything as "missing"; call record files stop at 25,000 rows with the usual note; Call results refuses more than 300,000 calls; a future callback shields a lead from "not followed up" only while nothing later settled it; a hidden opportunity title is hidden in the campaigns report; schedules use the workspace's time zone for the weekday and day of month; the WhatsApp chat's daily timeline line is no one's activity.
 - Open, older than this release: a dashboard's own Activities trend widget and the report builder still count the WhatsApp chat's daily line as an ordinary activity.
+- **Fixed locally, 25 Dec 2026, live until the next release:** every scheduled report was emailed twice. The schedule sent its own email but left its record at PENDING, and the communications worker emails PENDING records too, with their stored details as raw data. The record is no longer left at PENDING: it says failed until an email is queued, then sent. The second email carried only the report's link, which asks for sign-in since `b0b244f`. A run whose emails can't be queued at all is now recorded as failed and tried again; it used to count as sent.
+- Fixed locally, 25 Dec 2026: a stored report copy that can't be made is tried again hourly, not every minute, and its failure is told once; a copy left half made by a worker that stopped is taken up again.
 
 ## Where the code is
 

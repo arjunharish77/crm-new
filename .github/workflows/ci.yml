@@ -41,6 +41,8 @@ jobs:
         run: npm ci
       - name: Every setting the code reads is documented
         run: npm run env:check
+      - name: Migration files (names, numbers, statements that remove data or lock for long)
+        run: npm run db:lint-migrations
       - name: Type check
         run: npx tsc --noEmit -p .
       - name: Type check (communications service, apps/communications)
@@ -112,11 +114,11 @@ jobs:
         run: npx tsx scripts/ci-seed.ts
       - name: Communications restricted-role isolation (separate temporary database)
         run: npx tsx scripts/communications-p0-isolation-check.ts --run --check-notification-ids
-      # Every scripts/*-smoke.ts runs: here, or (the five listed) in its own step below with the setup it
+      # Every scripts/*-smoke.ts runs: here, or (the six listed) in its own step below with the setup it
       # needs. A smoke missing from both would be a gap, so the list is spelled out once.
       - name: Database smoke tests
         run: |
-          own_step=" comm-credit-ledger-smoke comm-routing-rules-smoke comm-template-catalogue-smoke comm-sent-snapshot-smoke tenant-branding-smoke "
+          own_step=" comm-credit-ledger-smoke comm-routing-rules-smoke comm-template-catalogue-smoke comm-sent-snapshot-smoke tenant-branding-smoke access-matrix-smoke "
           failed=""
           for f in scripts/*-smoke.ts; do
             b=$(basename "$f" .ts)
@@ -201,6 +203,15 @@ jobs:
           API_BASE_URL: http://localhost:3000
           MODEL_SCORING_ENABLED: "true"
         run: node scripts/api-regression-smoke.js
+      # Every API route: signed out, below its role, and from another workspace. The worker is stopped first,
+      # because the check compares all rows before and after.
+      - name: Access check of every API route
+        env:
+          ACCESS_MATRIX_URL: http://localhost:3000
+        run: |
+          pkill -f scripts/worker.ts || true
+          sleep 3
+          timeout --kill-after=15 600 npx tsx scripts/access-matrix-smoke.ts
       - name: Server and worker logs
         if: failure()
         run: |

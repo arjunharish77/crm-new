@@ -64,6 +64,9 @@ const PAGE_NAMES: Record<string, string> = {
   dedupe: "Duplicate merge",
   "agent-availability": "Agent availability",
   queues: "Task queues",
+  // Communications › WhatsApp inbox (the settings page of the same address segment is named by the Settings registry).
+  whatsapp: "WhatsApp inbox",
+  "whatsapp-log": "WhatsApp log",
   // My account
   preferences: "Preferences",
   security: "Sign-in & security",

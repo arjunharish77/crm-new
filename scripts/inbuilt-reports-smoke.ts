@@ -62,6 +62,8 @@ async function main() {
   try {
     await q(`insert into "Tenant" (id, name, "updatedAt") values ($1, 'Inbuilt reports smoke', now())`, [tenantId]);
     await q(`insert into "TenantConfig" (id, "tenantId", "featureFlags") values ($1, $2, $3)`, [randomUUID(), tenantId, { generalSettings: { timezone: ZONE } }]);
+    // WhatsApp is off until a Super Admin switches it on; its reports (W17) are walked like the others, so it is on here.
+    await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status) values ($1, $2, 'COMMUNICATIONS_WHATSAPP', 'ENABLED')`, [randomUUID(), tenantId]);
     const teamId = randomUUID();
     await q(`insert into "Team" (id, "tenantId", name) values ($1, $2, 'Smoke team')`, [teamId, tenantId]);
     const person = async (name: string, recordAccess: "OWN" | "TEAM" | "ALL", modules: Record<string, string> = {}) => {

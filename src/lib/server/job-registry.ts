@@ -77,7 +77,7 @@ const realtimeEntries = makeRegistry({
   },
   "whatsapp.processEvents": {
     name: "whatsapp.processEvents", queueClass: "realtime", isRecurring: true, repeatMs: 5_000, isTenantScoped: false,
-    description: "Processes stored WhatsApp webhook events (messages, delivery updates, template changes), removes old ones and copies files customers sent.",
+    description: "Processes stored WhatsApp webhook events (messages, delivery updates, template changes) and removes old ones.",
   },
   // Communications P2 WP-L: tenant message lifecycle -> timeline activities and nested history.
   "communications.syncMessageTimelines": {
@@ -133,6 +133,11 @@ const realtimeEntries = makeRegistry({
 // path either -- automations, journeys, data quality, marketplace sync, telephony/retention
 // housekeeping, case SLA/analytics, metrics rollups. ---
 const operationalEntries = makeRegistry({
+  // Away from the realtime queue (25 Dec 2026): a few 100 MB files at once would hold up email there.
+  "whatsapp.fetchFiles": {
+    name: "whatsapp.fetchFiles", queueClass: "operational", isRecurring: true, repeatMs: 15_000, isTenantScoped: false,
+    description: "Copies files customers sent on WhatsApp from Meta, for the ones the web app didn't finish right after they arrived.",
+  },
   "notifications.processPlatformAlerts": {
     name: "notifications.processPlatformAlerts", queueClass: "operational", isRecurring: true,
     repeatMs: 5_000, isTenantScoped: false,
@@ -180,7 +185,8 @@ const operationalEntries = makeRegistry({
     queueClass: "operational",
     isRecurring: true,
     isTenantScoped: false,
-    description: "Alerts on degraded marketing journeys across all tenants.",
+    repeatMs: 60 * 60_000,
+    description: "Tells a journey's creator once a week while its steps fail or its messages aren't delivered, in all tenants.",
   },
   "dataQuality.processScheduledScan": {
     name: "dataQuality.processScheduledScan",
@@ -409,7 +415,8 @@ const operationalEntries = makeRegistry({
     queueClass: "operational",
     isRecurring: true,
     isTenantScoped: false,
-    description: "Alerts on stale unassigned cases across all tenants.",
+    repeatMs: 60 * 60_000,
+    description: "Tells each queue member once a day about cases that have had no owner for over 24 hours, in all tenants.",
   },
   "metrics.computeGrainSnapshots": {
     name: "metrics.computeGrainSnapshots",

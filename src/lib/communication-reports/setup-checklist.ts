@@ -12,7 +12,7 @@ import type { SendingState } from "@/lib/communication-reputation/rules";
 
 export type ChecklistStatus = "DONE" | "ACTION" | "WAITING" | "INFO" | "NOT_AVAILABLE";
 export type ChecklistFixer = "CLIENT_ADMIN" | "PLATFORM" | "BOTH" | "NONE";
-export type ChecklistKey = "features" | "domain" | "configurationSets" | "sender" | "replyTo" | "postalAddress" | "credits" | "routing" | "reputation";
+export type ChecklistKey = "features" | "domain" | "dmarc" | "configurationSets" | "sender" | "replyTo" | "postalAddress" | "credits" | "routing" | "reputation";
 
 export type ChecklistItem = {
   key: ChecklistKey;
@@ -36,7 +36,8 @@ export type EmailSetupFacts = {
   tenantActive: boolean;
   features: Array<{ key: CommunicationFeatureKey; name: string; state: CommunicationFeatureState; trialEndsAt: string | null }>;
   sesTenant: { state: string; sendingStatus: string | null } | null;
-  domains: Array<{ displayDomain: string; state: string; lastErrorCode: string | null }>;
+  /** dmarc: what the last "Check now" on the domain found; UNKNOWN when nobody has checked, or the lookup failed. */
+  domains: Array<{ displayDomain: string; state: string; lastErrorCode: string | null; dmarc?: "FOUND" | "MISSING" | "UNKNOWN" }>;
   configurationSets: { TX: string | null; MKT: string | null };
   senders: {
     active: number;
@@ -109,6 +110,22 @@ function domainItem(f: EmailSetupFacts): ChecklistItem {
     return { ...base, status: "WAITING", summary: "Unnatify is setting up your domain at our email service. The DNS records appear in the wizard when this is done.", missing: ["DOMAIN_PROVISIONING"], fixedBy: "PLATFORM" };
   }
   return { ...base, status: "ACTION", summary: "No domain is verified yet.", missing: ["DOMAIN_UNVERIFIED"], fixedBy: "BOTH" };
+}
+
+// Only for verified domains, and never required: sending works without it, but Gmail and Yahoo expect a
+// DMARC record from senders of bulk email. The record is read when someone presses "Check now".
+function dmarcItem(f: EmailSetupFacts): ChecklistItem | null {
+  const verified = f.domains.filter(d => d.state === "VERIFIED");
+  if (!verified.length) return null;
+  const base = { key: "dmarc" as const, label: "DMARC record", href: HREF.domains, required: false };
+  const names = (list: typeof verified) => list.map(d => d.displayDomain).join(", ");
+  const without = verified.filter(d => d.dmarc === "MISSING");
+  if (without.length) {
+    return { ...base, status: "ACTION", summary: `${names(without)} had no DMARC record when last checked. Gmail and Yahoo expect one from senders of bulk email, so messages can land in spam. Ask whoever manages your DNS to add one, then open the domain and choose Check now.`, missing: ["DMARC_MISSING"], fixedBy: "CLIENT_ADMIN" };
+  }
+  const unknown = verified.filter(d => d.dmarc !== "FOUND");
+  if (unknown.length) return { ...base, status: "INFO", summary: `Not checked yet for ${names(unknown)}. Open the domain and choose Check now.`, missing: [], fixedBy: "CLIENT_ADMIN" };
+  return { ...base, status: "DONE", summary: `Found for ${names(verified)}.`, missing: [], fixedBy: "NONE" };
 }
 
 function configurationSetItem(f: EmailSetupFacts): ChecklistItem {
@@ -203,6 +220,7 @@ export function evaluateEmailSetupChecklist(facts: EmailSetupFacts): { items: Ch
   const items = [
     featureItem(facts),
     domainItem(facts),
+    dmarcItem(facts),
     configurationSetItem(facts),
     senderItem(facts),
     replyToItem(facts),
@@ -210,7 +228,7 @@ export function evaluateEmailSetupChecklist(facts: EmailSetupFacts): { items: Ch
     creditItem(facts),
     reputationItem(facts),
     routingItem(facts),
-  ];
+  ].filter((item): item is ChecklistItem => item !== null);
   const required = items.filter(item => item.required);
   const done = required.filter(item => item.status === "DONE").length;
   // NOT_AVAILABLE postal address: the send path can't refuse what doesn't exist yet, so it doesn't block.

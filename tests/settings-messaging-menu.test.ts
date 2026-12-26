@@ -50,7 +50,9 @@ describe("the Messaging & AI menu", () => {
     expect(gate("Sending limits")).toEqual({ module: "MARKETING" });
     expect(gate("AI assistant")).toEqual({ module: "AI_COPILOT" });
     const whatsapp = read("src/app/dashboard/settings/messaging/whatsapp/page.tsx");
-    expect(whatsapp).toContain('useModuleTabShown("COMMUNICATIONS_WHATSAPP")');
+    expect(whatsapp).toContain('useModuleOn("COMMUNICATIONS_WHATSAPP")');
+    // Accounts, Templates, Chat rules and the Connection log (W17) need chat; the campaign provider doesn't.
+    expect(whatsapp.match(/content: chatOn \? /g)).toHaveLength(4);
     expect(whatsapp).toContain("useEffect(() => { if (chatOn) void load(); }, [chatOn, load]);");
   });
 
@@ -74,19 +76,14 @@ describe("the Email page", () => {
   const page = read("src/app/dashboard/settings/messaging/email/page.tsx");
 
   it("has its parts as tabs, in the setup order, each behind the gate its page had", () => {
-    const ids = [...page.matchAll(/\{ id: "([a-z-]+)", label: "([^"]+)", shown: ([^,]+),/g)].map((match) => [match[1], match[2], match[3]]);
+    const ids = [...page.matchAll(/\{ id: "([a-z-]+)", label: "([^"]+)", content: (\w*)/g)].map((match) => [match[1], match[2], match[3]]);
     expect(ids).toEqual([
-      ["setup", "Setup", "true"],
-      ["domains", "Domains", "!!domainsOn"],
-      ["senders", "Senders", "!!domainsOn"],
-      ["routing", "Routing", "!!domainsOn"],
-      ["approvals", "Approvals", "true"],
-      ["preferences", "Preferences", "true"],
-      ["suppressions", "Suppression list", "true"],
-      ["credits", "Credits", "emailOn"],
-      ["alerts", "Alerts", "emailOn"],
-      ["own-server", "Own mail server", "true"],
+      ["setup", "Setup", ""], ["domains", "Domains", "withDomains"], ["senders", "Senders", "withDomains"], ["routing", "Routing", "withDomains"],
+      ["approvals", "Approvals", ""], ["preferences", "Preferences", ""], ["suppressions", "Suppression list", ""],
+      ["credits", "Credits", "withEmail"], ["alerts", "Alerts", "withEmail"], ["own-server", "Own mail server", ""],
     ]);
+    expect(page).toContain('domains.state === "on" ? content : <PartOff');
+    expect(page).toContain("emailOn ? content : <PartOff");
     expect(page).toContain('useModuleTabShown("COMMUNICATIONS_EMAIL")');
     expect(page).toContain('useModuleTabShown("COMMUNICATIONS_EMAIL_CAMPAIGNS")');
     expect(page).toContain("{campaignsOn ? (");

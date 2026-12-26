@@ -133,6 +133,68 @@ export async function endChangedApproval(schedule: ApprovableSchedule | null) {
   schedule.fileApproval = Object.keys(kept).length ? kept : null;
 }
 
+type Admin = { id: string; tenantId: string | null; isTenantAdmin?: boolean; isPlatformAdmin?: boolean };
+
+function assertAdmin(user: Admin): asserts user is Admin & { tenantId: string } {
+  if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
+  if (!user.isTenantAdmin && !user.isPlatformAdmin) throw new Error("FORBIDDEN");
+}
+
+export type ApprovedSchedule = {
+  id: string; reportKey: string; reportName: string | null; format: string; frequency: string; dayOfWeek: number | null; dayOfMonth: number | null;
+  isActive: boolean; ownerName: string | null; columns: string[]; approvedByName: string | null; approvedAt: string;
+};
+
+/** For admins: the schedules whose files go out without asking, because one of them approved it. */
+export async function listApprovedSchedules(user: Admin): Promise<ApprovedSchedule[]> {
+  assertAdmin(user);
+  const rows = await query<ApprovableSchedule & { reportName: string | null; ownerName: string | null; approvedByName: string | null }>(
+    `select ${APPROVABLE.split(", ").map((column) => `s.${column}`).join(", ")}, report.name as "reportName",
+            coalesce(nullif(owner.name, ''), owner.email) as "ownerName", coalesce(nullif(approver.name, ''), approver.email) as "approvedByName"
+       from "ReportSchedule" s
+       left join "User" owner on owner.id = s."userId"
+       left join "User" approver on approver."tenantId" = s."tenantId" and approver.id = s."fileApproval" -> 'approved' ->> 'by'
+       left join "CustomReport" report on report."tenantId" = s."tenantId" and s."reportKey" = 'custom:' || report.id
+      where s."tenantId" = $1 and s."fileApproval" -> 'approved' ->> 'key' is not null
+      order by s."fileApproval" -> 'approved' ->> 'at' desc`, [user.tenantId]);
+  const list: ApprovedSchedule[] = [];
+  for (const row of rows) {
+    const approved = row.fileApproval!.approved!;
+    // A saved report edited since then is asked about again anyway, so there is nothing left to take back.
+    if (approved.key !== await scheduleApprovalKey(row)) continue;
+    list.push({
+      id: row.id, reportKey: row.reportKey, reportName: row.reportName, format: row.format, frequency: row.frequency, dayOfWeek: row.dayOfWeek ?? null, dayOfMonth: row.dayOfMonth ?? null,
+      isActive: row.isActive === true, ownerName: row.ownerName, columns: approved.columns, approvedByName: row.approvedByName, approvedAt: approved.at,
+    });
+  }
+  return list;
+}
+
+/** An admin takes an approval back: the schedule stays on, and its next file waits for an admin again. */
+export async function takeBackApproval(user: Admin, id: string) {
+  assertAdmin(user);
+  // A file approved a moment ago and still being made goes with it: without `waiting` nothing emails it.
+  const before = await queryOne<{ id: string; userId: string; reportKey: string; approval: FileApproval }>(
+    `update "ReportSchedule" s set "fileApproval" = null, "lastStatus" = case when s."lastStatus" = 'WAITING_APPROVAL' then null else s."lastStatus" end, "updatedAt" = now()
+       from (select id, "fileApproval" as approval from "ReportSchedule" where "tenantId" = $1 and id = $2 for update) old
+      where s."tenantId" = $1 and s.id = old.id and old.approval -> 'approved' ->> 'key' is not null
+      returning s.id, s."userId", s."reportKey", old.approval`, [user.tenantId, id]);
+  if (!before) throw new Error("APPROVAL_NOT_FOUND");
+  await withdrawScheduleRequest(user.tenantId, before.approval);
+  await writeAuditRow(user, {
+    action: "UPDATE", entityType: "REPORT_SCHEDULE", entityId: id,
+    before: { fileApproval: "APPROVED", columns: before.approval.approved?.columns ?? [] }, after: { fileApproval: "TAKEN_BACK", reportKey: before.reportKey },
+  });
+  if (before.userId !== user.id) {
+    await createUserNotification({
+      tenantId: user.tenantId, userId: before.userId, title: "A scheduled report needs approval again", category: "REPORTS",
+      message: "An admin took back its approval, because its file has sensitive columns. The next file waits until an admin approves it. A link doesn't need approval.",
+      data: { event: "REPORT_SCHEDULE_APPROVAL_TAKEN_BACK", scheduleId: id },
+    }).catch(() => undefined);
+  }
+  return { id };
+}
+
 /** The ask of a schedule that no longer exists. */
 export async function withdrawScheduleRequest(tenantId: string, approval: FileApproval | null | undefined) {
   if (approval?.waiting) await withdrawRequest(tenantId, approval.waiting.exportRequestId);

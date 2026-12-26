@@ -47,20 +47,23 @@ describe("direct Postgres tasks repository", () => {
   });
 
   it("processes due reminders and clears reminderAt", async () => {
-    queryMock.mockResolvedValueOnce([{ id: "task-1" }, { id: "task-2" }]);
+    queryMock.mockResolvedValueOnce([{ id: "task-1" }, { id: "task-2" }, { id: "task-3" }]);
+    // Another run took task-3 first: its claim gives no row, so it isn't sent twice.
+    queryOneMock.mockImplementation(async (sql: string, params: unknown[]) =>
+      String(sql).includes('"reminderAt" = null') && params[2] !== "task-3" ? { id: params[2] } : null,
+    );
 
     const { processDueTaskReminders } = await import("@/lib/repositories/tasks-postgres");
     const result = await processDueTaskReminders(new Date("2026-07-18T00:00:00.000Z"));
 
     expect(result).toEqual({ processed: [{ taskId: "task-1" }, { taskId: "task-2" }] });
-    expect(executeMock).toHaveBeenCalledTimes(2);
-    expect(executeMock.mock.calls[0][0]).toContain('"reminderAt" = null');
   });
 
   it("writes the reminder's due time in the workspace time zone, not the server's", async () => {
     queryMock.mockResolvedValueOnce([{ id: "task-1", tenantId: "tenant-1", ownerId: "user-1", title: "Call parent", dueAt: "2026-07-18T09:30:00.000Z", metadata: {} }]);
     queryOneMock.mockImplementation(async (sql: string) =>
-      String(sql).includes('"TenantConfig"') ? { featureFlags: { generalSettings: { timezone: "Asia/Kolkata" } } } : null,
+      String(sql).includes('"TenantConfig"') ? { featureFlags: { generalSettings: { timezone: "Asia/Kolkata" } } }
+        : String(sql).includes('"reminderAt" = null') ? { id: "task-1" } : null,
     );
     const { processDueTaskReminders } = await import("@/lib/repositories/tasks-postgres");
     await processDueTaskReminders(new Date("2026-07-18T09:00:00.000Z"));

@@ -11,9 +11,10 @@ import { isNetworkAllowedForWorkspace } from "@/lib/server/workspace-networks";
 import { NETWORK_NOT_ALLOWED_MESSAGE } from "@/lib/sign-in-network-message";
 import { beginRequestContext } from "@/lib/db/tenant-context";
 import { checkRateLimit, peekRateLimit, clientIpFromRequest } from "@/lib/server/rate-limit";
-import { getEffectiveSecurityPolicyForAuthUser } from "@/lib/server/security-policy";
+import { DEFAULT_SECURITY_POLICY, getEffectiveSecurityPolicyForAuthUser } from "@/lib/server/security-policy";
 import { resolveMfaRequirement, isPastMfaGracePeriod, isTrustedDevice } from "@/lib/server/mfa";
 import { isPasswordExpired, passwordRuleForForms } from "@/lib/server/password-policy";
+import { reachedLockout, recordAccountLocked, recordUnknownEmailSignIn } from "@/lib/server/sign-in-audit";
 
 const TRUSTED_DEVICE_COOKIE = "mfa_trusted_device";
 
@@ -23,8 +24,9 @@ function shouldExposeAuthDebug() {
 
 // Only reachable once a user row was found by email, so tenantId/userId are always real --
 // AuditLog.tenantId/userId are both NOT NULL with FK constraints, so an unknown-email attempt
-// (no user, no tenant to attribute it to) is deliberately not logged here; it stays
-// console-only, same as before this change.
+// (no user, no tenant to attribute it to) is never written to a workspace's audit log. Since the
+// owner's decision 10 (25 Dec 2026) it goes to the platform audit, for the Super Admin only
+// (recordUnknownEmailSignIn in sign-in-audit.ts).
 async function logLoginFailure(user: { id: string; tenantId: string | null }, stage: string, ip: string) {
   // B21: a platform account (no workspace) is recorded in the platform audit instead, as an
   // unauthenticated (ANONYMOUS) denied attempt. Best effort, as before.
@@ -44,6 +46,13 @@ async function logLoginFailure(user: { id: string; tenantId: string | null }, st
     null,
     { stage, ip },
   ).catch(() => undefined);
+}
+
+// One more failed password for this account. The failure that reaches the workspace's limit locks the
+// account, and that moment gets its own audit line (it used to be worked out from the failures).
+async function countFailureTowardsLockout(user: { id: string; tenantId: string | null }, lockoutKey: string, policy: { maxLoginAttempts: number; lockoutDurationMinutes: number }, ip: string) {
+  const counted = await checkRateLimit({ key: lockoutKey, limit: policy.maxLoginAttempts, windowSeconds: policy.lockoutDurationMinutes * 60 });
+  if (reachedLockout(counted, policy.maxLoginAttempts)) await recordAccountLocked(user, policy, ip);
 }
 
 function authDebugResponse(details: Record<string, unknown>) {
@@ -128,6 +137,16 @@ async function signIn(request: Request) {
     }
   }
 
+  // An email nobody has locks as an account under the usual policy does: the same count, the same minutes and
+  // the same answer. Otherwise a sixth try after the 15 minutes above told a real account (429, still locked)
+  // from an address without one (401). A workspace with its own attempts or minutes can still differ.
+  const unknownKey = user ? null : `login-lockout:unknown:${email}`;
+  if (unknownKey) {
+    const { maxLoginAttempts, lockoutDurationMinutes } = DEFAULT_SECURITY_POLICY;
+    const peek = await peekRateLimit({ key: unknownKey, limit: maxLoginAttempts, windowSeconds: lockoutDurationMinutes * 60 });
+    if (!peek.allowed) return tooManyRequests(`Too many failed login attempts. Try again in ${Math.ceil(peek.resetSeconds / 60)} minute(s).`, peek.resetSeconds);
+  }
+
   if (!user) {
     await comparePasswordAgainstDummy(password);
     console.error("AUTH_LOGIN_FAILED", redactForLog({
@@ -136,6 +155,9 @@ async function signIn(request: Request) {
       foundUser: !!user,
       email,
     }));
+    // Platform audit only (no workspace owns this email). The answer below is the same with or without it.
+    await recordUnknownEmailSignIn(email, ip);
+    await checkRateLimit({ key: unknownKey!, limit: DEFAULT_SECURITY_POLICY.maxLoginAttempts, windowSeconds: DEFAULT_SECURITY_POLICY.lockoutDurationMinutes * 60 });
 
     if (shouldExposeAuthDebug()) {
       return authDebugResponse({
@@ -157,7 +179,7 @@ async function signIn(request: Request) {
       email: user.email,
     }));
     await logLoginFailure(user, "missing_password", ip);
-    await checkRateLimit({ key: lockoutKey!, limit: lockoutPolicy!.maxLoginAttempts, windowSeconds: lockoutPolicy!.lockoutDurationMinutes * 60 });
+    await countFailureTowardsLockout(user, lockoutKey!, lockoutPolicy!, ip);
 
     if (shouldExposeAuthDebug()) {
       return authDebugResponse({
@@ -178,7 +200,7 @@ async function signIn(request: Request) {
       email: user.email,
     }));
     await logLoginFailure(user, "password_compare", ip);
-    await checkRateLimit({ key: lockoutKey!, limit: lockoutPolicy!.maxLoginAttempts, windowSeconds: lockoutPolicy!.lockoutDurationMinutes * 60 });
+    await countFailureTowardsLockout(user, lockoutKey!, lockoutPolicy!, ip);
 
     if (shouldExposeAuthDebug()) {
       return authDebugResponse({

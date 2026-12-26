@@ -1,5 +1,5 @@
 import { queryAsSystem } from "@/lib/db/query";
-import { enqueueExportJob, enqueueImportJob } from "@/lib/server/job-queue";
+import { enqueueExportJob, enqueueImportJob, isTransferInQueue, requeueLostTransfer } from "@/lib/server/job-queue";
 import { failStaleImportJob } from "@/lib/server/crm";
 import { failStaleExportRequest } from "@/lib/server/exports";
 import { MAX_TRANSFER_ATTEMPTS } from "@/lib/server/transfer-limits";
@@ -37,6 +37,25 @@ export async function recoverStaleTransfers(limit = 50) {
       await enqueueExportJob(request.id, request.tenantId, request.attempts);
       requeued++;
     }
+  }
+  // Five minutes at "Queued": normally waiting its turn, and then nothing is done. When the push to the
+  // queue failed it used to stay there for good (BE-29). After a day it is too late to run it: an old file
+  // could overwrite what changed since, so it is marked failed and the person who asked decides.
+  const waitingIn = (kind: string, table: string) => `(select '${kind}' as kind, w.id, w."tenantId", w."updatedAt" < now() - interval '1 day' as "tooOld"
+      from "${table}" w join "Tenant" t on t.id = w."tenantId" and t.status = 'ACTIVE'
+      where w.status = 'QUEUED' and w."updatedAt" < now() - interval '5 minutes' order by w."updatedAt" limit $1)`;
+  const waiting = await queryAsSystem<{ kind: "import" | "export"; id: string; tenantId: string | null; tooOld: boolean }>(
+    `${waitingIn("import", "ImportJob")} union all ${waitingIn("export", "ExportRequest")}`,
+    [limit],
+  );
+  for (const row of waiting) {
+    if (row.tooOld) {
+      if (await isTransferInQueue(row.kind, row.id)) continue;
+      await (row.kind === "import" ? failStaleImportJob(row.id, 0, true) : failStaleExportRequest(row.id, 0, true));
+      failed++;
+      continue;
+    }
+    if (!(await requeueLostTransfer(row.kind, row.id, row.tenantId)).alreadyQueued) requeued++;
   }
   return { requeued, failed };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { duplicateFieldSql, duplicateFieldValue, duplicateRuleKey, formLeadIdentity } from "@/lib/lead-identity";
+import { addressSpellings, duplicateFieldSql, duplicateFieldValue, duplicateRuleKey, formLeadIdentity } from "@/lib/lead-identity";
 
 describe("lead identity for forms (U05)", () => {
   it("normalises each rule field exactly like the duplicate-rules trigger (crm_duplicate_key)", () => {
@@ -26,5 +26,11 @@ describe("lead identity for forms (U05)", () => {
     expect(formLeadIdentity({ email: "  Asha@Example.COM ", phone: "+91-9876543210" })).toEqual({ emailKey: "asha@example.com", phoneDigits: "919876543210" });
     expect(formLeadIdentity({ email: null, phone: "98765 43210" })).toEqual({ emailKey: null, phoneDigits: "919876543210" });
     expect(formLeadIdentity({ email: " ", phone: "12" })).toEqual({ emailKey: null, phoneDigits: null });
+  });
+});
+
+describe("the spellings of an address", () => {
+  it("looks for it as typed and in small letters, once each, without empty ones", () => {
+    expect(addressSpellings([" Priya@Gmail.com", "+919800000001", null, ""])).toEqual([" Priya@Gmail.com", "priya@gmail.com", "+919800000001"]);
   });
 });

@@ -321,12 +321,12 @@ export async function setApplicationDocumentReminder(user:ApplicationActor, appl
 
 export async function processApplicationDocumentReminders(limit=100,now=new Date(),onlyApplicationId?:string) {
     const {queryAsSystem}=await import('@/lib/db/query');
-    const {getCurrentUserById}=await import('@/lib/repositories/auth-admin-postgres');
+    const {getActingUserById}=await import('@/lib/server/acting-user');
     const {isModuleEnabledForTenant}=await import('@/lib/server/module-entitlements');
     const due=await queryAsSystem<any>(`select "applicationId","tenantId","userId" from "ApplicationDocumentReminder" where enabled and "nextRunAt"<=$1 and ($3::text is null or "applicationId"=$3) order by "nextRunAt","applicationId" limit $2`,[now,Math.max(1,Math.min(500,limit)),onlyApplicationId??null]);
     let sent=0;
     for(const candidate of due){
-        const user=await getCurrentUserById(candidate.userId);
+        const user=await getActingUserById(candidate.userId);
         const moduleEnabled=await isModuleEnabledForTenant(candidate.tenantId,'PRODUCT_CATALOG');
         const delivered=await withTransaction({id:candidate.userId,tenantId:candidate.tenantId},async tx=>{
             // Same lock order as uploads/reviews and reminder settings.

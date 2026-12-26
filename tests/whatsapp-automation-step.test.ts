@@ -15,7 +15,10 @@ describe("the automation step Send WhatsApp Template", () => {
   });
   it("needs a template that can be sent and something in every blank", () => {
     expect(whatsAppStepProblem({}, template)).toBe("TEMPLATE_REQUIRED");
-    for (const other of [null, { ...template, status: "PAUSED" }, { ...template, isHidden: true }, { ...template, category: "AUTHENTICATION" }]) expect(whatsAppStepProblem(filled, other)).toBe("TEMPLATE_UNAVAILABLE");
+    for (const other of [null, { ...template, status: "PAUSED" }, { ...template, isHidden: true }]) expect(whatsAppStepProblem(filled, other)).toBe("TEMPLATE_UNAVAILABLE");
+    // W15: a login-code template is sent from an automation, and from nowhere else; the step supplies the code.
+    expect(whatsAppStepProblem(filled, { ...template, category: "AUTHENTICATION" })).toBe("BLANKS_REQUIRED");
+    expect(whatsAppStepProblem({ ...filled, variables: { code: { source: "lead.login_code" } } }, { ...template, category: "AUTHENTICATION" })).toBeNull();
     expect(whatsAppStepProblem({ ...filled, variables: { "body.1": { source: "lead.name" } } }, template)).toBe("BLANKS_REQUIRED");
     expect(whatsAppStepProblem({ ...filled, variables: { ...filled.variables, "body.2": { source: "text", value: "  " } } }, template)).toBe("BLANKS_REQUIRED");
     expect(whatsAppStepProblem(filled, template)).toBeNull();

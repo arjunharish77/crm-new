@@ -17,7 +17,7 @@ import { createAuditLog } from "@/lib/server/crm";
 import { createUserNotification } from "@/lib/server/notifications";
 import { approvedColumns, endChangedApproval, scheduleApprovalKey, waitForApproval, withdrawScheduleRequest, type FileApproval } from "@/lib/server/report-schedule-approvals";
 import { runWithTenantContext } from "@/lib/db/tenant-context";
-import { getCurrentUserById } from "@/lib/repositories/auth-admin-postgres";
+import { getActingUserById } from "@/lib/server/acting-user";
 import { REPORT_ACCESS_DENIED, REPORT_ACCESS_MESSAGE, assertReportAccess } from "@/lib/server/reports/access";
 
 // The CRM's own address, for the links in report emails. They all lead to pages that ask for sign-in.
@@ -49,7 +49,7 @@ export function assertScheduleAccess(user: TenantUser, schedule: { reportKey?: s
 // The owner as they are now: role, permission templates, team and admin rights. Nothing is sent for
 // someone whose account is switched off (report-schedule-owners.ts pauses their schedules).
 async function loadScheduleOwner(schedule: { tenantId: string; userId: string }) {
-  const owner = await getCurrentUserById(schedule.userId);
+  const owner = await getActingUserById(schedule.userId);
   const active = ((owner as any)?.status ?? "ACTIVE") === "ACTIVE" && !(owner as any)?.deletedAt;
   return owner && active && owner.tenantId === schedule.tenantId ? (owner as any) : null;
 }
@@ -213,6 +213,9 @@ function nextRetryState(delivery: { status: string; error?: string | null }, pre
   return { retryCount: nextCount, nextRetryAt: new Date(now.getTime() + backoffMinutes * 60_000).toISOString() };
 }
 
+// The scheduled jobs below work on rows of every workspace; each row is handled as its own workspace.
+const inWorkspace = <T>(tenantId: string, work: () => Promise<T>) => runWithTenantContext({ tenantId, userId: null, roleId: null }, work);
+
 // WP07 (F04): BACKGROUND_JOB, disposition B -- worker-invoked recurring job, discovers due
 // schedules across every tenant at once.
 export async function processDueReportSchedules(now = new Date()) {
@@ -225,37 +228,39 @@ export async function processDueReportSchedules(now = new Date()) {
     [now.toISOString()],
   );
 
-  const processed = [];
+  const processed: Array<{ scheduleId: string; deliveryId: string | null; status: string }> = [];
   for (const schedule of schedules) {
-    // Round-2 plan B11: claim the run first by moving nextRunAt on, only if nobody else has, so
-    // two workers can't both send it. The next run follows the schedule (counted from the run
-    // that was due, not from "now"), skipping runs missed while the server was down.
-    const nextRunAt = nextRunAfter(schedule, now, await getTenantTimeZone(schedule.tenantId));
-    const claimed = await queryOneAsSystem<{ id: string }>(
-      `update "ReportSchedule" set "nextRunAt" = $1 where id = $2 and "isActive" = true and "nextRunAt" <= $3 returning id`,
-      [nextRunAt.toISOString(), schedule.id, now.toISOString()],
-    );
-    if (!claimed) continue;
-    const user = await loadScheduleOwner(schedule);
-    if (!user) continue;
+    await inWorkspace(schedule.tenantId, async () => {
+      // Round-2 plan B11: claim the run first by moving nextRunAt on, only if nobody else has, so
+      // two workers can't both send it. The next run follows the schedule (counted from the run
+      // that was due, not from "now"), skipping runs missed while the server was down.
+      const nextRunAt = nextRunAfter(schedule, now, await getTenantTimeZone(schedule.tenantId));
+      const claimed = await queryOneAsSystem<{ id: string }>(
+        `update "ReportSchedule" set "nextRunAt" = $1 where id = $2 and "isActive" = true and "nextRunAt" <= $3 returning id`,
+        [nextRunAt.toISOString(), schedule.id, now.toISOString()],
+      );
+      if (!claimed) return;
+      const user = await loadScheduleOwner(schedule);
+      if (!user) return;
 
-    // A tenant that disabled Reports after this schedule was already created --
-    // deactivate rather than keep firing a report a disabled tenant no longer has
-    // access to.
-    if (!(await isFeatureEnabledForTenant(schedule.tenantId, "advancedReporting"))) {
-      await execute('update "ReportSchedule" set "isActive" = false, "updatedAt" = $1 where id = $2', [now.toISOString(), schedule.id]);
-      continue;
-    }
+      // A tenant that disabled Reports after this schedule was already created --
+      // deactivate rather than keep firing a report a disabled tenant no longer has
+      // access to.
+      if (!(await isFeatureEnabledForTenant(schedule.tenantId, "advancedReporting"))) {
+        await execute('update "ReportSchedule" set "isActive" = false, "updatedAt" = $1 where id = $2', [now.toISOString(), schedule.id]);
+        return;
+      }
 
-    const delivery = await createDelivery(user, schedule, now);
-    const retryState = nextRetryState(delivery, schedule.retryCount ?? 0, now);
-    await execute(
-      `update "ReportSchedule"
-       set "lastRunAt" = $1, "lastStatus" = $2, "retryCount" = $3, "nextRetryAt" = $4, "updatedAt" = $1
-       where id = $5`,
-      [now.toISOString(), delivery.status, retryState.retryCount, retryState.nextRetryAt, schedule.id],
-    );
-    processed.push({ scheduleId: schedule.id, deliveryId: delivery.id, status: delivery.status });
+      const delivery = await createDelivery(user, schedule, now);
+      const retryState = nextRetryState(delivery, schedule.retryCount ?? 0, now);
+      await execute(
+        `update "ReportSchedule"
+         set "lastRunAt" = $1, "lastStatus" = $2, "retryCount" = $3, "nextRetryAt" = $4, "updatedAt" = $1
+         where id = $5`,
+        [now.toISOString(), delivery.status, retryState.retryCount, retryState.nextRetryAt, schedule.id],
+      );
+      processed.push({ scheduleId: schedule.id, deliveryId: delivery.id, status: delivery.status });
+    });
   }
 
   return { processed };
@@ -277,32 +282,34 @@ export async function retryFailedReportSchedules(now = new Date()) {
     [now.toISOString()],
   );
 
-  const retried = [];
+  const retried: Array<{ scheduleId: string; deliveryId: string | null; status: string }> = [];
   for (const schedule of schedules) {
-    // Claimed the same way as a normal run (B11): only one worker retries it.
-    const claimed = await queryOneAsSystem<{ id: string }>(
-      `update "ReportSchedule" set "nextRetryAt" = null where id = $1 and "retryCount" > 0 and "nextRetryAt" <= $2 returning id`,
-      [schedule.id, now.toISOString()],
-    );
-    if (!claimed) continue;
-    const user = await loadScheduleOwner(schedule);
-    if (!user) continue;
+    await inWorkspace(schedule.tenantId, async () => {
+      // Claimed the same way as a normal run (B11): only one worker retries it.
+      const claimed = await queryOneAsSystem<{ id: string }>(
+        `update "ReportSchedule" set "nextRetryAt" = null where id = $1 and "retryCount" > 0 and "nextRetryAt" <= $2 returning id`,
+        [schedule.id, now.toISOString()],
+      );
+      if (!claimed) return;
+      const user = await loadScheduleOwner(schedule);
+      if (!user) return;
 
-    if (!(await isFeatureEnabledForTenant(schedule.tenantId, "advancedReporting"))) {
-      await execute('update "ReportSchedule" set "retryCount" = 0, "nextRetryAt" = null, "updatedAt" = $1 where id = $2', [now.toISOString(), schedule.id]);
-      continue;
-    }
+      if (!(await isFeatureEnabledForTenant(schedule.tenantId, "advancedReporting"))) {
+        await execute('update "ReportSchedule" set "retryCount" = 0, "nextRetryAt" = null, "updatedAt" = $1 where id = $2', [now.toISOString(), schedule.id]);
+        return;
+      }
 
-    // The same dates as the attempt that failed, even when the retry falls on the next day.
-    const delivery = await createDelivery(user, schedule, now, schedule.lastRunAt ? new Date(schedule.lastRunAt) : now);
-    const retryState = nextRetryState(delivery, schedule.retryCount, now);
-    await execute(
-      `update "ReportSchedule"
-       set "lastStatus" = $1, "retryCount" = $2, "nextRetryAt" = $3, "updatedAt" = $4
-       where id = $5`,
-      [delivery.status, retryState.retryCount, retryState.nextRetryAt, now.toISOString(), schedule.id],
-    );
-    retried.push({ scheduleId: schedule.id, deliveryId: delivery.id, status: delivery.status });
+      // The same dates as the attempt that failed, even when the retry falls on the next day.
+      const delivery = await createDelivery(user, schedule, now, schedule.lastRunAt ? new Date(schedule.lastRunAt) : now);
+      const retryState = nextRetryState(delivery, schedule.retryCount, now);
+      await execute(
+        `update "ReportSchedule"
+         set "lastStatus" = $1, "retryCount" = $2, "nextRetryAt" = $3, "updatedAt" = $4
+         where id = $5`,
+        [delivery.status, retryState.retryCount, retryState.nextRetryAt, now.toISOString(), schedule.id],
+      );
+      retried.push({ scheduleId: schedule.id, deliveryId: delivery.id, status: delivery.status });
+    });
   }
 
   return { retried };
@@ -371,11 +378,25 @@ async function scheduledReportName(schedule: { tenantId: string; reportKey: stri
   return saved?.name || "Saved report";
 }
 
-async function insertDelivery(schedule: any, input: { subject: string; body: Record<string, unknown>; status: "PENDING" | "FAILED"; error?: string | null; exportRequestId?: string | null }, now: Date) {
+const EMAILS_NOT_QUEUED = "EMAILS_NOT_QUEUED";
+
+// A delivery is saved as failed before its emails are queued and becomes SENT once one is, so a run
+// that stops here, or can't queue any of them, is a failed run that is tried again.
+async function settleDelivery(delivery: { id: string }, schedule: any, details: Record<string, unknown>, failedRecipients: string[], now: Date) {
+  const sent = !failedRecipients.length || failedRecipients.length < (schedule.recipients ?? []).length;
+  const [status, error] = sent ? ["SENT", null] : ["FAILED", EMAILS_NOT_QUEUED];
+  await execute(`update "ReportEmailDelivery" set body = $1, status = $3, error = $4, "sentAt" = $5 where id = $2`, [{ ...details, failedRecipients }, delivery.id, status, error, sent ? now.toISOString() : null]);
+  return { id: delivery.id as string | null, status: status as string, error: error as string | null };
+}
+
+// Never PENDING: the schedule queues its own emails right after this. The communications worker takes
+// PENDING rows and emails their stored details as they are, so every scheduled report went out a second
+// time as raw data (found 25 Dec 2026).
+async function insertDelivery(schedule: any, input: { subject: string; body: Record<string, unknown>; status: "FAILED"; error?: string | null; exportRequestId?: string | null }, now: Date) {
   const row = await queryOne<{ id: string; status: string; error: string | null }>(
     `insert into "ReportEmailDelivery"
-      (id, "tenantId", "scheduleId", "reportKey", recipients, subject, body, format, status, error, "exportRequestId", "createdAt")
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+      (id, "tenantId", "scheduleId", "reportKey", recipients, subject, body, format, status, error, "exportRequestId", "createdAt", "sentAt")
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, null)
      returning id, status, error`,
     [
       randomUUID(),
@@ -430,13 +451,12 @@ async function runLabels(schedule: any, sentAt: Date) {
 // Emails the finished file of one run.
 async function sendScheduleFile(schedule: any, exportRequest: { id: string; expiresAt?: unknown }, labels: { name: string; dates: string; subject: string }, now: Date) {
   const { name, dates, subject } = labels;
-  const delivery = await insertDelivery(schedule, { subject, body: {}, status: "PENDING", exportRequestId: exportRequest.id }, now);
+  const delivery = await insertDelivery(schedule, { subject, body: {}, status: "FAILED", error: EMAILS_NOT_QUEUED, exportRequestId: exportRequest.id }, now);
   // A page that asks for sign-in, so a forwarded email gives nobody the file (owner, 24 Dec 2026: "A").
   const downloadUrl = `${getAppBaseUrl()}${reportFilePath(delivery.id)}`;
   const expiryNote = exportRequest.expiresAt ? ` The file is kept until ${new Date(exportRequest.expiresAt as string).toDateString()}.` : "";
   const failedRecipients = await queueDeliveryEmails(schedule, subject, `Your scheduled report "${name}"${dates} is ready. Sign in to download it: ${downloadUrl}${expiryNote}`);
-  await execute(`update "ReportEmailDelivery" set body = $1 where id = $2`, [{ downloadUrl, failedRecipients }, delivery.id]);
-  return { id: delivery.id as string | null, status: delivery.status, error: null as string | null };
+  return settleDelivery(delivery, schedule, { downloadUrl }, failedRecipients, now);
 }
 
 // Files that waited for an admin (report-schedule-approvals.ts): once approved and made, the file is
@@ -554,7 +574,7 @@ async function createDelivery(user: TenantUser, schedule: any, now: Date, sentAt
       now,
     );
   }
-  const delivery = await insertDelivery(schedule, { subject, body: {}, status: "PENDING" }, now);
+  const delivery = await insertDelivery(schedule, { subject, body: {}, status: "FAILED", error: EMAILS_NOT_QUEUED }, now);
   // Custom reports open through the same ?reportId= deep link the app already uses; built-in
   // reports through ?report=<key>, which opens and runs that report (UI/UX plan B11).
   const reportKey = String(schedule.reportKey ?? "");
@@ -566,8 +586,7 @@ async function createDelivery(user: TenantUser, schedule: any, now: Date, sentAt
   const failedRecipients = reportKey === DAY_SUMMARY && period
     ? await sendDaySummaries(schedule, { subject, dates, link: viewUrl, period })
     : await queueDeliveryEmails(schedule, subject, body);
-  await execute(`update "ReportEmailDelivery" set body = $1 where id = $2`, [{ viewUrl, failedRecipients }, delivery.id]);
-  return { id: delivery.id, status: delivery.status, error: null };
+  return settleDelivery(delivery, schedule, { viewUrl }, failedRecipients, now);
 }
 
 // The file of one scheduled report (src/app/api/reports/deliveries/[deliveryId]). Owner decision,

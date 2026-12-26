@@ -81,6 +81,11 @@ export const PLATFORM_AUDIT_ACTIONS: Readonly<Record<string, Rule>> = {
   PLATFORM_PASSWORD_RESET_REQUESTED: authEvent(["ANONYMOUS"]),
   PLATFORM_SIGN_IN: authEvent(),
   PLATFORM_SIGN_IN_FAILED: authEvent(["ANONYMOUS"]),
+  // Owner decision 10 (25 Dec 2026), written by sign-in-audit.ts: a platform account locked after too many
+  // wrong passwords, and a sign-in with an email no account has (the email typed is in metadata; it
+  // belongs to no workspace, so it is never in a workspace's audit log).
+  PLATFORM_ACCOUNT_LOCKED: authEvent(["ANONYMOUS"]),
+  PLATFORM_SIGN_IN_UNKNOWN_EMAIL: authEvent(["ANONYMOUS"]),
   PLATFORM_SUSPICIOUS_SIGN_IN: authEvent(),
   PLATFORM_MFA_ENROLLED: authEvent(),
   PLATFORM_MFA_DISABLED: authEvent(),
@@ -131,6 +136,10 @@ export const PLATFORM_AUDIT_ACTIONS: Readonly<Record<string, Rule>> = {
   MODULE_EMERGENCY_LIFTED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: ["moduleKey", "closed"] },
   MODULE_EMERGENCY_COMMAND_COMPLETED: { actors: ADMIN, tenant: "forbidden", fields: [] },
   RETENTION_ENFORCED: { actors: ADMIN, tenant: "forbidden", fields: [] },
+  // Super Admin › Failed jobs: one of the worker's queues paused or resumed (job-queue-pause.ts). The
+  // queue's name is the target; a pause always has a reason.
+  JOB_QUEUE_PAUSED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: ["paused", "heldJobs"] },
+  JOB_QUEUE_RESUMED: { actors: ADMIN, tenant: "forbidden", fields: ["paused", "heldJobs"] },
   // Platform-scoped approval requests (suspend, unsuspend, impersonation).
   PRIVILEGED_ACTION_REQUESTED: { actors: ADMIN, tenant: "optional", fields: ["actionType", "targetType", "targetId", "status"] },
   PRIVILEGED_ACTION_APPROVED: { actors: ADMIN, tenant: "optional", fields: ["actionType", "targetType", "targetId", "status"] },

@@ -4,8 +4,10 @@ import { Table } from "@/components/ui/table";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ColumnDef } from "@tanstack/react-table";
 import { CircleCheck, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
+import { useReasonDialog } from "@/components/common/reason-dialog";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -18,11 +20,14 @@ import { formatCount } from "@/lib/display/format";
 import { humanizeEnum } from "@/lib/display/status";
 import { StatusBadge } from "@/components/common/status-badge";
 import { HEALTH_QUEUES, healthPart, overallHealth, type SystemHealth } from "@/lib/display/system-health";
-import { errorWords, jobLabel } from "./words";
+import { useAbortableRequest, isAbortError } from "@/hooks/use-abortable-request";
+import { errorWords, jobLabel, pauseErrorText, pauseQuestion } from "./words";
 
 // GET /api/platform-admin/jobs/dead-letter: background jobs that failed on their last retry
 // (see job-dead-letter.ts). The endpoint is read-only, so there is no retry or discard here --
 // this is for spotting and diagnosing failures.
+// The queue table of the health card can pause and resume a queue (/api/platform-admin/jobs/queues,
+// job-queue-pause.ts): a reason and a typed word, written to the platform audit log.
 type DeadLetterRow = {
     id: string;
     queueName: string;
@@ -37,12 +42,26 @@ type DeadLetterRow = {
 
 type TenantSummary = { id: string; name: string };
 
+// One queue as /api/platform-admin/jobs/queues gives it. `paused` null: it couldn't be read.
+type QueueState = {
+    queue: string;
+    paused: boolean | null;
+    pausedAt: string | null;
+    pausedBy: { id: string; name: string | null } | null;
+    reason: string | null;
+    held: number | null;
+    jobs: string[];
+};
+
 // Round-2 plan O5: database, Redis, worker heartbeats and queue backlog at a glance.
 // Without `health` the same card is drawn, so the table under it doesn't jump when the answer comes
 // (UI review 23 Dec 2026, S2): with placeholders of the same size while the first answer is on its
 // way, and with "Not known" in every place when it couldn't be read (`failed`).
-function SystemHealthPanel({ health, failed = false }: { health?: SystemHealth; failed?: boolean }) {
-    const overall = health ? overallHealth(health) : null;
+function SystemHealthPanel({ health, failed = false, queues, busyQueue, onPauseChange }: { health?: SystemHealth; failed?: boolean; queues?: QueueState[] | null; busyQueue?: string | null; onPauseChange?: (queue: QueueState) => void }) {
+    // The queue list knows who paused what; the health answer only that something is paused. Either is enough to say so.
+    const pausedNames = queues ? queues.filter((queue) => queue.paused).map((queue) => queue.queue) : health?.pausedQueues;
+    const overall = health ? overallHealth({ ...health, pausedQueues: pausedNames ?? [] }) : null;
+    const pausedQueues = (queues ?? []).filter((queue) => queue.paused);
     const loading = !health && !failed;
     // As tall and about as wide as a status pill.
     const pill = failed ? <StatusBadge tone="neutral">Not known</StatusBadge> : <Skeleton className="h-[22px] w-16 rounded-full" />;
@@ -70,20 +89,51 @@ function SystemHealthPanel({ health, failed = false }: { health?: SystemHealth; 
                     <div className="flex items-center gap-2"><dt className="text-muted-foreground">Background worker</dt><dd>{part(health?.worker)}</dd></div>
                     <div className="flex items-center gap-2"><dt className="text-muted-foreground">Failed in the last 24 hours</dt><dd className="font-medium tabular-nums">{health ? health.failedLastDay ?? "Not known" : failed ? "Not known" : <Skeleton className="h-4 w-6" />}</dd></div>
                 </dl>
+                {pausedQueues.length > 0 ? (
+                    <ul className="space-y-1 text-sm" data-paused-queues={pausedQueues.length}>
+                        {pausedQueues.map((queue) => (
+                            <li key={queue.queue} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <StatusBadge tone="warning">Paused</StatusBadge>
+                                <span className="min-w-0 break-words">
+                                    <span className="font-medium">{queueLabel(`crm-jobs-${queue.queue}`)}</span>
+                                    {queue.pausedAt
+                                        ? <> paused {formatWorkspaceDateTime(queue.pausedAt)}{queue.pausedBy ? ` by ${queue.pausedBy.name ?? "a platform admin who is no longer listed"}` : ""}. Reason: {queue.reason ?? "none recorded"}.</>
+                                        : <> was paused outside this page, so nobody is recorded.</>}
+                                    {queue.held ? <span className="text-muted-foreground"> {formatCount(queue.held)} {queue.held === 1 ? "job is" : "jobs are"} waiting.</span> : null}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                ) : null}
                 <div className="min-w-0 overflow-x-auto">
                     <Table exportName="Queues" data-phone-cards>
-                        <thead><tr className="text-left text-xs text-muted-foreground"><th className="py-1 font-normal">Queue</th><th className="py-1 font-normal">Worker last seen</th><th className="py-1 text-right font-normal">Waiting</th><th className="py-1 text-right font-normal">Running</th><th className="py-1 text-right font-normal">Scheduled</th><th className="py-1 text-right font-normal">Failed (kept)</th></tr></thead>
+                        <thead><tr className="text-left text-xs text-muted-foreground"><th className="py-1 font-normal">Queue</th><th className="py-1 font-normal">State</th><th className="py-1 font-normal">Worker last seen</th><th className="py-1 text-right font-normal">Waiting</th><th className="py-1 text-right font-normal">Running</th><th className="py-1 text-right font-normal">Scheduled</th><th className="py-1 text-right font-normal">Failed (kept)</th><th className="py-1"><span className="sr-only">Pause or resume</span></th></tr></thead>
                         <tbody>
                             {HEALTH_QUEUES.map((name) => {
                                 const counts = health?.queues?.[name];
+                                const state = queues?.find((queue) => queue.queue === name);
+                                const label = queueLabel(`crm-jobs-${name}`);
+                                // While a queue is paused its waiting jobs are held in a list of their own.
+                                const waiting = counts ? (counts.waiting ?? 0) + (counts.paused ?? 0) : undefined;
                                 return (
-                                    <tr key={name} className="border-t">
-                                        <td className="py-1">{queueLabel(`crm-jobs-${name}`)}</td>
+                                    <tr key={name} className="border-t" data-queue={name} data-queue-paused={state?.paused ? "true" : undefined}>
+                                        <td className="py-1">{label}</td>
+                                        <td className="py-1">
+                                            {state ? (state.paused === null ? <StatusBadge tone="neutral">Not known</StatusBadge> : state.paused ? <StatusBadge tone="warning">Paused</StatusBadge> : <StatusBadge tone="success">Running</StatusBadge>)
+                                                : queues === null ? <StatusBadge tone="neutral">Not known</StatusBadge> : <Skeleton className="h-[22px] w-16 rounded-full" />}
+                                        </td>
                                         <td className="py-1 text-muted-foreground">{health ? age(health.heartbeats?.[name]) : failed ? "—" : <Skeleton className="h-4 w-16" />}</td>
-                                        <td className="py-1 text-right tabular-nums">{counts?.waiting ?? "—"}</td>
+                                        <td className="py-1 text-right tabular-nums">{waiting ?? "—"}</td>
                                         <td className="py-1 text-right tabular-nums">{counts?.active ?? "—"}</td>
                                         <td className="py-1 text-right tabular-nums">{counts?.delayed ?? "—"}</td>
                                         <td className="py-1 text-right tabular-nums">{counts?.failed ?? "—"}</td>
+                                        <td className="py-1 text-right">
+                                            {state && state.paused !== null && onPauseChange ? (
+                                                <Button type="button" size="xs" variant="outline" disabled={!!busyQueue} isLoading={busyQueue === name} onClick={() => onPauseChange(state)} aria-label={`${state.paused ? "Resume" : "Pause"} the ${label} queue`}>
+                                                    {state.paused ? "Resume" : "Pause"}
+                                                </Button>
+                                            ) : queues === undefined && onPauseChange ? <Skeleton className="ml-auto h-7 w-16 rounded-lg" /> : <span className="inline-block h-7 align-middle" aria-hidden />}
+                                        </td>
                                     </tr>
                                 );
                             })}
@@ -129,11 +179,25 @@ export default function FailedJobsPage() {
     const [selected, setSelected] = useState<DeadLetterRow | null>(null);
     // undefined: the first answer hasn't arrived (a placeholder card holds its place); null: it couldn't be read (the card says so).
     const [health, setHealth] = useState<SystemHealth | null | undefined>(undefined);
+    // undefined: not answered yet; null: couldn't be read (no Pause button then: the state isn't known).
+    const [queues, setQueues] = useState<QueueState[] | null | undefined>(undefined);
+    const [busyQueue, setBusyQueue] = useState<string | null>(null);
+    const [reasonDialog, askReason] = useReasonDialog();
+    const nextQueuesSignal = useAbortableRequest();
+
+    // Its own request, so a late answer from before a pause never replaces the one after it.
+    const loadQueues = useCallback(() => {
+        const signal = nextQueuesSignal();
+        return apiFetch<{ queues: QueueState[] }>("/platform-admin/jobs/queues", { signal })
+            .then((data) => setQueues(Array.isArray(data?.queues) ? data.queues : null))
+            .catch((error) => { if (!isAbortError(error) && !signal.aborted) setQueues(null); });
+    }, [nextQueuesSignal]);
 
     const load = useCallback(() => {
         setLoading(true);
         setLoadError(null);
         apiFetch<SystemHealth>("/platform-admin/health").then(setHealth).catch(() => setHealth(null));
+        void loadQueues();
         const params = new URLSearchParams({ limit: String(LIMIT) });
         if (queueName !== ALL) params.set("queueName", queueName);
         if (tenantId !== ALL) params.set("tenantId", tenantId);
@@ -141,9 +205,39 @@ export default function FailedJobsPage() {
             .then((data) => setRows(Array.isArray(data?.rows) ? data.rows : []))
             .catch((error: { message?: string }) => setLoadError(error?.message || "The failed jobs couldn't be loaded."))
             .finally(() => setLoading(false));
-    }, [queueName, tenantId]);
+    }, [queueName, tenantId, loadQueues]);
 
     useEffect(() => { load(); }, [load]);
+
+    const changePause = useCallback(async (queue: QueueState) => {
+        const pausing = !queue.paused;
+        const label = queueLabel(`crm-jobs-${queue.queue}`);
+        const reason = await askReason({
+            title: pausing ? `Pause the ${label} queue?` : `Resume the ${label} queue?`,
+            description: pausing
+                ? pauseQuestion(queue.queue, queue.jobs)
+                : `Its jobs start again${queue.held ? `, beginning with the ${formatCount(queue.held)} that ${queue.held === 1 ? "is" : "are"} waiting` : ""}.`,
+            label: pausing ? "Reason (recorded in the platform audit log)" : "Note (optional, recorded in the platform audit log)",
+            confirmLabel: pausing ? "Pause queue" : "Resume queue",
+            required: pausing,
+            destructive: pausing,
+            validate: (value) => (pausing && value.length < 5 ? "At least 5 characters." : value.length > 500 ? "At most 500 characters." : null),
+            typedConfirmation: pausing ? "PAUSE" : "RESUME",
+        });
+        if (reason === null) return;
+        setBusyQueue(queue.queue);
+        try {
+            await apiFetch("/platform-admin/jobs/queues", { method: "POST", body: JSON.stringify({ queue: queue.queue, paused: pausing, reason, confirmation: pausing ? "PAUSE" : "RESUME" }) });
+            toast.success(pausing ? `${label} queue paused` : `${label} queue resumed`);
+        } catch (caught) {
+            toast.error(pauseErrorText(caught));
+        } finally {
+            setBusyQueue(null);
+            // The counts move with the pause (waiting jobs are held), so both answers are read again.
+            apiFetch<SystemHealth>("/platform-admin/health").then(setHealth).catch(() => setHealth(null));
+            await loadQueues();
+        }
+    }, [askReason, loadQueues]);
 
     useEffect(() => {
         // Only used to show workspace names; ids are shown when this fails.
@@ -194,11 +288,12 @@ export default function FailedJobsPage() {
         <div className="min-w-0">
             <PageHeader
                 title="Failed jobs"
-                description="Background jobs that failed on every retry. Use this to find what broke; jobs can't be retried from here."
+                description="Background jobs that failed on every retry, and the queues they run on. Use this to find what broke; jobs can't be retried from here."
                 meta={loading || loadError ? undefined : <span className="tabular-nums">{rows.length >= LIMIT ? `Latest ${formatCount(LIMIT)}` : `${formatCount(rows.length)} failed`}</span>}
                 secondaryActions={<Button variant="outline" onClick={load} disabled={loading}><RefreshCw className="size-4" />Refresh</Button>}
             />
-            <SystemHealthPanel health={health ?? undefined} failed={health === null} />
+            <SystemHealthPanel health={health ?? undefined} failed={health === null} queues={queues} busyQueue={busyQueue} onPauseChange={changePause} />
+            {reasonDialog}
             {loadError ? <ErrorState description={loadError} onRetry={load} /> : (
                 <DataTable
                     storageKey="platform-admin-failed-jobs-table"

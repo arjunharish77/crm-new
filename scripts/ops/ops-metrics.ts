@@ -5,7 +5,7 @@
 // Counts only: no row content, tenant name or recipient is ever selected. Each query has a timeout;
 // a failed query gives null for that number, which the threshold check reports as unreadable.
 import { queryOneAsSystem } from "@/lib/db/query";
-import { failedJobsLastDay, queueCounts, workerHeartbeats } from "@/lib/server/system-health";
+import { failedJobsLastDay, pausedQueues, queueCounts, workerHeartbeats } from "@/lib/server/system-health";
 import { evaluateOpsThresholds, type OpsMetrics } from "@/lib/server/ops-thresholds";
 
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -22,9 +22,10 @@ async function count(sql: string): Promise<number | null> {
 }
 
 export async function collectOpsMetrics(): Promise<OpsMetrics & { checkedAt: string }> {
-  const [worker, queues, deadLetters24h, outboxOverdue, webhookOutboxOverdue, platformAlertBacklog] = await Promise.all([
+  const [worker, queues, paused, deadLetters24h, outboxOverdue, webhookOutboxOverdue, platformAlertBacklog] = await Promise.all([
     workerHeartbeats(),
     queueCounts().catch(() => null),
+    pausedQueues(),
     failedJobsLastDay(),
     // Legacy connector queue: due for more than 15 minutes and not picked up.
     count(`select count(*)::int as count from "CommunicationOutbox" where status = 'QUEUED' and "nextAttemptAt" <= now() - interval '15 minutes'`),
@@ -40,6 +41,7 @@ export async function collectOpsMetrics(): Promise<OpsMetrics & { checkedAt: str
   return {
     worker: worker.status,
     queues: queues as OpsMetrics["queues"],
+    pausedQueues: paused,
     deadLetters24h,
     outboxOverdue,
     webhookOutboxOverdue,

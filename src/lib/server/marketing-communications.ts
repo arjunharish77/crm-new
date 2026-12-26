@@ -7,7 +7,7 @@ import { query, queryAsSystem, queryOne, type Queryable } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
 import { leadAudienceForList } from "@/lib/repositories/lead-lists-postgres";
 import { countLeadAudienceForTenant, getPendingNbaCountMap, listLeadAudiencePageForTenant, type LeadAudienceQuery } from "@/lib/repositories/leads-postgres";
-import { getCurrentUserById } from "@/lib/repositories/auth-admin-postgres";
+import { getActingUserById } from "@/lib/server/acting-user";
 import { toServerQuery } from "@/components/views/smart-view-server-query";
 import { assertTemplatesSendableForTenant, expandSnippetsForTenant, queueCommunicationForTenant, renderTemplate } from "@/lib/server/communications";
 import { PHONE_TOKEN_ALIASES, withAliases } from "@/lib/phone-token-names";
@@ -15,8 +15,15 @@ import { recordPhoneTokens } from "@/lib/server/phone-tokens";
 import { maskLinkedLead, visibleAddress } from "@/lib/server/record-privacy";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { withTransaction } from "@/lib/db/transaction";
+import { runWithTenantContext } from "@/lib/db/tenant-context";
+import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
+import { createUserNotification } from "@/lib/server/notifications";
 import { EMAIL_ROUTING_SQL, emailRoutingFromRow } from "@/lib/server/comm-email-routing-read";
 import { campaignEmailEngineFor } from "@/lib/communication-routing/email-routing";
+import { campaignPace, legacyStats, whatsAppCampaignRoute, WhatsAppCampaignError } from "@/lib/whatsapp/campaigns";
+import {
+  assertWhatsAppCampaignLaunchable, assertWhatsAppRouteForSave, checkWhatsAppCampaignAudience, feedWhatsAppCampaign, sendWhatsAppCampaignTest, whatsAppCampaignResults, whatsAppCampaignStatusChanged,
+} from "@/lib/server/marketing-whatsapp";
 
 type TenantUser = {
   id: string;
@@ -171,6 +178,15 @@ async function campaignStats(tenantId: string, campaignIds: string[]) {
   return new Map(rows.map((row) => [row.campaignId, row]));
 }
 
+// A campaign through the workspace's own WhatsApp account (W11) has no outbox rows: its figures are read
+// from its chat messages, in the same keys, with the fuller set beside them as `whatsapp`.
+async function withWhatsAppResults<T extends { id: string; channel?: unknown; fallbackConfig?: unknown; stats: any }>(tenantId: string, campaigns: T[]): Promise<T[]> {
+  const ids = campaigns.filter((campaign) => whatsAppCampaignRoute(campaign)).map((campaign) => campaign.id);
+  if (!ids.length) return campaigns;
+  const results = await whatsAppCampaignResults(tenantId, ids);
+  return campaigns.map((campaign) => { const own = results.get(campaign.id); return own ? { ...campaign, stats: legacyStats(own), whatsapp: own } : campaign; });
+}
+
 export async function listMarketingCampaignsForTenant(user: TenantUser) {
   await assertTenantModule(user, "MARKETING");
   const tenantId = requireTenantId(user);
@@ -184,10 +200,15 @@ export async function listMarketingCampaignsForTenant(user: TenantUser) {
   const ids = rows.map((row) => row.id);
   const steps = await listCampaignSteps(tenantId, ids);
   const stats = await campaignStats(tenantId, ids);
-  return rows.map((row) => ({ ...row, steps: steps.get(row.id) ?? [], stats: stats.get(row.id) ?? defaultStats() }));
+  return withWhatsAppResults(tenantId, rows.map((row) => ({ ...row, steps: steps.get(row.id) ?? [], stats: stats.get(row.id) ?? defaultStats() })));
 }
 
-export async function getMarketingCampaignForTenant(user: TenantUser, id: string) {
+/**
+ * `figures: false`: without the results of a campaign through the WhatsApp account. Those are counted from
+ * every recipient's message, so the callers that only need the campaign itself (each round of a launch, a
+ * status re-read, the recipients list) leave them out.
+ */
+export async function getMarketingCampaignForTenant(user: TenantUser, id: string, options: { figures?: boolean } = {}) {
   await assertTenantModule(user, "MARKETING");
   const tenantId = requireTenantId(user);
   const row = await queryOne<any>(
@@ -200,7 +221,8 @@ export async function getMarketingCampaignForTenant(user: TenantUser, id: string
   if (!row) return null;
   const steps = await listCampaignSteps(tenantId, [row.id]);
   const stats = await campaignStats(tenantId, [row.id]);
-  return { ...row, steps: steps.get(row.id) ?? [], stats: stats.get(row.id) ?? defaultStats() };
+  const campaign = { ...row, steps: steps.get(row.id) ?? [], stats: stats.get(row.id) ?? defaultStats() };
+  return options.figures === false ? campaign : (await withWhatsAppResults(tenantId, [campaign]))[0];
 }
 
 function defaultStats() {
@@ -217,7 +239,9 @@ export async function upsertMarketingCampaignForTenant(user: TenantUser, input: 
   const channel = normalizeChannel(input.channel);
   const body = String(input.body ?? "").trim();
   const campaignType = input.campaignType === "DRIP" ? "DRIP" : "BROADCAST";
-  if (!body && campaignType === "BROADCAST" && !input.templateId) throw new Error("CAMPAIGN_BODY_OR_TEMPLATE_REQUIRED");
+  // Through the workspace's own WhatsApp account (W11): the approved template is the message.
+  const accountRoute = whatsAppCampaignRoute({ channel, fallbackConfig: input.fallbackConfig });
+  if (!body && campaignType === "BROADCAST" && !input.templateId && !accountRoute) throw new Error("CAMPAIGN_BODY_OR_TEMPLATE_REQUIRED");
 
   const before = input.id ? await getMarketingCampaignForTenant(user, input.id) : null;
   // B16: a supplied ID must be this workspace's campaign. It is never a way to create a row with a
@@ -241,6 +265,9 @@ export async function upsertMarketingCampaignForTenant(user: TenantUser, input: 
       lockedStatus = locked.status;
     }
     await assertCampaignReferences(tenantId, channel, input, steps, tx);
+    const account = accountRoute ? await assertWhatsAppRouteForSave(tx, tenantId, input) : null;
+    // The route belongs to a WhatsApp campaign only; on another channel a left-over one is dropped.
+    const { whatsapp: _route, ...otherConfig } = (input.fallbackConfig ?? {}) as Record<string, unknown>;
     const saved = await queryOne<any>(
       `insert into "MarketingCampaign"
         (id, "tenantId", name, description, channel, "campaignType", "audienceType", "audienceConfig", "templateId",
@@ -278,15 +305,15 @@ export async function upsertMarketingCampaignForTenant(user: TenantUser, input: 
         campaignType,
         normalizeAudienceType(input.audienceType),
         input.audienceConfig ?? {},
-        input.templateId || null,
-        input.providerConfigId || null,
-        input.senderIdentityId || null,
+        account ? null : input.templateId || null,
+        account ? null : input.providerConfigId || null,
+        account ? null : input.senderIdentityId || null,
         input.subject || null,
-        body,
+        account ? account.body : body,
         input.tokens ?? {},
         input.utmDefaults ?? {},
-        input.fallbackConfig ?? {},
-        Number(input.throttlePerMinute || 60),
+        account ? { ...otherConfig, whatsapp: accountRoute } : otherConfig,
+        account ? campaignPace(input.throttlePerMinute) : Number(input.throttlePerMinute || 60),
         input.quietHours ?? { enabled: true, start: "21:00", end: "09:00" },
         input.scheduledAt || null,
         user.id,
@@ -451,7 +478,11 @@ export async function updateMarketingCampaignStatusForTenant(user: TenantUser, i
   // Resuming (PAUSED -> RUNNING) clears the suspension markers, so the campaign screen stops
   // showing "kept paused" and a later suspension starts clean.
   if (before.status === "PAUSED" && status === "RUNNING") {
-    updates.push(`"launchState" = nullif(coalesce("launchState", '{}'::jsonb) - 'pausedBySuspension' - 'statusBeforeSuspension' - 'keptPausedAfterSuspension' - 'suspendedDays', '{}'::jsonb)`);
+    // The person who launched it has left: the one who resumes it carries the launch on, with their own access.
+    const startedBy = (before.launchState as Partial<LaunchState> | null)?.startedBy;
+    const takesOver = !!startedBy && !(await activeLauncher(tenantId, startedBy));
+    if (takesOver) values.push(user.id);
+    updates.push(`"launchState" = nullif((coalesce("launchState", '{}'::jsonb) - 'pausedBySuspension' - 'statusBeforeSuspension' - 'keptPausedAfterSuspension' - 'suspendedDays' - 'launcherLeft' - 'hold' - 'waiting')${takesOver ? ` || jsonb_build_object('startedBy', $${values.length}::text)` : ""}, '{}'::jsonb)`);
   }
   if (options.launchState) {
     values.push(options.launchState);
@@ -472,15 +503,23 @@ export async function updateMarketingCampaignStatusForTenant(user: TenantUser, i
     values,
   );
   if (!row) throw new Error("CAMPAIGN_STATUS_CHANGED");
+  // Through the WhatsApp account: a pause holds what is still queued, Resume lets it go, a stop closes it.
+  await whatsAppCampaignStatusChanged(user, before, status);
   const after = row ? await getMarketingCampaignForTenant(user, row.id) : null;
   await createAuditLog(user as any, "UPDATE", "MARKETING_CAMPAIGN", id, before, after, { status }).catch(() => undefined);
   return after;
 }
 
-export async function previewMarketingCampaignAudienceForTenant(user: TenantUser, input: Pick<CampaignInput, "audienceType" | "audienceConfig" | "channel">) {
+export async function previewMarketingCampaignAudienceForTenant(user: TenantUser, input: Pick<CampaignInput, "audienceType" | "audienceConfig" | "channel" | "fallbackConfig" | "throttlePerMinute" | "quietHours">) {
   await assertTenantModule(user, "MARKETING");
   const channel = normalizeChannel(input.channel);
   const records = await resolveAudience(user, normalizeAudienceType(input.audienceType), input.audienceConfig ?? {}, channel, 100);
+  // Through the workspace's own WhatsApp account (W11): who gets the template and who is left out, with reasons.
+  const accountRoute = whatsAppCampaignRoute({ channel, fallbackConfig: input.fallbackConfig });
+  const audience = accountRoute ? await campaignAudience(user, normalizeAudienceType(input.audienceType), input.audienceConfig ?? {}, channel) : null;
+  const whatsapp = accountRoute
+    ? await checkWhatsAppCampaignAudience(user, { id: "", name: null, channel, fallbackConfig: input.fallbackConfig, throttlePerMinute: input.throttlePerMinute, quietHours: input.quietHours ?? null }, audience?.kind === "leads" ? audience.query : null)
+    : null;
 
   // "Recommendation surfaces... marketing campaign audience builder" (gap checklist: "NBA
   // recommendation surfaces") -- this screen has no persistent per-record detail view the way
@@ -501,15 +540,25 @@ export async function previewMarketingCampaignAudienceForTenant(user: TenantUser
     item.entityType === "LEAD" ? { ...item, pendingNbaCount: pendingNbaMap.get(String(item.entityId)) ?? 0 } : item,
   );
 
-  return { count: records.total, sample: sampleWithNba, recipientsWithPendingNba, sampledLeadCount: leadIds.length };
+  return { count: records.total, sample: sampleWithNba, recipientsWithPendingNba, sampledLeadCount: leadIds.length, ...(whatsapp ? { whatsapp } : {}) };
 }
 
-export async function sendMarketingCampaignTestForTenant(user: TenantUser, id: string, recipient: string) {
+/**
+ * A test send. `recipient`: a typed-in address or number (the older routes). `leadId`: one of the person's own
+ * leads, for a campaign through the workspace's WhatsApp account (owner's answer 13): a message needs a lead's
+ * chat there, so a typed-in number is still refused.
+ */
+export async function sendMarketingCampaignTestForTenant(user: TenantUser, id: string, recipient: string, leadId?: string | null, requestKey?: string | null) {
   const tenantId = requireTenantId(user);
   await assertModuleEnabled(tenantId, "MARKETING", { isPlatformAdmin: user.isPlatformAdmin });
   const campaign = await getMarketingCampaignForTenant(user, id);
   if (!campaign) throw new Error("MARKETING_CAMPAIGN_NOT_FOUND");
   assertLegacyCampaign(campaign);
+  if (whatsAppCampaignRoute(campaign)) {
+    if (!leadId) throw new WhatsAppCampaignError("WHATSAPP_CAMPAIGN_NO_TEST");
+    return sendWhatsAppCampaignTest(user, campaign, leadId, requestKey ?? null);
+  }
+  if (!recipient) throw new Error("TEST_RECIPIENT_REQUIRED");
   await assertLegacyEmailLaunchAllowed(tenantId, campaign.channel);
   await assertTemplatesSendableForTenant(tenantId, [campaign.templateId]);
   const queued = await queueCommunicationForTenant(user, {
@@ -594,6 +643,7 @@ export async function launchMarketingCampaignForTenant(user: TenantUser, id: str
   }
   await assertLegacyEmailLaunchAllowed(tenantId, campaign.channel);
   await assertTemplatesSendableForTenant(tenantId, [campaign.templateId, ...(campaign.steps ?? []).map((step: any) => step.templateId)]);
+  await assertWhatsAppCampaignLaunchable(user, campaign);
   // The audience first: if it can't be worked out, the campaign isn't marked running.
   const audience = await campaignAudience(user, campaign.audienceType, campaign.audienceConfig ?? {}, campaign.channel);
   const total = await countCampaignAudience(user, audience);
@@ -608,7 +658,7 @@ export async function launchMarketingCampaignForTenant(user: TenantUser, id: str
       await updateMarketingCampaignStatusForTenant(user, id, "RUNNING", { launchState: state, expect: { status: campaign.status, launchStartedAt: launchStartedAt(campaign) } });
     } catch (error) {
       if (!(error instanceof Error && error.message === "CAMPAIGN_STATUS_CHANGED")) throw error;
-      const latest = await getMarketingCampaignForTenant(user, id);
+      const latest = await getMarketingCampaignForTenant(user, id, { figures: false });
       const joined = Boolean(latest && ["RUNNING", "COMPLETED"].includes(latest.status) && latest.launchState && launchStartedAt(latest) !== launchStartedAt(campaign));
       if (!joined) throw error; // paused, cancelled or edited meanwhile: a real conflict
       alreadyLaunched = true;
@@ -618,7 +668,7 @@ export async function launchMarketingCampaignForTenant(user: TenantUser, id: str
   let inProgress = !run.done;
   if (inProgress) {
     // Another runner of the same launch may hold the lease, or may have finished it already.
-    const latest = await getMarketingCampaignForTenant(user, id);
+    const latest = await getMarketingCampaignForTenant(user, id, { figures: false });
     inProgress = latest?.status === "RUNNING" && !(latest.launchState as LaunchState | null)?.done;
   }
   const stats = await campaignStats(tenantId, [id]);
@@ -648,7 +698,7 @@ async function continueCampaignLaunch(user: TenantUser, id: string, options: { t
   if (!claimed) return { queued: 0, done: false };
   let state = claimed.launchState;
 
-  const campaign = await getMarketingCampaignForTenant(user, id);
+  const campaign = await getMarketingCampaignForTenant(user, id, { figures: false });
   if (!campaign) return { queued: 0, done: false };
   const audience = await campaignAudience(user, campaign.audienceType, campaign.audienceConfig ?? {}, campaign.channel);
   // Snippets expand once in the campaign's own text, before each recipient's values are filled in.
@@ -667,8 +717,19 @@ async function continueCampaignLaunch(user: TenantUser, id: string, options: { t
   let queuedThisRun = 0;
   let done = false;
   const failureStreak: Array<{ entityType: string; entityId: string }> = [];
+  // Through the workspace's own WhatsApp account (W11): each lead gets a message in its chat, a minute's
+  // worth a round (marketing-whatsapp.ts). The lease, the error note and the completion below are shared.
+  const accountRoute = !!whatsAppCampaignRoute(campaign);
   try {
-    while (true) {
+    if (accountRoute) {
+      const fed = await feedWhatsAppCampaign(user, campaign, state, audience.kind === "leads" ? audience.query : null, options);
+      // Paused, stopped or held meanwhile: nothing more to write.
+      if (fed.stopped) return { queued: fed.queued, done: false };
+      state = fed.state;
+      queuedThisRun = fed.queued;
+      done = fed.done;
+    }
+    while (!accountRoute) {
       const batch = await campaignAudienceBatch(user, audience, campaign.channel, state.afterId, LAUNCH_BATCH);
       if (!batch.items.length && !batch.lastId) {
         done = true;
@@ -786,14 +847,17 @@ async function continueCampaignLaunch(user: TenantUser, id: string, options: { t
   }
 
   if (done) {
-    await query(`update "MarketingCampaign" set "launchState" = $3 where "tenantId" = $1 and id = $2`, [tenantId, id, { ...state, done: true, leaseUntil: null, completedAt: new Date().toISOString() }]);
+    // Only while it is still running: a pause that landed during this round must not leave a paused campaign
+    // marked done (after Resume it would stay "running" for ever and never be picked up again).
+    const marked = await queryOne<{ id: string }>(`update "MarketingCampaign" set "launchState" = $3 where "tenantId" = $1 and id = $2 and status = 'RUNNING' returning id`, [tenantId, id, { ...state, done: true, leaseUntil: null, completedAt: new Date().toISOString() }]);
+    if (!marked) return { queued: queuedThisRun, done: false };
     try {
       await updateMarketingCampaignStatusForTenant(user, id, "COMPLETED");
     } catch (error) {
       // Final-gate R2: another runner of this same launch (a request racing the worker) completed it first.
       // That is the outcome this run wanted: a no-op, not a failure. Anything else is still an error.
       if (!(error instanceof Error && error.message === "CAMPAIGN_STATUS_CHANGED")) throw error;
-      const latest = await getMarketingCampaignForTenant(user, id);
+      const latest = await getMarketingCampaignForTenant(user, id, { figures: false });
       if (latest?.status !== "COMPLETED") throw error;
     }
   } else {
@@ -802,10 +866,41 @@ async function continueCampaignLaunch(user: TenantUser, id: string, options: { t
   return { queued: queuedThisRun, done };
 }
 
+/**
+ * The person whose access the launch uses has left. It used to be skipped on every run: five such
+ * campaigns stopped every launch in the CRM, and nobody was told (BE-16). It is paused, and the admins
+ * hear about it; whoever resumes it takes the launch over (updateMarketingCampaignStatusForTenant).
+ */
+async function pauseCampaignWithoutLauncher(row: { id: string; tenantId: string }) {
+  await runWithTenantContext({ tenantId: row.tenantId, userId: null, roleId: null }, async () => {
+    const paused = await queryOne<{ name: string | null }>(
+      `update "MarketingCampaign" set status = 'PAUSED', "launchState" = "launchState" || $3::jsonb, "updatedAt" = now()
+       where "tenantId" = $1 and id = $2 and status = 'RUNNING' returning name`,
+      [row.tenantId, row.id, { lastError: "CAMPAIGN_LAUNCHER_LEFT", lastErrorAt: new Date().toISOString(), launcherLeft: true }]);
+    if (!paused) return;
+    const admins = await query<{ id: string }>(
+      `select u.id from "User" u join "Role" r on r.id = u."roleId"
+       where u."tenantId" = $1 and u."deletedAt" is null and coalesce(u.status, 'ACTIVE') = 'ACTIVE' and ${TENANT_ADMIN_ROLE_SQL}`, [row.tenantId]);
+    for (const admin of admins) {
+      await createUserNotification({
+        tenantId: row.tenantId, userId: admin.id, category: "MARKETING", title: "A campaign was paused",
+        message: `"${paused.name ?? "A campaign"}" was paused before everyone got it, because the person who launched it no longer has an account. Resume it to send the rest.`,
+        data: { event: "CAMPAIGN_LAUNCHER_LEFT", campaignId: row.id },
+      }).catch(() => undefined);
+    }
+  });
+}
+
+// The person who launched a campaign, or null once their account is off, removed or no longer in this workspace.
+async function activeLauncher(tenantId: string, userId: string) {
+  const person = await getActingUserById(userId) as (Awaited<ReturnType<typeof getActingUserById>> & { status?: string | null; deletedAt?: unknown }) | null;
+  return person && person.tenantId === tenantId && !person.deletedAt && (person.status ?? "ACTIVE") === "ACTIVE" ? person : null;
+}
+
 // Worker: carries on launches that didn't finish in their request, as the person who launched.
 export async function processDueCampaignLaunches(limit = 5, timeBudgetMs = 45_000) {
-  const due = await queryAsSystem<{ id: string; tenantId: string; startedBy: string }>(
-    `select c.id, c."tenantId", c."launchState"->>'startedBy' as "startedBy"
+  const due = await queryAsSystem<{ id: string; tenantId: string; startedBy: string; channel: string; fallbackConfig: unknown }>(
+    `select c.id, c."tenantId", c."launchState"->>'startedBy' as "startedBy", c.channel, c."fallbackConfig"
      from "MarketingCampaign" c
      join "Tenant" t on t.id = c."tenantId" and t.status = 'ACTIVE'
      where c.status = 'RUNNING' and c.engine = 'LEGACY' and (c."launchState"->>'done') = 'false'
@@ -816,9 +911,14 @@ export async function processDueCampaignLaunches(limit = 5, timeBudgetMs = 45_00
   );
   let processed = 0;
   for (const row of due) {
-    const launcher = await getCurrentUserById(row.startedBy);
-    if (!launcher || launcher.tenantId !== row.tenantId) continue;
-    await continueCampaignLaunch(launcher as TenantUser, row.id, { timeBudgetMs }).catch((error) => {
+    const launcher = await activeLauncher(row.tenantId, row.startedBy);
+    if (!launcher) {
+      await pauseCampaignWithoutLauncher(row).catch((error) => console.error("Couldn't pause a campaign whose launcher left", { campaignId: row.id, error: redactForLog(error instanceof Error ? error.message : String(error)) }));
+      continue;
+    }
+    // A campaign through the WhatsApp account runs inside its workspace, like every other WhatsApp job.
+    const run = () => continueCampaignLaunch(launcher as TenantUser, row.id, { timeBudgetMs });
+    await (whatsAppCampaignRoute(row) ? runWithTenantContext({ tenantId: row.tenantId, userId: launcher.id, roleId: (launcher as { roleId?: string | null }).roleId ?? null }, run) : run()).catch((error) => {
       console.error("Campaign launch batch failed", { campaignId: row.id, error: redactForLog(error instanceof Error ? error.message : String(error)) });
     });
     processed += 1;

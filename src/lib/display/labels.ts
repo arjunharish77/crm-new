@@ -75,6 +75,8 @@ export const PLATFORM_ACTION_LABELS: Record<string, string> = {
   PLATFORM_PASSWORD_RESET_REQUESTED: "Password reset requested",
   PLATFORM_SIGN_IN: "Signed in",
   PLATFORM_SIGN_IN_FAILED: "Sign-in failed",
+  PLATFORM_ACCOUNT_LOCKED: "Account locked after wrong passwords",
+  PLATFORM_SIGN_IN_UNKNOWN_EMAIL: "Sign-in failed: no account has this email",
   PLATFORM_SUSPICIOUS_SIGN_IN: "Signed in from a new network",
   PLATFORM_MFA_ENROLLED: "Two-factor sign-in turned on",
   PLATFORM_MFA_DISABLED: "Two-factor sign-in turned off",
@@ -159,6 +161,8 @@ export const PLATFORM_ACTION_LABELS: Record<string, string> = {
   COMMUNICATION_REPUTATION_RESTRICTED: "Workspace marketing paused",
   COMMUNICATION_REPUTATION_WARMUP_CHANGED: "Email warm-up changed",
   COMMUNICATION_REPUTATION_SETTINGS_CHANGED: "Email reputation limits changed",
+  JOB_QUEUE_PAUSED: "Job queue paused",
+  JOB_QUEUE_RESUMED: "Job queue resumed",
 };
 export const platformActionLabel = (value: unknown) => lookup(PLATFORM_ACTION_LABELS, value);
 

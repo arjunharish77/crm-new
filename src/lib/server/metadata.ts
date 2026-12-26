@@ -1,4 +1,5 @@
 import { formFieldType } from "@/lib/custom-field-types";
+import { ruleFieldsFromRows } from "@/lib/field-rules";
 import { listCustomFieldDefinitions } from "@/lib/repositories/custom-field-values-postgres";
 
 const BASE_GROUP = [{ id: "default", name: "General Information" }];
@@ -62,7 +63,9 @@ export async function getObjectMetadataForTenant(objectName: string, tenantId: s
   const metadata = getObjectMetadata(objectName);
   if (!metadata || !tenantId || (metadata.name !== "lead" && metadata.name !== "opportunity")) return metadata;
   const definitions = await listCustomFieldDefinitions(tenantId, metadata.name === "lead" ? "LEAD" : "OPPORTUNITY", null);
-  const customFields = definitions.map((field) => ({
+  // `rules` and `dependsOn`: the field's validation rules and the dropdown its choices depend on
+  // (MH-18), so the form can filter and flag before the server refuses. Null when none are set.
+  const customFields = ruleFieldsFromRows(definitions).map((field) => ({
     id: field.id,
     key: field.key,
     label: field.label,
@@ -70,6 +73,8 @@ export async function getObjectMetadataForTenant(objectName: string, tenantId: s
     isRequired: !!field.isRequired,
     isCustom: true,
     options: Array.isArray(field.options) ? field.options : [],
+    rules: field.rules,
+    dependsOn: field.dependsOn,
   }));
   return { ...metadata, fields: [...metadata.fields, ...customFields] };
 }

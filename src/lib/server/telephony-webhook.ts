@@ -227,10 +227,10 @@ async function handleNewInboundCall(actor: TenantUser, tenantId: string, config:
         externalUrl: externalPopupUrl(settings, { callLogId: String(callLog.id), fromNumber: phoneNumber, leadId }),
         providerName: providerDisplayName(settings),
       };
-      const { getCurrentUserById } = await import("@/lib/repositories/auth-admin-postgres");
+      const { getActingUserById } = await import("@/lib/server/acting-user");
       for (const userId of recipients.userIds) {
         // TR-I2: each recipient sees only the records they could open (record scope + field masking).
-        const viewer = await getCurrentUserById(userId).catch(() => null);
+        const viewer = await getActingUserById(userId).catch(() => null);
         if (!viewer || viewer.tenantId !== tenantId) continue;
         const visible = await scopeInboundCallerContext(viewer as any, context).catch(() => null);
         if (!visible) continue;

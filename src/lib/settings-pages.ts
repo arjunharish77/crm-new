@@ -1,6 +1,8 @@
 import type { LucideIcon } from "lucide-react";
 import { Mail, MessageCircle, MessageSquareText } from "lucide-react"; // Messaging & AI: Email, WhatsApp, SMS
-import { PanelLeft } from "lucide-react"; // Record details (22 Dec 2026)
+import { PanelLeft, Trash2 } from "lucide-react"; // Record details (22 Dec 2026)
+import { FileDown, LogIn } from "lucide-react"; // Sign-in activity, Export activity (25 Dec 2026)
+import { UserSearch } from "lucide-react"; // Access check (25 Dec 2026)
 import {
     AudioLines, Bot, Boxes, Briefcase, Building2, ClipboardCheck, Compass, Copy, FileText, Fingerprint, GitBranch, GraduationCap, Handshake,
     ImageUp, KeyRound, Layers, LayoutTemplate, LifeBuoy, ListChecks, Megaphone, Network, Palette, Percent, PhoneCall, PlugZap, ScrollText, ShieldAlert,
@@ -32,7 +34,7 @@ export const SETTINGS_GROUPS: Array<{ key: SettingsGroupKey; title: string; desc
     { key: "workspace", title: "Workspace", description: "Company name, time zone, logo and the modules in your plan.", icon: Building2 },
     { key: "access", title: "Users & access", description: "People, teams, roles, partners and what each can see.", icon: Users },
     { key: "security", title: "Security & compliance", description: "Approvals, audit log, privacy requests, API keys and sign-in networks.", icon: ShieldCheck },
-    { key: "data", title: "Data model", description: "Fields, lead statuses, opportunity stages, activity types and duplicates.", icon: Table2 },
+    { key: "data", title: "Data model", description: "Fields, lead statuses, opportunity stages, activity types, duplicates and the recycle bin.", icon: Table2 },
     { key: "automation", title: "Sales automation", description: "Who gets new records, scoring, playbooks and task deadlines.", icon: GitBranch },
     { key: "calling", title: "Calling", description: "Phone system, call outcomes, scripts and calling campaigns.", icon: Headset },
     { key: "service", title: "Service desk", description: "Case types, queues, service levels and the knowledge base.", icon: LifeBuoy },
@@ -55,24 +57,28 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     { group: "access", title: "Users", href: `${base}/access/users`, icon: Users, description: "Invite people, change their role and team, and turn off accounts.", keywords: ["invite", "people", "members", "deactivate", "manager"] },
     { group: "access", title: "Teams", href: `${base}/access/teams`, icon: UsersRound, description: "Who works together: what they can see, their queues and their reports. Each person is in one team.", keywords: ["queue", "members"] },
     { group: "access", title: "Roles & permissions", href: `${base}/access/roles`, icon: ShieldCheck, description: "Module access, record access and field permissions.", keywords: ["role", "permission templates", "field permissions", "access"] },
+    { group: "access", title: "Access check", href: `${base}/access/review`, icon: UserSearch, description: "What one person can see and do, and which role, template or setting decides it.", keywords: ["effective permissions", "permission review", "who can see", "what can they see", "why can't", "access review", "hidden fields"] },
     { group: "access", title: "Sales groups", href: `${base}/access/sales-groups`, icon: Layers, description: "Extra groupings across teams, for assignment rules, permission templates and reports." },
     { group: "access", title: "Partners", href: `${base}/access/partners`, icon: Handshake, description: "Partner organisations and their sign-ins.", gate: { module: "PARTNERS" } },
     { group: "access", title: "User provisioning (SCIM)", href: `${base}/access/provisioning`, icon: UserCog, description: "Create and remove users from your identity provider.", keywords: ["scim", "sso", "okta", "azure"], gate: { feature: "apiAccessEnabled" } },
 
     { group: "security", title: "Admin approvals", href: `${base}/security/approvals`, icon: ShieldAlert, description: "Sensitive admin changes waiting for a second admin. Payouts, campaigns and exports wait in My work › Approvals.", keywords: ["privileged actions", "four eyes", "approvals"] },
     { group: "security", title: "Audit log", href: `${base}/security/audit-log`, icon: ScrollText, description: "Who changed what, and when.", keywords: ["audit", "history", "legal hold"] },
+    { group: "security", title: "Sign-in activity", href: `${base}/security/sign-in-activity`, icon: LogIn, description: "Failed sign-ins, lockouts and sign-ins from new addresses.", keywords: ["login", "log in", "login failures", "failed login", "lockout", "locked out", "password reset", "two-factor", "sessions"] },
+    { group: "security", title: "Export activity", href: `${base}/security/export-activity`, icon: FileDown, description: "Who exported or downloaded data, how much, and who approved it.", keywords: ["exports", "downloads", "who exported", "export log", "data taken out"] },
     { group: "security", title: "Data privacy requests", href: `${base}/security/privacy-requests`, icon: Fingerprint, description: "Export or erase a person's data on request.", keywords: ["gdpr", "dpdp", "erasure", "export"] },
     { group: "security", title: "Export rules", href: `${base}/security/export-rules`, icon: FileLock, description: "Fields that make an export wait for an admin's approval.", keywords: ["sensitive fields", "exports", "approval"] },
     { group: "security", title: "API keys", href: `${base}/security/api-keys`, icon: KeyRound, description: "Keys for the developer API.", keywords: ["token", "developer"], gate: { feature: "apiAccessEnabled" } },
     { group: "security", title: "Sign-in networks", href: `${base}/security/networks`, icon: Network, description: "Only allow sign-in from your organisation's networks.", keywords: ["ip", "ip address", "allowlist", "whitelist", "ip restrictions", "cidr", "vpn", "office network"] },
 
-    { group: "data", title: "Objects & fields", href: `${base}/data/fields`, icon: Table2, description: "Custom fields on leads, opportunities and activities, and fields per type.", keywords: ["custom fields", "fields"] },
+    { group: "data", title: "Objects & fields", href: `${base}/data/fields`, icon: Table2, description: "Custom fields on leads, opportunities and activities, and fields per type.", keywords: ["custom fields", "fields", "validation rules", "dependent dropdown", "dependent picklist"] },
     { group: "data", title: "Record details", href: `${base}/data/record-details`, icon: PanelLeft, description: "Which fields the Lead Details and Opportunity Details boxes show on record pages.", keywords: ["key facts", "lead details", "opportunity details", "summary", "layout"] },
     { group: "data", title: "Lead statuses", href: `${base}/data/lead-statuses`, icon: Tags, description: "The statuses a lead moves through, and which count as converted or lost." },
     { group: "data", title: "Opportunity types & stages", href: `${base}/data/opportunity-types`, icon: Briefcase, description: "Opportunity types, their stages and win probability.", keywords: ["pipeline", "stages"] },
     { group: "data", title: "Activity types", href: `${base}/data/activity-types`, icon: ClipboardCheck, description: "Calls, meetings and the other activities people log." },
     { group: "data", title: "Product catalog", href: `${base}/data/catalog`, icon: GraduationCap, description: "Products and programmes you sell.", gate: { module: "PRODUCT_CATALOG" } },
     { group: "data", title: "Duplicates", href: `${base}/data/duplicates`, icon: Copy, description: "Duplicate rules, and duplicates to review and merge.", keywords: ["dedupe", "merge", "duplicate rules"] },
+    { group: "data", title: "Recycle bin", href: `${base}/data/recycle-bin`, icon: Trash2, description: "Deleted leads and opportunities, kept for 30 days so an admin can restore them.", keywords: ["trash", "deleted", "restore", "undelete", "undo delete", "bin"] },
 
     { group: "automation", title: "Assignment rules", href: `${base}/automation/assignment-rules`, icon: GitBranch, description: "Who new leads and opportunities go to.", keywords: ["routing", "round robin", "distribution"] },
     { group: "automation", title: "Lead scoring", href: `${base}/automation/lead-scoring`, icon: Sparkles, description: "Scoring rules for leads." },
@@ -95,7 +101,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     { group: "messaging", title: "Email", href: `${base}/messaging/email`, icon: Mail, description: "Setup, sending domain, senders, routing, approvals, the unsubscribe page, suppressed addresses, credits and alerts.", keywords: ["email setup", "checklist", "email domains", "dkim", "spf", "dns", "verify", "email senders", "from", "reply-to", "personal sender", "shared sender", "email routing", "routing rules", "default sender", "email campaign approvals", "approval rules", "email preferences", "unsubscribe", "opt out", "postal address", "suppression", "bounce", "complaint", "email credits", "quota", "balance", "email alerts", "low credits", "smtp", "mail server", "plain-text templates", "provider", "connector", "channels", "email, sms & whatsapp"] },
     // No module gate: the provider that sends WhatsApp campaigns is for every workspace. The chat's own
     // parts (accounts, templates, chat rules) are tabs the page shows only with COMMUNICATIONS_WHATSAPP.
-    { group: "messaging", title: "WhatsApp", href: `${base}/messaging/whatsapp`, icon: MessageCircle, description: "Your WhatsApp Business accounts and numbers, templates, messages from unknown numbers, and the provider for campaigns.", keywords: ["whatsapp", "meta", "chat", "templates", "waba", "unknown numbers", "partner logins", "chat rules", "webhook", "provider", "campaigns", "connector", "channels", "email, sms & whatsapp"] },
+    { group: "messaging", title: "WhatsApp", href: `${base}/messaging/whatsapp`, icon: MessageCircle, description: "Your WhatsApp Business accounts and numbers, templates, messages from unknown numbers, and the provider for campaigns.", keywords: ["whatsapp", "meta", "chat", "templates", "waba", "unknown numbers", "partner logins", "chat rules", "webhook", "connection log", "meta events", "connection health", "provider", "campaigns", "connector", "channels", "email, sms & whatsapp"] },
     { group: "messaging", title: "SMS", href: `${base}/messaging/sms`, icon: MessageSquareText, description: "The provider that sends your SMS, and its message templates.", keywords: ["sms", "text message", "provider", "templates", "sender id", "connector", "channels", "email, sms & whatsapp"] },
     { group: "messaging", title: "Sending limits", href: `${base}/messaging/sending-limits`, icon: Gauge, description: "How many Marketing campaign, journey and automation messages one person can get, and no-marketing dates. Communications email campaigns aren't limited here.", keywords: ["frequency limits", "fatigue", "caps", "frequency", "quiet dates", "blackout", "exclusion"], gate: { module: "MARKETING" } },
     { group: "messaging", title: "Snippets", href: `${base}/messaging/snippets`, icon: TextQuote, description: "Reusable text, such as a signature or footer, for message templates.", keywords: ["message snippets", "snippets", "signature", "footer", "templates", "email", "sms", "whatsapp"] },

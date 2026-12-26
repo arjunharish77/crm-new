@@ -1,3 +1,4 @@
+import { createObjectDefinition } from "@/lib/repositories/object-definitions";
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, type Queryable } from "@/lib/db/query";
 import { listOpportunityTypesForTenant } from "@/lib/repositories/opportunities-postgres";
@@ -204,14 +205,7 @@ export async function getObjectId(user: TenantUser, client?: Queryable) {
     client,
   );
   if (existing?.id) return existing.id;
-  const id = randomUUID();
-  const now = new Date().toISOString();
-  await queryOne(
-    'insert into "ObjectDefinition" (id, "tenantId", name, label, "isCustom", "createdAt", "updatedAt") values ($1, $2, $3, $4, false, $5, $5) returning id',
-    [id, user.tenantId, "activity", "Activity", now],
-    client,
-  );
-  return id;
+  return createObjectDefinition(user.tenantId, "activity", "Activity", client);
 }
 
 export async function listActivityTypesForTenant(user: TenantUser) {
@@ -290,6 +284,10 @@ export async function assertActivityTypeSelectable(user: TenantUser, typeId: unk
   if (type.isSystem) throw new Error("ACTIVITY_TYPE_SYSTEM");
 }
 
+// Whether the lead has a number that can be dialled, for "Call" in a list. The number itself isn't sent:
+// the server dials from the record.
+const LEAD_CAN_BE_CALLED = `(coalesce(phone, '') <> '' and "phoneReviewReason" is null) as "canBeCalled"`;
+
 async function rowsByIds(table: string, columns: string, ids: string[], tenantId?: string | null) {
   if (!ids.length) return [];
   return query<any>(
@@ -329,7 +327,7 @@ async function hydrateActivities(user: TenantUser, activities: any[]) {
   const [types, users, leads, opportunities, audits, opportunityTypes, customValues] = await Promise.all([
     listActivityTypesForTenant(user),
     rowsByIds("User", "id, name, email", userIds),
-    rowsByIds("Lead", 'id, name, email, company, status, source, score, "ownerId", "createdAt", "updatedAt"', leadIds, user.tenantId),
+    rowsByIds("Lead", 'id, name, email, company, status, source, score, "ownerId", "createdAt", "updatedAt", ' + LEAD_CAN_BE_CALLED, leadIds, user.tenantId),
     rowsByIds("Opportunity", 'id, "leadId", "opportunityTypeId", "stageId", title, amount, priority, "ownerId", "createdAt", "updatedAt"', opportunityIds, user.tenantId),
     activityIds.length
       ? query<any>(

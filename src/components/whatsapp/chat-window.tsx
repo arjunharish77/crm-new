@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { Minus, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/common/empty-state";
@@ -18,6 +19,7 @@ import { apiFetch } from "@/lib/api";
 import { formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { cn } from "@/lib/utils";
 import { kindName, timeLeft, type ChatNumber, type ChatSummary, type ChatView } from "@/lib/whatsapp/chat-types";
+import { INBOX_PATH } from "@/lib/whatsapp/inbox";
 
 const VIEW_NAMES: Record<ChatView, string> = { MINE: "Mine", UNREAD: "Unread", UNKNOWN: "Not leads yet", ALL: "All" };
 // An admin looks after the whole workspace, so theirs opens on every chat.
@@ -98,7 +100,9 @@ function ChatList({ onChat, onClose, canSend, views, view, setView, term, setTer
     return (
         <>
             <header className="flex items-center gap-1 border-b py-2 pl-4 pr-2">
-                <h2 className="min-w-0 flex-1 text-base font-semibold">WhatsApp</h2>
+                <h2 className="min-w-0 text-base font-semibold">WhatsApp</h2>
+                {/* The full page: every list, the team's chats and assigning. The window closes so it doesn't cover the page. */}
+                <span className="min-w-0 flex-1 pl-2"><Link href={INBOX_PATH} onClick={onClose} className="rounded-sm text-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Open inbox</Link></span>
                 {canSend ? <Button size="sm" variant="outline" aria-expanded={picking} onClick={() => setPicking((current) => !current)}><Plus className="size-4" aria-hidden />New chat</Button> : null}
                 <IconButton label="Close" onClick={onClose}><Minus className="size-4" /></IconButton>
             </header>

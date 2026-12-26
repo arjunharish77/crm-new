@@ -21,6 +21,7 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import { apiFetch } from "@/lib/api";
+import { TEMPLATE_ASSIGN_HINT } from "@/lib/template-fields";
 import { Role, User } from "@/types/user";
 import { isValidUserPhone, USER_PHONE_ERROR } from "@/lib/user-phone";
 import { buildUserEditPatch } from "@/lib/user-edit-patch";
@@ -65,14 +66,17 @@ interface FieldProps {
     label: string;
     htmlFor?: string;
     error?: string;
+    /** One line of help under the field. */
+    hint?: string;
     children: ReactNode;
 }
 
-function Field({ label, htmlFor, error, children }: FieldProps) {
+function Field({ label, htmlFor, error, hint, children }: FieldProps) {
     return (
         <div className="space-y-2">
             <Label htmlFor={htmlFor}>{label}</Label>
             {children}
+            {hint ? <p id={htmlFor ? `${htmlFor}-hint` : undefined} className="text-xs text-muted-foreground">{hint}</p> : null}
             {error ? <p className="text-xs text-destructive">{error}</p> : null}
         </div>
     );
@@ -329,12 +333,12 @@ export function EditUserDialog({
                     name="permissionTemplateId"
                     control={control}
                     render={({ field }) => (
-                        <Field htmlFor="edit-permission-template-override" label="Permission template override">
+                        <Field htmlFor="edit-permission-template-override" label="Permission template override" hint={TEMPLATE_ASSIGN_HINT}>
                             <Select
                                 value={field.value || NONE_VALUE}
                                 onValueChange={(value) => field.onChange(value === NONE_VALUE ? "" : value)}
                             >
-                                <SelectTrigger id="edit-permission-template-override" className="w-full">
+                                <SelectTrigger id="edit-permission-template-override" className="w-full" aria-describedby="edit-permission-template-override-hint">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>

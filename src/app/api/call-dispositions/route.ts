@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { listCallDispositionsForTenant, logCallDispositionForTenant, DispositionInputError } from "@/lib/server/dispositions";
-import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { CAMPAIGN_MEMBER_MESSAGES } from "@/lib/server/call-campaigns";
+import { badRequest, forbidden, serverError, unauthorized, userMessage } from "@/lib/server/http";
 
 export async function GET(request: Request) {
   try {
@@ -34,8 +35,11 @@ export async function POST(request: Request) {
     if (error instanceof Error && error.message === "DISPOSITION_OUTCOME_NOT_FOUND") return badRequest("Disposition outcome not found");
     if (error instanceof Error && error.message === "CALL_LOG_NOT_FOUND") return badRequest("Call not found");
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden("You can't log an outcome for this call");
+    if (error instanceof Error && error.message === "CALL_CAMPAIGN_MEMBER_FORBIDDEN") return userMessage(CAMPAIGN_MEMBER_MESSAGES.CALL_CAMPAIGN_MEMBER_FORBIDDEN, 403);
+    if (error instanceof Error && error.message === "CALL_CAMPAIGN_MEMBER_NOT_FOUND") return userMessage(CAMPAIGN_MEMBER_MESSAGES.CALL_CAMPAIGN_MEMBER_NOT_FOUND, 404);
     if (error instanceof Error && error.message === "LEAD_NOT_FOUND") return badRequest("Lead not found or not accessible");
     if (error instanceof Error && error.message === "OPPORTUNITY_NOT_FOUND") return badRequest("Opportunity not found or not accessible");
+    if (error instanceof Error && error.message === "DISPOSITION_ACTIVITY_NOT_FOUND") return badRequest("Activity not found on this lead or opportunity");
     if (error instanceof DispositionInputError) return badRequest(error.userMessage);
     if (error instanceof Error && error.message === "DISPOSITION_SUB_OUTCOME_REQUIRED") return badRequest("Choose a sub-outcome for this outcome.");
     if (error instanceof Error && error.message.startsWith("DISPOSITION_FIELD_REQUIRED:")) {

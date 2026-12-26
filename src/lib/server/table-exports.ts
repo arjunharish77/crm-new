@@ -23,7 +23,7 @@ export const isTableExport = (value: unknown): value is TableExportKey => TABLE_
 
 /** The lead details each file carries, for the workspace's export approval rules. */
 export const TABLE_EXPORT_CONTACTS: Record<TableExportKey, string[]> = {
-  CASES: ["name", "email", "phone"], APPLICATIONS: ["name"], CALL_LOGS: ["phone"], VOICE_BOT_CALLS: ["name", "phone"], METRIC_RECORDS: ["name"],
+  CASES: ["name", "email", "phone"], APPLICATIONS: ["name"], CALL_LOGS: ["phone"], VOICE_BOT_CALLS: ["name", "phone"], METRIC_RECORDS: ["name"], WHATSAPP_MESSAGES: ["name", "phone"],
 };
 
 /** The rows a file holds, and the cut when there were more. */
@@ -131,6 +131,18 @@ const TABLES: Record<TableExportKey, Table> = {
       })));
       const { REPORT_ROW_CAP } = await import("@/lib/server/reporting-query");
       return { rows, cut: result.meta.partial ? { kind: "records", most: REPORT_ROW_CAP } : null };
+    },
+  },
+  // Communications › WhatsApp log (W17): the filtered log, read through the page's own query, so the same
+  // chats, hidden numbers and names apply. WhatsApp must be on and the person able to read chats.
+  WHATSAPP_MESSAGES: {
+    allowed: async (user) => {
+      const { inTenant, requireWhatsApp } = await import("@/lib/server/whatsapp/access");
+      return inTenant(user as any, (tx) => requireWhatsApp(tx, user as any, "read")).then(() => true, () => false);
+    },
+    async rows(user, params, chosen) {
+      const { messageLogFileRows } = await import("@/lib/server/whatsapp/message-log");
+      return messageLogFileRows(user, params, READ_ROWS, chosen);
     },
   },
 };

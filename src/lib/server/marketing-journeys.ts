@@ -2,6 +2,7 @@ import { assertModuleEnabled, assertTenantModule } from "@/lib/server/module-ent
 import { randomUUID } from "crypto";
 import { createAuditLog } from "@/lib/server/crm";
 import { query, queryOne, execute, queryAsSystem } from "@/lib/db/query";
+import { runWithTenantContext } from "@/lib/db/tenant-context";
 import {
   createAutomationForTenant,
   getAutomationForTenant,
@@ -14,10 +15,11 @@ import { leadAudienceForList } from "@/lib/repositories/lead-lists-postgres";
 import { countLeadAudienceForTenant, listLeadAudiencePageForTenant, type LeadAudienceQuery } from "@/lib/repositories/leads-postgres";
 import { toServerQuery } from "@/components/views/smart-view-server-query";
 import { countOpportunityAudienceForTenant, listOpportunityAudienceIdsForTenant } from "@/lib/repositories/opportunities-postgres";
-import { getCurrentUserById } from "@/lib/repositories/auth-admin-postgres";
+import { getActingUserById } from "@/lib/server/acting-user";
 import { hideContactsInValue, isFieldHidden } from "@/lib/server/record-privacy";
 import { isSuppressed, isOptedOut } from "@/lib/server/communications";
 import { createUserNotification } from "@/lib/server/notifications";
+import { toldRecently } from "@/lib/server/told-recently";
 
 type TenantUser = {
   id: string;
@@ -1115,21 +1117,29 @@ export function assertCanLaunchJourneys(user: TenantUser) {
 // Cross-tenant worker job: notifies each AT_RISK journey's creator, matching the alerting
 // pattern already used for stale unassigned cases (alertStaleUnassignedCases).
 // WP07 (F04): BACKGROUND_JOB, disposition B -- worker-invoked, cross-tenant by its own comment.
-export async function alertDegradedJourneys(limit = 100) {
-  const journeys = await queryAsSystem<any>(`select id, "tenantId", name, "createdBy" from "MarketingJourney" where status = 'ACTIVE' limit $1`, [limit]);
+// Told once a week per journey: one failed step keeps a journey at risk, and it used to be told every
+// minute. A different part of the journeys comes first on each run, and one that can't be checked (its
+// workspace switched journeys off, say) doesn't end the run for the others (BE-16).
+export async function alertDegradedJourneys(limit = 200) {
+  const journeys = await queryAsSystem<any>(
+    `select j.id, j."tenantId", j.name, j."createdBy" from "MarketingJourney" j join "Tenant" t on t.id = j."tenantId" and t.status = 'ACTIVE'
+     where j.status = 'ACTIVE' and j."createdBy" is not null order by md5(j.id || $2) limit $1`, [limit, new Date().toISOString()]);
   let alerted = 0;
   for (const journey of journeys) {
-    const health = await getJourneyHealthForTenant({ id: "journey-health-worker", tenantId: journey.tenantId }, journey.id);
-    if (health?.status !== "AT_RISK" || !journey.createdBy) continue;
-    await createUserNotification({
-      tenantId: journey.tenantId,
-      userId: journey.createdBy,
-      title: "Marketing journey needs attention",
-      message: `Journey "${journey.name}" is AT_RISK -- stuck automation jobs or a high delivery failure rate detected.`,
-      data: { entityType: "MARKETING_JOURNEY", entityId: journey.id },
-      category: "MARKETING",
+    await runWithTenantContext({ tenantId: journey.tenantId, userId: null, roleId: null }, async () => {
+      if (await toldRecently({ userId: journey.createdBy, type: "JOURNEY_AT_RISK", key: "entityId", id: journey.id, hours: 7 * 24 })) return;
+      const health = await getJourneyHealthForTenant({ id: "journey-health-worker", tenantId: journey.tenantId }, journey.id);
+      if (health?.status !== "AT_RISK") return;
+      await createUserNotification({
+        tenantId: journey.tenantId,
+        userId: journey.createdBy,
+        title: "Marketing journey needs attention",
+        message: `Some steps of the journey "${journey.name}" failed or are stuck, or many of its messages weren't delivered. Open the journey to see what happened.`,
+        data: { event: "JOURNEY_AT_RISK", entityType: "MARKETING_JOURNEY", entityId: journey.id },
+        category: "MARKETING",
+      });
+      alerted += 1;
     }).catch(() => undefined);
-    alerted += 1;
   }
   return { checked: journeys.length, alerted };
 }
@@ -1146,7 +1156,7 @@ export async function processDueJourneyEnrollmentRefresh() {
   );
   let processed = 0;
   for (const journey of journeys) {
-    const pendingBy = journey.enrollmentPending?.by ? await getCurrentUserById(String(journey.enrollmentPending.by)) : null;
+    const pendingBy = journey.enrollmentPending?.by ? await getActingUserById(String(journey.enrollmentPending.by)) : null;
     const actor = pendingBy && pendingBy.tenantId === journey.tenantId ? (pendingBy as TenantUser) : { id: "journey-worker", tenantId: journey.tenantId };
     await enrollAudienceIntoJourney(actor, journey.id, { timeBudgetMs: 45_000 }).catch(() => undefined);
     processed += 1;

@@ -7,6 +7,7 @@ import { Lead } from "@/types/leads";
 import { DynamicFormRenderer } from "@/components/common/DynamicFormRenderer";
 import { DynamicField } from "@/components/forms/dynamic-field";
 import { ErrorState } from "@/components/common/error-state";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { DuplicateLeadNotice } from "@/components/leads/duplicate-lead-notice";
 import { DUPLICATE_DRAFT_FIELDS } from "@/lib/lead-duplicate-check";
@@ -18,6 +19,13 @@ interface LeadFormProps {
     initialData?: Partial<Lead>;
     onSuccess: (lead?: any) => void;
     onCancel: () => void;
+    /** Where a new lead is saved, when not the leads list's own address (a WhatsApp chat makes the lead and links itself to it in one step). */
+    saveUrl?: string;
+    /**
+     * The phone number is filled in by the server and can't be changed here: what to show in its place
+     * (the number, or words for a person who may not see numbers) and a line saying where it comes from.
+     */
+    fixedPhone?: { text: string; help: string };
 }
 
 /** The phone takes the form's full width (country and number side by side); long text fields are the full-width ones. */
@@ -26,7 +34,7 @@ export function leadFormMetadata<T extends { fields?: any[] } | null>(metadata: 
     return { ...metadata, fields: metadata.fields.map((field) => (field.key === "phone" && !field.isCustom ? { ...field, type: "TEXTAREA" } : field)) };
 }
 
-export function LeadForm({ initialData, onSuccess, onCancel }: LeadFormProps) {
+export function LeadForm({ initialData, onSuccess, onCancel, saveUrl, fixedPhone }: LeadFormProps) {
     const { metadata: fetched, loading, error, retry } = useObjectMetadata("lead");
     const metadata = useMemo(() => leadFormMetadata(fetched), [fetched]);
     const sources = useLeadSources();
@@ -36,7 +44,16 @@ export function LeadForm({ initialData, onSuccess, onCancel }: LeadFormProps) {
     if (error || !metadata) return <ErrorState description="Form fields could not be loaded." onRetry={retry} />;
 
     const fieldOverrides = {
-        phone: ({ field, control, errors, watch }: any) => (
+        phone: ({ field, control, errors, watch }: any) => fixedPhone ? (
+            <>
+                <div className="min-w-0 space-y-1.5">
+                    <Label htmlFor="lead-form-phone-fixed">{field.label}</Label>
+                    <Input id="lead-form-phone-fixed" value={fixedPhone.text} readOnly aria-describedby="lead-form-phone-fixed-help" className="bg-muted/50" />
+                    <p id="lead-form-phone-fixed-help" className="text-xs text-muted-foreground">{fixedPhone.help}</p>
+                </div>
+                {isNew ? <DuplicateLeadNotice draft={Object.fromEntries(DUPLICATE_DRAFT_FIELDS.map((name) => [name, watch(name)]))} /> : null}
+            </>
+        ) : (
             <>
                 <Controller
                     name="phone"
@@ -69,6 +86,7 @@ export function LeadForm({ initialData, onSuccess, onCancel }: LeadFormProps) {
             metadata={metadata}
             initialData={initialData}
             fieldOverrides={fieldOverrides}
+            saveUrl={saveUrl}
             onSuccess={onSuccess}
             onCancel={onCancel}
         />

@@ -122,8 +122,9 @@ See [../BACKLOG.md](../BACKLOG.md) for priorities. Every item, with its source:
 - Not done by choice: moving Email setup first in the Communications nav (audit "consider"); IN-04 "See all" link (judged misleading by Batch A/B). Not checked in a browser yet: the trend chart and the new screens (owner browser check owed).
 
 **Product follow-ups (not built)**
-- Subject field in the Views "Send message" row action (P2 ledger 16 Dec; Piece 2 report).
-- Email setup checklist: visible warning for a missing DMARC record (P2 ledger 15 Dec).
+- ~~Subject on the email's line in the lead's Activity tab~~ done 25 Dec 2026 (locally tested; owner's request): the compact line shows the subject, then "Latest activity: …". For client-domain email the subject used to exist only in the sealed copy; from this release `createSendIntent` also keeps it in `CommunicationOutbox.subject` (the body still isn't kept there). Emails sent before the release show their subject only in the preview.
+- ~~Subject field in the Views "Send message" row action~~ done 25 Dec 2026 (locally tested): Subject is required for an email and kept to one line of 200 characters.
+- ~~Email setup checklist: warning for a missing DMARC record~~ done 25 Dec 2026 (locally tested): an optional line for verified domains, "to do" when "Check now" found none; it never blocks sending.
 - Invitations/system mail from client domains — new feature idea, not decided (P2 ledger 16 Dec).
 - IN-04 "See all" link from the Integrations outbox to email reports — needs a product call (Batch A+B report).
 - Tenant-side UNKNOWN_ACCEPTANCE resolution action (F8, G-W17); tenant action for `needsManualDecision` rows; "configurable significant events"; domain/tenant pause notifications (WP-L, G-W17).

@@ -134,11 +134,13 @@ export const MODULE_HEALTH_CHECKS: Record<string, Check[]> = {
   ],
   AI_COPILOT: [
     // Same condition the AI assistant refuses to run without.
+    // (Failure rate: a request still running is stored as FAILED with a marker, ai-spend.ts; it is left out.)
     { kind: "SETUP_INCOMPLETE", message: "No AI provider is enabled.", action: { label: "Set up the AI assistant", href: "/dashboard/settings/messaging/ai-assistant" },
       sql: exists(`select 1 from "AiProviderSettings" where "tenantId" = $1 and enabled and "providerMode" <> 'DISABLED' and "endpointUrl" is not null`) },
+    // An admin's "Test connection" is left out: trying out a wrong key is not people's AI requests failing.
     { kind: "FAILURE_RATE", noun: "AI requests", action: { label: "Check the AI provider", href: "/dashboard/settings/messaging/ai-assistant" },
       sql: `select count(*) filter (where status = 'FAILED')::int as failed, count(*) filter (where status = 'SUCCESS')::int as succeeded
-            from "AiUsageLog" where "tenantId" = $1 and status in ('FAILED', 'SUCCESS') and "createdAt" > now() - ${FAILURE_WINDOW}` },
+            from "AiUsageLog" where "tenantId" = $1 and status in ('FAILED', 'SUCCESS') and "errorMessage" is distinct from 'AI_REQUEST_IN_PROGRESS' and module <> 'CONNECTION_TEST' and "createdAt" > now() - ${FAILURE_WINDOW}` },
   ],
   DISTRIBUTION: [
     { kind: "SETUP_INCOMPLETE", message: "No active assignment rule yet.", action: { label: "Create an assignment rule", href: "/dashboard/settings/automation/assignment-rules" },

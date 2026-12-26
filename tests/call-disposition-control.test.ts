@@ -20,7 +20,7 @@ vi.mock("@/lib/repositories/activities-postgres", () => activitiesRepo);
 vi.mock("@/lib/repositories/tasks-postgres", () => ({ createTaskForTenant: vi.fn().mockResolvedValue({ id: "task-1" }) }));
 vi.mock("@/lib/repositories/automations-postgres", () => automations);
 vi.mock("@/lib/server/call-queues", () => ({ removeCallFromQueue: vi.fn() }));
-vi.mock("@/lib/server/call-campaigns", () => ({ recordCallCampaignAttemptOutcome: vi.fn() }));
+vi.mock("@/lib/server/call-campaigns", () => ({ recordCallCampaignAttemptOutcome: vi.fn(), assertCanLogCampaignMemberOutcome: vi.fn() }));
 vi.mock("@/lib/server/call-log-access", () => ({ getCallLogForUser: vi.fn() }));
 vi.mock("@/lib/server/module-entitlements", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/server/module-entitlements")>()),

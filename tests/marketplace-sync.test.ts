@@ -15,13 +15,17 @@ const crmMocks = vi.hoisted(() => ({
   updateLeadForTenant: vi.fn(),
   updateOpportunityForTenant: vi.fn(),
   listLeadsForTenant: vi.fn(),
-  listOpportunitiesForTenant: vi.fn(),
+  listOpportunitiesForTenantByType: vi.fn(),
 }));
 const notificationMocks = vi.hoisted(() => ({ createUserNotification: vi.fn().mockResolvedValue(undefined) }));
 
 vi.mock("@/lib/db/query", () => dbMocks);
 vi.mock("@/lib/server/module-entitlements", () => moduleMocks);
 vi.mock("@/lib/server/crm", () => crmMocks);
+// The reader's own records, as a where clause: the tenant, then the sync's own conditions.
+const ownRecords = vi.hoisted(() => async () => ({ sql: 'where "tenantId" = $1', values: ["tenant-a"] as unknown[] }));
+vi.mock("@/lib/repositories/leads-postgres", async (original) => ({ ...(await original<typeof import("@/lib/repositories/leads-postgres")>()), leadListWhere: vi.fn(ownRecords) }));
+vi.mock("@/lib/repositories/opportunities-postgres", async (original) => ({ ...(await original<typeof import("@/lib/repositories/opportunities-postgres")>()), opportunityListWhere: vi.fn(ownRecords) }));
 vi.mock("@/lib/server/notifications", () => notificationMocks);
 
 import {
@@ -237,7 +241,7 @@ describe("runSyncForInstall", () => {
     dbMocks.query.mockReset().mockResolvedValue([]);
     dbMocks.execute.mockReset().mockResolvedValue(0);
     crmMocks.listLeadsForTenant.mockReset();
-    crmMocks.listOpportunitiesForTenant.mockReset();
+    crmMocks.listOpportunitiesForTenantByType.mockReset();
     notificationMocks.createUserNotification.mockReset().mockResolvedValue(undefined);
     vi.unstubAllGlobals();
   });
@@ -266,53 +270,101 @@ describe("runSyncForInstall", () => {
     expect(String(updateCall?.[0])).toContain("'FAILED'");
   });
 
-  it("pushes only records updated since lastSyncedAt, mapped, to the app's webhookUrl, and records a SUCCESS run", async () => {
-    dbMocks.queryOne
-      .mockResolvedValueOnce({ installId: "install-1", syncDirection: "CRM_TO_APP", enabledModules: ["leads"], lastSyncedAt: "2026-01-01T00:00:00.000Z" })
-      .mockResolvedValueOnce({ tenantId: "tenant-a", appId: "app-1" })
-      .mockResolvedValueOnce({ webhookUrl: "https://example.com/sync", name: "Test App" })
-      .mockResolvedValueOnce({ signingSecret: encryptSecretAtRest("sign-1", { purpose: "marketplace.signing_secret", tenantId: "tenant-1" }) })
-      .mockResolvedValueOnce(null); // incrementSyncCount existing-row lookup
-    dbMocks.query
-      .mockResolvedValueOnce([]) // field mappings for leads
-      ;
-    crmMocks.listLeadsForTenant.mockResolvedValueOnce({
-      data: [
-        { id: "lead-1", name: "Old", updatedAt: "2025-12-01T00:00:00.000Z" },
-        { id: "lead-2", name: "New", updatedAt: "2026-01-05T00:00:00.000Z" },
-      ],
+  // The database as the sync reads it: the config with its place, the install, the app, and the changes in order.
+  type Change = { id: string; at: string };
+  function prime(options: { config?: Record<string, unknown>; changes?: Change[]; signingSecret?: string | null; grants?: Array<{ moduleKey: string; scope: string }> }) {
+    const changes = options.changes ?? [];
+    dbMocks.queryOne.mockImplementation(async (sql: string) => {
+      const text = String(sql);
+      if (text.includes('from "TenantAppSyncConfig" c join "TenantAppInstall"')) return { installId: "install-1", syncDirection: "CRM_TO_APP", enabledModules: ["leads"], syncedThrough: "2026-01-01T00:00:00.000000Z", connectedAt: "2025-06-01T00:00:00.000000Z", readAt: "2026-02-01T00:00:00.000000Z", lastSyncStatus: "OK", ...options.config };
+      if (text.includes('from "TenantAppInstall" where id = $1')) return { id: "install-1", tenantId: "tenant-a", appId: "app-1", recordAccess: "ALL", ownerUserId: null, fieldPermissions: null };
+      if (text.includes('from "MarketplaceApp"')) return { webhookUrl: "https://example.com/sync", name: "Test App" };
+      if (text.includes('from "TenantAppSecret"')) return { signingSecret: options.signingSecret ?? null };
+      if (text.includes('from "User"')) return { id: "owner-1" };
+      return null;
     });
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    dbMocks.query.mockImplementation(async (sql: string, values: unknown[] = []) => {
+      const text = String(sql);
+      if (text.includes('from "TenantAppPermissionGrant"')) return options.grants ?? [{ moduleKey: "leads", scope: "read" }];
+      if (!text.includes('from "Lead"')) return [];
+      const [, since, until, afterAt, afterId] = values as string[];
+      return changes.filter((change) => change.at > since && change.at <= until && (!afterAt || change.at > afterAt || (change.at === afterAt && change.id > afterId))).slice(0, 200);
+    });
+    crmMocks.listLeadsForTenant.mockImplementation(async (_user: unknown, _page: number, _limit: number, _filters: unknown, only: { extraWhere: { values: [string[]] } }) => ({ data: only.extraWhere.values[0].map((id) => ({ id, name: `Lead ${id}` })) }));
+    const bodies: Array<{ records: Array<{ id: string }> }> = [];
+    const fetchMock = vi.fn(async (_url: string, init: { body: string }) => { bodies.push(JSON.parse(init.body)); return { ok: true }; });
     vi.stubGlobal("fetch", fetchMock);
+    const saved = () => dbMocks.execute.mock.calls.find((call) => String(call[0]).includes('update "TenantAppSyncConfig"'))!;
+    return { bodies, fetchMock, saved };
+  }
+  const at = (second: number, micros = "000000") => `2026-01-05T00:00:${String(second).padStart(2, "0")}.${micros}Z`;
+
+  it("sends the records changed since the app had everything, signed, and moves its place to now", async () => {
+    const app = prime({ changes: [{ id: "lead-1", at: "2025-12-01T00:00:00.000000Z" }, { id: "lead-2", at: at(1) }], signingSecret: encryptSecretAtRest("sign-1", { purpose: "marketplace.signing_secret", tenantId: "tenant-1" }) });
 
     const result = await runSyncForInstall("install-1");
 
-    expect(result).toMatchObject({ recordsSynced: 1, status: "SUCCESS" });
-    const [url, options] = fetchMock.mock.calls[0];
+    expect(result).toMatchObject({ recordsSynced: 1, status: "SUCCESS", more: false });
+    const [url, options] = app.fetchMock.mock.calls[0] as unknown as [string, { headers: Record<string, string> }];
     expect(url).toBe("https://example.com/sync");
-    const body = JSON.parse(options.body);
-    expect(body.records).toHaveLength(1);
-    expect(body.records[0].id).toBe("lead-2");
+    expect(app.bodies[0].records.map((record) => record.id)).toEqual(["lead-2"]);
     expect(options.headers["x-app-signature"]).toBeTruthy();
-
+    expect(app.saved()[1]).toEqual(["2026-02-01T00:00:00.000000Z", null, "install-1"]);
     const runInsert = dbMocks.execute.mock.calls.find((c) => String(c[0]).includes('insert into "TenantAppSyncRun"'));
     expect(runInsert?.[1]).toEqual(expect.arrayContaining(["tenant-a", "install-1", "SUCCESS", 1]));
   });
 
-  it("records a FAILED run and notifies when the push fails and notifyOnFailure is true", async () => {
-    dbMocks.queryOne
-      .mockResolvedValueOnce({ installId: "install-1", syncDirection: "CRM_TO_APP", enabledModules: ["leads"], lastSyncedAt: null, notifyOnFailure: true })
-      .mockResolvedValueOnce({ tenantId: "tenant-a", appId: "app-1" })
-      .mockResolvedValueOnce({ webhookUrl: "https://example.com/sync", name: "Test App" })
-      .mockResolvedValueOnce({ signingSecret: null })
-      .mockResolvedValueOnce({ id: "owner-1" }); // owner lookup for notification
-    dbMocks.query.mockResolvedValueOnce([]);
-    crmMocks.listLeadsForTenant.mockResolvedValueOnce({ data: [{ id: "lead-1", name: "X", updatedAt: "2026-01-01T00:00:00.000Z" }] });
+  it("a newly connected app gets what changed since it was connected", async () => {
+    const app = prime({ config: { syncedThrough: null, connectedAt: at(2) }, changes: [{ id: "before", at: at(1) }, { id: "after", at: at(3) }] });
+    await runSyncForInstall("install-1");
+    expect(app.bodies.flatMap((body) => body.records.map((record) => record.id))).toEqual(["after"]);
+  });
+
+  it("sends nothing of a part of the CRM the app was not allowed to read, and reads as the app does", async () => {
+    const app = prime({ grants: [{ moduleKey: "opportunities", scope: "write" }], changes: [{ id: "lead-1", at: at(1) }] });
+    expect(await runSyncForInstall("install-1")).toMatchObject({ recordsSynced: 0, status: "SUCCESS" });
+    expect(app.fetchMock).not.toHaveBeenCalled();
+
+    const allowed = prime({ changes: [{ id: "lead-1", at: at(1) }] });
+    dbMocks.queryOne.mockImplementation(((previous) => async (sql: string, values?: unknown[]) => String(sql).includes('from "TenantAppInstall" where id = $1')
+      ? { id: "install-1", tenantId: "tenant-a", appId: "app-1", recordAccess: "OWN", ownerUserId: "rep-1", fieldPermissions: { leads: { email: "hidden" } } } : previous(sql, values))(dbMocks.queryOne.getMockImplementation()!));
+    await runSyncForInstall("install-1");
+    expect(allowed.fetchMock).toHaveBeenCalledTimes(1);
+    expect(crmMocks.listLeadsForTenant.mock.calls.at(-1)![0]).toMatchObject({ recordScopeActorId: "rep-1", role: { permissions: { recordAccess: "OWN", fieldPermissions: { leads: { email: "hidden" } } } } });
+  });
+
+  it("sends every change, 200 at a time, and stops at 1,000 with more to send", async () => {
+    const changes = Array.from({ length: 1300 }, (_, index) => ({ id: `lead-${String(index).padStart(4, "0")}`, at: `2026-01-05T00:${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}.000000Z` }));
+    const app = prime({ changes });
+
+    const result = await runSyncForInstall("install-1");
+
+    expect(result).toMatchObject({ recordsSynced: 1000, status: "SUCCESS", more: true });
+    expect(app.bodies.map((body) => body.records.length)).toEqual([200, 200, 200, 200, 200]);
+    expect(app.bodies.flatMap((body) => body.records.map((record) => record.id))).toEqual(changes.slice(0, 1000).map((change) => change.id));
+    // Its place is the last record sent, and the row says there is more.
+    expect(app.saved()[1]).toEqual([changes[999].at, "MORE_TO_SEND", "install-1"]);
+  });
+
+  it("at the limit, still sends the records changed at the same moment as the last one", async () => {
+    const changes = [...Array.from({ length: 1150 }, (_, index) => ({ id: `bulk-${String(index).padStart(4, "0")}`, at: at(5, "123456") })), { id: "later", at: at(6) }];
+    const app = prime({ changes });
+
+    const result = await runSyncForInstall("install-1");
+
+    expect(result).toMatchObject({ recordsSynced: 1150, more: true });
+    expect(app.saved()[1]).toEqual([at(5, "123456"), "MORE_TO_SEND", "install-1"]);
+  });
+
+  it("a run that fails leaves the place where it was, and tells once", async () => {
+    const app = prime({ config: { notifyOnFailure: true }, changes: [{ id: "lead-1", at: at(1) }] });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 500 }));
 
     const result = await runSyncForInstall("install-1");
 
     expect(result.status).toBe("FAILED");
+    expect(String(app.saved()[0])).not.toContain('"lastSyncedAt"');
+    expect(app.saved()[1]).toEqual(["HTTP 500", "install-1"]);
     expect(notificationMocks.createUserNotification).toHaveBeenCalledWith(expect.objectContaining({ tenantId: "tenant-a", userId: "owner-1", title: "App sync failed" }));
   });
 });
@@ -342,12 +394,22 @@ describe("dryRunSync", () => {
   });
 
   it("computes a preview without ever calling execute (no delivery, no run row written)", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce({ id: "install-1", appId: "app-1" }).mockResolvedValueOnce({ syncDirection: "CRM_TO_APP", enabledModules: ["leads"], lastSyncedAt: null });
-    crmMocks.listLeadsForTenant.mockResolvedValueOnce({ data: [{ id: "lead-1", name: "Jane", updatedAt: "2026-01-01T00:00:00.000Z" }] });
+    dbMocks.queryOne.mockImplementation(async (sql: string) => {
+      const text = String(sql);
+      if (text.includes('from "TenantAppInstall" where "tenantId"')) return { id: "install-1", appId: "app-1" };
+      if (text.includes('from "TenantAppInstall" where id = $1')) return { id: "install-1", tenantId: "tenant-a", appId: "app-1", recordAccess: "ALL", ownerUserId: null, fieldPermissions: null };
+      if (text.includes('from "TenantAppSyncConfig" c join')) return { syncDirection: "CRM_TO_APP", enabledModules: ["leads", "opportunities"], syncedThrough: null, connectedAt: "2026-01-01T00:00:00.000000Z", readAt: "2026-02-01T00:00:00.000000Z" };
+      return null;
+    });
+    dbMocks.query.mockImplementation(async (sql: string) => (String(sql).includes('from "TenantAppPermissionGrant"') ? [{ moduleKey: "leads", scope: "read" }] : []));
+    crmMocks.listLeadsForTenant.mockResolvedValueOnce({ data: [{ id: "lead-1", name: "Jane" }], meta: { total: 3 } });
 
     const result = await dryRunSync(user, "install-1");
 
-    expect(result.preview.leads.count).toBe(1);
+    // Counted as the app reads, for the changes since it was connected; nothing of a part it may not read.
+    expect(crmMocks.listLeadsForTenant.mock.calls[0][4]).toEqual({ extraWhere: { sql: expect.stringContaining('"updatedAt" > $1'), values: ["2026-01-01T00:00:00.000000Z", "2026-02-01T00:00:00.000000Z"] } });
+    expect(result.preview).toEqual({ leads: { count: 3, sample: { id: "lead-1", name: "Jane" } }, opportunities: { count: 0, sample: null } });
+    expect(crmMocks.listOpportunitiesForTenantByType).not.toHaveBeenCalled();
     expect(dbMocks.execute).not.toHaveBeenCalled();
   });
 });

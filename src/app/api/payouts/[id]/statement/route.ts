@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { generatePayoutStatementCsv, getPayoutBreakdownForPartner } from "@/lib/server/payouts";
 import { forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { recordDirectDownload } from "@/lib/server/download-audit";
 
 export async function GET(
   request: Request,
@@ -15,6 +16,8 @@ export async function GET(
       return NextResponse.json({ message: "Payout not found" }, { status: 404 });
     }
     const csv = await generatePayoutStatementCsv(user, id);
+    // Shown in Settings › Security & compliance › Export activity (owner decision 10, 25 Dec 2026).
+    await recordDirectDownload(user, "PAYOUT_STATEMENT", id, { rows: Array.isArray(breakdown.ledgerEntries) ? breakdown.ledgerEntries.length : null });
     const friendlyName = (breakdown.cycle.cycleLabel || id).replace(/[^a-zA-Z0-9._-]/g, "-");
     return new NextResponse(csv, {
       headers: {

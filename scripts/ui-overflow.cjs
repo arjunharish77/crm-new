@@ -38,6 +38,8 @@ module.exports = (page) => page.evaluate(() => {
       for (let node = text.parentElement; node && node !== document.body; node = node.parentElement) {
         const style = getComputedStyle(node);
         if (style.textOverflow === "ellipsis") break;
+        // A box that scrolls sideways (every Table does) keeps its text within reach.
+        if (["auto", "scroll"].includes(style.overflowX) && node.scrollWidth > node.clientWidth) break;
         if (!["hidden", "clip"].includes(style.overflowX)) continue;
         const clip = node.getBoundingClientRect();
         if (clip.width <= 1 || clip.height <= 1) break; // screen-reader-only text, hidden on purpose

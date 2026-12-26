@@ -5,12 +5,13 @@ import { canSeeReport } from "@/lib/report-access";
 import type { CallReportKey } from "@/lib/call-report-keys";
 import { effectiveTenantFeatures } from "@/lib/tenant-provisioning";
 import { voiceBotAccess } from "@/lib/voice-bot-access-level";
+import type { WhatsAppReportKey } from "@/lib/whatsapp/reports";
 
 // The inbuilt reports as people see them (UI review 23 Dec 2026, R18): plain names, one sentence
 // each, and groups by what the reader is looking for. Keys and endpoints are unchanged, so links in
 // scheduled emails keep working.
 
-export const REPORT_GROUPS = ["Sales", "Team", "Calls and activity", "Service", "Marketing", "Email", "Money", "Data quality and trends"] as const;
+export const REPORT_GROUPS = ["Sales", "Team", "Calls and activity", "Service", "Marketing", "Email", "WhatsApp", "Money", "Data quality and trends"] as const;
 export type ReportGroup = (typeof REPORT_GROUPS)[number];
 
 export type InbuiltReportOption = {
@@ -30,6 +31,9 @@ const report = (value: string, label: string, category: ReportGroup, slug: strin
 
 // The call, disposition and counsellor reports share one endpoint.
 const callReport = (key: CallReportKey, label: string, description: string, category: ReportGroup = "Calls and activity") => report(key, label, category, `calls/${key}`, description, { module: "TELEPHONY" });
+
+// The WhatsApp reports share one endpoint too; they need WhatsApp switched on for the workspace (owner decision W17).
+const whatsAppReport = (key: WhatsAppReportKey, label: string, description: string) => report(key, label, "WhatsApp", `whatsapp/${key}`, description, { module: "COMMUNICATIONS_WHATSAPP" });
 
 export const INBUILT_REPORT_OPTIONS: InbuiltReportOption[] = [
     report("funnel_conversion_by_stage", "Pipeline by stage", "Sales", "funnel-by-stage", "How many opportunities are at each stage, what they are worth, and how many were won or lost.", { feature: "opportunityEnabled" }),
@@ -78,6 +82,14 @@ export const INBUILT_REPORT_OPTIONS: InbuiltReportOption[] = [
     report("sender_reputation", "Message delivery by channel", "Marketing", "sender-reputation", "Messages sent, failed and bounced on each channel, with the main reasons."),
 
     ...EMAIL_REPORT_KEYS.map((key) => ({ value: key, label: EMAIL_REPORT_DATASETS[key].label, category: "Email" as const, endpoint: `/reports/inbuilt/email/${key}`, description: EMAIL_REPORT_DATASETS[key].description })),
+
+    whatsAppReport("whatsapp_messages", "WhatsApp messages", "Messages sent, delivered, read, replied to and received, by day, by our number and by source."),
+    whatsAppReport("whatsapp_templates", "WhatsApp templates", "How each template does: sent, and its delivery, read, reply and failure rates."),
+    whatsAppReport("whatsapp_people", "WhatsApp by person and team", "Messages sent and received for each person and team."),
+    whatsAppReport("whatsapp_failures", "WhatsApp messages not delivered", "Why messages weren't delivered, most common reason first."),
+    whatsAppReport("whatsapp_reply_times", "WhatsApp reply times", "How long customers waited for a person's reply, by the clock and in working hours, and how many chats are waiting now."),
+    whatsAppReport("whatsapp_opt_outs", "WhatsApp opt-outs", "STOP replies and leads marked Do not WhatsApp, day by day."),
+    whatsAppReport("whatsapp_billing", "WhatsApp billing categories", "How many messages fall in each of Meta's billing categories. Counts only, no amounts."),
 
     report("commission_payout_summary", "Commission and payouts", "Money", "commission-payout-summary", "Commission earned, paid and still to pay, for each partner.", { feature: "payoutsEnabled" }),
     report("payout_disputes", "Payout disputes", "Money", "more/payout_disputes", "Disputes raised, how long they took to decide, and payouts on hold.", { feature: "payoutsEnabled" }),

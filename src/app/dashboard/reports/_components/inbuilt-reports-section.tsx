@@ -21,6 +21,7 @@ import { StandardDialog } from "@/components/common/standard-dialog";
 import { PageHeader, type PageHeaderMenuItem } from "@/components/layout/page-header";
 import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { EmailReportGroupBySelect, emailReportParams } from "@/components/communications/reports/email-report-panel";
+import { WhatsAppReportFilters, whatsAppReportParams, type WhatsAppReportChoice } from "@/components/whatsapp/reports/report-filters";
 import { useDrilldown } from "@/components/reports/drilldown";
 import { ReportView } from "@/components/reports/report-view";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
@@ -68,6 +69,7 @@ export function StandardReport({ option, address }: { option: InbuiltReportOptio
     const [choice, setChoice] = useState(REPORT_CHOICES[key]?.initial ?? "");
     const [opportunityType, setOpportunityType] = useState(ALL);
     const [emailGroupBy, setEmailGroupBy] = useState<string | null>(null);
+    const [whatsApp, setWhatsApp] = useState<WhatsAppReportChoice>({});
     const [report, setReport] = useState<any>(null);
     const [problem, setProblem] = useState<{ status?: number; message: string } | null>(null);
     const [loading, setLoading] = useState(true);
@@ -84,8 +86,9 @@ export function StandardReport({ option, address }: { option: InbuiltReportOptio
         ...(REPORT_CHOICES[key] ? { [REPORT_CHOICES[key].param]: choice } : {}),
         ...(key === "funnel_conversion_by_stage" && opportunityType !== ALL ? { opportunityType } : {}),
         ...emailReportParams(key, emailGroupBy),
+        ...whatsAppReportParams(key, whatsApp),
         ...filterParams,
-    }).toString(), [key, choice, opportunityType, emailGroupBy, filterParams]);
+    }).toString(), [key, choice, opportunityType, emailGroupBy, whatsApp, filterParams]);
 
     // Runs on opening and again whenever a filter or choice changes; an answer to an older question
     // is dropped. The figures on screen stay until the new ones arrive.
@@ -155,11 +158,12 @@ export function StandardReport({ option, address }: { option: InbuiltReportOptio
                             {definition && choices ? <ChoiceSelect id="report-choice" label={definition.label} value={choice} onChange={setChoice} options={choices} /> : null}
                             {key === "funnel_conversion_by_stage" && types.length > 1 ? <ChoiceSelect id="report-type" label="Opportunity type" value={opportunityType} onChange={setOpportunityType} options={[[ALL, "All types"], ...types.map((type): [string, string] => [type.id, type.name])]} /> : null}
                             <EmailReportGroupBySelect reportKey={key} value={emailGroupBy} onChange={setEmailGroupBy} />
+                            <WhatsAppReportFilters reportKey={key} value={whatsApp} onChange={setWhatsApp} />
                         </div>
                     ) : null}
                     {problem ? <ErrorState variant={view ? "inline" : "page"} title="This report couldn't be loaded" description={problem.message} onRetry={reload} /> : null}
                     {view ? <div aria-busy={loading} className={cn("transition-opacity", loading && "opacity-60")}>
-                        <ReportView view={view} emptyHint={support?.dates ? `Try other dates or another ${support.more ? "person" : "owner"}.` : "Figures appear here once there is something to count."}>
+                        <ReportView view={view} emptyHint={support?.dates ? `Try other dates or another ${support.more || support.whatsapp ? "person" : "owner"}.` : "Figures appear here once there is something to count."}>
                             {isCallReportKey(key) ? (
                                 <section aria-label="Records" className="flex flex-wrap items-center gap-2">
                                     <span className="text-sm text-muted-foreground">See the records:</span>

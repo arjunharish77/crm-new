@@ -7,6 +7,7 @@ import bcrypt from "bcryptjs";
 import { randomUUID } from "crypto";
 import { query, queryOne, execute, queryAsSystem, queryOneAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
 import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
+import { AdminChangeRefusedError, keepAnAdmin, OWN_ACCOUNT_MESSAGE, roleInUse } from "@/lib/server/admin-guard";
 import { assertSeatAvailable, evaluateSeatUsageThresholds, lockTenantSeats, UsageLimitError } from "@/lib/server/usage-limits";
 import { withUserManagementContext, type UserManagementActor } from "@/lib/server/user-management-context";
 import { writePlatformAuditRow } from "@/lib/server/platform-audit";
@@ -564,6 +565,7 @@ export async function getTenantScopedUserPermissionSummary(tenantId: string, use
 // ever included; an explicit empty string ("") still means "clear it", omission does not.
 export async function updateTenantScopedUser(tenantId: string, userId: string, input: UpdateUserInput, actor?: UserManagementActor, unit?: CreateUnitOfWork) {
   return withUserManagementContext(tenantId, actor, async (context) => {
+    if (input.status !== undefined && input.status !== "ACTIVE" && actor?.id === userId) throw new AdminChangeRefusedError(OWN_ACCOUNT_MESSAGE);
     const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
     if (input.name !== undefined) patch.name = input.name;
     if (input.roleId !== undefined) patch.roleId = input.roleId;
@@ -594,7 +596,8 @@ export async function updateTenantScopedUser(tenantId: string, userId: string, i
             previous: { roleId: previous.roleId, active: !previous.deletedAt && (previous.status ?? "ACTIVE") === "ACTIVE" },
           });
         }
-        return updateReturning("User", patch, 'where "tenantId"::text = $1 and id::text = $2', [tenantId, userId], returning, tx);
+        const save = () => updateReturning("User", patch, 'where "tenantId"::text = $1 and id::text = $2', [tenantId, userId], returning, tx);
+        return changesSeat ? keepAnAdmin(tx, tenantId, save) : save();
       });
       if (changesSeat) {
         if (unit) unit.afterCommit.push(() => evaluateSeatUsageThresholds(tenantId).catch(() => undefined));
@@ -665,17 +668,21 @@ export async function createTenantRole(tenantId: string, input: RoleInput) {
 
 export async function updateTenantRole(tenantId: string, roleId: string, input: RoleInput) {
   await assertPermissionTemplateBelongsToTenant(tenantId, input.permissionTemplateId);
-  return updateReturning("Role", {
+  return withTransaction({ tenantId } as AppUserContext, (tx) => keepAnAdmin(tx, tenantId, () => updateReturning("Role", {
     name: input.name,
     description: input.description ?? null,
     permissionTemplateId: asUuidOrNull(input.permissionTemplateId),
     permissions: input.permissions,
     updatedAt: new Date().toISOString(),
-  }, 'where "tenantId" = $1 and id = $2', [tenantId, roleId], 'id, name, description, "permissionTemplateId", permissions, "createdAt", "updatedAt"');
+  }, 'where "tenantId" = $1 and id = $2', [tenantId, roleId], 'id, name, description, "permissionTemplateId", permissions, "createdAt", "updatedAt"', tx)));
 }
 
 export async function deleteTenantRole(tenantId: string, roleId: string) {
-  await execute('delete from "Role" where "tenantId" = $1 and id = $2', [tenantId, roleId]);
+  await withTransaction({ tenantId } as AppUserContext, async (tx) => {
+    const reason = await roleInUse(tx, tenantId, roleId);
+    if (reason) throw new AdminChangeRefusedError(reason);
+    await execute('delete from "Role" where "tenantId" = $1 and id = $2', [tenantId, roleId], tx);
+  });
 }
 
 export async function listPermissionTemplatesForTenant(tenantId: string) {

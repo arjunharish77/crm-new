@@ -2,6 +2,7 @@ import { randomUUID, randomBytes } from "crypto";
 import { appBaseUrlString } from "@/lib/app-url";
 import { query, queryOne, execute, jsonbParam, type Queryable } from "@/lib/db/query";
 import { createTenantScopedUser, updateTenantScopedUser } from "@/lib/server/admin";
+import { AdminChangeRefusedError, keepAnAdmin } from "@/lib/server/admin-guard";
 import type { UserManagementActor } from "@/lib/server/user-management-context";
 import { revokeAllSessionsForUser } from "@/lib/server/sessions";
 import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
@@ -65,6 +66,7 @@ async function mutate<T>(ctx: ScimContext, type: "USER" | "GROUP", id: string | 
     });
   } catch (error) {
     if (error instanceof ScimMutationDeniedError) throw new ScimError(403, error.message);
+    if (error instanceof AdminChangeRefusedError) throw new ScimError(409, error.message, "mutability");
     throw error;
   }
 }
@@ -360,7 +362,7 @@ export async function deleteScimUser(ctx: ScimContext, id: string) {
     const existing = await queryOne<{ id: string }>(`select id from "User" where "tenantId"::text = $1 and id::text = $2 and "deletedAt" is null for update`, [ctx.tenantId, id], unit.tx);
     if (!existing) throw new ScimError(404, "User not found");
     const now = new Date().toISOString();
-    await requiredExecute(`update "User" set status = 'INACTIVE', "deletedAt" = $1, "deletedBy" = $2, "updatedAt" = $1 where id = $3 and "tenantId" = $4`, [now, userManagementActor(ctx).id, id, ctx.tenantId], unit.tx);
+    await keepAnAdmin(unit.tx, ctx.tenantId, () => requiredExecute(`update "User" set status = 'INACTIVE', "deletedAt" = $1, "deletedBy" = $2, "updatedAt" = $1 where id = $3 and "tenantId" = $4`, [now, userManagementActor(ctx).id, id, ctx.tenantId], unit.tx));
     await revokeAllSessionsForUser(id, "USER_DELETED", unit.tx, ctx.tenantId);
     await logScimSync(ctx.tenantId, "USER", id, "DELETE", null, "SUCCESS", null, unit.tx);
   });

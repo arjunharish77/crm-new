@@ -321,7 +321,11 @@ export default function IntegrationsSettingsPage() {
                                     <AlertDescription>
                                         {importPreview.wouldCreate} to create, {importPreview.wouldUpdate} to update, {importPreview.wouldSkip} to skip, {importPreview.wouldFail} would fail.
                                         {importPreview.isDestructive && ' This import updates existing records and will require approval before it runs.'}
-                                        {importPreview.sampleErrors.length > 0 && (
+                                        {(importPreview.failReasons?.length ?? 0) > 0 ? (
+                                            <div className="mt-1 text-xs">
+                                                {importPreview.failReasons!.slice(0, 3).map((group) => `${group.count} ${group.count === 1 ? 'row' : 'rows'}: ${group.reason} (row ${group.examples.map((item) => item.row).join(', ')})`).join(' | ')}
+                                            </div>
+                                        ) : importPreview.sampleErrors.length > 0 && (
                                             <div className="mt-1 text-xs">
                                                 {importPreview.sampleErrors.slice(0, 3).map((error) => `Row ${error.row}: ${error.message}`).join(' | ')}
                                             </div>

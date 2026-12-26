@@ -150,8 +150,8 @@ async function executeApprovedAction(row: PrivilegedActionRequestRow, approver: 
       // here would be circular -- matches this session's established pattern for this exact
       // shape of dependency.
       const { executeReassignment } = await import("@/lib/server/distribution-engine");
-      const payload = row.payload as { entityType: string; entityId: string; newOwnerId: string; reason: string };
-      await executeReassignment({ id: row.requestedBy, tenantId: row.tenantId }, payload.entityType, payload.entityId, payload.newOwnerId, payload.reason);
+      const payload = row.payload as { entityType: string; entityId: string; newOwnerId: string; reason: string; tellPreviousOwner?: boolean };
+      await executeReassignment({ id: row.requestedBy, tenantId: row.tenantId }, payload.entityType, payload.entityId, payload.newOwnerId, payload.reason, payload.tellPreviousOwner);
       return;
     }
     case "AI_EXTERNAL_SEND": {

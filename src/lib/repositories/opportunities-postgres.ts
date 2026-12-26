@@ -1,3 +1,4 @@
+import { createObjectDefinition } from "@/lib/repositories/object-definitions";
 import type { CreateUnitOfWork } from "./create-unit-of-work";
 import type { TransactionClient } from "@/lib/db/transaction";
 import { randomUUID } from "crypto";
@@ -11,6 +12,7 @@ import { recordAttributionTouch } from "@/lib/server/marketing-journeys";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { enqueueWebhookEvent } from "@/lib/server/webhook-outbox";
 import { enqueueAppEvent } from "@/lib/server/marketplace-events";
+import { moveToRecycleBin } from "@/lib/server/recycle-bin";
 import { invalidateReportRollupsForTenant } from "@/lib/server/report-rollups";
 import { assertFilterGroupsSupported, buildGroupedFilterClause, normalizeFilterGroups, type FilterColumnEntry } from "@/lib/query-filters";
 import { filterTimeZone, listFilterColumns, searchClause } from "@/lib/server/list-filters";
@@ -18,6 +20,7 @@ import { isFieldHidden } from "@/lib/server/record-privacy";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { fieldPermissionMap, maskCustomFieldsForUser, maskFieldsForUser, sanitizeWritePayload } from "@/lib/server/field-permissions";
 import { customFieldFilterColumns, customFieldInputOf, customFieldsByRecord, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
+import { fieldRuleModeFor } from "@/lib/server/field-rules";
 import { applyRecordScopeClause } from "@/lib/server/record-scope";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import type { ChangeSource } from "@/lib/change-source";
@@ -174,13 +177,7 @@ async function getObjectId(user: TenantUser) {
     user.tenantId ? [user.tenantId] : [],
   );
   if (existing?.id) return existing.id;
-  const id = randomUUID();
-  const now = new Date().toISOString();
-  await queryOne(
-    'insert into "ObjectDefinition" (id, "tenantId", name, label, "isCustom", "createdAt", "updatedAt") values ($1, $2, $3, $4, false, $5, $5) returning id',
-    [id, user.tenantId, "opportunity", "Opportunity", now],
-  );
-  return id;
+  return createObjectDefinition(user.tenantId, "opportunity", "Opportunity");
 }
 
 export async function listOpportunityTypesForTenant(user: TenantUser) {
@@ -521,7 +518,7 @@ export async function createOpportunityForTenant(user: TenantUser, payload: Reco
     );
     created = result.rows[0];
     if (user.tenantId) {
-      await saveCustomFieldValues(user.tenantId, "OPPORTUNITY", id, String(payload.opportunityTypeId), opportunityCustomFieldInput(user, payload, String(payload.opportunityTypeId)), tx);
+      await saveCustomFieldValues(user.tenantId, "OPPORTUNITY", id, String(payload.opportunityTypeId), opportunityCustomFieldInput(user, payload, String(payload.opportunityTypeId)), tx, { rules: fieldRuleModeFor(user, "opportunities", String(payload.opportunityTypeId)) });
       created = await withOpportunityCustomFields(user.tenantId, created, tx);
     }
     await tx.query(
@@ -559,7 +556,14 @@ export async function createOpportunityForTenant(user: TenantUser, payload: Reco
   return complete();
 }
 
-export async function updateOpportunityForTenant(user: TenantUser, id: string, payload: Record<string, unknown>) {
+// What a bulk change of one field asks of an update (lib/server/bulk-field-update.ts); see LeadWriteOptions
+// in leads-postgres.ts. `holdPairs`: a parent dropdown changed without its dependent dropdown is refused
+// when the stored choice wouldn't belong any more (owner's answer 32). `quiet` (admins only, checked by the
+// caller; owner's answer 20): no automation, webhook or connected-app event for this update, the stage-changed
+// ones included; the audit line, the stage history, next-best-actions and report figures are as always.
+export type OpportunityWriteOptions = { holdPairs?: boolean; quiet?: boolean };
+
+export async function updateOpportunityForTenant(user: TenantUser, id: string, payload: Record<string, unknown>, options: OpportunityWriteOptions = {}) {
   await assertFeatureEnabled(user.tenantId, "opportunityEnabled", { isPlatformAdmin: user.isPlatformAdmin });
   const existing = await fetchRawOpportunity(user, id);
   if (!existing) return null;
@@ -600,7 +604,7 @@ export async function updateOpportunityForTenant(user: TenantUser, id: string, p
     updated = result.rows[0] ?? null;
     if (updated && user.tenantId) {
       // Saved against the opportunity's type after this change (its type-specific fields).
-      await saveCustomFieldValues(user.tenantId, "OPPORTUNITY", updated.id, updated.opportunityTypeId, opportunityCustomFieldInput(user, payload, updated.opportunityTypeId), tx);
+      await saveCustomFieldValues(user.tenantId, "OPPORTUNITY", updated.id, updated.opportunityTypeId, opportunityCustomFieldInput(user, payload, updated.opportunityTypeId), tx, { rules: fieldRuleModeFor(user, "opportunities", updated.opportunityTypeId, { holdPairs: options.holdPairs }) });
       updated = await withOpportunityCustomFields(user.tenantId, updated, tx);
     }
     if (updated?.stageId && before.stageId !== updated.stageId) {
@@ -615,10 +619,12 @@ export async function updateOpportunityForTenant(user: TenantUser, id: string, p
   if (!updated) return null;
   const diff = fieldDiff(before, updated);
   await createAuditLog(user, "UPDATE", updated.id, before, updated, Object.keys(diff).length ? diff : null);
-  await runAutomationsForEvent(user, "OPPORTUNITY_UPDATED", "OPPORTUNITY", updated.id, updated).catch(() => undefined);
-  await enqueueWebhookEvent(user.tenantId, "OPPORTUNITY_UPDATED", updated).catch(() => undefined);
-  await enqueueAppEvent(user.tenantId, "OPPORTUNITY_UPDATED", updated).catch(() => undefined);
-  if (updated.stageId && before.stageId !== updated.stageId) {
+  if (!options.quiet) {
+    await runAutomationsForEvent(user, "OPPORTUNITY_UPDATED", "OPPORTUNITY", updated.id, updated).catch(() => undefined);
+    await enqueueWebhookEvent(user.tenantId, "OPPORTUNITY_UPDATED", updated).catch(() => undefined);
+    await enqueueAppEvent(user.tenantId, "OPPORTUNITY_UPDATED", updated).catch(() => undefined);
+  }
+  if (!options.quiet && updated.stageId && before.stageId !== updated.stageId) {
     const stageNames = await query<{ id: string; name: string }>(
       'select id, name from "StageDefinition" where id = any($1::text[])',
       [[before.stageId, updated.stageId]],
@@ -641,12 +647,14 @@ export async function updateOpportunityForTenant(user: TenantUser, id: string, p
   return maskOpportunity(user, decoratedUpdated);
 }
 
-// The records this person can see among `ids`, deleted together with a line each in the audit log.
+// The records this person can see among `ids`, moved to the recycle bin together with a line each in
+// the audit log.
 async function deleteOpportunityRows(user: TenantUser, ids: string[]): Promise<string[]> {
   const where = buildWhere(user, null);
   const values = where.values.concat([ids]);
   return withTransaction(user as any, async (tx) => {
-    const { rows } = await tx.query<any>(`delete from "Opportunity" ${where.sql} and id = any($${values.length}::text[]) returning id, title, amount, "opportunityTypeId", "stageId", "ownerId"`, values);
+    const { rows } = await tx.query<any>(`select id, title, amount, "opportunityTypeId", "stageId", "ownerId" from "Opportunity" ${where.sql} and id = any($${values.length}::text[]) order by id for update`, values);
+    await moveToRecycleBin(tx, user, "OPPORTUNITY", rows.map((row: any) => row.id));
     await writeDeleteAuditRows(user, "OPPORTUNITY", rows.map(({ id, ...before }: any) => ({ entityId: id, before })), tx);
     return rows.map((row: any) => String(row.id));
   });
@@ -688,7 +696,7 @@ export const BULK_DELETE_OPPORTUNITIES_MAX = 1000;
 // Deletes many opportunities in one request (Section 8 #5: the list sent one DELETE per record).
 // The same record access as a single delete applies. Ids that are gone or not visible to this
 // person come back as "Not found". One statement deletes the lot; if a record is still linked to
-// something that blocks its delete (tasks, notes, commission entries), that statement fails as a
+// something that blocks its delete (commission entries; its tasks and notes go with it), that statement fails as a
 // whole, so each record is then tried on its own and the blocked ones are reported.
 export async function deleteOpportunitiesForTenant(user: TenantUser, ids: string[]) {
   await assertFeatureEnabled(user.tenantId, "opportunityEnabled", { isPlatformAdmin: user.isPlatformAdmin });
@@ -706,7 +714,7 @@ export async function deleteOpportunitiesForTenant(user: TenantUser, ids: string
           if ((await deleteOpportunityRows(user, [id])).length) deletedIds.add(id);
         } catch (rowError) {
           if ((rowError as { code?: string })?.code !== "23503") throw rowError;
-          failed.push({ id, reason: "Still linked to tasks, notes or commission entries" });
+          failed.push({ id, reason: "Still linked to commission entries" });
         }
       }
     }

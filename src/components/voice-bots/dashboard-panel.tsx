@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Headphones } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { useAbortableRequest } from "@/hooks/use-abortable-request";
 import { formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { EmptyState } from "@/components/common/empty-state";
 import { ErrorState } from "@/components/common/error-state";
@@ -97,14 +98,16 @@ export function DashboardPanel({ botId }: { botId?: string }) {
     const [days, setDays] = useState("30");
     const [data, setData] = useState<Dashboard | null>(null);
     const [failed, setFailed] = useState(false);
+    const nextSignal = useAbortableRequest();
     const load = useCallback(async () => {
+        const signal = nextSignal();
         setFailed(false);
         try {
-            setData(await apiFetch<Dashboard>(`/voice-bots/dashboard?days=${days}${botId ? `&botId=${botId}` : ""}`));
+            setData(await apiFetch<Dashboard>(`/voice-bots/dashboard?days=${days}${botId ? `&botId=${botId}` : ""}`, { signal }));
         } catch {
-            setFailed(true);
+            if (!signal.aborted) setFailed(true);
         }
-    }, [days, botId]);
+    }, [days, botId, nextSignal]);
     useEffect(() => { load(); }, [load]);
 
     // The bot's page puts this right under its tabs; the Voice bots page already leaves a gap there.

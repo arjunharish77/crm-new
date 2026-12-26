@@ -49,6 +49,39 @@ export const PERMISSION_MODULES: PermissionModule[] = [
     },
 ];
 
+// The workspace modules (Settings › Workspace › Modules; the platform catalog's keys) each part of a role
+// depends on. When one of them is switched off for the workspace, that part is closed to everyone in it,
+// whatever the role says. One list, read by the export rules (src/lib/server/exports.ts) and by the Access
+// check page (src/lib/server/access-review.ts); it used to live only inside exports.ts (owner decision 26,
+// 25 Dec 2026). A part with no entry depends on no workspace module as a whole (Reports has its own entry
+// below: the Access check marks it, the export rules don't).
+export const ROLE_MODULE_WORKSPACE_MODULES: Readonly<Record<string, readonly string[]>> = {
+    opportunities: ["OPPORTUNITIES"],
+    forms: ["FORMS"],
+    automations: ["AUTOMATIONS"],
+    payouts: ["PAYOUTS", "PARTNERS"],
+    partners: ["PARTNERS"],
+    voiceBots: ["VOICE_BOT"],
+};
+
+// Reports is switched off by a module too, but not everything of it stops (owner's answer of 26 Dec 2026: the
+// Access check says "Off for this workspace (dashboard counts stay on)"). Checked against the server's own
+// functions (scripts/access-review-smoke.ts): a dashboard's own counts of leads, opportunities and activities go
+// on, and the list of saved metrics still opens; every report, every widget drawn from one and the value of
+// a saved metric is refused. Kept apart from the list above, because the export rules read that one and would
+// then refuse the files filed under Reports that aren't reports (cases, applications, the call list).
+export const ROLE_MODULE_PARTLY_OFF: Readonly<Record<string, { module: string; stays: string; note: string }>> = {
+    reports: {
+        module: "REPORTS", stays: "dashboard counts stay on",
+        note: "With Reports off, dashboards still count leads, opportunities and activities. Reports, widgets drawn from a report and the values of saved metrics are off.",
+    },
+};
+
+/** The workspace modules a part of a role needs switched on ([] when it needs none). */
+export function workspaceModulesOf(roleModule: string | null | undefined): readonly string[] {
+    return roleModule && Object.prototype.hasOwnProperty.call(ROLE_MODULE_WORKSPACE_MODULES, roleModule) ? ROLE_MODULE_WORKSPACE_MODULES[roleModule] : [];
+}
+
 const RANK: Record<ModuleLevel, number> = { none: 0, read: 1, write: 2, full: 3 };
 
 function isLevel(value: unknown): value is ModuleLevel {

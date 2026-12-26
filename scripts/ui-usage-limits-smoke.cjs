@@ -1,15 +1,16 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
+const UI_BASE=require('./ui-lib.cjs').BASE;
 // Browser check for per-tenant usage limits (Module 21) against the running dev server with
 // fixture API responses: platform-admin usage card + limit editor, Create Tenant limit fields,
-// and the tenant admin's read-only usage on Settings -> Modules; 320px / 200% text layout.
-const { chromium } = require(process.env.CRM_PLAYWRIGHT_MODULE || "playwright");
+// and the tenant admin's read-only usage on Settings -> Modules; the layout at 320px (normal text) and at 200% text on a desktop width.
+const { chromium } = require("./ui-lib.cjs");
 const fs = require("fs");
 const assert = require("node:assert/strict");
 
 const sql = fs.readFileSync("migrations/0037_module_entitlements.sql", "utf8");
 const catalog = [...sql.matchAll(/\('([A-Z_]+)', '([^']+)', '([^']+)', '([^']+)', (true|false)\)/g)].map(([, key, name, description, category, core]) => ({ key, name, description, category, isCore: core === "true" }));
 const flags = { opportunityEnabled: true, automationEnabled: true, salesGroupsEnabled: true, formBuilderEnabled: true, advancedReporting: true, apiAccessEnabled: false, payoutsEnabled: true, gamificationEnabled: true };
-const BASE = process.env.CRM_BASE_URL || "http://localhost:3000";
+const BASE = require("./ui-lib.cjs").BASE;
 const checks = [];
 const overflowing = require("./ui-overflow.cjs");
 
@@ -18,7 +19,7 @@ async function main() {
   const out = "ui-audit-2026-09/usage-limits";
   fs.mkdirSync(out, { recursive: true });
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });/* The proxy only checks that a session cookie is there; every API answer below is a fixture. */await page.context().addCookies([{name:'token',value:'fixture',url:'http://localhost:3000'}]);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });/* The proxy only checks that a session cookie is there; every API answer below is a fixture. */await page.context().addCookies([{name:'token',value:'fixture',url:UI_BASE}]);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const writes = [];
@@ -51,7 +52,7 @@ async function main() {
     const section = page.getByRole("combobox", { name: "Workspace section", exact: true });
     if (await section.isVisible().catch(() => false)) await section.selectOption("users");
     else await page.getByRole("tab", { name: "Users & usage", exact: true }).click();
-    await page.getByText("Usage & limits", { exact: true }).waitFor();
+    await page.getByText("Usage and limits", { exact: true }).waitFor();
     await page.getByText("Limit reached: new uploads are refused.", { exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole("progressbar", { name: "Active users used" }).getAttribute("aria-valuenow"), "90");
     assert.equal(await page.getByText("Quota: 1 GB").count(), 0);
@@ -62,19 +63,23 @@ async function main() {
     await page.getByText("Limits saved").first().waitFor();
     assert.deepEqual(writes.at(-1).body, { maxActiveUsers: null, maxPartnerLogins: 25, maxStorageMb: 100, maxMonthlyMessages: 1000 });
     checks.push("Limit editor saves numbers and empty (= unlimited)");
+    // 320 px at normal text size, then text at 200% at desktop width; the two are not combined (owner's decision, 25 Dec 2026).
     await page.setViewportSize({ width: 320, height: 900 });
+    await page.waitForTimeout(300);
+    assert.deepEqual(await overflowing(page), [], "usage card overflows at 320px");
+    await page.screenshot({ path: `${out}/tenant-usage-320.png`, fullPage: true });
+    await page.setViewportSize({ width: 1280, height: 900 });
     await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
     await page.waitForTimeout(300);
-    assert.deepEqual(await overflowing(page), [], "usage card overflows at 320px / 200%");
-    await page.screenshot({ path: `${out}/tenant-usage-320.png`, fullPage: true });
+    assert.deepEqual(await overflowing(page), [], "usage card overflows at 1280px / 200% text");
+    await page.screenshot({ path: `${out}/tenant-usage-1280-text200.png`, fullPage: true });
     await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
-    await page.setViewportSize({ width: 1280, height: 900 });
-    checks.push("Usage card fits 320px at 200% text");
+    checks.push("Usage card fits 320px, and 1280px at 200% text");
 
     // --- Create Tenant: optional limit fields.
     await page.goto(`${BASE}/platform-admin/tenants`);
     await page.getByRole("button", { name: "Create workspace", exact: true }).first().click();
-    await page.getByText("Usage limits (optional — unlimited unless set)", { exact: true }).click();
+    await page.getByText("Usage limits (optional; unlimited unless set)", { exact: true }).click();
     await page.getByLabel("Active users", { exact: true }).fill("50");
     await page.getByLabel("Messages per month", { exact: true }).fill("20000");
     await page.getByLabel("Workspace name", { exact: true }).fill("Tenant fixture");

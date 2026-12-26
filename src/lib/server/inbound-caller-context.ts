@@ -6,6 +6,7 @@ import { requireTenantId } from "@/lib/server/tenant-guard";
 import { applyRecordScopeClause } from "@/lib/server/record-scope";
 import { isLeadPhoneHiddenFor, maskFieldsForUser, stripCallNumberLines } from "@/lib/server/field-permissions";
 import { maskLinkedActivity } from "@/lib/server/record-privacy";
+import { LEAD_PHONE_DIGITS_SQL } from "@/lib/server/telephony-lead-match";
 
 type TenantUser = {
   id: string;
@@ -42,10 +43,12 @@ export async function getInboundCallerContextForTenant(user: TenantUser, phoneNu
   // popup can show all candidates and let the agent pick the right one, rather than silently
   // guessing.
   const leadMatches = await query<any>(
+    // Written exactly as the index "Lead_dup_phone_idx" (migration 0117) is, so each incoming call
+    // reads the index instead of every lead of the workspace. Another spelling of it here would not match the index.
     `select id, name, email, phone, company, status, source, "ownerId"
      from "Lead"
      where "tenantId" = $1 and "deletedAt" is null
-       and regexp_replace(coalesce(phone, ''), '\\D', '', 'g') = $2
+       and ${LEAD_PHONE_DIGITS_SQL} = $2
      order by "updatedAt" desc
      limit 5`,
     [tenantId, normalized],

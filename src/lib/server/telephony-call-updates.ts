@@ -280,6 +280,17 @@ export async function ingestCallUpdate(
   };
 }
 
+// The signature proves who sent the body, not that its ids are real: a lead or opportunity id that
+// is not one of this workspace's records is left off the call. (It used to be stored on the call
+// row, and the call's activity then failed, so the dialler got an error after the row was written.)
+async function recordIdInWorkspace(table: "Lead" | "Opportunity", tenantId: string, value: unknown): Promise<string | null> {
+  const id = typeof value === "string" || typeof value === "number" ? String(value).trim() : "";
+  if (!id) return null;
+  // Named by workspace in the statement itself: this endpoint has a signature, not a signed-in person.
+  const row = await queryOneAsSystem<{ id: string }>(`select id::text as id from "${table}" where "tenantId" = $1 and id::text = $2 limit 1`, [tenantId, id]);
+  return row?.id ?? null;
+}
+
 // The HMAC-signed endpoint: the body uses the CRM's own field names.
 export async function ingestSignedCallUpdate(tenantId: string, body: Record<string, unknown>): Promise<CallUpdateResult> {
   const setting = await queryOne<{ config: Record<string, unknown> | null }>(
@@ -296,11 +307,12 @@ export async function ingestSignedCallUpdate(tenantId: string, body: Record<stri
   // A status already in the CRM's own vocabulary (this endpoint's contract) is kept as sent.
   const crmStatus = rawStatus && (CRM_CALL_STATUSES as readonly string[]).includes(rawStatus) ? (rawStatus as CrmCallStatus) : null;
   const update = { ...normalized, status: crmStatus ?? normalized.status };
+  const [leadId, opportunityId] = await Promise.all([recordIdInWorkspace("Lead", tenantId, body.leadId), recordIdInWorkspace("Opportunity", tenantId, body.opportunityId)]);
   return ingestCallUpdate(tenantId, update, {
     config,
     provider: String(body.provider || "custom"),
-    leadId: body.leadId ? String(body.leadId) : null,
-    opportunityId: body.opportunityId ? String(body.opportunityId) : null,
+    leadId,
+    opportunityId,
     legacyCallId: body.callId ? String(body.callId) : null,
     source: "signed-webhook",
     metadata: isPlainObject(body.metadata) ? body.metadata : undefined,

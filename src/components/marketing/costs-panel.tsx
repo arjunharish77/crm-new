@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { apiFetch } from "@/lib/api";
+import { useAbortableRequest } from "@/hooks/use-abortable-request";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { formatCount, formatMoney, formatPercent, workspaceCurrency } from "@/lib/display/format";
 
@@ -86,18 +87,20 @@ export function CostsPanel({ campaigns, journeysEnabled }: { campaigns: Campaign
         if (journeysEnabled) apiFetch<any[]>("/marketing/journeys").then((data) => setJourneys(Array.isArray(data) ? data.map((item) => ({ id: item.id, name: item.name })) : [])).catch(() => setJourneys([]));
     }, [load, journeysEnabled]);
 
+    const nextRoiSignal = useAbortableRequest();
     const loadRoi = useCallback(async (scope: string) => {
+        const signal = nextRoiSignal();
         const [scopeType, scopeId] = scope.split(":");
         if (!scopeType || !scopeId) { setRoiState("idle"); return; }
         setRoiState("loading");
         try {
-            const data = await apiFetch<RoiSummary>(`/marketing/cost-entries/roi?scopeType=${scopeType}&scopeId=${encodeURIComponent(scopeId)}`);
+            const data = await apiFetch<RoiSummary>(`/marketing/cost-entries/roi?scopeType=${scopeType}&scopeId=${encodeURIComponent(scopeId)}`, { signal });
             setRoi(data);
             setRoiState("ready");
         } catch {
-            setRoiState("error");
+            if (!signal.aborted) setRoiState("error");
         }
-    }, []);
+    }, [nextRoiSignal]);
 
     // Default the summary to the first campaign once there is one.
     const defaultScope = campaigns[0] ? `CAMPAIGN:${campaigns[0].id}` : journeys[0] ? `JOURNEY:${journeys[0].id}` : "";

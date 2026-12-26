@@ -90,7 +90,7 @@ export default function ApplicationsPage() {
         },
         { id: "stage", header: "Stage", size: 160, cell: ({ row }) => (row.original.stageName ? <Badge tone="neutral">{row.original.stageName}</Badge> : "—") },
         { id: "intake", header: "Intake", size: 140, cell: ({ row }) => row.original.intakeName || <span className="text-muted-foreground">—</span> },
-        { id: "created", header: "Created", size: 150, cell: ({ row }) => <span className="text-sm text-muted-foreground">{formatWorkspaceDateTime(row.original.createdAt)}</span> },
+        { id: "created", header: "Created", size: 175, cell: ({ row }) => <span className="text-sm text-muted-foreground">{formatWorkspaceDateTime(row.original.createdAt)}</span> },
     ];
     if (isLoading) return <p role="status">Loading applications…</p>;
     if (!allowed)

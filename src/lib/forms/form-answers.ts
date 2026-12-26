@@ -26,6 +26,18 @@ function answerFor(field: FieldLike, payload: Record<string, unknown>) {
   return value === "" ? undefined : value;
 }
 
+// The record and field a form question's answer is saved to ("lead.course" -> the lead's "course");
+// null when it has none. The one reading of a question's mapping, for saving and for checking.
+export function formFieldTarget(field: FieldLike): { module: FormModule; key: string } | null {
+  const sourceModule = String(field.sourceModule ?? field.module ?? "").toLowerCase();
+  const mapping = String(field.mapping ?? "");
+  const [moduleFromMapping, fieldFromMapping] = mapping.includes(".") ? mapping.split(".", 2) : ["", mapping];
+  const moduleName = (sourceModule || moduleFromMapping || "lead").toLowerCase() as FormModule;
+  const fieldName = fieldFromMapping || mapping || field.label;
+  if (!fieldName || !MODULES.includes(moduleName)) return null;
+  return { module: moduleName, key: fieldName };
+}
+
 // Answers grouped by the record they belong to, keyed by field name. Only fields on the form are
 // read: any other key in the payload (status, source, "lead.status", "_context", ...) is ignored.
 export function splitFormPayloadByModule(form: any, payload: Record<string, unknown>): FormModuleData {
@@ -33,13 +45,10 @@ export function splitFormPayloadByModule(form: any, payload: Record<string, unkn
   for (const field of fieldsOf(form)) {
     const rawValue = answerFor(field, payload);
     if (rawValue === undefined) continue;
-    const sourceModule = String(field.sourceModule ?? field.module ?? "").toLowerCase();
-    const mapping = String(field.mapping ?? "");
-    const [moduleFromMapping, fieldFromMapping] = mapping.includes(".") ? mapping.split(".", 2) : ["", mapping];
-    const moduleName = (sourceModule || moduleFromMapping || "lead").toLowerCase() as FormModule;
-    const fieldName = fieldFromMapping || mapping || field.label;
-    if (!fieldName || !MODULES.includes(moduleName)) continue;
-    output[moduleName][fieldName] = rawValue;
+    const target = formFieldTarget(field);
+    if (!target) continue;
+    const moduleName = target.module;
+    output[moduleName][target.key] = rawValue;
     // Opportunity Type comes only from the real selector field's answer
     // ("opportunity.opportunityTypeId"); authoring-time tags never leak into it.
     if (moduleName === "activity" && field.activityTypeId) output.activity.typeId = field.activityTypeId;

@@ -48,6 +48,7 @@ export function LogCallOutcomeDialog({
     restrictToGroupId,
     callStatus,
     onLogged,
+    onRefused,
 }: {
     open: boolean;
     onClose: () => void;
@@ -60,6 +61,8 @@ export function LogCallOutcomeDialog({
     restrictToGroupId?: string | null;
     callStatus?: string | null;
     onLogged?: () => void;
+    // A campaign call that is with someone else by now (the server answers 403): the caller stops offering it.
+    onRefused?: (message: string) => void;
 }) {
     const [groups, setGroups] = useState<Group[]>([]);
     const [addedFields, setAddedFields] = useState<DispositionFieldDef[]>([]);
@@ -169,7 +172,12 @@ export function LogCallOutcomeDialog({
             onLogged?.();
             handleClose();
         } catch (error: any) {
-            toast.error(error?.message || "The disposition couldn't be saved");
+            if (campaignMemberId && error?.status === 403 && onRefused) {
+                onRefused(error?.message || "This campaign call is with someone else, so you can't log its outcome.");
+                handleClose();
+            } else {
+                toast.error(error?.message || "The disposition couldn't be saved");
+            }
         } finally {
             setSaving(false);
         }

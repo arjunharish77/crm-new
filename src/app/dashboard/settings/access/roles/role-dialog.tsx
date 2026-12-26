@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { apiFetch } from "@/lib/api";
+import { TEMPLATE_ASSIGN_HINT } from "@/lib/template-fields";
 import { CAMPAIGN_RIGHTS } from "@/lib/communication-campaigns/state-machine";
 
 interface Role {
@@ -276,7 +277,7 @@ export function RoleDialog({
                                     value={field.value || NO_TEMPLATE_VALUE}
                                     onValueChange={(value) => field.onChange(value === NO_TEMPLATE_VALUE ? "" : value)}
                                 >
-                                    <SelectTrigger id="role-template" className="w-full min-w-0">
+                                    <SelectTrigger id="role-template" className="w-full min-w-0" aria-describedby="role-template-hint">
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -286,6 +287,7 @@ export function RoleDialog({
                                         ))}
                                     </SelectContent>
                                 </Select>
+                                <p id="role-template-hint" className="text-xs text-muted-foreground">{TEMPLATE_ASSIGN_HINT}</p>
                             </div>
                         )}
                     />

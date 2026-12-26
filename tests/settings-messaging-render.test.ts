@@ -26,21 +26,27 @@ const admin = (moduleEntitlements: Record<string, string> = {}) => ({ id: "a1", 
 beforeEach(() => { session.user = admin(); });
 
 describe("first paint", () => {
-  it("Email: one title, and a placeholder until the Email domains answer is known", () => {
+  it("Email: one title and all ten tabs, before the Email domains answer is known and whatever is switched off", () => {
+    session.user = admin({ COMMUNICATIONS_EMAIL: "DISABLED", COMMUNICATIONS_EMAIL_CAMPAIGNS: "DISABLED" });
     const html = render(EmailSettingsPage);
     expect(html.match(/<h1/g)).toHaveLength(1);
     expect(html).toContain(">Email</h1>");
-    expect(html).toContain('role="status"');
+    expect([...html.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((match) => match[1])).toEqual(["Setup", "Domains", "Senders", "Routing", "Approvals", "Preferences", "Suppression list", "Credits", "Alerts", "Own mail server"]);
   });
 
-  it("WhatsApp with the chat module: four tabs; without it: only the provider for campaigns, and no tabs", () => {
+  // Owner, 25 Dec 2026: with chat off the page lost three tabs without a word, and read as if they were gone.
+  it("WhatsApp: the same five tabs with chat on or off; off, it says what is missing and where to ask for it", () => {
     const on = render(WhatsAppSettingsPage);
-    expect([...on.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((match) => match[1])).toEqual(["Accounts and numbers", "Templates", "Chat rules", "Campaign provider"]);
+    expect([...on.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((match) => match[1])).toEqual(["Accounts and numbers", "Templates", "Chat rules", "Connection log", "Campaign provider"]);
     session.user = admin({ COMMUNICATIONS_WHATSAPP: "DISABLED" });
     const off = render(WhatsAppSettingsPage);
-    expect(off).not.toContain('role="tab"');
-    expect(off).toContain("Provider for campaigns");
-    expect(off).not.toContain("Meta bills you");
+    expect([...off.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((match) => match[1])).toEqual(["Accounts and numbers", "Templates", "Chat rules", "Connection log", "Campaign provider"]);
+    expect(off).toContain("Connect your WhatsApp Business account");
+    expect(off).toContain("ask Unnatify support to turn it on");
+    expect(off).not.toContain("Switch it on");
+    session.user = { ...admin({ COMMUNICATIONS_WHATSAPP: "DISABLED" }), isPlatformAdmin: true };
+    expect(render(WhatsAppSettingsPage)).toContain("?section=modules");
+    expect(off).not.toContain("Connect an account");
   });
 
   it("SMS has Provider and Templates; Sending limits and Snippets keep one title each", () => {

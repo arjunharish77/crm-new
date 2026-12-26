@@ -1,5 +1,7 @@
 import { randomUUID } from "crypto";
+import { addressSpellings } from "@/lib/lead-identity";
 import { execute, query, queryOne, queryAsSystem, type Queryable } from "@/lib/db/query";
+import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { tenantPhoneForStorage } from "@/lib/server/phone";
 import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
 import { DatabaseError } from "@/lib/db/errors";
@@ -574,7 +576,7 @@ export async function addCommentToCase(user: TenantUser, caseId: string, input: 
 // Governed manual reassignment -- requires a reason, writes the real per-decision log
 // (CaseAssignmentLog + AuditLog), and notifies the previous owner. Mirrors
 // reassignRecordOwner in distribution-engine.ts (Priority Module 3).
-export async function assignCaseToUser(user: TenantUser, caseId: string, input: { newOwnerId: string; reason: string }) {
+export async function assignCaseToUser(user: TenantUser, caseId: string, input: { newOwnerId: string; reason: string; tellPreviousOwner?: boolean }) {
   const tenantId = await assertServiceDeskEnabled(user);
   const reason = input.reason?.trim();
   if (!reason) throw new Error("CASE_ASSIGNMENT_REASON_REQUIRED");
@@ -600,7 +602,7 @@ export async function assignCaseToUser(user: TenantUser, caseId: string, input: 
     [randomUUID(), tenantId, caseId, newOwner.id, actorUserId(user), existing.queueId, reason, now],
   );
 
-  if (previousOwnerId && previousOwnerId !== newOwner.id && previousOwnerId !== user.id) {
+  if (input.tellPreviousOwner !== false && previousOwnerId && previousOwnerId !== newOwner.id && previousOwnerId !== user.id) {
     await createUserNotification({
       tenantId,
       userId: previousOwnerId,
@@ -946,6 +948,17 @@ export async function resumeCaseSla(user: TenantUser, caseId: string) {
 
 // ─── Escalation management (checklist item 8) ─────────────────────────────────────────────
 
+// The scheduled jobs below work on rows of every workspace; each row is handled as its own workspace.
+const inWorkspace = <T>(tenantId: string, work: () => Promise<T>) => runWithTenantContext({ tenantId, userId: null, roleId: null }, work);
+
+// Active workspaces with the service desk on. The scheduled jobs below pick their rows from these only:
+// skipping the others' rows afterwards left them in front of every run, so nobody else's were reached (BE-16).
+async function serviceDeskTenants(): Promise<string[]> {
+  const rows = await queryAsSystem<{ id: string }>(`select distinct t.id from "Tenant" t join "Case" c on c."tenantId" = t.id where t.status = 'ACTIVE'`);
+  const on = await Promise.all(rows.map((row) => inWorkspace(row.id, () => isModuleEnabledForTenant(row.id, "SERVICE_DESK"))));
+  return rows.filter((_, index) => on[index]).map((row) => row.id);
+}
+
 // Worker job (checklist item 20) -- no user/tenant scoping upfront, scans across every
 // tenant. Two passes: (1) cases approaching their due date get a one-time CASE_SLA_WARNING
 // automation trigger; (2) cases whose due date has actually passed get a one-time
@@ -962,6 +975,7 @@ export async function resumeCaseSla(user: TenantUser, caseId: string) {
 // queries below (warning/breach candidates) run across every tenant at once.
 export async function processCaseSlaEscalations(limit = 200, now = new Date()) {
   const nowIso = now.toISOString();
+  const tenants = await serviceDeskTenants();
   const warningThresholdIso = new Date(now.getTime() + 60 * 60_000).toISOString(); // due within the next hour
 
   const warningCandidates = await queryAsSystem<any>(
@@ -972,14 +986,18 @@ export async function processCaseSlaEscalations(limit = 200, now = new Date()) {
          (c."firstResponseDueAt" is not null and c."firstRespondedAt" is null and c."firstResponseDueAt" <= $1 and c."firstResponseDueAt" > $2)
          or (c."resolutionDueAt" is not null and c."resolvedAt" is null and c."resolutionDueAt" <= $1 and c."resolutionDueAt" > $2)
        )
+       and c."tenantId" = any($4::text[])
+     order by c."createdAt" asc
      limit $3`,
-    [warningThresholdIso, nowIso, limit],
+    [warningThresholdIso, nowIso, limit, tenants],
   );
   for (const caseRow of warningCandidates) {
-    if (!(await isModuleEnabledForTenant(caseRow.tenantId, "SERVICE_DESK"))) continue;
-    await execute('update "Case" set "slaWarningFiredAt" = $1 where "tenantId" = $2 and id = $3', [nowIso, caseRow.tenantId, caseRow.id]);
-    await runAutomationsForEvent({ id: "system", tenantId: caseRow.tenantId }, "CASE_SLA_WARNING", "CASE", caseRow.id, caseRow).catch(() => undefined);
-    await emitCaseBusEvent(caseRow.tenantId, "CASE_SLA_WARNING", caseRow);
+    await inWorkspace(caseRow.tenantId, async () => {
+      // Whoever sets the mark sends it: runs can overlap.
+      if (!(await queryOne('update "Case" set "slaWarningFiredAt" = $1 where "tenantId" = $2 and id = $3 and "slaWarningFiredAt" is null returning id', [nowIso, caseRow.tenantId, caseRow.id]))) return;
+      await runAutomationsForEvent({ id: "system", tenantId: caseRow.tenantId }, "CASE_SLA_WARNING", "CASE", caseRow.id, caseRow).catch(() => undefined);
+      await emitCaseBusEvent(caseRow.tenantId, "CASE_SLA_WARNING", caseRow);
+    });
   }
 
   const breachCandidates = await queryAsSystem<any>(
@@ -990,42 +1008,45 @@ export async function processCaseSlaEscalations(limit = 200, now = new Date()) {
          (c."firstResponseDueAt" is not null and c."firstRespondedAt" is null and c."firstResponseDueAt" <= $1)
          or (c."resolutionDueAt" is not null and c."resolvedAt" is null and c."resolutionDueAt" <= $1)
        )
+       and c."tenantId" = any($3::text[])
+     order by c."createdAt" asc
      limit $2`,
-    [nowIso, limit],
+    [nowIso, limit, tenants],
   );
 
   let escalated = 0;
   for (const caseRow of breachCandidates) {
-    if (!(await isModuleEnabledForTenant(caseRow.tenantId, "SERVICE_DESK"))) continue;
-    await execute('update "Case" set "slaBreachedFiredAt" = $1 where "tenantId" = $2 and id = $3', [nowIso, caseRow.tenantId, caseRow.id]);
-    const systemUser = { id: "system", tenantId: caseRow.tenantId };
-    await runAutomationsForEvent(systemUser, "CASE_SLA_BREACHED", "CASE", caseRow.id, caseRow).catch(() => undefined);
-    await emitCaseBusEvent(caseRow.tenantId, "CASE_SLA_BREACHED", caseRow);
+    await inWorkspace(caseRow.tenantId, async () => {
+      if (!(await queryOne('update "Case" set "slaBreachedFiredAt" = $1 where "tenantId" = $2 and id = $3 and "slaBreachedFiredAt" is null returning id', [nowIso, caseRow.tenantId, caseRow.id]))) return;
+      const systemUser = { id: "system", tenantId: caseRow.tenantId };
+      await runAutomationsForEvent(systemUser, "CASE_SLA_BREACHED", "CASE", caseRow.id, caseRow).catch(() => undefined);
+      await emitCaseBusEvent(caseRow.tenantId, "CASE_SLA_BREACHED", caseRow);
 
-    const priority = await queryOne<{ level: number }>('select level from "CasePriority" where "tenantId" = $1 and id = $2', [caseRow.tenantId, caseRow.priorityId]);
-    if (priority && priority.level >= 3 && caseRow.ownerId) {
-      const owner = await queryOne<{ managerId: string | null }>('select "managerId" from "User" where id = $1', [caseRow.ownerId]);
-      if (owner?.managerId) {
-        await execute('update "Case" set "escalatedAt" = $1, "escalatedToId" = $2 where "tenantId" = $3 and id = $4', [nowIso, owner.managerId, caseRow.tenantId, caseRow.id]);
-        await execute(
-          `insert into "Task" (id, "tenantId", title, description, status, priority, "ownerId", "createdBy", "caseId", "dueAt", metadata, "createdAt", "updatedAt")
-           values ($1,$2,$3,$4,'OPEN','HIGH',$5,$5,$6,$7,$8,$7,$7)`,
-          [
-            randomUUID(), caseRow.tenantId, `SLA breach: Case #${caseRow.caseNumber}`,
-            `"${caseRow.subject}" has breached its SLA and needs manager attention.`,
-            owner.managerId, caseRow.id, nowIso, { source: "SLA_ESCALATION" },
-          ],
-        );
-        await createUserNotification({
-          tenantId: caseRow.tenantId,
-          userId: owner.managerId,
-          title: "Case SLA breached",
-          message: `Case #${caseRow.caseNumber} "${caseRow.subject}" has breached its SLA and was escalated to you.`,
-          data: { entityType: "CASE", entityId: caseRow.id, caseId: caseRow.id },
-        }).catch(() => undefined);
-        escalated += 1;
+      const priority = await queryOne<{ level: number }>('select level from "CasePriority" where "tenantId" = $1 and id = $2', [caseRow.tenantId, caseRow.priorityId]);
+      if (priority && priority.level >= 3 && caseRow.ownerId) {
+        const owner = await queryOne<{ managerId: string | null }>('select "managerId" from "User" where id = $1', [caseRow.ownerId]);
+        if (owner?.managerId) {
+          await execute('update "Case" set "escalatedAt" = $1, "escalatedToId" = $2 where "tenantId" = $3 and id = $4', [nowIso, owner.managerId, caseRow.tenantId, caseRow.id]);
+          await execute(
+            `insert into "Task" (id, "tenantId", title, description, status, priority, "ownerId", "createdBy", "caseId", "dueAt", metadata, "createdAt", "updatedAt")
+             values ($1,$2,$3,$4,'OPEN','HIGH',$5,$5,$6,$7,$8,$7,$7)`,
+            [
+              randomUUID(), caseRow.tenantId, `SLA breach: Case #${caseRow.caseNumber}`,
+              `"${caseRow.subject}" has breached its SLA and needs manager attention.`,
+              owner.managerId, caseRow.id, nowIso, { source: "SLA_ESCALATION" },
+            ],
+          );
+          await createUserNotification({
+            tenantId: caseRow.tenantId,
+            userId: owner.managerId,
+            title: "Case SLA breached",
+            message: `Case #${caseRow.caseNumber} "${caseRow.subject}" has breached its SLA and was escalated to you.`,
+            data: { entityType: "CASE", entityId: caseRow.id, caseId: caseRow.id },
+          }).catch(() => undefined);
+          escalated += 1;
+        }
       }
-    }
+    });
   }
 
   return { warned: warningCandidates.length, breached: breachCandidates.length, escalated };
@@ -1052,7 +1073,7 @@ export async function getCaseCommunicationHistoryForTenant(user: TenantUser, cas
     events = await listCommunicationEventsForTenant(user, { entityType: "LEAD", entityId: existing.relatedLeadId, limit: 50 });
   }
 
-  const recipients = [existing.requesterEmail, existing.requesterPhone].filter(Boolean) as string[];
+  const recipients = addressSpellings([existing.requesterEmail, existing.requesterPhone]);
   const outbox = recipients.length
     ? await query<any>(
         `select id, channel, recipient, subject, status, "sentAt", "createdAt" from "CommunicationOutbox"
@@ -1071,7 +1092,7 @@ export async function getCaseCommunicationHistoryForTenant(user: TenantUser, cas
   const previousClauses = [
     '"tenantId" = $1',
     "id <> $2",
-    '(($3::text is not null and "requesterEmail" = $3) or ($4::text is not null and "requesterPhone" = $4))',
+    '(($3::text is not null and lower(btrim("requesterEmail")) = lower(btrim($3))) or ($4::text is not null and "requesterPhone" = $4))',
   ];
   const previousValues: unknown[] = [tenantId, caseId, existing.requesterEmail || null, existing.requesterPhone || null];
   applyCaseScopeClause(previousClauses, previousValues, user as CaseAccessUser, 1);
@@ -1089,41 +1110,41 @@ export async function getCaseCommunicationHistoryForTenant(user: TenantUser, cas
   };
 }
 
-// Worker job (checklist item 20's "stale/unassigned queue alerts"): notifies every member of a
-// queue holding cases that have sat unassigned (no owner) for longer than a threshold, once per
-// case per day (tracked via a lightweight in-memory-per-run dedupe isn't durable across worker
-// restarts, so instead this simply re-notifies on every run for cases still unassigned --
-// acceptable for a low-volume daily-ish alert, and simpler than adding another timestamp column
-// purely to suppress a repeat notification).
+// Worker job (checklist item 20's "stale/unassigned queue alerts"): tells every member of a queue about
+// its cases that have had no owner for longer than a threshold, once per case and day. The notification
+// itself is the mark; it used to be sent again on every run, i.e. every minute (found 25 Dec 2026).
 // WP07 (F04): BACKGROUND_JOB, disposition B -- worker-invoked recurring job, discovers stale
 // unassigned cases across every tenant at once.
-export async function alertStaleUnassignedCases(staleHours = 24, limit = 100) {
+// `limit` counts notifications, one for each case and queue member. Workspaces take turns, so a large
+// backlog in one doesn't keep the others waiting.
+export async function alertStaleUnassignedCases(staleHours = 24, limit = 2000) {
   const thresholdIso = new Date(Date.now() - staleHours * 60 * 60_000).toISOString();
-  const staleCases = await queryAsSystem<any>(
-    `select c.*, q.name as "queueName" from "Case" c
+  // People whose account is off or who muted cases get no notification, so they must not come back either.
+  const due = await queryAsSystem<{ id: string; tenantId: string; caseNumber: number; subject: string; queueName: string; userId: string }>(
+    `select c.id, c."tenantId", c."caseNumber", c.subject, q.name as "queueName", u.id as "userId" from "Case" c
      join "CaseStatus" s on s."tenantId" = c."tenantId" and s.id = c."statusId"
-     left join "CaseQueue" q on q."tenantId" = c."tenantId" and q.id = c."queueId"
-     where s."isClosedStatus" = false and c."ownerId" is null and c."createdAt" <= $1
-     order by c."createdAt" asc limit $2`,
-    [thresholdIso, limit],
+     join "CaseQueue" q on q."tenantId" = c."tenantId" and q.id = c."queueId"
+     join "CaseQueueMembership" m on m."tenantId" = c."tenantId" and m."queueId" = c."queueId"
+     join "User" u on u.id = m."userId" and u."tenantId" = c."tenantId" and u."deletedAt" is null and u.status = 'ACTIVE'
+       and not coalesce((u.preferences -> 'notifications' -> 'mutedCategories') @> '["CASES"]'::jsonb, false)
+     where c."tenantId" = any($1::text[]) and s."isClosedStatus" = false and c."ownerId" is null and c."createdAt" <= $2
+       and not exists (select 1 from "Notification" n where n."userId" = u.id and n."createdAt" > now() - interval '24 hours'
+         and n.data->>'event' = 'CASE_UNASSIGNED' and n.data->>'caseId' = c.id)
+     order by row_number() over (partition by c."tenantId" order by c."createdAt" asc, c.id, u.id), c."tenantId" limit $3`,
+    [await serviceDeskTenants(), thresholdIso, limit],
   );
-
-  let alerted = 0;
-  for (const caseRow of staleCases) {
-    if (!(await isModuleEnabledForTenant(caseRow.tenantId, "SERVICE_DESK"))) continue;
-    const members = caseRow.queueId
-      ? await query<{ userId: string }>('select "userId" from "CaseQueueMembership" where "tenantId" = $1 and "queueId" = $2', [caseRow.tenantId, caseRow.queueId])
-      : [];
-    for (const member of members) {
+  for (const row of due) {
+    await inWorkspace(row.tenantId, async () => {
       await createUserNotification({
-        tenantId: caseRow.tenantId,
-        userId: member.userId,
+        tenantId: row.tenantId,
+        userId: row.userId,
         title: "Unassigned case needs attention",
-        message: `Case #${caseRow.caseNumber} "${caseRow.subject}" in ${caseRow.queueName ?? "the queue"} has been unassigned for over ${staleHours}h.`,
-        data: { entityType: "CASE", entityId: caseRow.id, caseId: caseRow.id },
+        message: `Case #${row.caseNumber} "${row.subject}" in ${row.queueName} has been unassigned for over ${staleHours}h.`,
+        data: { event: "CASE_UNASSIGNED", entityType: "CASE", entityId: row.id, caseId: row.id },
+        category: "CASES",
       }).catch(() => undefined);
-    }
-    if (members.length > 0) alerted += 1;
+    });
   }
-  return { staleFound: staleCases.length, alerted };
+  const alerted = new Set(due.map((row) => row.id)).size;
+  return { staleFound: alerted, alerted };
 }

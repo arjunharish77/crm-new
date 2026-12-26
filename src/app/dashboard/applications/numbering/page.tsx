@@ -98,7 +98,7 @@ export default function NumberingPage() {
     if (isLoading) return <p role="status">Loading numbering settings…</p>;
     if (!allowed) return <ErrorState kind="permission" description="Changing application numbering needs the Applications manage permission." />;
     return (
-        <div className="min-w-0 space-y-4">
+        <div className="@container/numbering min-w-0 space-y-4">
             <PageHeader
                 title="Application numbering"
                 description="Set the format used when new applications are created."
@@ -111,8 +111,9 @@ export default function NumberingPage() {
                 <p role="status">Loading numbering settings…</p>
             ) : (
                 // The rules in a narrow column, the editor beside it with its boxes side by side, so the
-                // whole page is one screen (owner, 24 Dec 2026).
-                <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
+                // whole page is one screen (owner, 24 Dec 2026). The page's own width in rem decides, so with
+                // very large text the editor goes below the rules.
+                <div className="grid min-w-0 items-start gap-4 @2xl/numbering:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
                     <Card className="min-w-0 gap-3 p-4">
                         <div className="space-y-1">
                             <h2 className="font-semibold">Saved rules</h2>

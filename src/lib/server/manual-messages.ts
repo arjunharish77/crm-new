@@ -29,7 +29,8 @@ export async function sendManualRecordMessage(user: ManualUser, body: Record<str
   const text = String(body.body ?? "");
   if (!text.trim()) throw new Error("COMMUNICATION_BODY_REQUIRED");
   const recipient = String(body.recipient ?? "").trim();
-  const subject = body.subject ? String(body.subject) : null;
+  // One line: a subject can't carry a line break into the email's headers.
+  const subject = String(body.subject ?? "").replace(/\s+/g, " ").trim().slice(0, 200) || null;
 
   const contacts = await getRecordContactAddresses(user, entityType, entityId);
   if (!recipientMatchesRecord(channel, recipient, contacts)) throw new Error("RECIPIENT_NOT_ON_RECORD");

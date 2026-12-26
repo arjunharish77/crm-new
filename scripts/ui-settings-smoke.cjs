@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Standalone CommonJS browser runner. */
 // Uses the local test account. Drafts are deliberately never saved.
-const { chromium } = require(process.env.CRM_PLAYWRIGHT_MODULE || 'playwright');
+const { chromium, discardChanges } = require('./ui-lib.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -8,7 +8,7 @@ async function main() {
   if (!process.env.CRM_AUDIT_AUTH_STATE) throw new Error('Set CRM_AUDIT_AUTH_STATE.');
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CRM_CHROMIUM_PATH || undefined });
   const output = process.env.CRM_UI_OUTPUT || path.resolve('ui-audit-2026-09/phase-e-settings-interactions');
-  const base = process.env.CRM_UI_BASE_URL || 'http://localhost:3000';
+  const base = require('./ui-lib.cjs').BASE;
   fs.mkdirSync(output, { recursive: true });
   const results = [];
   try {
@@ -27,6 +27,7 @@ async function main() {
       const bounds = await addDialog.boundingBox();
       assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 391 && bounds.y >= 0 && bounds.y + bounds.height <= 721, button + ' window fits the screen');
       await page.keyboard.press('Escape');
+      await discardChanges(page); // typed text is never thrown away without asking (since 24 Dec 2026)
       await addDialog.waitFor({ state: 'detached' });
       assert.equal(await page.getByText(draft, { exact: true }).count(), 0);
     }
@@ -40,7 +41,7 @@ async function main() {
         await page.waitForTimeout(300);
         const geometry = await page.evaluate(() => ({ document: document.documentElement.scrollWidth, width: innerWidth }));
         assert.ok(geometry.document <= width + 1, value + ' document overflow: ' + JSON.stringify(geometry));
-        const controls = await page.locator('[data-slot="settings-content"]').locator('input:visible,button:visible,select:visible,textarea:visible').evaluateAll(elements => elements.map(element => ({ label: element.getAttribute('aria-label') || element.textContent?.trim().slice(0,60), left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right })));
+        const controls = await page.locator('[data-slot="settings-content"]').locator('input:visible,button:visible,select:visible,textarea:visible').evaluateAll(elements => elements.filter(element => { /* a table that scrolls sideways inside its own box may run past the edge (DESIGN_SYSTEM section 9) */ for (let box = element.parentElement; box; box = box.parentElement) if (['auto', 'scroll'].includes(getComputedStyle(box).overflowX) && box.scrollWidth > box.clientWidth + 1) return false; return true; }).map(element => ({ label: element.getAttribute('aria-label') || element.textContent?.trim().slice(0,60), left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right })));
         assert.ok(controls.every(control => control.left >= 0 && control.right <= width + 1), value + ' clipped controls: ' + JSON.stringify(controls.filter(control => control.left < 0 || control.right > width + 1)));
         await page.screenshot({ path: path.join(output, 'service-' + value + '-' + width + '.png') });
         results.push({ scenario: 'Service Desk ' + value + ' containment', width, result: 'passed', fixture: false });
@@ -69,7 +70,7 @@ async function main() {
     const bounds = await dialog.boundingBox();
     assert.ok(bounds && bounds.x >= 15 && bounds.x + bounds.width <= 376 && bounds.y >= 15 && bounds.y + bounds.height <= 653);
     await page.screenshot({ path: path.join(output, 'permission-template-dialog.png') });
-    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape'); // this window closes without asking, unlike the others
     await dialog.waitFor({ state: 'detached' });
     results.push({ scenario: 'Permission scope switch preserves draft; dialog fits; Escape closes', result: 'passed', fixture: false });
     await page.close();

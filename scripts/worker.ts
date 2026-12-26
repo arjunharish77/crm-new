@@ -45,6 +45,7 @@ import { processApplicationDocumentReminders } from "@/lib/repositories/applicat
 import { processAutomationEventBacklog, purgeArchivedAutomations } from "@/lib/repositories/automations-postgres";
 import { purgeArchivedForms } from "@/lib/repositories/forms-postgres";
 import { purgeArchivedItems } from "@/lib/server/archive-items";
+import { purgeExpiredRecycleBin } from "@/lib/server/recycle-bin";
 import { processCaseSlaEscalations, alertStaleUnassignedCases } from "@/lib/repositories/cases-postgres";
 import { processPlatformAlerts } from "@/lib/server/platform-alert-outbox";
 import { processModuleTrials } from "@/lib/server/module-entitlements";
@@ -101,6 +102,19 @@ function commUnmatchedWindowMs(): number {
   return parseCommDuration(process.env.COMM_UNMATCHED_QUARANTINE_AFTER, 24 * 3600, "COMM_UNMATCHED_QUARANTINE_AFTER") * 1000;
 }
 
+// One run at a time: a run with large files can outlast its interval, and the next one would download
+// beside it and take another of the queue's places.
+let fetchingWhatsAppFiles = false;
+async function fetchWaitingFiles() {
+  if (fetchingWhatsAppFiles) return { busy: true };
+  fetchingWhatsAppFiles = true;
+  try {
+    return await fetchReceivedFiles({ limit: 5 });
+  } finally {
+    fetchingWhatsAppFiles = false;
+  }
+}
+
 const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   // realtime
   "communications.processDue": () => processCommunicationOutbox(50),
@@ -108,7 +122,8 @@ const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   "communications.expirePlatformIntents": () => expireCommIntents({ limit: 200 }),
   "communications.syncMessageTimelines": () => syncMessageTimelines({ limit: 200 }),
   "whatsapp.sendDue": () => sendDueMessages({ limit: 50 }),
-  "whatsapp.processEvents": async () => ({ ...(await processWebhookEvents({ limit: 100 })), files: await fetchReceivedFiles({ limit: 5 }) }),
+  "whatsapp.processEvents": () => processWebhookEvents({ limit: 100 }),
+  "whatsapp.fetchFiles": () => fetchWaitingFiles(),
   "webhooks.processOutbox": () => processWebhookOutbox(25),
   "tasks.processReminders": () => processDueTaskReminders(),
   "tasks.processReminderEscalations": () => processTaskReminderEscalations(),
@@ -128,9 +143,9 @@ const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   "marketplace.processAppSyncs": () => processDueAppSyncs(25),
   "telephony.expireRecordings": () => expireCallRecordings(100),
   "retention.enforce": () => processDueDataRetentionEnforcement(25),
-  // Decision 31: archived automations, forms, views, reports, rules and templates are kept for 30
+  // The recycle bin's 30 days end here too. Decision 31: archived automations, forms, views, reports, rules and templates are kept for 30
   // days, then removed.
-  "archive.purge": async () => ({ automations: await purgeArchivedAutomations(200), forms: await purgeArchivedForms(200), ...(await purgeArchivedItems(200)) }),
+  "archive.purge": async () => ({ automations: await purgeArchivedAutomations(200), forms: await purgeArchivedForms(200), ...(await purgeArchivedItems(200)), recycleBin: await purgeExpiredRecycleBin() }),
   "housekeeping.run": () => runHousekeeping(5000),
   "voiceBots.refreshKnowledge": () => refreshDueKnowledge(50),
   "voiceBots.dispatchCalls": () => dispatchVoiceBotCalls(),
@@ -159,7 +174,7 @@ const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   "modules.processHealth": () => processModuleHealth(20),
   "cases.dispatchSurveys": () => dispatchCaseSurveys(100),
   "cases.refreshAnalyticsSnapshots": () => refreshCaseAnalyticsSnapshots(50),
-  "cases.alertStaleUnassigned": () => alertStaleUnassignedCases(24, 100),
+  "cases.alertStaleUnassigned": () => alertStaleUnassignedCases(24),
   "metrics.computeGrainSnapshots": () => computeDueMetricGrainSnapshots(200),
   // heavy: each is its own bounded scan across tenants, so the per-tenant fairness wrapper only
   // applies to the dynamically enqueued exports.process and imports.process (processHeavyJob).
@@ -226,23 +241,27 @@ async function registerRepeatableJobs(queue: Queue, queueClass: JobQueueClass) {
   // as "Unknown job" every few seconds, each one a dead-letter row (release review 24 Dec 2026, r6 F1).
   // So a worker removes the schedules of its queue that its own registry doesn't have. Every schedule is
   // registered here and nowhere else, so nothing another part of the app made can be removed.
-  const known = new Set<string>(recurringJobNamesForClass(queueClass));
+  // The same goes for a job whose interval changed: Redis keeps the old schedule next to the new one,
+  // and the job would go on running at the old pace as well.
+  const intervals = new Map<string, number>(recurringJobNamesForClass(queueClass).map((name) => [name, jobRegistryEntry(name).repeatMs ?? repeatMs()]));
   try {
     for (const scheduled of await queue.getRepeatableJobs()) {
-      if (known.has(scheduled.name)) continue;
+      if (intervals.get(scheduled.name) === Number(scheduled.every)) continue;
       await queue.removeRepeatableByKey(scheduled.key);
-      console.log(`[worker] removed the schedule of a job this version doesn't have: ${scheduled.name}`);
+      console.log(intervals.has(scheduled.name)
+        ? `[worker] removed the schedule of a job whose interval changed: ${scheduled.name}`
+        : `[worker] removed the schedule of a job this version doesn't have: ${scheduled.name}`);
     }
   } catch (error) {
     console.warn("[worker] couldn't check for leftover schedules", redactForLog(error));
   }
-  for (const name of recurringJobNamesForClass(queueClass)) {
+  for (const [name, every] of intervals) {
     await queue.add(
       name,
       {},
       {
         jobId: name,
-        repeat: { every: jobRegistryEntry(name).repeatMs ?? repeatMs() },
+        repeat: { every },
         attempts: 1,
       },
     );
@@ -418,7 +437,9 @@ function startHeartbeat(label: JobQueueClass, worker: Worker, queue: Queue) {
     }
     if (ticks % 2 === 0) {
       const counts = await queue.getJobCounts("waiting", "active", "delayed", "failed").catch(() => null);
-      console.log(JSON.stringify({ ts: new Date().toISOString(), level: "info", msg: "worker.heartbeat", queueClass: label, running: worker.isRunning(), counts }));
+      // A queue paused by a Super Admin (Failed jobs page) says so here: its worker is running and takes nothing.
+      const paused = await queue.isPaused().catch(() => false);
+      console.log(JSON.stringify({ ts: new Date().toISOString(), level: "info", msg: "worker.heartbeat", queueClass: label, running: worker.isRunning(), counts, ...(paused ? { paused: true } : {}) }));
     }
   };
   void beat();

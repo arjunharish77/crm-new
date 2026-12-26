@@ -77,7 +77,23 @@ export function PreviewStep({ module, preview, loading, error, onRetry, onEditMa
                         </Alert>
                     ) : null}
 
-                    {preview.sampleErrors.length > 0 ? (
+                    {(preview.failReasons?.length ?? 0) > 0 ? (
+                        <div data-preview-reasons className="min-w-0">
+                            <h3 className="text-sm font-medium">Why {formatCount(preview.wouldFail)} {preview.wouldFail === 1 ? "row" : "rows"} won’t be imported</h3>
+                            <ul className="mt-2 space-y-1.5 rounded-lg border p-3 text-sm">
+                                {preview.failReasons!.map((group) => (
+                                    <li key={group.reason} className="break-words">
+                                        <span className="font-medium tabular-nums">{formatCount(group.count)}</span> {group.count === 1 ? "row" : "rows"}: {group.reason}
+                                        <span className="block text-xs text-muted-foreground">
+                                            {group.count > group.examples.length ? "For example " : ""}{group.examples.map((item) => `row ${item.row}`).join(", ")}
+                                            {group.examples[0] && group.examples[0].message !== group.reason ? `. Row ${group.examples[0].row}: ${group.examples[0].message}` : ""}
+                                        </span>
+                                    </li>
+                                ))}
+                            </ul>
+                            <p className="mt-2 text-xs text-muted-foreground">Row numbers count data rows (row 1 is the first row under the header). Fix the file, or the mapping, and preview again; the full list is in the row report after the import.</p>
+                        </div>
+                    ) : preview.sampleErrors.length > 0 ? (
                         <div data-preview-errors className="min-w-0">
                             <h3 className="text-sm font-medium">Rows that won’t be imported{preview.wouldFail > preview.sampleErrors.length ? ` (first ${preview.sampleErrors.length} of ${formatCount(preview.wouldFail)})` : ""}</h3>
                             <ul className="mt-2 space-y-1 rounded-lg border p-3 text-sm">

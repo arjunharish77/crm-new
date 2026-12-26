@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
@@ -8,12 +8,14 @@ import { fetchCached } from "@/lib/views-metadata-cache";
 import { formatCustomFieldValue } from "@/components/common/custom-field-columns";
 import { DescriptionList } from "@/components/common/section";
 import { DynamicField } from "@/components/forms/dynamic-field";
+import { clearedNotice, useFieldRules } from "@/components/forms/use-field-rules";
 import { Button } from "@/components/ui/button";
 import { fieldPermissionMap } from "@/lib/field-permission-map";
 import { formFieldType } from "@/lib/custom-field-types";
+import type { FieldDependency, FieldRules } from "@/lib/field-rules";
 import { useAuth } from "@/providers/auth-provider";
 
-type FieldDefinition = { id: string; key: string; label: string; type?: string; fieldType?: string; entityTypeId?: string | null; isActive?: boolean; order?: number; isRequired?: boolean; metadata?: { options?: any[] } | null };
+type FieldDefinition = { id: string; key: string; label: string; type?: string; fieldType?: string; entityTypeId?: string | null; isActive?: boolean; order?: number; isRequired?: boolean; metadata?: { options?: any[] } | null; rules?: FieldRules | null; dependsOn?: FieldDependency | null };
 
 // Kinds with an input of their own here; anything else is changed in the edit window.
 const EDITABLE = new Set(["TEXT", "TEXTAREA", "LONG_TEXT", "NUMBER", "CURRENCY", "PERCENT", "DECIMAL", "SELECT", "DROPDOWN", "PICKLIST", "MULTI_SELECT", "MULTISELECT", "BOOLEAN", "CHECKBOX", "DATE", "DATETIME", "PHONE", "EMAIL", "URL"]);
@@ -26,12 +28,16 @@ export function CustomFieldList({ objectType, typeId, values, className, onSave 
     typeId?: string | null;
     values: Record<string, unknown> | null | undefined;
     className?: string;
-    // Given when the person may edit the record: each field then has its own Edit button.
-    onSave?: (key: string, value: unknown) => Promise<void>;
+    // Given when the person may edit the record: each field then has its own Edit button. `also`
+    // holds the dependent choices (field key -> null) to clear in the same save, when the new value
+    // of the field they depend on no longer offers them.
+    onSave?: (key: string, value: unknown, also?: Record<string, null>) => Promise<void>;
 }) {
     const { user } = useAuth();
     const [editing, setEditing] = useState<{ key: string; value: unknown } | null>(null);
     const [saving, setSaving] = useState(false);
+    // The message for the value being edited when it breaks the field's rule (before the save, or the server's).
+    const [problem, setProblem] = useState<string | null>(null);
     const listRef = useRef<HTMLDivElement>(null);
     // Opening a field puts the keyboard in it; closing it puts the keyboard back on its Edit button.
     const editingKey = editing?.key ?? null;
@@ -51,25 +57,43 @@ export function CustomFieldList({ objectType, typeId, values, className, onSave 
         return () => { active = false; };
     }, [objectType]);
 
-    const shown = fields
+    const shown = useMemo(() => fields
         .filter((field) => field.isActive !== false && (!field.entityTypeId || field.entityTypeId === typeId))
-        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0)), [fields, typeId]);
+    // Dependent dropdowns and validation rules (MH-18); inactive when the workspace has set none up.
+    const ruleFields = useMemo(() => shown.map((field) => ({ key: field.key, label: field.label, type: formFieldType(field.type ?? field.fieldType), options: field.metadata?.options ?? [], isCustom: true, rules: field.rules, dependsOn: field.dependsOn })), [shown]);
+    const fieldRules = useFieldRules(objectType === "LEAD" ? "lead" : "opportunity", ruleFields, typeId);
     if (!shown.length) return null;
 
     const admin = !!(user as any)?.isTenantAdmin || !!(user as any)?.isPlatformAdmin;
     const access = user && !admin ? fieldPermissionMap(user as any, objectType === "LEAD" ? "leads" : "opportunities", typeId) : {};
     const canEdit = (field: FieldDefinition) => !!onSave && EDITABLE.has(String(field.type ?? field.fieldType).toUpperCase()) && access[field.key] !== "readonly" && access[field.key] !== "hidden";
 
+    const current = (values ?? {}) as Record<string, unknown>;
+    // The dependent choices that no longer belong once this field holds `value`.
+    const clearedBy = (field: FieldDefinition, value: unknown) => fieldRules.toClear(field.key, value, { ...current, [field.key]: value });
+
     const save = async (field: FieldDefinition, value: unknown) => {
         if (!onSave) return;
+        const next = isBlank(value) ? null : value;
+        const cleared = clearedBy(field, next);
+        const also = Object.fromEntries(cleared.map((child) => [child.key, null]));
+        // The workspace's rule for this field, before the server refuses it.
+        const broken = fieldRules.check({ ...also, [field.key]: next }, current)[field.key];
+        if (broken) { setProblem(broken); return; }
+        setProblem(null);
         setSaving(true);
         try {
-            await onSave(field.key, isBlank(value) ? null : value);
+            if (cleared.length) await onSave(field.key, next, also);
+            else await onSave(field.key, next);
             toast.success(`${field.label} saved`);
+            if (cleared.length) toast.info(clearedNotice(cleared, field.label));
             setSaving(false);
             setEditing(null);
         } catch (error: any) {
-            toast.error(error?.message || `${field.label} couldn't be saved`);
+            const refused = error?.body?.fieldErrors?.[field.key];
+            if (typeof refused === "string") setProblem(refused);
+            else toast.error(error?.message || `${field.label} couldn't be saved`);
         } finally {
             setSaving(false);
         }
@@ -79,21 +103,27 @@ export function CustomFieldList({ objectType, typeId, values, className, onSave 
         const type = String(field.type ?? field.fieldType).toUpperCase();
         if (editing?.key === field.key) {
             const missing = !!field.isRequired && isBlank(editing.value);
+            const all = field.metadata?.options ?? [];
+            // A dropdown that depends on another offers only the choices of that one's value on this record.
+            const offered = fieldRules.active && field.dependsOn ? fieldRules.choices<any>({ key: field.key, options: all }, current) : null;
+            const cleared = fieldRules.active && !isBlank(editing.value) ? clearedBy(field, editing.value) : [];
             return (
                 <form
                     className="space-y-2"
                     onSubmit={(event) => { event.preventDefault(); if (!missing && !saving) save(field, editing.value); }}
-                    onKeyDown={(event) => { if (event.key === "Escape" && !saving) { event.stopPropagation(); setEditing(null); } }}
+                    onKeyDown={(event) => { if (event.key === "Escape" && !saving) { event.stopPropagation(); setProblem(null); setEditing(null); } }}
                 >
                     <DynamicField
-                        field={{ ...field, type: type === "PHONE" || type === "EMAIL" ? type : formFieldType(type), options: field.metadata?.options ?? [], required: !!field.isRequired } as any}
+                        field={{ ...field, type: type === "PHONE" || type === "EMAIL" ? type : formFieldType(type), options: offered ? offered.options : all, required: !!field.isRequired } as any}
                         value={editing.value}
-                        onChange={(value) => setEditing({ key: field.key, value })}
-                        error={missing ? "This field can't be empty" : undefined}
+                        onChange={(value) => { setProblem(null); setEditing({ key: field.key, value }); }}
+                        error={missing ? "This field can't be empty" : problem ?? undefined}
+                        helperText={cleared.length ? `Saving this clears ${cleared.map((child) => child.label).join(" and ")}, which ${cleared.length > 1 ? "don't" : "doesn't"} belong to this choice.` : offered?.help}
+                        unlistedNote={offered && offered.options.length < all.length ? `(not offered for this ${field.dependsOn!.parentLabel})` : undefined}
                     />
                     <div className="flex flex-wrap gap-2">
                         <Button type="submit" size="sm" disabled={missing} isLoading={saving}>Save</Button>
-                        <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => setEditing(null)}>Cancel</Button>
+                        <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => { setProblem(null); setEditing(null); }}>Cancel</Button>
                         {!field.isRequired && !isBlank(values?.[field.key]) ? <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => save(field, null)}>Clear</Button> : null}
                     </div>
                 </form>
@@ -104,7 +134,7 @@ export function CustomFieldList({ objectType, typeId, values, className, onSave 
         return (
             <span className="inline-flex max-w-full items-center gap-1">
                 <span className="min-w-0 break-words">{shownValue || "—"}</span>
-                <Button type="button" variant="ghost" size="icon-xs" data-edit-field={field.key} aria-label={`Edit ${field.label}`} title={`Edit ${field.label}`} disabled={saving || !!editing} onClick={() => setEditing({ key: field.key, value: values?.[field.key] ?? null })}><Pencil className="size-3.5 text-muted-foreground" /></Button>
+                <Button type="button" variant="ghost" size="icon-xs" data-edit-field={field.key} aria-label={`Edit ${field.label}`} title={`Edit ${field.label}`} disabled={saving || !!editing} onClick={() => { setProblem(null); setEditing({ key: field.key, value: values?.[field.key] ?? null }); }}><Pencil className="size-3.5 text-muted-foreground" /></Button>
             </span>
         );
     };

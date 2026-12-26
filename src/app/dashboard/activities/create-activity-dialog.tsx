@@ -4,8 +4,12 @@ import React, { useState } from "react";
 import { History, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StandardDialog } from "@/components/common/standard-dialog";
+import { CreateTaskDialog } from "@/components/tasks/create-task-dialog";
+import { emitRecordsChanged } from "@/lib/records-events";
 import { ActivityForm } from "./activity-form";
 import { Slot } from "@radix-ui/react-slot";
+
+type SavedActivity = { id: string; leadId?: string | null; opportunityId?: string | null; lead?: { name?: string | null } | null; opportunity?: { title?: string | null } | null };
 
 interface CreateActivityDialogProps {
     onSuccess: () => void;
@@ -25,6 +29,9 @@ export function CreateActivityDialog({
     onOpenChange: setControlledOpen
 }: CreateActivityDialogProps) {
     const [internalOpen, setInternalOpen] = useState(false);
+    // The saved activity a task is being added for. The page is told once that window closes too,
+    // because some pages take this whole component away as soon as they hear about the activity.
+    const [taskFor, setTaskFor] = useState<SavedActivity | null>(null);
 
     // Use controlled state if provided, otherwise internal
     const isControlled = controlledOpen !== undefined;
@@ -33,6 +40,11 @@ export function CreateActivityDialog({
 
     const handleOpen = () => setOpen(true);
     const handleClose = () => setOpen(false);
+    const finish = () => {
+        setTaskFor(null);
+        handleClose();
+        onSuccess();
+    };
 
     return (
         <>
@@ -48,7 +60,7 @@ export function CreateActivityDialog({
             )}
 
             <StandardDialog
-                open={open}
+                open={open && !taskFor}
                 onClose={handleClose}
                 title="Log activity"
                 subtitle="Record an interaction with a lead or opportunity"
@@ -60,14 +72,26 @@ export function CreateActivityDialog({
                             leadId: defaultLeadId || "",
                             opportunityId: defaultOpportunityId || ""
                         }}
-                        onSuccess={() => {
-                            handleClose();
-                            onSuccess();
+                        onSuccess={(saved: SavedActivity, { addTask }) => {
+                            if (addTask) setTaskFor(saved);
+                            else finish();
                         }}
                         onCancel={handleClose}
                     />
                 </div>
             </StandardDialog>
+
+            {taskFor ? (
+                <CreateTaskDialog
+                    open
+                    onClose={finish}
+                    onCreated={() => emitRecordsChanged("task")}
+                    leadId={taskFor.leadId}
+                    opportunityId={taskFor.opportunityId}
+                    activityId={taskFor.id}
+                    recordName={taskFor.opportunity?.title || taskFor.lead?.name}
+                />
+            ) : null}
         </>
     );
 }

@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
   listAvailableFormsForPlacement: vi.fn(),
   submitContextualForm: vi.fn(),
   filterVisibleLeadIds: vi.fn(),
+  getLeadForTenant: vi.fn(),
+  listCustomFieldDefinitions: vi.fn(),
   getOpportunityForTenant: vi.fn(),
   isActivityVisibleForTenant: vi.fn(),
   queryOne: vi.fn(),
@@ -16,7 +18,8 @@ vi.mock("@/lib/repositories/forms-postgres", () => ({
   listAvailableFormsForPlacement: mocks.listAvailableFormsForPlacement,
   submitContextualForm: mocks.submitContextualForm,
 }));
-vi.mock("@/lib/repositories/leads-postgres", () => ({ filterVisibleLeadIds: mocks.filterVisibleLeadIds }));
+vi.mock("@/lib/repositories/leads-postgres", () => ({ filterVisibleLeadIds: mocks.filterVisibleLeadIds, getLeadForTenant: mocks.getLeadForTenant }));
+vi.mock("@/lib/repositories/custom-field-values-postgres", () => ({ listCustomFieldDefinitions: mocks.listCustomFieldDefinitions }));
 vi.mock("@/lib/repositories/opportunities-postgres", () => ({ getOpportunityForTenant: mocks.getOpportunityForTenant }));
 vi.mock("@/lib/repositories/activities-postgres", () => ({ isActivityVisibleForTenant: mocks.isActivityVisibleForTenant }));
 vi.mock("@/lib/db/query", () => ({ queryOne: mocks.queryOne }));
@@ -63,13 +66,15 @@ describe("submitContextualFormForUser (signed-in contextual form fills)", () => 
       { "activity.notes": "Asked about fees", "task.title": "Send fee sheet" },
       { leadId: "lead-1", opportunityId: null, activityId: null },
       expect.any(Function),
+      // The question about the lead is answered by the lead's own edit, not here.
+      { questions: new Set(["f-lead"]), answers: {}, undecided: new Set() },
     );
   });
 
   it("fills in the lead from the opportunity on an opportunity page", async () => {
     const { submitContextualFormForUser } = await import("@/lib/server/form-fills");
     await submitContextualFormForUser(rep, { formId: "form-1", placement: "OPPORTUNITY_DETAIL", context: { opportunityId: "opp-1" }, answers: { "task.title": "Call" } });
-    expect(mocks.submitContextualForm).toHaveBeenCalledWith(expect.anything(), "form-1", expect.anything(), { leadId: "lead-1", opportunityId: "opp-1", activityId: null }, expect.any(Function));
+    expect(mocks.submitContextualForm).toHaveBeenCalledWith(expect.anything(), "form-1", expect.anything(), { leadId: "lead-1", opportunityId: "opp-1", activityId: null }, expect.any(Function), expect.objectContaining({ questions: new Set(["f-lead", "f-opp"]) }));
   });
 
   it("refuses a form that isn't offered to this user at this placement", async () => {
@@ -160,6 +165,61 @@ describe("submitContextualFormForUser (signed-in contextual form fills)", () => 
     // The task answer is hidden (the toggle is off), so the fill is empty, not a tasks-permission error.
     await expect(submitContextualFormForUser(noTasks, { formId: "form-1", placement: "LEAD_DETAIL", context: { leadId: "lead-1" }, answers: { "task.title": "stale" } })).rejects.toThrow("FORM_FILL_EMPTY");
     expect(mocks.submitContextualForm).not.toHaveBeenCalled();
+  });
+
+  describe("a question about a new record that is shown by an answer about the lead", () => {
+    const hostel = { id: "f-hostel", label: "Hostel?", type: "RADIO", options: ["Yes", "No"], mapping: "lead.hostel", sourceModule: "lead" };
+    const secret = { id: "f-loose", label: "Coming back?", type: "TEXT", sourceModule: "lead" };
+    const task = (id: string, fieldId: string) => ({ id, label: id, type: "TEXT", required: true, mapping: `task.${id}`, sourceModule: "task", logic: { action: "SHOW", fieldId, operator: "equals", value: "Yes" } });
+    const title = { id: "f-title", label: "Title", type: "TEXT", mapping: "opportunity.title", sourceModule: "opportunity" };
+    beforeEach(() => {
+      mocks.listAvailableFormsForPlacement.mockResolvedValue([{ id: "form-1", isActive: true, config: { fields: [hostel, secret, title, task("title", "f-hostel"), task("description", "f-loose")] } }]);
+      mocks.getLeadForTenant.mockResolvedValue({ id: "lead-1", customFields: { hostel: "Yes" } });
+      mocks.listCustomFieldDefinitions.mockResolvedValue([{ id: "h", key: "hostel", label: "Hostel", type: "DROPDOWN", options: ["Yes", "No"], entityTypeId: null }]);
+    });
+    const fill = async (user: any, answers: Record<string, unknown>) => {
+      const { submitContextualFormForUser } = await import("@/lib/server/form-fills");
+      return submitContextualFormForUser(user, { formId: "form-1", placement: "OPPORTUNITY_CREATE", context: { leadId: "lead-1" }, answers });
+    };
+    const given = () => mocks.submitContextualForm.mock.calls[0][5];
+
+    it("follows the lead's own value, read as this person sees it", async () => {
+      await fill(rep, { "opportunity.title": "New", "task.title": "Book a room" });
+      expect(mocks.getLeadForTenant).toHaveBeenCalledWith(rep, "lead-1");
+      expect(given()).toEqual({ questions: new Set(["f-hostel", "f-loose"]), answers: { "f-hostel": "Yes" }, undecided: new Set(["description"]) });
+    });
+
+    it("a field hidden from the person counts as empty, and says nothing", async () => {
+      const limited = { ...rep, role: { permissions: { modules: {}, fieldPermissions: { leads: { hostel: "hidden" } } } } };
+      // Even if the record were to hold it: the permission decides.
+      const result = await fill(limited, { "opportunity.title": "New", "task.title": "Guess" });
+      expect(given().answers).toEqual({});
+      expect(result.warnings).toEqual(["“title” wasn't saved: the question isn't asked for the record as it is now."]);
+    });
+
+    it("an answer about the lead sent past the browser is refused, never believed", async () => {
+      mocks.getLeadForTenant.mockResolvedValue({ id: "lead-1", customFields: { hostel: "No" } });
+      await expect(fill(rep, { "opportunity.title": "New", "lead.hostel": "Yes", "task.title": "Forged" })).rejects.toThrow("FORM_FILL_EDIT_RECORD");
+      await expect(fill(rep, { "task.title": "Forged" })).rejects.toThrow("FORM_FILL_EMPTY");
+      expect(mocks.submitContextualForm).not.toHaveBeenCalled();
+    });
+
+    it("reads no record when nothing depends on one, or the person can't open it", async () => {
+      await expect((async () => {
+        const { submitContextualFormForUser } = await import("@/lib/server/form-fills");
+        return submitContextualFormForUser(rep, { formId: "form-1", placement: "OPPORTUNITY_CREATE", context: { leadId: "lead-9" }, answers: { "opportunity.title": "New" } });
+      })()).rejects.toThrow("FORM_FILL_RECORD_NOT_FOUND");
+      mocks.listAvailableFormsForPlacement.mockResolvedValue([FORM]);
+      await fill(rep, { "opportunity.title": "New" });
+      expect(mocks.getLeadForTenant).not.toHaveBeenCalled();
+    });
+  });
+
+  it("the server never takes in the browser-only date module", () => {
+    const read = (path: string) => readFileSync(join(process.cwd(), path), "utf8");
+    // record-answers.ts uses "@/lib/date-format" ("use client"): its functions can't be called in a route.
+    expect(read("src/lib/server/form-fills.ts")).not.toMatch(/record-answers|"@\/lib\/date-format"/);
+    expect(read("src/lib/forms/record-questions.ts")).not.toMatch(/from "@\/lib\/date-format"|record-answers"/);
   });
 
   it("the in-CRM panel uses the signed-in route, not the public submit", () => {

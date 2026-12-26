@@ -12,8 +12,10 @@ import {
 } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
+import { Checkbox } from '@/components/ui/checkbox';
 import { DynamicFormRenderer } from '@/components/common/DynamicFormRenderer';
 import { useObjectMetadata } from '@/hooks/use-object-metadata';
+import { useModuleAccess } from '@/hooks/use-module-access';
 import { useRecordAccess } from '@/hooks/use-record-access';
 import { apiFetch } from '@/lib/api';
 import { RecordPicker } from '@/components/common/record-picker';
@@ -23,7 +25,8 @@ import { formFieldType } from '@/lib/custom-field-types';
 
 interface ActivityFormProps {
     initialData?: any;
-    onSuccess?: (data: any) => void;
+    /** `addTask`: the person asked for a task about what comes next (only offered on a new activity). */
+    onSuccess?: (data: any, options: { addTask: boolean }) => void;
     onCancel?: () => void;
 }
 
@@ -55,6 +58,12 @@ export function ActivityForm({ initialData, onSuccess, onCancel }: ActivityFormP
     }, [loadedActivityTypes, can, initialData?.id, initialData?.typeId]);
     const [typeSpecificFields, setTypeSpecificFields] = useState<any[]>([]);
     const [selectedTypeId, setSelectedTypeId] = useState<string>(initialData?.typeId || '');
+    // An activity is something that has happened; what is still to do is a task (owner, 23 Dec 2026).
+    // Only an activity that already has a due date (an older follow-up) still shows it, when edited.
+    const showDueDate = !!initialData?.id && !!initialData?.dueAt;
+    const canUseModule = useModuleAccess();
+    const offersTask = !initialData?.id && canUseModule('tasks', 'write');
+    const [addTask, setAddTask] = useState(false);
     const [bootstrapError, setBootstrapError] = useState<string | null>(null);
 
     const fallbackMetadata = useMemo(() => ({
@@ -132,9 +141,9 @@ export function ActivityForm({ initialData, onSuccess, onCancel }: ActivityFormP
 
         return {
             ...baseMetadata,
-            fields: [...baseMetadata.fields, ...typeSpecificFields]
+            fields: [...baseMetadata.fields.filter((field: { key: string }) => showDueDate || field.key !== 'dueAt'), ...typeSpecificFields]
         };
-    }, [coreMetadata, fallbackMetadata, typeSpecificFields]);
+    }, [coreMetadata, fallbackMetadata, typeSpecificFields, showDueDate]);
 
     const selectedType = activityTypes.find(t => t.id === selectedTypeId);
 
@@ -302,9 +311,19 @@ export function ActivityForm({ initialData, onSuccess, onCancel }: ActivityFormP
                 initialData={initialData}
                 fieldOverrides={fieldOverrides as any}
                 validate={validateLinks}
-                onSuccess={onSuccess}
+                onSuccess={(saved) => onSuccess?.(saved, { addTask: offersTask && addTask })}
                 onCancel={onCancel}
-            />
+            >
+                {offersTask ? (
+                    <div className="flex items-start gap-2">
+                        <Checkbox id="activity-add-task" className="mt-0.5" checked={addTask} onCheckedChange={(checked) => setAddTask(checked === true)} aria-describedby="activity-add-task-hint" />
+                        <div>
+                            <Label htmlFor="activity-add-task">Add a task</Label>
+                            <p id="activity-add-task-hint" className="text-xs text-muted-foreground">For something still to do. The task window opens once this activity is saved.</p>
+                        </div>
+                    </div>
+                ) : null}
+            </DynamicFormRenderer>
         </div>
     );
 }

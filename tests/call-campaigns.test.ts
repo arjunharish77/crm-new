@@ -22,6 +22,8 @@ vi.mock("@/lib/server/marketing-journeys", () => journeyMocks);
 vi.mock("@/lib/repositories/leads-postgres", () => leadsRepoMocks);
 vi.mock("@/lib/repositories/opportunities-postgres", () => opportunitiesRepoMocks);
 vi.mock("@/lib/server/telephony-webhook", () => telephonyWebhookMocks);
+const reportingLineMocks = vi.hoisted(() => ({ reportsTo: vi.fn().mockResolvedValue(false) }));
+vi.mock("@/lib/server/reporting-line", () => reportingLineMocks);
 
 import {
   listCallCampaignsForTenant,
@@ -34,6 +36,9 @@ import {
   getCallCampaignAnalyticsForTenant,
   getNextCampaignCallForAgent,
   recordCallCampaignAttemptOutcome,
+  assertCanLogCampaignMemberOutcome,
+  campaignMemberOutcomeAllowed,
+  CAMPAIGN_MEMBER_MESSAGES,
 } from "@/lib/server/call-campaigns";
 
 // Telephony business logic under test; the TELEPHONY module gate itself is covered by
@@ -58,6 +63,7 @@ describe("call campaigns", () => {
     leadsRepoMocks.getLeadForTenant.mockReset();
     opportunitiesRepoMocks.getOpportunityForTenant.mockReset();
     telephonyWebhookMocks.checkTelephonyComplianceForCall.mockReset().mockResolvedValue({ allowed: true });
+    reportingLineMocks.reportsTo.mockReset().mockResolvedValue(false);
   });
 
   describe("listCallCampaignsForTenant", () => {
@@ -312,6 +318,7 @@ describe("call campaigns", () => {
 
   describe("recordCallCampaignAttemptOutcome", () => {
     it("sets status to CALLBACK_SCHEDULED when a callback time is given", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "member-1", campaignId: "c-1", assignedTo: "rep-1", assignedTeamId: null });
       await recordCallCampaignAttemptOutcome(admin, "member-1", { callbackAt: "2026-06-01T00:00:00.000Z", disposed: true });
       const params = dbMocks.execute.mock.calls[0][1];
       expect(params[0]).toBe("CALLBACK_SCHEDULED");
@@ -319,10 +326,90 @@ describe("call campaigns", () => {
     });
 
     it("sets status to COMPLETED when no callback time is given", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "member-1", campaignId: "c-1", assignedTo: "rep-1", assignedTeamId: null });
       await recordCallCampaignAttemptOutcome(admin, "member-1", { disposed: true });
       const params = dbMocks.execute.mock.calls[0][1];
       expect(params[0]).toBe("COMPLETED");
       expect(params[1]).toBeNull();
+    });
+
+    it("changes nothing for a member that is with someone else", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "member-1", campaignId: "c-1", assignedTo: "rep-2", assignedTeamId: null });
+      await expect(recordCallCampaignAttemptOutcome(rep, "member-1", { disposed: true })).rejects.toThrow("CALL_CAMPAIGN_MEMBER_FORBIDDEN");
+      expect(dbMocks.execute).not.toHaveBeenCalled();
+    });
+  });
+
+  // Owner decision 8 (25 Dec 2026): the assigned agent, that agent's managers and admins.
+  describe("who may log a campaign member's outcome", () => {
+    const facts = { isAdmin: false, assignedTo: "rep-2" as string | null, userId: "rep-1", managesAssignee: false, mayTakeCampaignCalls: true };
+
+    it("the rule itself", () => {
+      expect(campaignMemberOutcomeAllowed({ ...facts, assignedTo: "rep-1" })).toBe(true);
+      expect(campaignMemberOutcomeAllowed(facts)).toBe(false);
+      expect(campaignMemberOutcomeAllowed({ ...facts, managesAssignee: true })).toBe(true);
+      expect(campaignMemberOutcomeAllowed({ ...facts, isAdmin: true })).toBe(true);
+      // Being allowed to take calls from the campaign is not enough once someone has the member.
+      expect(campaignMemberOutcomeAllowed({ ...facts, mayTakeCampaignCalls: true })).toBe(false);
+      // Nobody has it yet: whoever may take calls from the campaign.
+      expect(campaignMemberOutcomeAllowed({ ...facts, assignedTo: null, mayTakeCampaignCalls: true })).toBe(true);
+      expect(campaignMemberOutcomeAllowed({ ...facts, assignedTo: null, mayTakeCampaignCalls: false })).toBe(false);
+      expect(campaignMemberOutcomeAllowed({ ...facts, assignedTo: null, mayTakeCampaignCalls: false, isAdmin: true })).toBe(true);
+    });
+
+    it("answers not found for a member the workspace doesn't have, and names the workspace in the lookup", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce(null);
+      await expect(assertCanLogCampaignMemberOutcome(rep, "member-x")).rejects.toThrow("CALL_CAMPAIGN_MEMBER_NOT_FOUND");
+      const [sql, params] = dbMocks.queryOne.mock.calls[0];
+      expect(sql).toContain('m."tenantId" = $1');
+      expect(params).toEqual(["tenant-a", "member-x"]);
+    });
+
+    it("lets the assigned agent through without asking about the reporting line", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "member-1", campaignId: "c-1", assignedTo: "rep-1", assignedTeamId: "team-1" });
+      await expect(assertCanLogCampaignMemberOutcome(rep, "member-1")).resolves.toMatchObject({ id: "member-1" });
+      expect(reportingLineMocks.reportsTo).not.toHaveBeenCalled();
+    });
+
+    it("refuses another agent, and lets that agent's manager through", async () => {
+      reportingLineMocks.reportsTo.mockReset().mockResolvedValue(false);
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "member-1", campaignId: "c-1", assignedTo: "rep-2", assignedTeamId: null });
+      await expect(assertCanLogCampaignMemberOutcome(rep, "member-1")).rejects.toThrow("CALL_CAMPAIGN_MEMBER_FORBIDDEN");
+      expect(reportingLineMocks.reportsTo).toHaveBeenCalledWith(rep, "rep-2");
+
+      reportingLineMocks.reportsTo.mockResolvedValueOnce(true);
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "member-1", campaignId: "c-1", assignedTo: "rep-2", assignedTeamId: null });
+      await expect(assertCanLogCampaignMemberOutcome(rep, "member-1")).resolves.toMatchObject({ id: "member-1" });
+    });
+
+    it("lets an admin through for anyone's member", async () => {
+      reportingLineMocks.reportsTo.mockReset().mockResolvedValue(false);
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "member-1", campaignId: "c-1", assignedTo: "rep-2", assignedTeamId: "team-1" });
+      await expect(assertCanLogCampaignMemberOutcome(admin, "member-1")).resolves.toMatchObject({ id: "member-1" });
+      expect(reportingLineMocks.reportsTo).not.toHaveBeenCalled();
+    });
+
+    it("a member nobody has taken follows the campaign's team rule", async () => {
+      // No team on the campaign: anyone with Telephony, as before.
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "member-1", campaignId: "c-1", assignedTo: null, assignedTeamId: null });
+      await expect(assertCanLogCampaignMemberOutcome(rep, "member-1")).resolves.toMatchObject({ id: "member-1" });
+      // A team on the campaign and the person isn't in it.
+      dbMocks.queryOne
+        .mockResolvedValueOnce({ id: "member-1", campaignId: "c-1", assignedTo: null, assignedTeamId: "team-1" })
+        .mockResolvedValueOnce({ id: "team-1", name: "Team", leadId: "someone" })
+        .mockResolvedValueOnce({ teamId: "team-2" });
+      await expect(assertCanLogCampaignMemberOutcome(rep, "member-1")).rejects.toThrow("CALL_CAMPAIGN_MEMBER_FORBIDDEN");
+      // In the team.
+      dbMocks.queryOne
+        .mockResolvedValueOnce({ id: "member-1", campaignId: "c-1", assignedTo: null, assignedTeamId: "team-1" })
+        .mockResolvedValueOnce({ id: "team-1", name: "Team", leadId: "someone" })
+        .mockResolvedValueOnce({ teamId: "team-1" });
+      await expect(assertCanLogCampaignMemberOutcome(rep, "member-1")).resolves.toMatchObject({ id: "member-1" });
+    });
+
+    it("has a plain message for each refusal", () => {
+      expect(CAMPAIGN_MEMBER_MESSAGES.CALL_CAMPAIGN_MEMBER_FORBIDDEN).toMatch(/someone else/);
+      expect(CAMPAIGN_MEMBER_MESSAGES.CALL_CAMPAIGN_MEMBER_NOT_FOUND).toBeTruthy();
     });
   });
 });

@@ -4,6 +4,7 @@ import { canUseModule } from "@/lib/module-access";
 import { displayPhone } from "@/lib/phone-client";
 import { leadChatFor, replyWindow, sendErrorMessage, type MessageStatus } from "@/lib/whatsapp/rules";
 import { notDownloadedMessage } from "@/lib/whatsapp/files";
+import { messageCampaignTest } from "@/lib/whatsapp/campaigns";
 import { createAuditLog, getLeadForTenant } from "@/lib/server/crm";
 import { isLeadPhoneHiddenFor } from "@/lib/server/field-permissions";
 import { getTenantPhoneSettings } from "@/lib/server/phone";
@@ -12,7 +13,9 @@ import { chatScopeSql, inTenant, LIVE_LEAD_SQL, requireWhatsApp, WhatsAppError, 
 import { parseInput } from "@/lib/server/whatsapp/connections";
 import { chatRecipients, CONVERSATION_COLUMNS, ensureConversation, linkLead, lockNumber, signalChat, type Conversation } from "@/lib/server/whatsapp/store";
 import { chatRefusal } from "@/lib/server/whatsapp/messages";
-import { HIDDEN_NAME, hideLeadInText, isFieldHidden } from "@/lib/server/record-privacy";
+import { numberForNewChat, numbersForPerson } from "@/lib/server/whatsapp/numbers";
+import { isFieldHidden } from "@/lib/server/record-privacy";
+import { opportunityTypeSql, shownMessage, shownText } from "@/lib/server/whatsapp/shown-message";
 
 // Reading chats. Every function first checks that the user may open the chat's lead (W3).
 
@@ -25,7 +28,7 @@ const listInput = z.object({
 const startInput = z.object({ leadId: z.string().min(1).max(100), numberId: z.string().min(1).max(100).optional() }).strict();
 
 // A chat as people see it: on its lead while the lead is there, on no lead once the lead was deleted.
-const CHAT_COLUMNS = CONVERSATION_COLUMNS.map((name) => (name === "leadId" ? `case when ${LIVE_LEAD_SQL} then c."leadId" end as "leadId"` : `c."${name}"`)).join(", ");
+export const CHAT_COLUMNS = CONVERSATION_COLUMNS.map((name) => (name === "leadId" ? `case when ${LIVE_LEAD_SQL} then c."leadId" end as "leadId"` : `c."${name}"`)).join(", ");
 
 export async function requireChat(tx: Queryable, user: WhatsAppUser, id: string, lock = false): Promise<Conversation> {
   const values: unknown[] = [user.tenantId, id];
@@ -37,13 +40,46 @@ export async function requireChat(tx: Queryable, user: WhatsAppUser, id: string,
 }
 
 // "Mine": the lead's owner; for a chat with no owner, every admin (the same people who are notified).
-const mineSql = (user: WhatsAppUser, userParam: number) =>
+export const mineSql = (user: WhatsAppUser, userParam: number) =>
   `(exists (select 1 from "Lead" o where o.id = c."leadId" and o."tenantId" = $1 and o."deletedAt" is null and o."ownerId" = $${userParam})${user.isTenantAdmin
     ? ` or not exists (select 1 from "Lead" o join "User" u on u.id = o."ownerId" and u."deletedAt" is null and coalesce(u.status, 'ACTIVE') = 'ACTIVE' where o.id = c."leadId" and o."tenantId" = $1 and o."deletedAt" is null)` : ""})`;
-const unreadSql = (userParam: number) =>
-  `(c."lastReceivedAt" is not null and not exists (select 1 from public."WhatsAppConversationRead" r where r."conversationId" = c.id and r."userId" = $${userParam} and r."lastReadAt" >= c."lastReceivedAt"))`;
+// Unread by this person. The chats of someone who no longer works here pass to the admins, and what that
+// person had read stays read for them (as when a lead gets a new owner, migration 0209).
+export const unreadSql = (user: WhatsAppUser, userParam: number) =>
+  `(c."lastReceivedAt" is not null and not exists (select 1 from public."WhatsAppConversationRead" r where r."conversationId" = c.id and r."lastReadAt" >= c."lastReceivedAt" and (r."userId" = $${userParam}${user.isTenantAdmin
+    ? ` or r."userId" = (select o."ownerId" from "Lead" o join "User" u on u.id = o."ownerId" where o.id = c."leadId" and o."tenantId" = $1 and not (u."deletedAt" is null and coalesce(u.status, 'ACTIVE') = 'ACTIVE'))` : ""})))`;
 
-type ListRow = Conversation & { leadName: string | null; ownerName: string | null; numberPhone: string; numberName: string | null; unread: boolean; preview: string | null; previewKind: string | null; previewDirection: string | null; previewStatus: MessageStatus | null };
+/**
+ * Adds "matches what was typed" to a list of chats (alias c, with its live lead joined as ld): by the
+ * lead's name, the customer's WhatsApp name or username, or the digits of their number. The chat window
+ * and the inbox page share it, so what is hidden from a person can't be found in either.
+ */
+export function addChatSearch(where: string[], values: unknown[], search: string, hidePhone: boolean, nameHidden: boolean) {
+  if (!search) return;
+  values.push(`%${search.replace(/[\\%_]/g, "\\$&")}%`);
+  const like = `ilike $${values.length}`;
+  const digits = search.replace(/\D/g, "");
+  let phone = "";
+  // Someone who can't see phone numbers can't find them by searching either (a name can be a number).
+  if (digits.length >= 4 && hidePhone) where.push("false");
+  if (digits.length >= 4 && !hidePhone) { values.push(`%${digits}%`); phone = ` or c."contactPhone" like $${values.length}`; }
+  // Nor by a hidden name: the chat then shows no name, and a search mustn't confirm one.
+  if (nameHidden) where.push(phone ? `($${values.length - 1}::text is null${phone})` : `($${values.length}::text is null)`);
+  else where.push(`(ld.name ${like} or c."contactName" ${like} or c."contactUsername" ${like}${phone})`);
+}
+
+type ListRow = Conversation & {
+  leadName: string | null; ownerName: string | null; numberPhone: string; numberName: string | null; unread: boolean; preview: string | null; previewKind: string | null; previewDirection: string | null; previewStatus: MessageStatus | null;
+  /**
+   * The newest message's template snapshot, source and opportunity type: its text is drawn for the person
+   * asking (`shownMessage`). Not optional: a preview without them would show a hidden field's value.
+   */
+  previewSnapshot: unknown; previewSource: string | null; previewOpportunityTypeId: string | null;
+};
+/** A chat's newest message for its list line (the chat is alias c; the result is alias m), with what `shownMessage` needs. */
+export const PREVIEW_JOIN = `left join lateral (select x.body, x.kind, x.direction, x.status, x."templateSnapshot" as snapshot, x.source, ${opportunityTypeSql("x")} as "opportunityTypeId"
+          from public."WhatsAppMessage" x where x."conversationId" = c.id order by x."occurredAt" desc, x.id desc limit 1) m on true`;
+export const PREVIEW_COLUMNS = `m.body as preview, m.kind as "previewKind", m.direction as "previewDirection", m.status as "previewStatus", m.snapshot as "previewSnapshot", m.source as "previewSource", m."opportunityTypeId" as "previewOpportunityTypeId"`;
 
 export async function listChats(user: WhatsAppUser, input: unknown) {
   const filter = parseInput(listInput, input);
@@ -55,29 +91,18 @@ export async function listChats(user: WhatsAppUser, input: unknown) {
     const values: unknown[] = [tenantId, user.id];
     const where = [`c."tenantId" = $1`, chatScopeSql(user, values), `c."lastMessageAt" is not null`];
     if (filter.view === "MINE") where.push(mineSql(user, 2));
-    if (filter.view === "UNREAD") where.push(unreadSql(2), mineSql(user, 2));
+    if (filter.view === "UNREAD") where.push(unreadSql(user, 2), mineSql(user, 2));
     if (filter.view === "UNKNOWN") where.push(`not ${LIVE_LEAD_SQL}`);
     if (filter.leadId) { values.push(filter.leadId); where.push(`c."leadId" = $${values.length}`); }
     if (filter.before) { values.push(filter.before); where.push(`c."lastMessageAt" < $${values.length}`); }
-    if (filter.search) {
-      values.push(`%${filter.search.replace(/[\\%_]/g, "\\$&")}%`);
-      const like = `ilike $${values.length}`;
-      const digits = filter.search.replace(/\D/g, "");
-      let phone = "";
-      // Someone who can't see phone numbers can't find them by searching either (a name can be a number).
-      if (digits.length >= 4 && hidePhone) where.push("false");
-      if (digits.length >= 4 && !hidePhone) { values.push(`%${digits}%`); phone = ` or c."contactPhone" like $${values.length}`; }
-      // Nor by a hidden name: the chat then shows no name, and a search mustn't confirm one.
-      if (nameHidden) where.push(phone ? `($${values.length - 1}::text is null${phone})` : `($${values.length}::text is null)`);
-      else where.push(`(ld.name ${like} or c."contactName" ${like} or c."contactUsername" ${like}${phone})`);
-    }
+    addChatSearch(where, values, filter.search, hidePhone, nameHidden);
     const rows = (await tx.query<ListRow>(
-      `select ${CHAT_COLUMNS}, ld.name as "leadName", ow.name as "ownerName", n."displayPhone" as "numberPhone", n."verifiedName" as "numberName", (${unreadSql(2)} and ${mineSql(user, 2)}) as unread,
-              m.body as preview, m.kind as "previewKind", m.direction as "previewDirection", m.status as "previewStatus"
+      `select ${CHAT_COLUMNS}, ld.name as "leadName", ow.name as "ownerName", n."displayPhone" as "numberPhone", n."verifiedName" as "numberName", (${unreadSql(user, 2)} and ${mineSql(user, 2)}) as unread,
+              ${PREVIEW_COLUMNS}
          from public."WhatsAppConversation" c join public."WhatsAppNumber" n on n.id = c."numberId"
          left join "Lead" ld on ld.id = c."leadId" and ld."tenantId" = $1 and ld."deletedAt" is null left join "User" ow on ow.id = ld."ownerId" and ow."tenantId" = $1
-         left join lateral (select body, kind, direction, status from public."WhatsAppMessage" x where x."conversationId" = c.id order by x."occurredAt" desc, x.id desc limit 1) m on true
-        where ${where.join(" and ")} order by c."lastMessageAt" desc, c.id limit ${PAGE + 1}`, values)).rows;
+         ${PREVIEW_JOIN}
+        where ${where.join(" and ")} order by c."lastMessageAt" desc nulls last, c.id limit ${PAGE + 1}`, values)).rows;
     return {
       chats: rows.slice(0, PAGE).map((row) => chatView(user, row, hidePhone, settings.phoneDisplayFormat)), hasMore: rows.length > PAGE,
       refs: { inbox: recordRealtimeRef(tenantId, "WHATSAPP", "inbox"), mine: recordRealtimeRef(tenantId, "WHATSAPP", `user:${user.id}`) },
@@ -85,17 +110,8 @@ export async function listChats(user: WhatsAppUser, input: unknown) {
   });
 }
 
-/**
- * Message text for this person: without numbers and addresses they may not see, and without the lead's
- * name where names are hidden. A template says "Hi Asha", so the first name is taken out as well as the
- * whole one (as a word of its own, never from inside another word).
- */
-export function shownText<T extends string | null | undefined>(user: WhatsAppUser, text: T, leadName: string | null | undefined): T {
-  const shown = hideLeadInText(user as never, text, leadName);
-  const first = leadName?.trim().split(/\s+/)[0] ?? "";
-  if (!shown || first.length < 2 || !isFieldHidden(user as never, "leads", "name")) return shown;
-  return shown.replace(new RegExp(`(?<![\\p{L}\\p{N}])${first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "gu"), HIDDEN_NAME) as T;
-}
+// Message text for one person is decided in shown-message.ts; `shownText` is still exported from here for the callers that had it.
+export { shownText };
 
 export type ChatListRow = ListRow;
 export function chatView(user: WhatsAppUser, row: ListRow, hidePhone: boolean, format: Parameters<typeof displayPhone>[1]) {
@@ -107,7 +123,8 @@ export function chatView(user: WhatsAppUser, row: ListRow, hidePhone: boolean, f
     id: row.id, leadId: row.leadId, ownerName, name: nameHidden ? phone || "Name hidden" : row.leadName || row.contactName || (row.contactUsername ? `@${row.contactUsername}` : phone) || "Unknown customer",
     phone, phoneHidden: !!row.contactPhone && hidePhone, username: nameHidden ? null : row.contactUsername, number: { id: row.numberId, phone: row.numberPhone, name: row.numberName },
     lastMessageAt: row.lastMessageAt, unread: row.unread, window: replyWindow(row.lastInboundAt),
-    preview: { text: shownText(user, row.preview, row.leadName)?.slice(0, 160) ?? null, kind: row.previewKind, direction: row.previewDirection, status: row.previewStatus },
+    // The newest message's first words, as this person may read that message (a hidden field's value stays hidden here too).
+    preview: { text: shownMessage(user, { body: row.preview, templateSnapshot: row.previewSnapshot, source: row.previewSource, opportunityTypeId: row.previewOpportunityTypeId }, row.leadName).body?.slice(0, 160) ?? null, kind: row.previewKind, direction: row.previewDirection, status: row.previewStatus },
   };
 }
 
@@ -127,18 +144,39 @@ export async function unreadChats(user: WhatsAppUser) {
     const values: unknown[] = [tenantId, user.id];
     const scope = chatScopeSql(user, values);
     const row = (await tx.query<{ count: number }>(
-      `select count(*)::int as count from (select 1 from public."WhatsAppConversation" c where c."tenantId" = $1 and ${unreadSql(2)} and ${mineSql(user, 2)} and ${scope} limit 100) x`, values)).rows[0];
-    const numbers = (await tx.query(
-      `select n.id, n."displayPhone" as phone, n."verifiedName" as name, n."isDefault" from public."WhatsAppNumber" n join public."WhatsAppConnection" c on c.id = n."connectionId" and c.status = 'ACTIVE'
-        where n."tenantId" = $1 and n."isActive" order by n."isDefault" desc, n."createdAt", n."displayPhone"`, [tenantId])).rows;
+      `select count(*)::int as count from (select 1 from public."WhatsAppConversation" c where c."tenantId" = $1 and ${unreadSql(user, 2)} and ${mineSql(user, 2)} and ${scope} limit 100) x`, values)).rows[0];
+    // The numbers this person may start a chat from (W16), the one their new chats start from first.
+    const numbers = (await numbersForPerson(tx, user, tenantId)).map((number) => ({ id: number.id, phone: number.phone, name: number.name, isDefault: number.isDefault }));
     return { unread: row?.count ?? 0, canSend: canUseModule(user as never, "leads", "write"), isAdmin: user.isTenantAdmin === true, numbers, ref: recordRealtimeRef(tenantId, "WHATSAPP", `user:${user.id}`) };
   });
 }
 
-type MessageRow = {
+export type MessageRow = {
   id: string; direction: "IN" | "OUT"; kind: string; body: string | null; media: { fileName?: string; mimeType?: string; size?: number; state?: string; reason?: string } | null; templateSnapshot: { name?: string; buttons?: string[] } | null;
   replyToProviderId: string | null; providerMessageId: string | null; status: MessageStatus; errorCode: string | null; source: string; senderName: string | null; occurredAt: Date; deliveredAt: Date | null; readAt: Date | null;
+  /** The type of the opportunity the message's blanks were read from (`opportunityTypeSql`); an opportunity's fields are hidden per type. */
+  opportunityTypeId?: string | null;
 };
+
+/** A message as the chat shows it to this person. */
+export function toChatMessage(user: WhatsAppUser, row: MessageRow, leadName: string | null | undefined) {
+  // The text and the template's parts as this person may read them: a blank filled from a field hidden from
+  // them is a placeholder (owner, 26 Dec 2026), and numbers, addresses and a hidden name are taken out as before.
+  const shown = shownMessage(user, row, leadName);
+  return {
+    id: row.id, providerId: row.providerMessageId, direction: row.direction, kind: row.kind, body: shown.body, replyTo: row.replyToProviderId, status: row.status, error: sendErrorMessage(row.errorCode),
+    automatic: row.source === "AUTOMATION", senderName: row.senderName, at: row.occurredAt, deliveredAt: row.deliveredAt, readAt: row.readAt,
+    // Besides the name and buttons: a heading's file or place, an offer, a carousel's cards (W15). Never a storage key or a login code.
+    template: shown.template,
+    // Under the message: "Part of this message is hidden from you."
+    ...(shown.hiddenPart ? { hiddenPart: true } : {}),
+    // The campaign that sent it, by the name it had then (bulk campaigns, W11); null for every other message.
+    campaign: (row.templateSnapshot as { campaign?: { name?: string } } | null)?.campaign?.name ?? null,
+    // A person's test send of a campaign's message (owner's answer 13): the chat says which campaign.
+    campaignTest: messageCampaignTest(row.templateSnapshot)?.name ?? null,
+    file: row.media ? { name: row.media.fileName ?? null, type: row.media.mimeType ?? null, size: row.media.size ?? null, state: row.media.state ?? "PENDING", reason: notDownloadedMessage(row.media.reason) } : null,
+  };
+}
 
 export async function getChat(user: WhatsAppUser, id: string, before?: { at: string; id: string } | null) {
   if (before && (!Number.isFinite(Date.parse(before.at)) || before.id.length > 100)) throw new WhatsAppError("REQUEST_INVALID");
@@ -148,23 +186,19 @@ export async function getChat(user: WhatsAppUser, id: string, before?: { at: str
     const settings = await getTenantPhoneSettings(tenantId, tx);
     const hidePhone = isLeadPhoneHiddenFor(user as never);
     const head = (await tx.query<ListRow>(
-      `select ld.name as "leadName", ow.name as "ownerName", n."displayPhone" as "numberPhone", n."verifiedName" as "numberName", ${unreadSql(2)} as unread
+      `select ld.name as "leadName", ow.name as "ownerName", n."displayPhone" as "numberPhone", n."verifiedName" as "numberName", ${unreadSql(user, 2)} as unread
          from public."WhatsAppConversation" c join public."WhatsAppNumber" n on n.id = c."numberId" left join "Lead" ld on ld.id = c."leadId" and ld."tenantId" = $1 and ld."deletedAt" is null
          left join "User" ow on ow.id = ld."ownerId" and ow."tenantId" = $1 where c."tenantId" = $1 and c.id = $3`, [tenantId, user.id, id])).rows[0];
     const rows = (await tx.query<MessageRow>(
-      `select m.id, m.direction, m.kind, m.body, m.media, m."templateSnapshot", m."replyToProviderId", m."providerMessageId", m.status, m."errorCode", m.source, u.name as "senderName", m."occurredAt", m."deliveredAt", m."readAt"
+      `select m.id, m.direction, m.kind, m.body, m.media, m."templateSnapshot", m."replyToProviderId", m."providerMessageId", m.status, m."errorCode", m.source, u.name as "senderName", m."occurredAt", m."deliveredAt", m."readAt",
+              ${opportunityTypeSql("m")} as "opportunityTypeId"
          from public."WhatsAppMessage" m left join "User" u on u.id = m."sentBy" and u."tenantId" = $1
         where m."tenantId" = $1 and m."conversationId" = $2 ${before ? `and (m."occurredAt", m.id) < ($3::timestamptz, $4)` : ""} order by m."occurredAt" desc, m.id desc limit ${MESSAGES + 1}`,
       before ? [tenantId, id, before.at, before.id] : [tenantId, id])).rows;
     const [textRefusal, templateRefusal] = [await chatRefusal(tx, conversation, "TEXT"), await chatRefusal(tx, conversation, "TEMPLATE")];
     return {
-      chat: chatView(user, { ...conversation, ...head, preview: null, previewKind: null, previewDirection: null, previewStatus: null }, hidePhone, settings.phoneDisplayFormat),
-      messages: rows.slice(0, MESSAGES).reverse().map((row) => ({
-        id: row.id, providerId: row.providerMessageId, direction: row.direction, kind: row.kind, body: shownText(user, row.body, head?.leadName), replyTo: row.replyToProviderId, status: row.status, error: sendErrorMessage(row.errorCode),
-        automatic: row.source === "AUTOMATION", senderName: row.senderName, at: row.occurredAt, deliveredAt: row.deliveredAt, readAt: row.readAt,
-        template: row.templateSnapshot ? { name: row.templateSnapshot.name ?? null, buttons: row.templateSnapshot.buttons ?? [] } : null,
-        file: row.media ? { name: row.media.fileName ?? null, type: row.media.mimeType ?? null, size: row.media.size ?? null, state: row.media.state ?? "PENDING", reason: notDownloadedMessage(row.media.reason) } : null,
-      })),
+      chat: chatView(user, { ...conversation, ...head, preview: null, previewKind: null, previewDirection: null, previewStatus: null, previewSnapshot: null, previewSource: null, previewOpportunityTypeId: null }, hidePhone, settings.phoneDisplayFormat),
+      messages: rows.slice(0, MESSAGES).reverse().map((row) => toChatMessage(user, row, head?.leadName)),
       hasMore: rows.length > MESSAGES,
       canText: textRefusal === null, textRefusal: sendErrorMessage(textRefusal), canTemplate: templateRefusal === null, templateRefusal: sendErrorMessage(templateRefusal),
       ref: recordRealtimeRef(tenantId, "WHATSAPP", id),
@@ -200,7 +234,8 @@ export async function openLeadChat(user: WhatsAppUser, input: unknown): Promise<
       `select id, "contactPhone" from public."WhatsAppConversation" where "tenantId" = $1 and "leadId" = $2 and ($3::text is null or "numberId" = $3) order by "lastMessageAt" desc nulls last, id`, [tenantId, lead.id, data.numberId ?? null])).rows;
     const existing = leadChatFor(chats, await leadPhone(tx, tenantId, lead.id));
     if (existing) return { conversationId: existing.id };
-    return { conversationId: (await openChatWithLead(tx, tenantId, lead.id, data.numberId ?? null)).id };
+    // A new chat: from a number this person's team may use; without a choice, their team's default (W16).
+    return { conversationId: (await openChatWithLead(tx, tenantId, lead.id, await numberForNewChat(tx, user, tenantId, data.numberId ?? null))).id };
   });
 }
 

@@ -1,6 +1,7 @@
 import * as pgReportSchedules from "@/lib/repositories/report-schedules-postgres";
 import { redactForLog } from "@/lib/log-redaction";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
+import * as approvals from "@/lib/server/report-schedule-approvals";
 import * as owners from "@/lib/server/report-schedule-owners";
 
 type TenantUser = {
@@ -58,6 +59,16 @@ export async function listSchedulesWithoutOwner(user: TenantUser) {
 export async function handOverSchedule(user: TenantUser, id: string, input: { ownerId?: unknown; recipients?: unknown }) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   return owners.handOverSchedule(user, id, input);
+}
+
+export async function listApprovedSchedules(user: TenantUser) {
+  await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  return approvals.listApprovedSchedules(user);
+}
+
+export async function takeBackApproval(user: TenantUser, id: string) {
+  await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
+  return approvals.takeBackApproval(user, id);
 }
 
 export async function processDueReportSchedules(now = new Date()) {

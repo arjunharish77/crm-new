@@ -26,7 +26,11 @@ describe("sending", () => {
     respond(async () => answer(502, "<html>")); expect(await send()).toEqual({ kind: "UNKNOWN" });
     respond(async () => answer(200, "{}")); expect(await send()).toEqual({ kind: "UNKNOWN" });
     respond(async () => answer(429, { error: { code: 130429 } })); expect(await send()).toEqual({ kind: "RETRY", code: "RATE_LIMITED" });
-    respond(async () => answer(400, { error: { code: 131047 } })); expect(await send()).toEqual({ kind: "REFUSED", code: "WINDOW_CLOSED" });
+    respond(async () => answer(400, { error: { code: 131047 } })); expect(await send()).toEqual({ kind: "REFUSED", code: "WINDOW_CLOSED", certain: true });
+    // Not Meta's own no: it may have taken the message, so nothing is sent again on the strength of it.
+    respond(async () => ({ status: 408, ok: false, text: "<html></html>" })); expect(await send()).toEqual({ kind: "REFUSED", code: "REFUSED" });
+    respond(async () => answer(503, { error: { code: 999001 } })); expect(await send()).toEqual({ kind: "REFUSED", code: "REFUSED" });
+    respond(async () => answer(400, { error: { message: "no code" } })); expect(await send()).toEqual({ kind: "REFUSED", code: "REFUSED" });
   });
 });
 

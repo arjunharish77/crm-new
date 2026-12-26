@@ -1,13 +1,13 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Standalone browser runner. */
 // Read-only navigation and unsaved drafts; response fixtures never modify the server.
-const { chromium } = require(process.env.CRM_PLAYWRIGHT_MODULE || 'playwright');
+const { chromium, settle } = require('./ui-lib.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 async function main() {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CRM_CHROMIUM_PATH || undefined });
   const output = process.env.CRM_UI_OUTPUT || path.resolve('ui-audit-2026-09/phase-e-admin-interactions');
-  const base = process.env.CRM_UI_BASE_URL || 'http://localhost:3000';
+  const base = require('./ui-lib.cjs').BASE;
   fs.mkdirSync(output, { recursive: true });
   const results = [];
   try {
@@ -18,6 +18,7 @@ async function main() {
       for (const width of [320, 1280]) {
         await page.setViewportSize({ width, height: 720 });
         await page.waitForTimeout(300);
+        await settle(page); // a side panel takes half a second to slide in
         const doc = await page.evaluate(() => document.documentElement.scrollWidth);
         assert.ok(doc <= width + 1, name + ': document width ' + doc);
         const controls = await scope.locator('input:visible,button:visible,select:visible,textarea:visible').evaluateAll(els => els.filter(el => { if (el.closest('table')) return false; /* a row that scrolls sideways on its own may run past the edge */ for (let box = el.parentElement; box; box = box.parentElement) if (['auto', 'scroll'].includes(getComputedStyle(box).overflowX) && box.scrollWidth > box.clientWidth + 1) return false; return true; }).map(el => ({ name: el.getAttribute('aria-label') || el.textContent?.trim().slice(0,60), x: el.getBoundingClientRect().left, right: el.getBoundingClientRect().right, client: el.clientWidth, scroll: el.scrollWidth })));
@@ -57,8 +58,8 @@ async function main() {
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'detached' });
     for (const [routePath, endpoint, message] of [
-      ['roles', '/roles', 'Unable to load roles.'],
-      ['users', '/users', 'Unable to load users.'],
+      ['roles', '/roles', "The roles couldn't be loaded."],
+      ['users', '/users', "The users couldn't be loaded."],
       ['assignment-rules', '/assignment/rules', 'Unable to load assignment rules.'],
       ['security/audit-log', '/governance/audit-logs', "We couldn't load these entries."],
       ['security/privacy-requests', '/governance/gdpr/requests', "Privacy requests couldn't be loaded."],

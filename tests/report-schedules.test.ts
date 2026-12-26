@@ -89,7 +89,7 @@ describe("processDueReportSchedules", () => {
   it("CSV-format schedule creates a real export and queues a real email with a working download link", async () => {
     dbMocks.query.mockResolvedValueOnce([scheduleRow()]);
     dbMocks.queryOne
-      .mockResolvedValueOnce({ id: "delivery-1", status: "PENDING" });
+      .mockResolvedValueOnce({ id: "delivery-1", status: "FAILED" });
     exportsMocks.createExportRequestForUser.mockResolvedValueOnce({
       id: "exp-1",
       status: "COMPLETED",
@@ -98,7 +98,10 @@ describe("processDueReportSchedules", () => {
 
     const result = await processDueReportSchedules(new Date("2026-01-08T00:00:00.000Z"));
 
-    expect(result.processed).toEqual([{ scheduleId: "sched-1", deliveryId: "delivery-1", status: "PENDING" }]);
+    expect(result.processed).toEqual([{ scheduleId: "sched-1", deliveryId: "delivery-1", status: "SENT" }]);
+    // Never PENDING: the communications worker would email that again, as raw data. Failed until an email is queued.
+    const saved = dbMocks.queryOne.mock.calls.find((call) => String(call[0]).includes('insert into "ReportEmailDelivery"'));
+    expect(saved![1][8]).toBe("FAILED");
     expect(exportsMocks.processExportRequest).not.toHaveBeenCalled();
     expect(communicationsMocks.queueCommunicationForTenant).toHaveBeenCalledTimes(1);
     const [, firstMessage] = communicationsMocks.queueCommunicationForTenant.mock.calls[0];
@@ -112,25 +115,25 @@ describe("processDueReportSchedules", () => {
   it("resolves a QUEUED export via processExportRequest before treating it as completed", async () => {
     dbMocks.query.mockResolvedValueOnce([scheduleRow()]);
     dbMocks.queryOne
-      .mockResolvedValueOnce({ id: "delivery-1b", status: "PENDING" });
+      .mockResolvedValueOnce({ id: "delivery-1b", status: "FAILED" });
     exportsMocks.createExportRequestForUser.mockResolvedValueOnce({ id: "exp-1b", status: "QUEUED" });
     exportsMocks.processExportRequest.mockResolvedValueOnce({ id: "exp-1b", status: "COMPLETED", expiresAt: null });
 
     const result = await processDueReportSchedules(new Date("2026-01-08T00:00:00.000Z"));
 
     expect(exportsMocks.processExportRequest).toHaveBeenCalledWith("exp-1b");
-    expect(result.processed[0].status).toBe("PENDING");
+    expect(result.processed[0].status).toBe("SENT");
   });
 
   it("LINK-format schedule queues an email with an app-view link and validates the report resolves first", async () => {
     dbMocks.query.mockResolvedValueOnce([scheduleRow({ format: "LINK", recipients: ["a@x.com"] })]);
     dbMocks.queryOne
-      .mockResolvedValueOnce({ id: "delivery-2", status: "PENDING" });
+      .mockResolvedValueOnce({ id: "delivery-2", status: "FAILED" });
 
     const result = await processDueReportSchedules(new Date("2026-01-08T00:00:00.000Z"));
 
     expect(inbuiltReportsMocks.getRepPerformanceReportForTenant).toHaveBeenCalled();
-    expect(result.processed[0]).toEqual({ scheduleId: "sched-1", deliveryId: "delivery-2", status: "PENDING" });
+    expect(result.processed[0]).toEqual({ scheduleId: "sched-1", deliveryId: "delivery-2", status: "SENT" });
     expect(communicationsMocks.queueCommunicationForTenant).toHaveBeenCalledTimes(1);
     const [, message] = communicationsMocks.queueCommunicationForTenant.mock.calls[0];
     expect(message.body).toContain("/dashboard/reports/standard/rep_performance");
@@ -172,7 +175,7 @@ describe("processDueReportSchedules", () => {
   ])("a %s report covers the days before it is sent", async (frequency, period, words) => {
     const now = new Date("2026-02-28T20:00:00.000Z");
     dbMocks.query.mockResolvedValueOnce([scheduleRow({ frequency })]).mockResolvedValueOnce([scheduleRow({ frequency, format: "LINK" })]);
-    dbMocks.queryOne.mockResolvedValue({ id: "delivery-p", status: "PENDING" });
+    dbMocks.queryOne.mockResolvedValue({ id: "delivery-p", status: "FAILED" });
     exportsMocks.createExportRequestForUser.mockResolvedValueOnce({ id: "exp-p", status: "COMPLETED", expiresAt: null });
     await processDueReportSchedules(now);
     await processDueReportSchedules(now);
@@ -184,7 +187,7 @@ describe("processDueReportSchedules", () => {
 
   it("a retry after midnight keeps the dates of the run that failed", async () => {
     dbMocks.query.mockResolvedValueOnce([scheduleRow({ frequency: "DAILY", retryCount: 1, lastRunAt: "2026-02-28T10:00:00.000Z" })]);
-    dbMocks.queryOne.mockResolvedValue({ id: "delivery-r", status: "PENDING" });
+    dbMocks.queryOne.mockResolvedValue({ id: "delivery-r", status: "FAILED" });
     exportsMocks.createExportRequestForUser.mockResolvedValueOnce({ id: "exp-r", status: "COMPLETED", expiresAt: null });
     await retryFailedReportSchedules(new Date("2026-02-28T22:00:00.000Z"));
     expect(exportsMocks.createExportRequestForUser.mock.calls[0][1].filters.reportFilters).toEqual({ from: "2026-02-27", to: "2026-02-27" });
@@ -192,7 +195,7 @@ describe("processDueReportSchedules", () => {
 
   it("says no dates for a report that has none to choose", async () => {
     dbMocks.query.mockResolvedValueOnce([scheduleRow({ reportKey: "forecast" })]);
-    dbMocks.queryOne.mockResolvedValue({ id: "delivery-f", status: "PENDING" });
+    dbMocks.queryOne.mockResolvedValue({ id: "delivery-f", status: "FAILED" });
     exportsMocks.createExportRequestForUser.mockResolvedValueOnce({ id: "exp-f", status: "COMPLETED", expiresAt: null });
     await processDueReportSchedules();
     expect(exportsMocks.createExportRequestForUser.mock.calls[0][1].filters).toEqual({ reportKind: "INBUILT", reportKey: "forecast" });
@@ -201,7 +204,7 @@ describe("processDueReportSchedules", () => {
 
   it("names the report as people know it, never by its key", async () => {
     dbMocks.query.mockResolvedValueOnce([scheduleRow({ format: "LINK" })]);
-    dbMocks.queryOne.mockResolvedValueOnce({ id: "delivery-n", status: "PENDING" });
+    dbMocks.queryOne.mockResolvedValueOnce({ id: "delivery-n", status: "FAILED" });
     await processDueReportSchedules();
     const [, message] = communicationsMocks.queueCommunicationForTenant.mock.calls[0];
     expect(message.subject).toBe("Your scheduled report: Rep performance");
@@ -211,10 +214,10 @@ describe("processDueReportSchedules", () => {
   it("sends a saved report as a file, under its own name", async () => {
     dbMocks.query.mockResolvedValueOnce([scheduleRow({ reportKey: "custom:r1", queryDefinition: { root: "lead", fields: ["name"] } })]);
     // Its name, its content (for the approval fingerprint), then the delivery.
-    dbMocks.queryOne.mockResolvedValueOnce({ name: "June leads" }).mockResolvedValueOnce({ content: "[]" }).mockResolvedValueOnce({ id: "delivery-c", status: "PENDING" });
+    dbMocks.queryOne.mockResolvedValueOnce({ name: "June leads" }).mockResolvedValueOnce({ content: "[]" }).mockResolvedValueOnce({ id: "delivery-c", status: "FAILED" });
     exportsMocks.createExportRequestForUser.mockResolvedValueOnce({ id: "exp-c", status: "COMPLETED", expiresAt: null });
     const result = await processDueReportSchedules();
-    expect(result.processed[0].status).toBe("PENDING");
+    expect(result.processed[0].status).toBe("SENT");
     expect(exportsMocks.createExportRequestForUser).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ filters: { reportKind: "CUSTOM", customReportId: "r1" } }));
     expect(communicationsMocks.queueCommunicationForTenant.mock.calls[0][1].subject).toBe("Your scheduled report: June leads");
   });
@@ -233,7 +236,7 @@ describe("processDueReportSchedules", () => {
   it("PDF-format schedule creates a real export (gap checklist Module 17, item 19) and queues a real email", async () => {
     dbMocks.query.mockResolvedValueOnce([scheduleRow({ format: "PDF" })]);
     dbMocks.queryOne
-      .mockResolvedValueOnce({ id: "delivery-3", status: "PENDING" });
+      .mockResolvedValueOnce({ id: "delivery-3", status: "FAILED" });
     exportsMocks.createExportRequestForUser.mockResolvedValueOnce({
       id: "exp-3",
       status: "COMPLETED",
@@ -242,7 +245,7 @@ describe("processDueReportSchedules", () => {
 
     const result = await processDueReportSchedules(new Date("2026-01-08T00:00:00.000Z"));
 
-    expect(result.processed[0]).toEqual({ scheduleId: "sched-1", deliveryId: "delivery-3", status: "PENDING" });
+    expect(result.processed[0]).toEqual({ scheduleId: "sched-1", deliveryId: "delivery-3", status: "SENT" });
     expect(exportsMocks.createExportRequestForUser).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ exportType: "PDF" }),
@@ -253,7 +256,7 @@ describe("processDueReportSchedules", () => {
   it("XLSX-format schedule creates a real export (gap checklist Module 17, item 19) and queues a real email", async () => {
     dbMocks.query.mockResolvedValueOnce([scheduleRow({ format: "XLSX" })]);
     dbMocks.queryOne
-      .mockResolvedValueOnce({ id: "delivery-3b", status: "PENDING" });
+      .mockResolvedValueOnce({ id: "delivery-3b", status: "FAILED" });
     exportsMocks.createExportRequestForUser.mockResolvedValueOnce({
       id: "exp-3b",
       status: "COMPLETED",
@@ -262,7 +265,7 @@ describe("processDueReportSchedules", () => {
 
     const result = await processDueReportSchedules(new Date("2026-01-08T00:00:00.000Z"));
 
-    expect(result.processed[0]).toEqual({ scheduleId: "sched-1", deliveryId: "delivery-3b", status: "PENDING" });
+    expect(result.processed[0]).toEqual({ scheduleId: "sched-1", deliveryId: "delivery-3b", status: "SENT" });
     expect(exportsMocks.createExportRequestForUser).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ exportType: "XLSX" }),
@@ -306,7 +309,7 @@ describe("processDueReportSchedules", () => {
     for (const [change, third] of [[{}, { scheduleId: "sched-1", columns: ["phone"] }], [{ frequency: "DAILY" }, undefined], [{ reportKey: "funnel_conversion_by_stage" }, undefined]] as const) {
       exportsMocks.createExportRequestForUser.mockReset().mockResolvedValueOnce({ id: "exp-3", status: "COMPLETED" });
       dbMocks.query.mockResolvedValueOnce([scheduleRow({ ...change, fileApproval: { approved } })]);
-      dbMocks.queryOne.mockResolvedValueOnce({ id: "delivery-6", status: "PENDING" });
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "delivery-6", status: "FAILED" });
       await processDueReportSchedules(new Date("2026-01-08T00:00:00.000Z"));
       expect(exportsMocks.createExportRequestForUser.mock.calls[0][2]).toEqual(third);
     }
@@ -328,7 +331,7 @@ describe("processDueReportSchedules", () => {
   it("isolates per-recipient email-queueing failures -- one bad recipient doesn't block others", async () => {
     dbMocks.query.mockResolvedValueOnce([scheduleRow({ format: "LINK", recipients: ["bad@x.com", "good@x.com"] })]);
     dbMocks.queryOne
-      .mockResolvedValueOnce({ id: "delivery-6", status: "PENDING" });
+      .mockResolvedValueOnce({ id: "delivery-6", status: "FAILED" });
     communicationsMocks.queueCommunicationForTenant
       .mockRejectedValueOnce(new Error("suppressed"))
       .mockResolvedValueOnce(undefined);
@@ -338,6 +341,21 @@ describe("processDueReportSchedules", () => {
     expect(communicationsMocks.queueCommunicationForTenant).toHaveBeenCalledTimes(2);
     const bodyUpdateCall = dbMocks.execute.mock.calls.find((call) => String(call[0]).includes('update "ReportEmailDelivery"'));
     expect(bodyUpdateCall?.[1][0].failedRecipients).toEqual(["bad@x.com"]);
+  });
+
+  it("is a failed run, tried again, when no email could be queued", async () => {
+    dbMocks.query.mockResolvedValueOnce([scheduleRow({ format: "LINK", recipients: ["a@x.com", "b@x.com"] })]);
+    dbMocks.queryOne.mockResolvedValueOnce({ id: "delivery-7", status: "FAILED" });
+    communicationsMocks.queueCommunicationForTenant.mockRejectedValueOnce(new Error("refused")).mockRejectedValueOnce(new Error("refused"));
+
+    const result = await processDueReportSchedules(new Date("2026-01-08T00:00:00.000Z"));
+
+    expect(result.processed).toEqual([{ scheduleId: "sched-1", deliveryId: "delivery-7", status: "FAILED" }]);
+    const settled = dbMocks.execute.mock.calls.find((call) => String(call[0]).includes('update "ReportEmailDelivery"'));
+    expect(settled![1].slice(2)).toEqual(["FAILED", "EMAILS_NOT_QUEUED", null]);
+    const schedule = dbMocks.execute.mock.calls.find((call) => String(call[0]).includes('"retryCount" = $3'));
+    expect(schedule![1][2]).toBe(1);
+    expect(schedule![1][3]).toBeTruthy();
   });
 
   it("deactivates a schedule and skips delivery when the tenant's Reports feature has since been disabled", async () => {
@@ -382,14 +400,14 @@ describe("processDueReportSchedules", () => {
   it("counts the next run from the run that was due, not from when the worker got to it (B11)", async () => {
     // A daily schedule due 2026-01-07 09:00, processed at 09:07, runs next at 2026-01-08 09:00.
     dbMocks.query.mockResolvedValueOnce([scheduleRow({ format: "LINK", frequency: "DAILY", nextRunAt: "2026-01-07T09:00:00.000Z" })]);
-    dbMocks.queryOne.mockResolvedValueOnce({ id: "delivery-b11", status: "PENDING" });
+    dbMocks.queryOne.mockResolvedValueOnce({ id: "delivery-b11", status: "FAILED" });
     await processDueReportSchedules(new Date("2026-01-07T09:07:00.000Z"));
     expect(dbMocks.claim.mock.calls[0][1][0]).toBe("2026-01-08T09:00:00.000Z");
   });
 
   it("skips runs missed while the server was down instead of sending them all", async () => {
     dbMocks.query.mockResolvedValueOnce([scheduleRow({ format: "LINK", frequency: "DAILY", nextRunAt: "2026-01-01T09:00:00.000Z" })]);
-    dbMocks.queryOne.mockResolvedValueOnce({ id: "delivery-b11", status: "PENDING" });
+    dbMocks.queryOne.mockResolvedValueOnce({ id: "delivery-b11", status: "FAILED" });
     await processDueReportSchedules(new Date("2026-01-07T10:00:00.000Z"));
     expect(dbMocks.claim.mock.calls[0][1][0]).toBe("2026-01-08T09:00:00.000Z");
   });
@@ -500,13 +518,13 @@ describe("retryFailedReportSchedules", () => {
   it("retries a schedule with pending retry state and resets retryCount on success, without touching nextRunAt", async () => {
     dbMocks.query.mockResolvedValueOnce([scheduleRow({ format: "LINK", retryCount: 1, nextRetryAt: "2026-01-08T00:01:00.000Z" })]);
     dbMocks.queryOne
-      .mockResolvedValueOnce({ id: "delivery-retry-3", status: "PENDING" });
+      .mockResolvedValueOnce({ id: "delivery-retry-3", status: "FAILED" });
 
     const result = await retryFailedReportSchedules(new Date("2026-01-08T00:02:00.000Z"));
 
-    expect(result.retried).toEqual([{ scheduleId: "sched-1", deliveryId: "delivery-retry-3", status: "PENDING" }]);
+    expect(result.retried).toEqual([{ scheduleId: "sched-1", deliveryId: "delivery-retry-3", status: "SENT" }]);
     const updateCall = dbMocks.execute.mock.calls.find((call) => String(call[0]).includes('update "ReportSchedule"'));
-    expect(updateCall![1]).toEqual(["PENDING", 0, null, "2026-01-08T00:02:00.000Z", "sched-1"]);
+    expect(updateCall![1]).toEqual(["SENT", 0, null, "2026-01-08T00:02:00.000Z", "sched-1"]);
     expect(String(updateCall![0])).not.toContain("nextRunAt");
   });
 

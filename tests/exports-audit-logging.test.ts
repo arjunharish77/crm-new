@@ -123,6 +123,8 @@ describe("exports.ts audit logging", () => {
       .mockResolvedValueOnce({
         id: "export-1",
         status: "COMPLETED",
+        moduleName: "LEADS",
+        filters: {},
         fileObjectId: "file-1",
         storageKey: "exports/tenant-a/user-1/leads.csv",
         originalFilename: "leads.csv",
@@ -147,7 +149,7 @@ describe("exports.ts audit logging", () => {
   it("does not audit-log when the export isn't ready yet", async () => {
     dbMocks.queryOne
       .mockResolvedValueOnce({ status: "ACTIVE", tenantStatus: "ACTIVE" }) // assertAccountActiveForDownload
-      .mockResolvedValueOnce({ id: "export-1", status: "RUNNING", fileObjectId: null, storageKey: null });
+      .mockResolvedValueOnce({ id: "export-1", status: "RUNNING", moduleName: "LEADS", filters: {}, fileObjectId: null, storageKey: null });
 
     await expect(getExportDownloadForUser(user, "export-1")).rejects.toThrow("EXPORT_NOT_READY");
     expect(crmMocks.createAuditLog).not.toHaveBeenCalled();
@@ -159,6 +161,8 @@ describe("exports.ts audit logging", () => {
       .mockResolvedValueOnce({
         id: "export-1",
         status: "COMPLETED",
+        moduleName: "LEADS",
+        filters: {},
         fileObjectId: "file-1",
         storageKey: "exports/tenant-a/leads.csv",
         expiresAt: new Date(Date.now() - 60_000).toISOString(),

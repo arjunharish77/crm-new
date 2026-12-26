@@ -44,7 +44,7 @@ export function KnowledgeBaseTab() {
     const addCategory = () => setCategory("new");
 
     return (
-        <div className="grid min-w-0 gap-x-6 gap-y-2 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <div className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-2 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
             <Section title="Articles" description="Case pages suggest the newest version that is on." className="border-b-0 py-0" actions={<Button size="sm" onClick={addArticle}><Plus className="size-4" />Add article</Button>}>
                 <DeskTable list={articles} columns={["Article", "Category", "Version", "Helpful", "Status"]} empty="No articles yet" addLabel="Add article" onAdd={addArticle} exportName="Knowledge base articles">
                     {articles.rows.map((item) => (

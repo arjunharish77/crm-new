@@ -22,6 +22,8 @@ export type FeedRowModel = {
   title: string;
   meta?: string | null;
   excerpt?: string | null;
+  // A second compact line under the excerpt (an email's "Latest activity: …" under its subject).
+  note?: string | null;
   by: ChangeActor;
   at: string;
   details?: FeedField[];
@@ -123,6 +125,7 @@ export function FeedRow({ row, open, onToggle }: { row: FeedRowModel; open: bool
             <time dateTime={row.at} title={formatWorkspaceDateTime(row.at)} className="shrink-0 text-xs tabular-nums text-muted-foreground">{row.atFull ? formatWorkspaceDateTime(row.at) : formatWorkspaceTime(row.at)}</time>
           </span>
           {!open && row.excerpt ? <span className="block truncate text-sm">{row.excerpt}</span> : null}
+          {!open && row.note ? <span className="block truncate text-sm text-muted-foreground">{row.note}</span> : null}
           <span className="block truncate text-xs text-muted-foreground">{row.by.text}</span>
         </span>
         <ChevronDown aria-hidden size={16} className={cn("mt-1 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none", open && "rotate-180")} />

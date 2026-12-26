@@ -3,10 +3,11 @@
 import * as React from "react";
 import {
     Activity, AtSign, AudioLines, BadgeDollarSign, BarChart3, BriefcaseBusiness, CheckSquare, Download, FileText, Globe, Inbox, LayoutDashboard,
-    LayoutList, LayoutTemplate, LifeBuoy, List, ListTodo, MailSearch, Megaphone, Phone, Route, SlidersHorizontal, Star, Trophy, Users, WandSparkles,
+    LayoutList, LayoutTemplate, LifeBuoy, List, ListTodo, MailSearch, Megaphone, MessageCircle, MessagesSquare, Phone, Route, SlidersHorizontal, Star, Trophy, Users, WandSparkles,
     type LucideIcon,
 } from "lucide-react";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { useWhatsAppChat } from "@/components/whatsapp/chat-provider";
 import { useCommunicationsAccess } from "@/hooks/use-communications-access";
 import { useModuleAccess } from "@/hooks/use-module-access";
 import { apiFetch } from "@/lib/api";
@@ -14,6 +15,8 @@ import { canUseApplications } from "@/lib/application-access";
 import { COMMUNICATIONS_SECTIONS, type CommunicationsSectionKey } from "@/lib/communications-navigation";
 import { campaignAreaAccess, canSeeApprovals, canSeeJourneys, canUseMessageCampaigns, isPartnerUser, isWorkspaceAdmin, marketingAreaTitle } from "@/lib/navigation-access";
 import { voiceBotAccess } from "@/lib/voice-bot-access-level";
+import { INBOX_PATH } from "@/lib/whatsapp/inbox";
+import { WHATSAPP_LOG_PATH } from "@/lib/whatsapp/reports";
 import { useAuth } from "@/providers/auth-provider";
 
 // The pages this person can open, in menu order. The main menu and the search ("Go to") both read
@@ -41,6 +44,8 @@ export function useNavigationItems(): { groups: NavigationGroup[]; items: Naviga
     const marketingEnabled = useModuleEnabled("MARKETING");
     const journeysEnabled = useModuleEnabled("JOURNEY_ORCHESTRATION");
     const { access: communications } = useCommunicationsAccess();
+    // The WhatsApp inbox shows to whoever has the chat button: WhatsApp on for the workspace, and a role that may read chats.
+    const { enabled: whatsAppInbox } = useWhatsAppChat();
     const [partnerPayouts, setPartnerPayouts] = React.useState(true);
 
     React.useEffect(() => {
@@ -61,6 +66,8 @@ export function useNavigationItems(): { groups: NavigationGroup[]; items: Naviga
                 { name: "My opportunities", href: "/dashboard/opportunities", icon: BriefcaseBusiness, enabled: features.opportunityEnabled !== false },
                 { name: "My activities", href: "/dashboard/activities", icon: Activity },
                 { name: "My tasks", href: "/dashboard/tasks", icon: CheckSquare },
+                { name: "WhatsApp inbox", href: INBOX_PATH, icon: MessageCircle, enabled: whatsAppInbox, keywords: ["chats", "messages"] },
+                { name: "WhatsApp log", href: WHATSAPP_LOG_PATH, icon: MessagesSquare, enabled: whatsAppInbox, keywords: ["message log", "delivery"] },
                 { name: "Views", href: "/dashboard/views", icon: LayoutList, enabled: can("views") },
                 { name: "Exports", href: "/dashboard/exports", icon: Download, keywords: ["csv", "download"] },
                 { name: "My payouts", href: "/dashboard/payouts", icon: BadgeDollarSign, enabled: partnerPayouts && features.payoutsEnabled !== false },
@@ -97,11 +104,16 @@ export function useNavigationItems(): { groups: NavigationGroup[]; items: Naviga
                 { name: "Automations", href: "/dashboard/automations-v2", icon: WandSparkles, enabled: features.automationEnabled !== false && can("automations"), keywords: ["workflow"] },
             ] },
             // One Campaigns entry for every channel (owner decision Q3, 23 Dec 2026), then the email pages.
-            { title: "Communications", items: COMMUNICATIONS_SECTIONS.map((section) => ({
-                name: section.navName, href: section.href, icon: COMMUNICATIONS_ICONS[section.key],
-                enabled: section.key === "campaigns" ? campaigns.view : communications[section.key],
-                ...(section.key === "campaigns" ? { keywords: ["email campaigns", "whatsapp", "sms", "broadcast"] } : {}),
-            })) },
+            { title: "Communications", items: [
+                { name: "WhatsApp inbox", href: INBOX_PATH, icon: MessageCircle, enabled: whatsAppInbox, keywords: ["chats", "messages", "team inbox", "whatsapp chats"] },
+                // Every message in and out, for looking things up (owner decision W17). Shown to whoever has the inbox.
+                { name: "WhatsApp log", href: WHATSAPP_LOG_PATH, icon: MessagesSquare, enabled: whatsAppInbox, keywords: ["message log", "whatsapp messages", "delivery", "failed messages", "sent messages"] },
+                ...COMMUNICATIONS_SECTIONS.map((section) => ({
+                    name: section.navName, href: section.href, icon: COMMUNICATIONS_ICONS[section.key],
+                    enabled: section.key === "campaigns" ? campaigns.view : communications[section.key],
+                    ...(section.key === "campaigns" ? { keywords: ["email campaigns", "whatsapp", "sms", "broadcast"] } : {}),
+                })),
+            ] },
             { title: "Insights", items: [
                 { name: "Reports", href: "/dashboard/reports", icon: BarChart3, enabled: features.advancedReporting !== false && can("reports") },
                 // Files made with any list's or report's Export button (UI review 23 Dec 2026: staff had no way back to them).
@@ -118,5 +130,5 @@ export function useNavigationItems(): { groups: NavigationGroup[]; items: Naviga
             // Settings is for admins (decision 8); everyone has My account in the account menu.
             settings: admin ? { name: "Settings", href: "/dashboard/settings", icon: SlidersHorizontal } : null,
         };
-    }, [user, isPartner, can, admin, serviceDeskEnabled, telephonyEnabled, voiceBotsEnabled, applicationsEnabled, marketingEnabled, journeysEnabled, communications, partnerPayouts]);
+    }, [user, isPartner, can, admin, serviceDeskEnabled, telephonyEnabled, voiceBotsEnabled, applicationsEnabled, marketingEnabled, journeysEnabled, communications, partnerPayouts, whatsAppInbox]);
 }

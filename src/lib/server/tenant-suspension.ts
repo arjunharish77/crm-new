@@ -107,10 +107,14 @@ export async function releaseWorkspaceAfterSuspension(
   );
   release.keptPausedCampaignIds = kept.map((row) => row.id);
 
-  // Delayed automation steps more than 7 days overdue.
+  // Delayed automation steps more than 7 days overdue: the waiting ones, and the ones a worker had
+  // started and left (still RUNNING, its claim run out). Nothing is working on those either: workers
+  // skip a suspended workspace. Without them here, a step abandoned before the suspension ran after it,
+  // however old.
   const steps = await queryAsSystem<{ id: string; automationId: string; entityType: string; entityId: string }>(
-    `update "AutomationQueue" set status = 'CANCELLED', "lastError" = $3, "updatedAt" = $4
-     where "tenantId" = $1 and status = 'PENDING' and "runAt" < $2
+    `update "AutomationQueue" set status = 'CANCELLED', "lastError" = $3, "leaseExpiresAt" = null, "updatedAt" = $4
+     where "tenantId" = $1 and "runAt" < $2
+       and (status = 'PENDING' or (status = 'RUNNING' and ("leaseExpiresAt" is null or "leaseExpiresAt" < $4::timestamptz)))
      returning id, "automationId", "entityType", "entityId"`,
     [tenantId, cutoff, HELD_TOO_LONG_REASON, nowIso],
   );
@@ -136,10 +140,12 @@ export async function releaseWorkspaceAfterSuspension(
     );
   }
 
-  // Webhook deliveries more than 7 days overdue (due = next retry, or creation if never tried).
+  // Webhook deliveries more than 7 days overdue (due = next retry, or creation if never tried); one
+  // left part-way (SENDING, its claim run out) counts the same way as an abandoned step above.
   const hooks = await queryAsSystem<{ id: string }>(
-    `update "WebhookOutbox" set status = 'CANCELLED', error = $3, "updatedAt" = $4
-     where "tenantId" = $1 and status = 'PENDING' and coalesce("nextRetryAt", "createdAt") < $2
+    `update "WebhookOutbox" set status = 'CANCELLED', error = $3, "leaseExpiresAt" = null, "updatedAt" = $4
+     where "tenantId" = $1 and coalesce("nextRetryAt", "createdAt") < $2
+       and (status = 'PENDING' or (status = 'SENDING' and ("leaseExpiresAt" is null or "leaseExpiresAt" < $4::timestamptz)))
      returning id`,
     [tenantId, cutoff, HELD_TOO_LONG_REASON, nowIso],
   );

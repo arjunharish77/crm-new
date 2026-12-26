@@ -1,3 +1,4 @@
+import { createObjectDefinition } from "@/lib/repositories/object-definitions";
 import { redactForLog } from "@/lib/log-redaction";
 import { formatPhone, formatPhonePayload, isPhoneFormat } from "@/lib/phone";
 import { recordPhoneTokens } from "@/lib/server/phone-tokens";
@@ -126,16 +127,7 @@ async function getObjectId(user: TenantUser, objectName: string, client?: Querya
     ["activity", "Activity"],
   ]).get(objectName);
   if (!label) throw new Error(`Missing object definition for ${objectName}`);
-  const now = new Date().toISOString();
-  const created = await queryOne<{ id: string }>(
-    `insert into "ObjectDefinition" (id, "tenantId", name, label, "isCustom", "createdAt", "updatedAt")
-     values ($1, $2, $3, $4, false, $5, $5)
-     returning id`,
-    [randomUUID(), user.tenantId, objectName, label, now],
-    client,
-  );
-  if (!created?.id) throw new Error(`Missing object definition for ${objectName}`);
-  return created.id;
+  return createObjectDefinition(user.tenantId, objectName, label, client);
 }
 
 async function createAuditLog(user: TenantUser, action: string, entityType: string, entityId: string, before: unknown, after: unknown, diff: unknown, client?: Queryable) {
@@ -459,7 +451,8 @@ export async function auditedRecordUpdate(
   const loadCustom = async (): Promise<Record<string, unknown>> =>
     object ? ((await loadCustomFieldValues(user.tenantId!, object, [id], client)).get(id) as Record<string, unknown> | undefined) ?? {} : {};
   const customBefore = custom && object ? await loadCustom() : {};
-  const saved = custom && object ? await saveCustomFieldValues(user.tenantId, object, id, custom.typeId, custom.values, client) : [];
+  // An automation's own write is not held to the workspace's field rules (lib/server/field-rules.ts says why).
+  const saved = custom && object ? await saveCustomFieldValues(user.tenantId, object, id, custom.typeId, custom.values, client, { rules: { enforce: false } }) : [];
   const customAfter = custom && object ? await loadCustom() : {};
   const source = cleanSource(user.changeSource);
   const columns = Object.keys(patch).filter((key) => patch[key] !== undefined && !NOT_HISTORY.has(key));
@@ -1150,7 +1143,8 @@ async function executeAutomationAction(
     const { sendTemplateStep } = await import("@/lib/server/whatsapp/automation");
     const leadId = entityType === "LEAD" ? entityId : String(record.leadId ?? "") || null;
     const idempotencyKey = routedSendIdempotencyKey({ tenantId, automationId, nodeId: String(run?.nodeId ?? nodeData.id ?? type), idempotencyBase: run?.idempotencyBase ?? randomUUID(), entityType, entityId });
-    const send = (tx: Queryable) => sendTemplateStep(tx, { tenantId, leadId, data: nodeData, idempotencyKey });
+    // On an opportunity, the template's opportunity blanks read that opportunity (W13).
+    const send = (tx: Queryable) => sendTemplateStep(tx, { tenantId, leadId, opportunityId: entityType === "OPPORTUNITY" ? entityId : null, data: nodeData, idempotencyKey });
     const result = client ? await send(client) : await withTransaction(user, send);
     if ("until" in result) return { [STEP_DEFERRAL]: true, until: result.until.toISOString(), reason: "QUIET_HOURS" } satisfies StepDeferral;
     return result.sent ? `Template queued: ${result.template}` : `Not sent: ${result.reason}`;
@@ -1354,7 +1348,11 @@ async function executeAutomationAction(
       const path = match?.[1];
       if (path && Object.prototype.hasOwnProperty.call(phoneTokens, path)) { resolvedInput[key] = phoneTokens[path]; continue; }
       resolvedInput[key] = path ? valueAtPath(record, path) : value;
-      if (path && /(^|\.)phone$/.test(path) && isPhoneFormat(nodeData.phoneFormat)) resolvedInput[key] = formatPhone(resolvedInput[key], nodeData.phoneFormat);
+      if (path && /(^|\.)phone$/.test(path) && isPhoneFormat(nodeData.phoneFormat)) {
+        // A number that still needs review can't be formatted: it is sent as stored (as phoneTokenSet
+        // does for {{lead.phone}}), and the step goes on. It used to throw and stop the run here.
+        try { resolvedInput[key] = formatPhone(resolvedInput[key], nodeData.phoneFormat); } catch { /* sent as stored */ }
+      }
     }
     // Dynamic import to avoid a circular import -- marketplace-postgres.ts imports
     // createAuditLog from crm.ts, which itself imports this file (same pattern crm.ts's own

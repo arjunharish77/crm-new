@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Eye, Pencil, Star } from "lucide-react";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { ErrorState } from "@/components/common/error-state";
+import { RecordPicker, type PickedRecord } from "@/components/common/record-picker";
 import { DescriptionList, Section } from "@/components/common/section";
 import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 import { CampaignStatusBadge } from "@/components/communications/campaigns/campaign-list";
@@ -16,18 +17,35 @@ import { PageHeader } from "@/components/layout/page-header";
 import { PAGE_WIDE } from "@/components/layout/page-width";
 import type { Campaign } from "@/components/marketing/campaign-shared";
 import { isOwnReview, messageCampaignActions, messageCampaignLocked, type MessageCampaignActionOption } from "@/components/marketing/message-campaign-actions";
+import { WhatsAppAudienceCheck, type WhatsAppCampaignOptions, type WhatsAppCheck } from "@/components/marketing/whatsapp-campaign-fields";
+import { WhatsAppCampaignResults } from "@/components/marketing/whatsapp-campaign-results";
+import { PageTabs, usePageTab, type PageTab } from "@/components/common/page-tabs";
+import { templateTitle } from "@/lib/whatsapp/chat-types";
+import { campaignHoldMessage, campaignPace, canTestCampaign, LEFT_OUT_NOTE, TEST_SEND_NOTE, whatsAppCampaignRoute } from "@/lib/whatsapp/campaigns";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiFetch } from "@/lib/api";
 import { CAMPAIGN_CHANNEL_LABELS, audienceTypeLabel } from "@/lib/campaign-directory";
-import { formatWorkspaceDateTime } from "@/lib/date-format";
+import { formatWorkspaceDateTime, formatWorkspaceTime } from "@/lib/date-format";
 import { formatCount } from "@/lib/display/format";
 import { getFavoriteRecords, recordRecentView, toggleFavoriteRecord } from "@/lib/recent-records";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/providers/auth-provider";
 
 type MessageCampaign = Campaign & { createdBy?: string | null; submittedBy?: string | null; steps?: unknown[]; approvedAt?: string | null };
+
+// A campaign through the workspace's own WhatsApp account (owner decision W11) has two tabs: its results
+// (figures and recipients) and its message and details.
+const ACCOUNT_TABS: PageTab<"results" | "message">[] = [{ value: "results", label: "Results" }, { value: "message", label: "Message and details" }];
+
+/** What a running campaign is waiting for, when it waits by itself. */
+export function campaignWaitingMessage(waiting: { reason?: string; until?: string | null } | null | undefined): string | null {
+    if (waiting?.reason === "QUIET_HOURS") return `Inside the campaign's quiet hours. Sending starts by itself${waiting.until ? ` at ${formatWorkspaceTime(waiting.until)}` : " when they end"}.`;
+    if (waiting?.reason === "NO_MARKETING_DATE") return "Today is a no-marketing date in Sending rules. Sending starts by itself when it is over.";
+    if (waiting?.reason === "WHATSAPP_PAUSED") return "WhatsApp sending is paused for this workspace for now. Sending starts by itself when it is on again.";
+    return null;
+}
 
 const FIGURES: Array<[string, string]> = [
     ["recipients", "Audience"], ["queued", "Waiting to send"], ["sent", "Sent"], ["opened", "Opened"], ["clicked", "Clicked"], ["replied", "Replied"],
@@ -56,20 +74,44 @@ export function MessageCampaignPage({ campaignId }: { campaignId: string }) {
     const [busy, setBusy] = useState<string | null>(null);
     const [favourite, setFavourite] = useState(false);
     const [testRecipient, setTestRecipient] = useState("");
+    const [testLead, setTestLead] = useState<PickedRecord | null>(null);
+    const testKeys = useRef(new Map<string, string>());
+    // Through the WhatsApp account: the names of its number and template, and when the campaign was last read.
+    const [accountOptions, setAccountOptions] = useState<WhatsAppCampaignOptions | null>(null);
+    const [loadedAt, setLoadedAt] = useState(0);
+    const [accountTab, setAccountTab] = usePageTab(ACCOUNT_TABS, "results");
     const emailPage = `${CAMPAIGNS_PATH}/${encodeURIComponent(campaignId)}`;
     const onlyEmail = loaded && !access.messages && access.email;
 
-    const load = useCallback(async () => {
-        setFailure(null);
+    // `quiet`: a refresh in the background, which keeps what is on screen if it fails.
+    const load = useCallback(async (quiet = false) => {
+        if (!quiet) setFailure(null);
         try {
             const data = await apiFetch<MessageCampaign>(`/marketing/campaigns/${encodeURIComponent(campaignId)}`);
             setCampaign(data);
-            recordRecentView("campaign", data.id, data.name);
+            setLoadedAt(Date.now());
+            if (!quiet) recordRecentView("campaign", data.id, data.name);
         } catch (error) {
+            if (quiet) return;
             if (isEngineMismatch(error)) router.replace(emailPage);
             else setFailure((error as { status?: number })?.status === 404 ? "This campaign doesn't exist, or you can't see it." : "The campaign couldn't be loaded.");
         }
     }, [campaignId, emailPage, router]);
+
+    const viaAccount = !!campaign && !!whatsAppCampaignRoute(campaign);
+    const running = campaign?.status === "RUNNING";
+    // While it sends, the figures move as Meta reports: read again every 20 seconds.
+    useEffect(() => {
+        if (!viaAccount || !running) return;
+        const timer = window.setInterval(() => { void load(true); }, 20_000);
+        return () => window.clearInterval(timer);
+    }, [viaAccount, running, load]);
+    useEffect(() => {
+        if (!viaAccount) return;
+        let stale = false;
+        apiFetch<WhatsAppCampaignOptions>("/marketing/whatsapp/options").then((options) => { if (!stale) setAccountOptions(options); }, () => undefined);
+        return () => { stale = true; };
+    }, [viaAccount]);
 
     useEffect(() => {
         if (onlyEmail) router.replace(emailPage);
@@ -84,7 +126,34 @@ export function MessageCampaignPage({ campaignId }: { campaignId: string }) {
 
     // Launching sends real messages, so it always confirms first with the saved campaign's recipient
     // count (UI/UX plan B2). If the count can't be loaded, nothing is sent.
+    // Through the WhatsApp account: the question shows who gets the template and who is left out, with reasons.
+    const launchThroughAccount = async (current: MessageCampaign) => {
+        let check: WhatsAppCheck | undefined;
+        try {
+            check = (await apiFetch<{ whatsapp?: WhatsAppCheck }>("/marketing/audience/preview", { method: "POST", body: JSON.stringify({
+                audienceType: current.audienceType, audienceConfig: current.audienceConfig, channel: current.channel, fallbackConfig: current.fallbackConfig, throttlePerMinute: current.throttlePerMinute, quietHours: current.quietHours,
+            }) })).whatsapp;
+        } catch {
+            check = undefined;
+        }
+        if (!check) return void toast.error("Couldn't check the audience, so nothing was sent. Try again.");
+        if (check.problems.length) return void toast.error(check.problems[0]);
+        if (check.check.willGet === 0) return void toast.error(check.check.checked ? "Nobody in this audience would get the message. Open Edit, then Preview, to see why." : "This campaign's audience has no leads");
+        const leads = `${formatCount(check.check.willGet)} lead${check.check.willGet === 1 ? "" : "s"}`;
+        const ok = await confirm({
+            title: "Launch campaign?",
+            description: "Template messages go out from your WhatsApp number and can't be recalled. You can pause or stop the campaign; what hasn't gone yet then isn't sent.",
+            confirmLabel: `Send to ${leads}`,
+            body: <WhatsAppAudienceCheck check={check} compact />,
+        });
+        if (!ok) return;
+        const result = await apiFetch<{ queued?: number }>(`/marketing/campaigns/${campaignId}/launch`, { method: "POST" });
+        toast.success(result.queued ? `Sending started. The rest follow at ${formatCount(campaignPace(current.throttlePerMinute))} a minute.` : "Launched. Sending starts by itself when the wait is over.");
+        setAccountTab("results");
+    };
+
     const launch = async (current: MessageCampaign) => {
+        if (whatsAppCampaignRoute(current)) return launchThroughAccount(current);
         let count: number;
         try {
             const preview = await apiFetch<{ count: number }>("/marketing/audience/preview", { method: "POST", body: JSON.stringify({ audienceType: current.audienceType, audienceConfig: current.audienceConfig, channel: current.channel }) });
@@ -161,15 +230,46 @@ export function MessageCampaignPage({ campaignId }: { campaignId: string }) {
         }
     };
 
+    // Through the WhatsApp account (owner's answer 13): the campaign's real message to one lead this person may
+    // open. It is a real, billed message, so it asks first.
+    // One key a lead until its test has gone: a second press after a time-out finds the first message.
+    const testKey = (leadId: string) => {
+        if (!testKeys.current.has(leadId)) testKeys.current.set(leadId, crypto.randomUUID());
+        return testKeys.current.get(leadId);
+    };
+    const sendLeadTest = async () => {
+        if (!testLead || busy) return;
+        if (!(await confirm({ title: `Send a test to ${testLead.label}?`, description: TEST_SEND_NOTE, confirmLabel: "Send test" }))) return;
+        setBusy("test");
+        try {
+            const sent = await apiFetch<{ testsToday?: number; testsAllowed?: number }>(`/marketing/campaigns/${campaignId}/test-send`, { method: "POST", body: JSON.stringify({ leadId: testLead.id, requestKey: testKey(testLead.id) }) });
+            const left = Number(sent.testsAllowed) - Number(sent.testsToday);
+            toast.success(`Test sent to ${testLead.label}`, { description: `It is in their WhatsApp chat, marked as a test.${Number.isFinite(left) ? ` ${left} more test ${left === 1 ? "send" : "sends"} for this campaign today.` : ""}` });
+            testKeys.current.delete(testLead.id);
+            setTestLead(null);
+        } catch (error) {
+            toast.error((error as Error)?.message || "The test couldn't be sent");
+        } finally {
+            setBusy(null);
+        }
+    };
+
     const back = { backHref: CAMPAIGNS_PATH, backLabel: "Campaigns" };
     if (loaded && !access.messages && !access.email) return <div className={PAGE_WIDE}><PageHeader title="Campaign" /><ErrorState kind="permission" description={CAMPAIGN_ACCESS_HELP.view} /></div>;
-    if (failure) return <div className={PAGE_WIDE}><PageHeader title="Campaign" {...back} /><ErrorState title="Can't open this campaign" description={failure} onRetry={load} /></div>;
+    if (failure) return <div className={PAGE_WIDE}><PageHeader title="Campaign" {...back} /><ErrorState title="Can't open this campaign" description={failure} onRetry={() => load()} /></div>;
     if (!campaign) return <div className={PAGE_WIDE}><PageHeader title="Campaign" {...back} /><FormSkeleton rows={4} /></div>;
 
     const actions = messageCampaignActions(campaign, user?.id);
-    const figures = campaignFigures(campaign.stats);
+    const figures = viaAccount ? [] : campaignFigures(campaign.stats);
     const locked = messageCampaignLocked(campaign.status);
     const ended = ["COMPLETED", "CANCELLED"].includes(campaign.status);
+    const route = whatsAppCampaignRoute(campaign);
+    const accountNumber = accountOptions?.numbers.find((number) => number.id === route?.numberId) ?? null;
+    const accountTemplate = accountOptions?.templates.find((template) => template.id === route?.templateId) ?? null;
+    const holdMessage = campaign.status === "PAUSED" ? campaignHoldMessage(campaign.launchState?.hold?.reason) : null;
+    const waitingMessage = viaAccount && campaign.status === "RUNNING" ? campaignWaitingMessage(campaign.launchState?.waiting) : null;
+    // Before it is launched there are no results yet: the message comes first.
+    const shownTab = viaAccount && (campaign.launchState?.startedAt || campaign.whatsapp?.recipients) ? accountTab : "message";
     return (
         <div className={cn(PAGE_WIDE, "space-y-4")}>
             <PageHeader
@@ -192,26 +292,47 @@ export function MessageCampaignPage({ campaignId }: { campaignId: string }) {
                     Paused because this workspace was suspended for {campaign.launchState.suspendedDays ? `${campaign.launchState.suspendedDays} days` : "more than 7 days"}. Check it&apos;s still right to send, then press Resume.
                 </p>
             ) : null}
+            {holdMessage ? <p role="status" className="rounded-lg bg-status-warning px-3 py-2 text-sm text-status-warning-foreground">Paused: {holdMessage}</p> : null}
+            {waitingMessage ? <p role="status" className="rounded-lg bg-muted px-3 py-2 text-sm">Waiting: {waitingMessage}</p> : null}
+            {viaAccount && (campaign.launchState?.startedAt || campaign.whatsapp?.recipients) ? <PageTabs tabs={ACCOUNT_TABS} value={shownTab} onChange={setAccountTab} label="Campaign" /> : null}
+            {viaAccount && shownTab === "results" && campaign.whatsapp ? (
+                <div role="tabpanel" aria-labelledby="tab-results"><WhatsAppCampaignResults campaignId={campaign.id} results={campaign.whatsapp} refreshKey={loadedAt} /></div>
+            ) : null}
             {figures.length ? (
                 <dl className="flex flex-wrap gap-x-5 gap-y-3 rounded-xl border bg-card p-4">
                     {figures.map((figure) => <div key={figure.label}><dt className="text-xs text-muted-foreground">{figure.label}</dt><dd className="text-xl font-semibold tabular-nums">{formatCount(figure.value)}</dd></div>)}
                 </dl>
             ) : null}
-            <div className="grid gap-4 lg:grid-cols-2">
-                <Section title="Message">
+            {viaAccount && shownTab === "results" ? null : <div className="grid gap-4 lg:grid-cols-2">
+                <Section title="Message" description={viaAccount ? [accountTemplate ? `Template: ${templateTitle(accountTemplate.name)}` : "An approved WhatsApp template", accountNumber ? `sent from ${accountNumber.phone}` : null].filter(Boolean).join(", ") : undefined}>
                     {campaign.subject ? <p className="mb-2 text-sm font-medium">{campaign.subject}</p> : null}
                     <pre className="whitespace-pre-wrap break-words font-sans text-sm">{campaign.body || "No message yet"}</pre>
+                    {viaAccount ? <p className="text-xs text-muted-foreground">Each blank is filled from the lead&apos;s own fields. {LEFT_OUT_NOTE}</p> : null}
                 </Section>
                 <div className="min-w-0 space-y-4">
                     <Section title="Details">
                         <DescriptionList items={[
                             { label: "Audience", value: audienceTypeLabel(campaign.audienceType) },
                             { label: "Type", value: campaign.campaignType === "DRIP" ? "Several messages over time" : "One message" },
+                            ...(viaAccount ? [{ label: "Sent through", value: "Your WhatsApp account" }, { label: "Pace", value: `${formatCount(campaignPace(campaign.throttlePerMinute))} messages a minute` }] : []),
                             ...(campaign.launchState?.startedAt ? [{ label: "Started", value: formatWorkspaceDateTime(campaign.launchState.startedAt) }] : []),
                             ...(campaign.updatedAt ? [{ label: "Last changed", value: formatWorkspaceDateTime(campaign.updatedAt) }] : []),
                         ]} />
                     </Section>
-                    {!ended ? (
+                    {viaAccount && canTestCampaign(campaign) ? (
+                        <Section title="Send a test to one of my leads">
+                            <div className="space-y-1.5">
+                                <Label htmlFor="campaign-test-lead">Lead</Label>
+                                <div className="flex min-w-0 flex-wrap gap-2">
+                                    <RecordPicker id="campaign-test-lead" className="min-w-0 flex-1 basis-48" entity="lead" value={testLead?.id ?? null} placeholder="Find a lead" disabled={busy !== null} describedBy="campaign-test-lead-help" onChange={(_, record) => setTestLead(record)} />
+                                    <Button variant="outline" disabled={!testLead || busy !== null} isLoading={busy === "test"} onClick={() => void sendLeadTest()}>Send test</Button>
+                                </div>
+                                <p id="campaign-test-lead-help" className="text-xs text-muted-foreground">{TEST_SEND_NOTE}</p>
+                            </div>
+                        </Section>
+                    ) : viaAccount ? (
+                        !ended ? <Section title="Trying it first"><p className="text-sm text-muted-foreground">To see the template on a phone, send it to yourself from a lead&apos;s chat. Edit, then Preview, shows it with a real lead&apos;s values and how many leads get it.</p></Section> : null
+                    ) : !ended ? (
                         <Section title="Send a test">
                             <form className="space-y-1.5" onSubmit={(event) => { event.preventDefault(); void sendTest(); }}>
                                 <Label htmlFor="campaign-test-recipient">{campaign.channel === "EMAIL" ? "Email address" : "Phone number"}</Label>
@@ -223,7 +344,7 @@ export function MessageCampaignPage({ campaignId }: { campaignId: string }) {
                         </Section>
                     ) : null}
                 </div>
-            </div>
+            </div>}
         </div>
     );
 }

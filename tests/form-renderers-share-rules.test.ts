@@ -25,6 +25,30 @@ describe("browser and server use one set of form rules (U04)", () => {
     expect(source).not.toContain("matchesLogicRule(");
   });
 
+  it("both renderers filter dependent choices with one hook, and neither does it by itself", () => {
+    for (const path of ["src/components/forms/public-form-renderer.tsx", "src/components/forms/contextual-forms-panel.tsx"]) {
+      const source = read(path);
+      expect(source).toContain('from "@/components/forms/use-dependent-choices"');
+      expect(source).toMatch(/useDependentChoices\(\{ layout, choices: /);
+      // Loaded answers are settled, a change goes through the hook, and its lines are drawn.
+      expect(source).toMatch(/choices\.settle\(/);
+      expect(source).toMatch(/choices\.change\(formData, id, value\)/);
+      expect(source).toContain("<DependentChoicesStatus choices={choices} />");
+      expect(source).toContain("<DependentChoiceLines choices={choices} field={field}");
+      // The rules themselves live in lib/forms/dependent-choices.ts, reached only through the hook.
+      expect(source).not.toMatch(/formChoicesFor\(|settleDependentAnswers\(|formClearedNotice\(|optionFitsParent\(|dependentOptions\(/);
+    }
+    const hook = read("src/components/forms/use-dependent-choices.tsx");
+    expect(hook).toMatch(/formChoicesFor\(field, dependent, fields, shown, values\)/);
+    expect(hook).toMatch(/settleDependentAnswers\(layout, dependent, /);
+    // The panel is given the form's own data (the answer of the public form read), nothing per record.
+    const panel = read("src/components/forms/contextual-forms-panel.tsx");
+    expect(panel).toContain("dependentChoices={form?.config?.dependentChoices}");
+    expect(panel).toContain("apiFetch(`/public/forms/${formId}`)");
+    // A single-choice list is drawn as one whatever its type is called (a custom dropdown is "DROPDOWN").
+    expect(panel).toContain('formFieldKind(field) === "select"');
+  });
+
   it("what the browser sends after its own check passes the server's check unchanged", () => {
     const layout: FormLayout = {
       fields: [

@@ -360,6 +360,52 @@ describe("mergeRecordsForTenant", () => {
     const call = dbMocks.queryOne.mock.calls.find((c) => String(c[0]).startsWith('update "Lead" set "name"'));
     expect(call![1]).toEqual(expect.arrayContaining(["555-1234", null, null]));
   });
+
+  // Old parked minor (final-review messaging M-8): the "needs review" mark stayed with the lead, not
+  // with the number, so a merge could leave an undiallable number unmarked or a good number marked.
+  const mergedLeadWrite = () => {
+    const call = dbMocks.queryOne.mock.calls.find((c) => String(c[0]).startsWith('update "Lead" set "name"'))!;
+    const columns = [...String(call[0]).matchAll(/"(\w+)" = \$\d+/g)].map((match) => match[1]);
+    return Object.fromEntries(columns.map((column, index) => [column, (call[1] as unknown[])[index]]));
+  };
+  const arrangeMerge = (survivor: Record<string, unknown>, loser: Record<string, unknown>) => {
+    dbMocks.queryOne
+      .mockResolvedValueOnce({ id: "match-1", entityType: "LEAD", recordIds: ["lead-1", "lead-2"], status: "MERGED" })
+      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1", ...survivor }))
+      .mockResolvedValueOnce(mockLeadRow({ id: "lead-2", ...loser }))
+      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1" }));
+    dbMocks.query.mockResolvedValue([]);
+  };
+
+  it("marks the kept lead for review when it takes a number that can't be dialled, with that number's reason", async () => {
+    arrangeMerge({ phone: "+919876543210", phoneCountryCode: "91", phoneNational: "9876543210", phoneReviewReason: null }, { phone: "555-1234", phoneReviewReason: "Checked by hand: old landline" });
+    await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1", keepFrom: { phone: "lead-2" } });
+    expect(mergedLeadWrite()).toMatchObject({ phone: "555-1234", phoneCountryCode: null, phoneNational: null, phoneReviewReason: "Checked by hand: old landline" });
+  });
+
+  it("marks it with the standard reason when the undiallable number's own lead had none", async () => {
+    arrangeMerge({ phone: "+919876543210", phoneReviewReason: null }, { phone: "555-1234", phoneReviewReason: null });
+    await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1", keepFrom: { phone: "lead-2" } });
+    expect(String(mergedLeadWrite().phoneReviewReason)).toMatch(/Invalid or ambiguous phone number/);
+  });
+
+  it("clears the kept lead's review mark when it takes the other lead's good number", async () => {
+    arrangeMerge({ phone: "555-1234", phoneReviewReason: "Invalid or ambiguous phone number. Confirm the country and number." }, { phone: "+12025550123", phoneCountryCode: "1", phoneNational: "2025550123", phoneReviewReason: null });
+    await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1", keepFrom: { phone: "lead-2" } });
+    expect(mergedLeadWrite()).toMatchObject({ phone: "+12025550123", phoneCountryCode: "1", phoneNational: "2025550123", phoneReviewReason: null });
+  });
+
+  it("keeps the kept lead's own mark when its own undiallable number stays", async () => {
+    arrangeMerge({ phone: "555-1234", phoneReviewReason: "Needs a country" }, { phone: "+12025550123", phoneReviewReason: null });
+    await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1", keepFrom: { phone: "lead-1" } });
+    expect(mergedLeadWrite()).toMatchObject({ phone: "555-1234", phoneReviewReason: "Needs a country" });
+  });
+
+  it("a lead left without a phone has no review mark", async () => {
+    arrangeMerge({ phone: null, phoneReviewReason: null }, { phone: null, phoneReviewReason: null });
+    await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1" });
+    expect(mergedLeadWrite()).toMatchObject({ phone: null, phoneReviewReason: null });
+  });
 });
 
 describe("comparing two duplicates before a merge", () => {

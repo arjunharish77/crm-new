@@ -47,8 +47,9 @@ export async function loadEmailSetupFacts(tx: TransactionClient, tenantId: strin
   const readinessFacts = await loadEmailRoutingReadinessFacts(tx, tenantId, now);
   const sesTenant = (await tx.query<{ state: string; sendingStatus: string | null }>(
     `select state, "sendingStatus" from "CommunicationSesTenant" where "tenantId" = $1 order by "createdAt" desc limit 1`, [tenantId])).rows[0] ?? null;
-  const domains = (await tx.query<{ displayDomain: string; state: string; lastErrorCode: string | null }>(
-    `select "displayDomain", state, "lastErrorCode" from "CommunicationDomain" where "tenantId" = $1 and state <> 'REMOVED' order by "createdAt" asc limit 50`, [tenantId])).rows;
+  const domains = (await tx.query<{ displayDomain: string; state: string; lastErrorCode: string | null; dmarc: "FOUND" | "MISSING" | "UNKNOWN" }>(
+    `select "displayDomain", state, "lastErrorCode",
+            case "dnsAdvisory" -> 'dmarc' ->> 'found' when 'true' then 'FOUND' when 'false' then 'MISSING' else 'UNKNOWN' end as dmarc from "CommunicationDomain" where "tenantId" = $1 and state <> 'REMOVED' order by "createdAt" asc limit 50`, [tenantId])).rows;
 
   const senders = await loadSenderSnapshot(tx, tenantId);
   const active = senders.senders.filter(sender => sender.status === "ACTIVE");

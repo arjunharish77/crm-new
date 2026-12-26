@@ -53,6 +53,9 @@ export type FormCheckOptions = {
   phoneCountry?: CountryCode;
   // How a phone answer is judged and stored. Default: the browser's lenient check.
   phone?: PhoneAnswerCheck;
+  // Questions that are skipped for these answers (a dependent dropdown with nothing to choose for
+  // its parent's answer, lib/forms/dependent-choices.ts formQuestionsNotNeeded): never required.
+  notNeeded?: { has(id: string): boolean } | null;
 };
 
 export const OPPORTUNITY_TYPE_MAPPING = "opportunity.opportunityTypeId";
@@ -431,7 +434,7 @@ export function checkFormValues(layout: FormLayout, valuesById: Record<string, u
     const raw = valuesById?.[field.id];
     // An unticked required box ("I agree") counts as unanswered; an unticked optional one is an answer.
     if (isEmpty(raw) || (raw === false && field.required)) {
-      if (field.required && kind !== "readonly") fieldErrors[field.id] = requiredMessage(field, kind);
+      if (field.required && kind !== "readonly" && !options.notNeeded?.has(field.id)) fieldErrors[field.id] = requiredMessage(field, kind);
       continue;
     }
     const cleaned = cleanAnswer(field, kind, raw, phoneCountry, phoneCheck);

@@ -7,6 +7,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { GripVertical, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { useAbortableRequest } from "@/hooks/use-abortable-request";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { ErrorState } from "@/components/common/error-state";
@@ -20,8 +21,12 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState } from "@/components/common/empty-state";
+import { DependsOnPanel, RulesPanel, rulesDraftOf, type ParentChoice, type RulesDraft } from "@/components/admin/field-rule-tabs";
+import { useEditorDismissGuard } from "@/hooks/use-editor-dismiss-guard";
 import { humanizeEnum } from "@/lib/display/status";
+import { carryOptionRenames, cleanFieldRules, cleanOptionParents, fieldRuleKind, isDropdownType, renameInOptionParents, type FieldDependency, type FieldRules } from "@/lib/field-rules";
 
 // The one custom-field editor (UI/UX plan §11.7): Settings › Objects & fields for fields on every
 // lead, opportunity or activity, and the opportunity-type and activity-type pages for fields on
@@ -42,6 +47,9 @@ type Field = {
     options: string[];
     order: number;
     entityTypeId: string | null;
+    // Validation rules and the dropdown this field's choices depend on (leads and opportunities; null when none).
+    rules?: FieldRules | null;
+    dependsOn?: FieldDependency | null;
 };
 
 // Only types that are stored as themselves ("Text area" was saved as plain text, so it isn't offered).
@@ -73,23 +81,28 @@ const NOUN: Record<ObjectType, string> = { LEAD: "lead", OPPORTUNITY: "opportuni
 export function FieldsEditor({ objectType, scope }: { objectType: ObjectType; scope?: FieldScope }) {
     const confirm = useConfirm();
     const [fields, setFields] = useState<Field[] | null>(null);
+    // Every field of the record type (a type's page lists only its own): the dropdowns a field can depend on.
+    const [allFields, setAllFields] = useState<Field[]>([]);
     const [failed, setFailed] = useState(false);
     const [typeNames, setTypeNames] = useState<Record<string, string>>({});
     const [editing, setEditing] = useState<Field | "new" | null>(null);
     const sensors = useSensors(useSensor(PointerSensor), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
 
+    const nextSignal = useAbortableRequest();
     const load = useCallback(async () => {
+        const signal = nextSignal();
         setFailed(false);
         try {
-            const rows = await apiFetch<Field[]>(`/custom-fields?objectType=${objectType}`);
+            const rows = await apiFetch<Field[]>(`/custom-fields?objectType=${objectType}`, { signal });
             const list = (Array.isArray(rows) ? rows : [])
                 .filter((field) => (scope ? field.entityTypeId === scope.typeId : true))
                 .sort((a, b) => (a.entityTypeId ? 1 : 0) - (b.entityTypeId ? 1 : 0) || a.order - b.order);
+            setAllFields(Array.isArray(rows) ? rows : []);
             setFields(list);
         } catch {
-            setFailed(true);
+            if (!signal.aborted) setFailed(true);
         }
-    }, [objectType, scope]);
+    }, [objectType, scope, nextSignal]);
     useEffect(() => { setFields(null); load(); }, [load]);
 
     // Names for "Only for <type>" on the workspace list.
@@ -178,7 +191,8 @@ export function FieldsEditor({ objectType, scope }: { objectType: ObjectType; sc
                     field={editing === "new" ? null : editing}
                     objectType={objectType}
                     scope={scope}
-                    existingKeys={(fields ?? []).map((field) => field.key)}
+                    existingKeys={allFields.map((field) => field.key)}
+                    allFields={allFields}
                     onClose={() => setEditing(null)}
                     onSaved={() => { setEditing(null); load(); }}
                 />
@@ -201,6 +215,8 @@ function FieldRow({ field, appliesTo, onEdit, onDelete }: { field: Field; applie
                 <div className="flex min-w-0 items-center gap-1.5">
                     <span className="min-w-0 truncate font-medium">{field.label}</span>
                     {field.required ? <Badge tone="neutral">Required</Badge> : null}
+                    {field.rules ? <Badge tone="neutral">Rules</Badge> : null}
+                    {field.dependsOn ? <Badge tone="neutral">Depends on {field.dependsOn.parentLabel}</Badge> : null}
                     {appliesTo ? <Badge tone="info">{appliesTo}</Badge> : null}
                 </div>
             </TableCell>
@@ -216,11 +232,20 @@ function FieldRow({ field, appliesTo, onEdit, onDelete }: { field: Field; applie
     );
 }
 
-function FieldDialog({ field, objectType, scope, existingKeys, onClose, onSaved }: {
+// Asks before typed text is lost: Escape, a click outside and the close button (design system, section 5).
+function DismissGuard({ dirty, pending }: { dirty: boolean; pending: boolean }) {
+    useEditorDismissGuard(dirty, pending);
+    return null;
+}
+
+const optionLines = (text: string) => text.split("\n").map((option) => option.trim()).filter(Boolean);
+
+function FieldDialog({ field, objectType, scope, existingKeys, allFields, onClose, onSaved }: {
     field: Field | null;
     objectType: ObjectType;
     scope?: FieldScope;
     existingKeys: string[];
+    allFields: Field[];
     onClose: () => void;
     onSaved: () => void;
 }) {
@@ -233,9 +258,42 @@ function FieldDialog({ field, objectType, scope, existingKeys, onClose, onSaved 
     const [options, setOptions] = useState((field?.options ?? []).join("\n"));
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [saving, setSaving] = useState(false);
+    // Rules and dependent choices are for lead and opportunity fields.
+    const extras = objectType !== "ACTIVITY";
+    const [tab, setTab] = useState("field");
+    const [rules, setRules] = useState<RulesDraft>(() => rulesDraftOf(field?.rules));
+    const [parentId, setParentId] = useState(field?.dependsOn?.parentId ?? "");
+    const [optionParents, setOptionParents] = useState<Record<string, string[]>>(() => field?.dependsOn?.optionParents ?? {});
+    const [opened] = useState(() => JSON.stringify([field?.label ?? "", field?.key ?? "", storedType, field?.required ?? false, (field?.options ?? []).join("\n"), rulesDraftOf(field?.rules), field?.dependsOn?.parentId ?? "", field?.dependsOn?.optionParents ?? {}]));
 
     const effectiveKey = keyTouched ? key : keyFromLabel(label);
-    const optionList = options.split("\n").map((option) => option.trim()).filter(Boolean);
+    const optionList = optionLines(options);
+    const hasRules = extras && !!fieldRuleKind(type);
+    const canDepend = extras && isDropdownType(type);
+    const dirty = JSON.stringify([label, field ? field.key : key, type, required, options, rules, parentId, optionParents]) !== opened;
+
+    // A reworded option keeps what it is ticked for.
+    const changeOptions = (text: string) => {
+        const renames = carryOptionRenames(optionList, optionLines(text));
+        if (Object.keys(renames).length) setOptionParents((current) => renameInOptionParents(current, renames, {}));
+        setOptions(text);
+    };
+
+    // The dropdowns this field may depend on: of the same record type, on every record this field is
+    // on, and not one that already depends on this field (directly or through another).
+    const ownTypeId = field ? field.entityTypeId : scope?.typeId ?? null;
+    const dependsOnThis = (candidate: Field) => {
+        for (let at: Field | undefined = candidate, steps = 0; at && steps < 50; steps++) {
+            const up: string | undefined = at.dependsOn?.parentId;
+            if (!up) return false;
+            if (field && up === field.id) return true;
+            at = allFields.find((item) => item.id === up);
+        }
+        return false;
+    };
+    const parents: ParentChoice[] = allFields
+        .filter((candidate) => candidate.id !== field?.id && isDropdownType(candidate.type) && (!candidate.entityTypeId || candidate.entityTypeId === ownTypeId) && !dependsOnThis(candidate))
+        .map((candidate) => ({ id: candidate.id, label: candidate.label, options: candidate.options ?? [] }));
 
     const save = async (event: React.FormEvent) => {
         event.preventDefault();
@@ -247,11 +305,22 @@ function FieldDialog({ field, objectType, scope, existingKeys, onClose, onSaved 
         }
         if (HAS_OPTIONS.has(type) && optionList.length === 0) next.options = "Add at least one option, one per line.";
         if (new Set(optionList).size !== optionList.length) next.options = "Each option must be different.";
+        const cleanedRules = hasRules ? cleanFieldRules(type, rules) : { rules: null, problem: null };
+        if (cleanedRules.problem) next.rules = cleanedRules.problem;
+        if (canDepend && parentId && !parents.some((parent) => parent.id === parentId)) next.dependsOn = "The field it depends on is no longer available. Choose another, or Nothing.";
         setErrors(next);
-        if (Object.keys(next).length) return;
+        if (Object.keys(next).length) {
+            // Show the tab that holds the first thing to fix.
+            setTab(next.label || next.key || next.options ? "field" : next.rules ? "rules" : "depends");
+            return;
+        }
         setSaving(true);
         try {
             const body: Record<string, unknown> = { label: label.trim(), type, required, options: HAS_OPTIONS.has(type) ? optionList : null };
+            if (extras) {
+                body.rules = cleanedRules.rules;
+                body.dependsOn = canDepend && parentId ? { parentId, optionParents: cleanOptionParents(optionList, optionParents) } : null;
+            }
             if (field) {
                 await apiFetch(`/custom-fields/${field.id}`, { method: "PATCH", body: JSON.stringify(body) });
             } else {
@@ -269,18 +338,8 @@ function FieldDialog({ field, objectType, scope, existingKeys, onClose, onSaved 
         }
     };
 
-    return (
-        <StandardDialog
-            open
-            onClose={() => { if (!saving) onClose(); }}
-            title={field ? `Edit “${field.label}”` : scope ? `Add a field to ${scope.typeName}` : `Add a ${NOUN[objectType]} field`}
-            maxWidth="sm"
-            actions={<>
-                <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
-                <Button type="submit" form="field-dialog-form" isLoading={saving}>{field ? "Save changes" : "Add field"}</Button>
-            </>}
-        >
-            <form id="field-dialog-form" onSubmit={save} className="space-y-4" noValidate>
+    const fieldTab = (
+        <>
                 <div className="space-y-1.5">
                     <Label htmlFor="field-label">Name</Label>
                     <Input id="field-label" value={label} onChange={(event) => setLabel(event.target.value)} placeholder="For example, Budget or Start date" aria-invalid={!!errors.label || undefined} aria-describedby={errors.label ? "field-label-error" : undefined} autoFocus />
@@ -304,7 +363,7 @@ function FieldDialog({ field, objectType, scope, existingKeys, onClose, onSaved 
                 {HAS_OPTIONS.has(type) ? (
                     <div className="space-y-1.5">
                         <Label htmlFor="field-options">Options, one per line</Label>
-                        <Textarea id="field-options" rows={4} value={options} onChange={(event) => setOptions(event.target.value)} aria-invalid={!!errors.options || undefined} aria-describedby={errors.options ? "field-options-error" : undefined} />
+                        <Textarea id="field-options" rows={4} value={options} onChange={(event) => changeOptions(event.target.value)} aria-invalid={!!errors.options || undefined} aria-describedby={errors.options ? "field-options-error" : undefined} />
                         {errors.options ? <p id="field-options-error" className="text-sm text-destructive">{errors.options}</p> : null}
                     </div>
                 ) : null}
@@ -312,6 +371,43 @@ function FieldDialog({ field, objectType, scope, existingKeys, onClose, onSaved 
                     <Switch checked={required} onCheckedChange={setRequired} />
                     Required on forms
                 </label>
+        </>
+    );
+
+    return (
+        <StandardDialog
+            open
+            onClose={() => { if (!saving) onClose(); }}
+            title={field ? `Edit “${field.label}”` : scope ? `Add a field to ${scope.typeName}` : `Add a ${NOUN[objectType]} field`}
+            maxWidth="sm"
+            actions={<>
+                <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
+                <Button type="submit" form="field-dialog-form" isLoading={saving}>{field ? "Save changes" : "Add field"}</Button>
+            </>}
+        >
+            <DismissGuard dirty={dirty} pending={saving} />
+            <form id="field-dialog-form" onSubmit={save} className="space-y-4" noValidate>
+                {hasRules || canDepend ? (
+                    // The current tab is kept in the window, not the address: it is one step of one edit.
+                    <Tabs value={tab === "rules" && !hasRules ? "field" : tab === "depends" && !canDepend ? "field" : tab} onValueChange={setTab}>
+                        <TabsList aria-label="Parts of the field">
+                            <TabsTrigger value="field">Field</TabsTrigger>
+                            {hasRules ? <TabsTrigger value="rules">Rules</TabsTrigger> : null}
+                            {canDepend ? <TabsTrigger value="depends">Depends on</TabsTrigger> : null}
+                        </TabsList>
+                        <TabsContent value="field" className="mt-3 space-y-4">{fieldTab}</TabsContent>
+                        {hasRules ? (
+                            <TabsContent value="rules" className="mt-3">
+                                <RulesPanel type={type} label={label} draft={rules} onChange={setRules} error={errors.rules} />
+                            </TabsContent>
+                        ) : null}
+                        {canDepend ? (
+                            <TabsContent value="depends" className="mt-3">
+                                <DependsOnPanel label={label} options={optionList} parents={parents} parentId={parentId} onParentChange={setParentId} optionParents={optionParents} onOptionParentsChange={setOptionParents} error={errors.dependsOn} />
+                            </TabsContent>
+                        ) : null}
+                    </Tabs>
+                ) : fieldTab}
                 {errors.form ? <p role="alert" className="text-sm text-destructive">{errors.form}</p> : null}
             </form>
         </StandardDialog>

@@ -491,8 +491,10 @@ function resolveLastCompletedPeriod(grain: MetricGrain, now = new Date()) {
 export async function computeDueMetricGrainSnapshots(limit = 200) {
   const metrics = await queryAsSystem<any>(
     `select id, "tenantId", root, aggregation, "aggregateObject", "aggregateField", filters, grain
-     from "Metric" where grain is not null and "groupByObject" is null limit $1`,
-    [limit],
+     from "Metric" where grain is not null and "groupByObject" is null
+     -- A different order each run, so every metric gets its turn when there are more than fit in one.
+     order by md5(id || $2) limit $1`,
+    [limit, new Date().toISOString()],
   );
 
   let computed = 0;

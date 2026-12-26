@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Standalone browser runner. */
 // Intercepts user updates: no real accounts are changed.
-const { chromium } = require(process.env.CRM_PLAYWRIGHT_MODULE || 'playwright');
+const { chromium } = require('./ui-lib.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -26,7 +26,7 @@ async function main() {
    if(fail && id==='ui-fixture-user-2') return r.fulfill({status:403,contentType:'application/json',body:JSON.stringify({message:'Fixture: user cannot be changed'})});
    user.status='INACTIVE';return r.fulfill({status:200,contentType:'application/json',body:JSON.stringify(user)});
   });
-  await p.goto((process.env.CRM_UI_BASE_URL || 'http://localhost:3000')+'/dashboard/settings/access/users');
+  await p.goto(require('./ui-lib.cjs').BASE+'/dashboard/settings/access/users');
   await p.getByText('UI fixture user 1',{exact:true}).last().waitFor();await p.waitForTimeout(2000);
   await p.getByRole('checkbox',{name:'Select all rows on this page',exact:true}).check();
   assert.equal(await p.getByRole('checkbox',{name:'Select row',exact:true}).count(),3);
@@ -45,7 +45,7 @@ async function main() {
   await answer('Deactivate');
   await p.getByRole('button',{name:'Deactivating…',exact:true}).waitFor();
   assert.equal(await p.getByRole('button',{name:'Deactivating…',exact:true}).isDisabled(),true);
-  await p.getByText('2 of 3 users deactivated. 1 failed and remain selected for retry.',{exact:true}).waitFor();
+  await p.getByText(/^2 users deactivated, 1 failed/).first().waitFor(); // one summary for every bulk action since Dec 2026
   assert.deepEqual(writes,[...users.map(u=>u.id)]);
   const checked=await p.getByRole('checkbox',{name:'Select row',exact:true}).evaluateAll(els=>els.map(el=>el.getAttribute('data-state')));
   assert.deepEqual(checked,['unchecked','checked','unchecked']);

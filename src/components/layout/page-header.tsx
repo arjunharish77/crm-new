@@ -97,7 +97,7 @@ export function PageHeader({ title, description, actions, primaryAction, seconda
                 {backHref ? <BackLink href={backHref} label={backLabel} /> : null}
                 {/* A short description sits beside the title; a long one wraps under it. */}
                 <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
-                    <h1 className="break-words text-xl font-semibold leading-7">{title}</h1>
+                    <h1 className="min-w-0 break-words text-xl font-semibold leading-7">{title}</h1>
                     {!description ? null : typeof description === "string"
                         ? <p className="min-w-0 break-words text-sm text-muted-foreground">{description}</p>
                         : <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-muted-foreground">{description}</div>}

@@ -490,7 +490,8 @@ async function readyPassages(tenantId: string, botId: string) {
 export async function refreshDueKnowledge(limit = 50) {
     const due = await queryAsSystem<{ tenantId: string; id: string }>(
         `select s."tenantId", s.id from "VoiceBotKnowledgeSource" s join "VoiceBot" b on b.id = s."botId" and b."archivedAt" is null
-         where (s.kind in ('WEBSITE', 'CATALOG') and s.status <> 'PROCESSING' and coalesce(s."refreshedAt", s."createdAt") < now() - interval '1 day')
+         where (s.kind in ('WEBSITE', 'CATALOG') and s.status <> 'PROCESSING' and coalesce(s."refreshedAt", s."createdAt") < now() - interval '1 day'
+                and (s.status <> 'FAILED' or s."updatedAt" < now() - interval '1 day')) -- a page that can't be read is tried once a day, not every hour before all others
             or (s.status = 'PROCESSING' and s."updatedAt" < now() - interval '30 minutes')
          order by coalesce(s."refreshedAt", s."createdAt") limit $1`,
         [limit],

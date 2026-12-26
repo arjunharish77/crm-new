@@ -1,3 +1,4 @@
+import { createObjectDefinition } from "@/lib/repositories/object-definitions";
 import { redactForLog } from "@/lib/log-redaction";
 import { phoneKey } from "@/lib/phone";
 import type { CreateUnitOfWork } from "./create-unit-of-work";
@@ -13,6 +14,7 @@ import { refreshNextBestActionsForRecord } from "@/lib/server/next-best-action";
 import { enqueueWebhookEvent } from "@/lib/server/webhook-outbox";
 import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { checkRateLimit } from "@/lib/server/rate-limit";
+import { heldRecords, moveToRecycleBin } from "@/lib/server/recycle-bin";
 import { invalidateReportRollupsForTenant } from "@/lib/server/report-rollups";
 import { applyFilterCondition, assertFilterGroupsSupported, buildGroupedFilterClause, normalizeFilterGroups, type FilterColumnEntry, type FilterValueKind } from "@/lib/query-filters";
 import { filterTimeZone, listFilterColumns, searchClause } from "@/lib/server/list-filters";
@@ -20,6 +22,7 @@ import { hideLeadInText, isFieldHidden } from "@/lib/server/record-privacy";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { maskCustomFieldsForUser, maskFieldsForUser, sanitizeWritePayload } from "@/lib/server/field-permissions";
 import { customFieldFilterColumns, customFieldInputOf, customFieldsByRecord, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
+import { fieldRuleModeFor } from "@/lib/server/field-rules";
 import { applyRecordScopeClause, applyTaskScopeClause } from "@/lib/server/record-scope";
 import { resolveLeadStatusForWrite } from "@/lib/repositories/lead-statuses-postgres";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
@@ -72,6 +75,14 @@ export type LeadWriteOptions = {
   // and assignment rules don't change it. Leads arriving without a user (public forms, API keys,
   // website push, imports) don't set this and still go through assignment rules.
   creatorOwns?: boolean;
+  // A bulk change of one field (lib/server/bulk-field-update.ts), updates only.
+  // `holdPairs` (owner's answer 32): a parent dropdown changed without its dependent dropdown is
+  // refused when the lead's stored choice wouldn't belong any more, as for an import or the API.
+  // `quiet` (owner's answer 20, admins only, checked by the caller): the lead is changed and its
+  // audit line written as always, but nothing is told about it: no webhook, no automation, no
+  // event to connected apps. The rule score, next-best-actions and report figures still follow.
+  holdPairs?: boolean;
+  quiet?: boolean;
 };
 
 export const LEAD_COLUMNS = '"duplicateWarnings", "phoneReviewReason", "phoneCountryCode", "phoneNational", id, name, email, phone, company, source, status, score, tags, "createdBy", "createdAt", "updatedAt", "ownerId", "doNotEmail", "doNotCall", "doNotSms", "doNotWhatsapp"';
@@ -258,14 +269,7 @@ async function getObjectId(user: TenantUser) {
     user.tenantId ? [user.tenantId] : [],
   );
   if (existing?.id) return existing.id;
-
-  const id = randomUUID();
-  const now = new Date().toISOString();
-  await queryOne(
-    'insert into "ObjectDefinition" (id, "tenantId", name, label, "isCustom", "createdAt", "updatedAt") values ($1, $2, $3, $4, false, $5, $5) returning id',
-    [id, user.tenantId, "lead", "Lead", now],
-  );
-  return id;
+  return createObjectDefinition(user.tenantId, "lead", "Lead");
 }
 
 export async function createAuditLog(
@@ -598,8 +602,10 @@ export async function createLeadForTenant(user: TenantUser, payload: Record<stri
 
   const insertLeadAndReplayRow = async () => {
     const write = async (client: Queryable) => {
+      // The phone as it is stored (E.164), so a phone rule gives the same score here as on the next
+      // save and on "Recompute all", which both read the stored value. (It scored the typed text.)
       const score = ruleScoreForLead(await loadActiveLeadScoringRules(user.tenantId, client), {
-        name: payload.name, email: payload.email, phone: payload.phone, company: payload.company, source: payload.source, status,
+        name: payload.name, email: payload.email, phone: phone.phone, company: payload.company, source: payload.source, status,
       });
       const lead = await queryOne<any>(
         `insert into "Lead" (id, name, email, phone, "phoneCountryCode", "phoneNational", company, source, status, "tenantId", "createdBy", "objectId", score, tags, "createdAt", "updatedAt", "ownerId")
@@ -634,7 +640,7 @@ export async function createLeadForTenant(user: TenantUser, payload: Record<stri
         const intake = await applyFlagIntakeToLead(client, user.tenantId, id, options.contactFlags, { suppressedAddressFlagged });
         if (intake) Object.assign(lead, intake.flags);
       }
-      if (user.tenantId) await saveCustomFieldValues(user.tenantId, "LEAD", id, null, leadCustomFieldInput(user, payload), client);
+      if (user.tenantId) await saveCustomFieldValues(user.tenantId, "LEAD", id, null, leadCustomFieldInput(user, payload), client, { rules: fieldRuleModeFor(user, "leads") });
       const leadWithFields = await withLeadCustomFields(user.tenantId, lead, client);
       // Raw (unmasked) shape for audit/distribution/automations/webhooks/NBA -- see the comment
       // on updateLeadForTenant's equivalent rawUpdated: masking is a response-to-the-acting-user
@@ -804,7 +810,7 @@ export async function updateLeadForTenant(user: TenantUser, id: string, payload:
       const intake = await applyFlagIntakeToLead(client, user.tenantId, id, options.contactFlags, { suppressedAddressFlagged });
       if (intake) Object.assign(lead, intake.flags);
     }
-    if (user.tenantId) await saveCustomFieldValues(user.tenantId, "LEAD", id, null, leadCustomFieldInput(user, payload), client);
+    if (user.tenantId) await saveCustomFieldValues(user.tenantId, "LEAD", id, null, leadCustomFieldInput(user, payload), client, { rules: fieldRuleModeFor(user, "leads", null, { holdPairs: options.holdPairs }) });
     const leadWithFields = await withLeadCustomFields(user.tenantId, lead, client);
     // Raw (unmasked) shape for the audit trail and internal system consumers (automations,
     // webhooks, marketplace events, NBA refresh) -- masking is a policy for what the ACTING
@@ -812,12 +818,14 @@ export async function updateLeadForTenant(user: TenantUser, id: string, payload:
     const updated = { ...leadWithFields, assignedUserId: lead.ownerId ?? null, predictiveScore: existing.predictiveScore, pendingNbaCount: existing.pendingNbaCount };
     const diff = fieldDiff(before, updated);
     await createAuditLog(user, "UPDATE", "LEAD", updated.id, before, updated, Object.keys(diff).length ? diff : null, client);
-    await enqueueWebhookEvent(user.tenantId, "LEAD_UPDATED", updated, client);
+    if (!options.quiet) await enqueueWebhookEvent(user.tenantId, "LEAD_UPDATED", updated, client);
     return updated;
   });
   if (!rawUpdated) return null;
-  await runAutomationsForEvent(user, "LEAD_UPDATED", "LEAD", rawUpdated.id, rawUpdated).catch(() => undefined);
-  await enqueueAppEvent(user.tenantId, "LEAD_UPDATED", rawUpdated).catch(() => undefined);
+  if (!options.quiet) {
+    await runAutomationsForEvent(user, "LEAD_UPDATED", "LEAD", rawUpdated.id, rawUpdated).catch(() => undefined);
+    await enqueueAppEvent(user.tenantId, "LEAD_UPDATED", rawUpdated).catch(() => undefined);
+  }
   await refreshNextBestActionsForRecord(user, "LEAD", rawUpdated.id);
   await invalidateReportRollupsForTenant(user.tenantId).catch(() => undefined);
   return maskLead(user, rawUpdated);
@@ -835,17 +843,24 @@ export async function listLeadIdsForTenant(user: TenantUser, filters: LeadFilter
   return { ids: rows.slice(0, cap).map((row) => row.id), truncated: rows.length > cap, cap };
 }
 
-export async function deleteLeadsForTenant(user: TenantUser, ids: string[]) {
-  if (!ids.length) return 0;
+// To the recycle bin, with its tasks and notes (admins can restore for 30 days). A lead that opportunities
+// still hang on stays, and so does one this person can't see; the rest are deleted.
+export async function deleteLeadsForTenant(user: TenantUser, ids: string[]): Promise<{ deleted: number; failed: Array<{ id: string; reason: string }> }> {
+  ids = [...new Set(ids)];
+  if (!ids.length) return { deleted: 0, failed: [] };
   const where = buildLeadWhere(user, null);
   const values = where.values.concat([ids]);
-  const deleted = await withTransaction(user as any, async (tx) => {
-    const { rows } = await tx.query<any>(`delete from "Lead" ${where.sql} and id = any($${values.length}::text[]) returning id, name, company, status, "ownerId"`, values);
-    await writeDeleteAuditRows(user, "LEAD", rows.map(({ id, ...before }: any) => ({ entityId: id, before })), tx);
-    return rows.length;
+  const result = await withTransaction(user as any, async (tx) => {
+    const { rows } = await tx.query<any>(`select id, name, company, status, "ownerId" from "Lead" ${where.sql} and id = any($${values.length}::text[]) order by id for update`, values);
+    const held = await heldRecords(tx, "LEAD", rows.map((row: any) => row.id));
+    const free = rows.filter((row: any) => !held.has(row.id));
+    await moveToRecycleBin(tx, user, "LEAD", free.map((row: any) => row.id));
+    await writeDeleteAuditRows(user, "LEAD", free.map(({ id, ...before }: any) => ({ entityId: id, before })), tx);
+    const seen = new Set(rows.map((row: any) => row.id));
+    return { deleted: free.length, failed: [...[...held].map(([id, reason]) => ({ id, reason })), ...ids.filter((id) => !seen.has(id)).map((id) => ({ id, reason: "Not found" }))] };
   });
-  await invalidateReportRollupsForTenant(user.tenantId).catch(() => undefined);
-  return deleted;
+  if (result.deleted) await invalidateReportRollupsForTenant(user.tenantId).catch(() => undefined);
+  return result;
 }
 
 // Which of these lead ids this user may see: the same conditions as the leads list (workspace,

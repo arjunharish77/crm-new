@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 // Communications P2 WP-L: pure rules of the timeline (latest event, monotonic sort, outcome), keyset
@@ -169,8 +170,33 @@ describe("realtime head merge and moved cards", () => {
     expect(groups[0].items[0].id).toBe("e");
     const row = feedItemToRow(moved, { now: new Date("2026-12-09T12:00:00Z"), onOpenMessage: () => undefined });
     expect(row.at).toBe("2026-12-08T10:30:00Z");
-    expect(row.excerpt).toMatch(/^Latest activity: Clicked at /);
+    // The subject has the first line (owner, 25 Dec 2026); what happened last comes under it.
+    expect(row.note).toMatch(/^Latest activity: Clicked at /);
+    expect(row.excerpt ?? null).toBeNull();
+    expect(feedItemToRow({ ...moved, excerpt: "Your admission offer" }, { now: new Date("2026-12-09T12:00:00Z") }).excerpt).toBe("Your admission offer");
     expect(row.extra).toBeTruthy();
+  });
+
+  it("a WhatsApp message's entry opens the message, and has no second line", () => {
+    const message = { id: "m1", providerId: "p1", direction: "OUT" as const, kind: "TEXT", body: "Fees are due on Friday", replyTo: null, status: "READ" as const, error: null, automatic: false, senderName: "Nikhil", at: "2026-12-08T10:30:00Z", deliveredAt: "2026-12-08T10:30:05Z", readAt: "2026-12-08T10:31:00Z", template: null, file: null };
+    const entry = item("w", "2026-12-08T10:30:00Z", { title: "WhatsApp", outcome: { label: "Read", tone: "success" }, excerpt: "Fees are due on Friday", whatsapp: { chatId: "c1", message } });
+    const opened: unknown[] = [];
+    const row = feedItemToRow(entry, { onOpenWhatsApp: (value) => opened.push(value) });
+    expect([row.title, row.meta, row.excerpt, row.note]).toEqual(["WhatsApp", "Read", "Fees are due on Friday", null]);
+    expect(row.extra).toBeTruthy();
+    // Someone who may not read chats gets the status only: no message, so nothing to open.
+    expect(feedItemToRow({ ...entry, excerpt: null, whatsapp: undefined }, { onOpenWhatsApp: () => undefined }).extra).toBeUndefined();
+  });
+});
+
+describe("an email's subject on its compact line (owner, 25 Dec 2026)", () => {
+  it("is kept with the email's record when it is sent, and shown from there", () => {
+    const send = readFileSync("src/lib/server/comm-send-intent.ts", "utf8");
+    expect(send).toContain("values ($1, $2, 'EMAIL', $3, $4, $5, $30, '', $29::jsonb");
+    expect(send).toContain("item.snapshot.subject]);");
+    const feed = readFileSync("src/lib/server/record-feed.ts", "utf8");
+    expect(feed).toContain("excerpt: comm ? comm.subject || null :");
+    expect(feed).toContain('...field("Subject", "TEXT", message.subject),');
   });
 });
 

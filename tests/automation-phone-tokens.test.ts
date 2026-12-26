@@ -47,6 +47,17 @@ describe("automation phone tokens", () => {
     expect(invokeAppAction.mock.calls[0][3]).toEqual({ to: "+919876543210", cc: "91", name: "Asha", bare: "919876543210" });
   });
 
+  // Old parked minor (final-review messaging M-9): the bare token threw on a number that needs review,
+  // which stopped the run before the action was called.
+  it("call_app_action sends a phone that needs review as stored instead of failing the step", async () => {
+    await run(
+      { type: "call_app_action", appId: "app", actionKey: "act", phoneFormat: "DIGITS", input: { bare: "{{phone}}", viaLead: "{{lead.phone}}", name: "{{name}}" } },
+      { id: "lead-1", name: "Asha", phone: "98765 (old office line)", phoneReviewReason: "INVALID" },
+    );
+    expect(invokeAppAction).toHaveBeenCalledTimes(1);
+    expect(invokeAppAction.mock.calls[0][3]).toEqual({ bare: "98765 (old office line)", viaLead: "98765 (old office line)", name: "Asha" });
+  });
+
   it("a prototype key such as {{constructor}} is not treated as a phone token", async () => {
     await run({ type: "call_app_action", appId: "app", actionKey: "act", input: { a: "{{constructor}}", b: "{{toString}}" } }, { id: "lead-1", phone: "+919876543210" });
     const input = invokeAppAction.mock.calls[0][3] as Record<string, unknown>;

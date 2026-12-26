@@ -207,6 +207,14 @@ vi.mock("@/lib/db/query", () => {
       const status = c && state.statuses.find((s) => s.id === c.statusId);
       return c && !status?.isClosedStatus ? { id: c.id } : null;
     }
+    // Setting the mark is the claim: a second run gets no row back.
+    for (const mark of ["slaWarningFiredAt", "slaBreachedFiredAt"]) {
+      if (!sql.includes(`update "Case" set "${mark}"`)) continue;
+      const c = state.cases.find((row) => row.id === params[2]);
+      if (!c || c[mark]) return null;
+      c[mark] = params[0];
+      return { id: c.id };
+    }
     if (sql.includes('select id, name from "Lead"')) return null;
     if (sql.includes('select id from "CaseQueue" where "tenantId" = $1 and "isDefault" = true')) return state.queues.find((q) => q.tenantId === params[0] && q.isDefault) ?? null;
     if (sql.includes('select "tenantId" from "Case" where id = $1')) return state.cases.find((c) => c.id === params[0]) ? { tenantId: state.cases.find((c) => c.id === params[0]).tenantId } : null;
@@ -214,14 +222,6 @@ vi.mock("@/lib/db/query", () => {
     return null;
   });
   const execute = vi.fn(async (sql: string, params: any[] = []) => {
-    if (sql.includes('update "Case" set "slaWarningFiredAt"')) {
-      const c = state.cases.find((row) => row.id === params[2]);
-      if (c) c.slaWarningFiredAt = params[0];
-    }
-    if (sql.includes('update "Case" set "slaBreachedFiredAt"')) {
-      const c = state.cases.find((row) => row.id === params[2]);
-      if (c) c.slaBreachedFiredAt = params[0];
-    }
     if (sql.includes('update "Case" set "escalatedAt"')) {
       const c = state.cases.find((row) => row.id === params[3]);
       if (c) { c.escalatedAt = params[0]; c.escalatedToId = params[1]; }

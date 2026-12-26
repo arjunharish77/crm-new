@@ -85,7 +85,9 @@ remove_plaintext() {
 
 remove_container() {
   if [ -n "$CONTAINER" ]; then
-    docker rm -f "$CONTAINER" >/dev/null 2>&1 || log "warning: could not remove container $CONTAINER"
+    # -v also removes the data volume the PostgreSQL image creates for itself: without it every run
+    # left a restored copy of the database (about 700 MB) on the disk with no container attached.
+    docker rm -f -v "$CONTAINER" >/dev/null 2>&1 || log "warning: could not remove container $CONTAINER"
     CONTAINER=""
   fi
 }

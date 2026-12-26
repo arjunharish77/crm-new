@@ -37,6 +37,7 @@ interface PlatformAuditRow {
     before: Record<string, unknown> | null;
     after: Record<string, unknown> | null;
     metadata: Record<string, unknown> | null;
+    sourceIp: string | null;
 }
 
 const ACTOR_LABELS: Record<string, string> = {
@@ -120,7 +121,7 @@ export default function PlatformAuditPage() {
     const clearFilters = () => { setAction(''); setTenantId(''); setActor(null); setOutcome(''); setFrom(''); setTo(''); };
     const details = (row: PlatformAuditRow) => {
         const changes = changedFields(row.before, row.after);
-        if (!changes.length && !row.metadata) return null;
+        if (!changes.length && !row.metadata && !row.sourceIp) return null;
         return (
             <details className="max-w-sm">
                 <summary className="cursor-pointer text-xs text-status-info-foreground hover:underline">View details</summary>
@@ -138,9 +139,10 @@ export default function PlatformAuditPage() {
                         </tbody>
                     </table>
                 )}
-                {row.metadata && (
+                {(row.metadata || row.sourceIp) && (
                     <dl className="mt-2 space-y-0.5 text-xs">
-                        {Object.entries(row.metadata).map(([key, value]) => <div key={key} className="flex gap-2"><dt className="shrink-0 text-muted-foreground">{fieldLabel(key)}</dt><dd className="min-w-0 break-all">{show(value)}</dd></div>)}
+                        {Object.entries(row.metadata ?? {}).map(([key, value]) => <div key={key} className="flex gap-2"><dt className="shrink-0 text-muted-foreground">{fieldLabel(key)}</dt><dd className="min-w-0 break-all">{show(value)}</dd></div>)}
+                        {row.sourceIp ? <div className="flex gap-2"><dt className="shrink-0 text-muted-foreground">Network address</dt><dd className="min-w-0 break-all">{row.sourceIp}</dd></div> : null}
                     </dl>
                 )}
             </details>

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Trophy } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { useAbortableRequest } from "@/hooks/use-abortable-request";
 import { useAuth } from "@/providers/auth-provider";
 import { useFeature } from "@/components/auth/feature-gate";
 import { PageHeader } from "@/components/layout/page-header";
@@ -44,7 +45,13 @@ export default function LeaderboardPage() {
     const [loading, setLoading] = useState(true);
     const [failed, setFailed] = useState(false);
 
+    const nextSignal = useAbortableRequest();
+    // False until the address has been read, so a shared link asks once, with its choices.
+    const [ready, setReady] = useState(false);
+    useEffect(() => { setReady(true); }, []);
     const fetchLeaderboard = useCallback(async () => {
+        if (!ready) return;
+        const signal = nextSignal();
         setLoading(true);
         setFailed(false);
         try {
@@ -54,14 +61,14 @@ export default function LeaderboardPage() {
                 from.setDate(from.getDate() - Number(range));
                 params.set("from", from.toISOString());
             }
-            const data = await apiFetch<LeaderboardRow[]>(`/gamification/leaderboard?${params.toString()}`);
+            const data = await apiFetch<LeaderboardRow[]>(`/gamification/leaderboard?${params.toString()}`, { signal });
             setRows(Array.isArray(data) ? data : []);
         } catch {
-            setFailed(true);
+            if (!signal.aborted) setFailed(true);
         } finally {
-            setLoading(false);
+            if (!signal.aborted) setLoading(false);
         }
-    }, [scope, range]);
+    }, [ready, scope, range, nextSignal]);
     useEffect(() => { fetchLeaderboard(); }, [fetchLeaderboard]);
 
     if (!gamificationEnabled) {

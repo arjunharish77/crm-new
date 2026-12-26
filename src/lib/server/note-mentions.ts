@@ -1,5 +1,5 @@
 import { query, queryOne } from "@/lib/db/query";
-import { getCurrentUserById } from "@/lib/repositories/auth-admin-postgres";
+import { getActingUserById } from "@/lib/server/acting-user";
 import { createUserNotification } from "@/lib/server/notifications";
 
 // "@name" in a note on a lead or opportunity: the person is told in their notifications, if they can
@@ -32,7 +32,7 @@ export async function saveMentions(input: {
   const told: string[] = [];
   const notTold: string[] = [];
   for (const id of ids) {
-    const viewer: any = await getCurrentUserById(id).catch(() => null);
+    const viewer: any = await getActingUserById(id).catch(() => null);
     // Someone from another workspace is ignored without a word: the id didn't come from the list.
     if (!viewer || viewer.tenantId !== tenantId || viewer.isPartner || viewer.deletedAt || (viewer.status ?? "ACTIVE") !== "ACTIVE") continue;
     const recordName = await open(viewer).catch(() => null);

@@ -4,6 +4,7 @@ import { assertModuleEnabled, assertTenantModule, isModuleEnabledForTenant } fro
 import { randomUUID } from "crypto";
 import { createAuditLog, automationConditionMatches } from "@/lib/server/crm";
 import { query, queryOne, execute, jsonbParam, queryAsSystem } from "@/lib/db/query";
+import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { getLeadForTenant, updateLeadForTenant } from "@/lib/repositories/leads-postgres";
 import { getOpportunityForTenant, updateOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
 import { createTaskForTenant } from "@/lib/repositories/tasks-postgres";
@@ -1019,9 +1020,10 @@ export async function rejectRecommendation(user: TenantUser, recommendationId: s
 
 // Simplification, disclosed: there's no per-record "next NBA refresh due" timestamp
 // column (that would need a column on Lead/Opportunity themselves, out of scope for a
-// first pass), so the scheduled batch refresh instead targets open records whose most
-// recent recommendation (if any) is older than the strategy's own cooldown window --
-// a reasonable "keep the pool warm" heuristic, not a precise per-record schedule.
+// first pass), so the scheduled batch refresh instead targets open records that were last looked
+// at (NextBestActionDecisionLog, written on every pass) before the strategy's own cooldown window --
+// a reasonable "keep the pool warm" heuristic, not a precise per-record schedule. It used to go by
+// the last recommendation, so 50 records that match no rule came back every minute (BE-28).
 // WP07 (F04): BACKGROUND_JOB, disposition B -- worker-invoked recurring job with no ambient
 // tenant context; the outer strategies query is genuinely cross-tenant, and the per-strategy
 // candidate-record query below is tenant-parameterized in SQL but still ambient-context-
@@ -1031,7 +1033,8 @@ export async function processDueNextBestActionRefresh(limit = 50) {
   let processed = 0;
 
   for (const strategy of strategies) {
-    const staleCutoff = new Date(Date.now() - strategy.cooldownHours * 60 * 60 * 1000).toISOString();
+    if (!(await runWithTenantContext({ tenantId: strategy.tenantId, userId: null, roleId: null }, () => isModuleEnabledForTenant(strategy.tenantId, "NEXT_BEST_ACTION")))) continue;
+    const staleCutoff = new Date(Date.now() - Math.max(1, strategy.cooldownHours) * 60 * 60 * 1000).toISOString();
     const table = strategy.targetModule === "LEAD" ? "Lead" : "Opportunity";
     const closedFilter =
       strategy.targetModule === "LEAD"
@@ -1043,21 +1046,31 @@ export async function processDueNextBestActionRefresh(limit = 50) {
        from "${table}" r
        where r."tenantId" = $1 and ${closedFilter}
          and not exists (
-           select 1 from "NextBestActionRecommendation" rec
-           where rec."tenantId" = r."tenantId" and rec."recordType" = $2 and rec."recordId" = r.id
-             and rec."generatedAt" >= $3
+           select 1 from "NextBestActionDecisionLog" seen
+           where seen."tenantId" = r."tenantId" and seen."recordType" = $2 and seen."recordId" = r.id
+             and seen."generatedAt" >= $3
          )
        order by r."updatedAt" asc
        limit $4`,
       [strategy.tenantId, strategy.targetModule, staleCutoff, limit],
     );
 
-    for (const record of candidateRecords) {
-      await generateRecommendationsForRecord({ id: "nba-worker", tenantId: strategy.tenantId }, strategy.targetModule, record.id).catch(
-        () => undefined
-      );
-      processed += 1;
-    }
+    await runWithTenantContext({ tenantId: strategy.tenantId, userId: null, roleId: null }, async () => {
+      for (const record of candidateRecords) {
+        await generateRecommendationsForRecord({ id: "nba-worker", tenantId: strategy.tenantId }, strategy.targetModule, record.id).catch(
+          () => undefined
+        );
+        // A pass that failed or found nothing to work with leaves no mark of its own: without one this record would be first again next time.
+        await execute(
+          `insert into "NextBestActionDecisionLog"
+            (id, "tenantId", "runId", "recordType", "recordId", "candidateCount", "chosenRecommendationIds", suppressed, "suppressedReason", "generatedAt")
+           select $1, $2, $6, $3, $4, 0, '[]', false, 'The scheduled pass could not work out a recommendation', now()
+           where not exists (select 1 from "NextBestActionDecisionLog" where "tenantId" = $2 and "recordType" = $3 and "recordId" = $4 and "generatedAt" >= $5)`,
+          [randomUUID(), strategy.tenantId, strategy.targetModule, record.id, staleCutoff, randomUUID()],
+        ).catch(() => undefined);
+        processed += 1;
+      }
+    });
   }
 
   return { processed };

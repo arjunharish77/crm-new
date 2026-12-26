@@ -10,6 +10,7 @@ import { clientIpFromHeaders } from "@/lib/server/client-ip";
 import { NetworkNotAllowedError } from "@/lib/server/network-not-allowed-error";
 import { assertWorkspaceNetworkAllowed } from "@/lib/server/workspace-networks";
 import { PasswordChangeRequiredError, passwordChangeAllowsRequest, requestTargetOf, type RequestTarget } from "@/lib/server/password-change-required";
+import { isPlatformAdminMfaPending } from "@/lib/server/platform-admin-mfa";
 
 type JwtPayload = {
   sub: string;
@@ -128,12 +129,6 @@ export async function getSessionFromCookie() {
   return { token, payload };
 }
 
-// Platform admins can open and change every workspace, so their platform powers need two-factor.
-// Local development (and the API regression smoke) can waive it; production can't.
-function platformAdminMfaWaived() {
-  return process.env.NODE_ENV !== "production" && process.env.ALLOW_PLATFORM_ADMIN_WITHOUT_MFA === "true";
-}
-
 // Shared by getCurrentUser (cookie/bearer path) and the SSE route's query-string token path --
 // F05 fix: the SSE route previously loaded the user straight from the token's "sub" without
 // checking tenant suspension or validating the session row, so a suspended tenant's user or a
@@ -170,7 +165,8 @@ async function resolveUserFromPayload(payload: JwtPayload, clientIp: string | nu
 
   // Until two-factor is on, a platform admin is an ordinary signed-in user: this one switch removes
   // requirePlatformAdmin, the requireTenantAdmin bypass and the module-access bypass together.
-  const platformAdminMfaPending = !!user.isPlatformAdmin && !user.mfaEnabled && !platformAdminMfaWaived();
+  // (The rule itself is in platform-admin-mfa.ts; background jobs apply it through acting-user.ts.)
+  const platformAdminMfaPending = isPlatformAdminMfaPending(user);
 
   // A workspace limited to approved networks refuses every request from elsewhere, not only the
   // sign-in. Platform admins (once their two-factor gate above is passed) and impersonation

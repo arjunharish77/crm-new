@@ -5,6 +5,7 @@ import { MessageCircle, X } from "lucide-react";
 import { toast } from "sonner";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { lazyWindow } from "@/components/common/lazy-window";
+import { ChatAboutContext, type ChatAbout } from "@/components/whatsapp/chat-about";
 import { useChatSignal } from "@/components/whatsapp/use-chat-signal";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -18,8 +19,13 @@ import { useAuth } from "@/providers/auth-provider";
 const loadChatWindow = () => import("@/components/whatsapp/chat-window").then((loaded) => loaded.ChatWindow);
 const ChatWindow = lazyWindow(loadChatWindow);
 const preloadChatWindow = () => { void loadChatWindow().catch(() => undefined); };
-type ChatContext = { enabled: boolean; canSend: boolean; openLead: (leadId: string) => void; openChat: (chatId: string) => void };
-const Context = createContext<ChatContext>({ enabled: false, canSend: false, openLead: () => undefined, openChat: () => undefined });
+type ChatContext = {
+    /** `from.opportunityId`: the opportunity whose page the chat is opened from; its templates read that opportunity (W13). */
+    enabled: boolean; canSend: boolean; openLead: (leadId: string, from?: { opportunityId?: string | null }) => void; openChat: (chatId: string) => void;
+    /** Reads the unread number again (the inbox page calls it after a chat was read there). */
+    refresh: () => void;
+};
+const Context = createContext<ChatContext>({ enabled: false, canSend: false, openLead: () => undefined, openChat: () => undefined, refresh: () => undefined });
 export const useWhatsAppChat = () => useContext(Context);
 
 export function WhatsAppChatProvider({ children }: { children: React.ReactNode }) {
@@ -29,6 +35,7 @@ export function WhatsAppChatProvider({ children }: { children: React.ReactNode }
     const [state, setState] = useState<ChatButtonState>({ enabled: false });
     const [open, setOpen] = useState(false);
     const [chatId, setChatId] = useState<string | null>(null);
+    const [about, setAbout] = useState<ChatAbout | null>(null);
 
     const load = useCallback(() => {
         if (!active) return;
@@ -53,10 +60,10 @@ export function WhatsAppChatProvider({ children }: { children: React.ReactNode }
     }, [enabled, open]);
 
     const openChat = useCallback((id: string) => { setChatId(id); setOpen(true); }, []);
-    const openLead = useCallback((leadId: string) => {
+    const openLead = useCallback((leadId: string, from?: { opportunityId?: string | null }) => {
         preloadChatWindow();
         apiFetch<{ conversationId: string }>("/communications/whatsapp/chats", { method: "POST", body: JSON.stringify({ leadId }) })
-            .then((result) => openChat(result.conversationId), (error) => toast.error(error?.message || "The chat couldn't be opened"));
+            .then((result) => { setAbout(from?.opportunityId ? { leadId, opportunityId: from.opportunityId } : null); openChat(result.conversationId); }, (error) => toast.error(error?.message || "The chat couldn't be opened"));
     }, [openChat]);
     useEffect(() => {
         if (!enabled) return;
@@ -67,7 +74,7 @@ export function WhatsAppChatProvider({ children }: { children: React.ReactNode }
     const button = useRef<HTMLButtonElement>(null);
     const close = useCallback(() => { setOpen(false); requestAnimationFrame(() => button.current?.focus()); }, []);
     const canSend = state.enabled && state.canSend;
-    const value = useMemo(() => ({ enabled, canSend, openLead, openChat }), [enabled, canSend, openLead, openChat]);
+    const value = useMemo(() => ({ enabled, canSend, openLead, openChat, refresh: load }), [enabled, canSend, openLead, openChat, load]);
 
     const unread = state.enabled ? state.unread : 0;
     const label = open ? "Close WhatsApp chats" : unread ? `WhatsApp chats, ${unread} unread` : "WhatsApp chats";
@@ -76,7 +83,7 @@ export function WhatsAppChatProvider({ children }: { children: React.ReactNode }
             {children}
             {state.enabled ? (
                 <>
-                    {open ? <ChatWindow chatId={chatId} onChat={setChatId} onClose={close} numbers={state.numbers} canSend={state.canSend} isAdmin={state.isAdmin} onRead={load} /> : null}
+                    {open ? <ChatAboutContext.Provider value={about}><ChatWindow chatId={chatId} onChat={setChatId} onClose={close} numbers={state.numbers} canSend={state.canSend} isAdmin={state.isAdmin} onRead={load} /></ChatAboutContext.Provider> : null}
                     <button
                         ref={button} type="button" aria-label={label} title={label} aria-expanded={open} aria-controls="whatsapp-window" onClick={() => setOpen((current) => !current)} onPointerEnter={preloadChatWindow} onFocus={preloadChatWindow}
                         className={cn("fixed bottom-20 right-4 z-40 flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-dialog transition hover:brightness-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 md:bottom-4", open && "max-md:hidden")}

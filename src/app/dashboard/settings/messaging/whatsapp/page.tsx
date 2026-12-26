@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Plus, RefreshCw } from "lucide-react";
+import { Plus } from "lucide-react";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { EmptyState } from "@/components/common/empty-state";
@@ -16,46 +16,47 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
-import { templateTitle } from "@/components/whatsapp/chat-composer";
+import { WhatsAppConnectionLog } from "@/components/whatsapp/connection-log";
 import { ConnectDialog, CopyField, WebhookDialog } from "@/components/whatsapp/settings/connect-dialog";
-import { TemplateBuilderDialog } from "@/components/whatsapp/settings/template-builder-dialog";
-import { TemplateDialog } from "@/components/whatsapp/settings/template-dialog";
-import type { AdminTemplate, Connection, Webhook, WhatsAppSettings } from "@/components/whatsapp/settings/types";
+import { NUMBER_TEAMS_HELP, NumberTeamsDialog, NumberTemplatesDialog, numberAccessText } from "@/components/whatsapp/settings/number-dialogs";
+import { TemplatesTab } from "@/components/whatsapp/settings/templates-tab";
+import type { Connection, NumberRow, Webhook, WhatsAppSettings } from "@/components/whatsapp/settings/types";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
-import { renderTemplate } from "@/lib/whatsapp/templates";
 import { ChannelMessagingPanel } from "../../integrations/section-messaging";
-import { useModuleTabShown } from "../gates";
+import { useModuleOn } from "../gates";
+import { PartOff } from "../part-off";
 
 // Settings › Messaging & AI › WhatsApp (docs/crm/WHATSAPP_DESIGN.md): the workspace's own accounts and
 // numbers, what fills each template's blanks (W6), and what happens with unknown numbers (W4).
 // One page, one tab each (owner, 24 Dec 2026). The fourth tab, "Campaign provider", is the provider a
 // workspace connects itself for WhatsApp campaigns, journeys and automation messages; it used to be part
 // of Settings › Integrations › "Email, SMS & WhatsApp". It is for every workspace, so the page has no
-// gate of its own; the three chat tabs show only with the module COMMUNICATIONS_WHATSAPP (the gate the
-// page had in the Settings menu), and nothing is asked of the chat's API without it.
+// gate of its own. The three chat tabs need the module COMMUNICATIONS_WHATSAPP: without it they stay in
+// their place and say what they are for and how to get them (owner, 25 Dec 2026; they used to be left
+// out without a word), and nothing is asked of the chat's API.
 
 const post = (path: string) => apiFetch<any>(path, { method: "POST" });
 const messageOf = (error: unknown, otherwise: string) => (error as Error)?.message || otherwise;
-const STATUS_NAMES: Record<string, string> = { APPROVED: "Approved", PENDING: "Waiting for Meta", REJECTED: "Rejected by Meta", PAUSED: "Paused by Meta", DISABLED: "Turned off by Meta", REMOVED: "Deleted in Meta" };
 
 export default function WhatsAppSettingsPage() {
     const confirm = useConfirm();
-    const chatOn = useModuleTabShown("COMMUNICATIONS_WHATSAPP");
+    const chatOn = useModuleOn("COMMUNICATIONS_WHATSAPP");
     const [settings, setSettings] = useState<WhatsAppSettings | null>(null);
-    const [templates, setTemplates] = useState<AdminTemplate[]>([]);
     const [failure, setFailure] = useState<string | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
     const [editing, setEditing] = useState<Connection | "new" | null>(null);
     const [webhook, setWebhook] = useState<Webhook | null>(null);
-    const [mapping, setMapping] = useState<AdminTemplate | null>(null);
-    const [building, setBuilding] = useState(false);
+    // A number's windows (W16, W14): who may start chats from it, and the templates it may send.
+    const [numberTeams, setNumberTeams] = useState<NumberRow | null>(null);
+    const [numberTemplates, setNumberTemplates] = useState<NumberRow | null>(null);
+    // The Templates tab stays mounted once visited: it reads its list again after a number's templates changed.
+    const [templatesChanged, setTemplatesChanged] = useState(0);
 
     const load = useCallback(async () => {
         try {
-            const [nextSettings, nextTemplates] = await Promise.all([apiFetch<WhatsAppSettings>("/communications/whatsapp/settings"), apiFetch<{ templates: AdminTemplate[] }>("/communications/whatsapp/templates")]);
-            setSettings(nextSettings);
-            setTemplates(nextTemplates.templates);
+            // The templates are read by their own tab, a page at a time.
+            setSettings(await apiFetch<WhatsAppSettings>("/communications/whatsapp/settings"));
             setFailure(null);
         } catch (error) {
             setFailure(messageOf(error, "WhatsApp settings couldn't be loaded"));
@@ -75,10 +76,6 @@ export default function WhatsAppSettingsPage() {
             await load();
             setBusy(null);
         }
-    };
-    const sync = async (id: string) => {
-        const { synced, skipped } = await post(`/communications/whatsapp/connections/${id}/sync-templates`);
-        return `${synced} template${synced === 1 ? "" : "s"} read from Meta${skipped ? `, ${skipped} not supported` : ""}`;
     };
     const saveSettings = (key: string, patch: Record<string, unknown>, done: string) => run(key, async () => { await apiFetch("/communications/whatsapp/settings", { method: "PUT", body: JSON.stringify(patch) }); return done; }, "The change couldn't be saved");
     const setStatus = async (connection: Connection, status: "ACTIVE" | "DISABLED") => {
@@ -104,7 +101,6 @@ export default function WhatsAppSettingsPage() {
         ];
 
     const connections = settings?.connections ?? [];
-    const metaAccounts = connections.filter((connection) => connection.status === "ACTIVE" && connection.provider === "META");
     const connectButton = <Button onClick={() => setEditing("new")}><Plus className="size-4" aria-hidden />Connect an account</Button>;
     /** A chat tab's content once the settings are here; before that, the error or a placeholder. */
     const whenLoaded = (content: (loaded: WhatsAppSettings) => React.ReactNode) =>
@@ -113,7 +109,7 @@ export default function WhatsAppSettingsPage() {
 
     const accounts = whenLoaded(() => !connections.length ? noAccount : (
         <div className="min-w-0 space-y-2">
-            <p className="text-sm text-muted-foreground">New chats start from the default number. People can pick another one in the chat.</p>
+            <p className="text-sm text-muted-foreground">New chats start from the default number, or from the default of the person&apos;s team. People can pick another one in the chat. {NUMBER_TEAMS_HELP}</p>
             <ul className="divide-y border-y">
                 {connections.map((connection) => (
                     <li key={connection.id} className="space-y-2 py-2">
@@ -121,7 +117,7 @@ export default function WhatsAppSettingsPage() {
                             <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
                                 <h2 className="break-words text-sm font-semibold">{connection.name}</h2>
                                 <ConnectionBadge connection={connection} />
-                                <span className="text-sm text-muted-foreground">Account {connection.accountId}</span>
+                                <span className="text-sm text-muted-foreground">Account {connection.accountId}{connection.appId ? ` · App ${connection.appId}` : ""}</span>
                                 {connection.lastWebhookAt ? <span className="text-xs text-muted-foreground">Last heard from Meta {formatWorkspaceDateTime(connection.lastWebhookAt)}</span> : null}
                             </div>
                             <RowActionsMenu label={`Actions for ${connection.name}`} actions={actionsFor(connection)} disabled={busy !== null} />
@@ -138,7 +134,12 @@ export default function WhatsAppSettingsPage() {
                                 {connection.numbers.filter((number) => number.isActive).map((number) => (
                                     <li key={number.id} className="flex min-h-8 flex-wrap items-center justify-between gap-2 py-0.5">
                                         <p className="min-w-0 text-sm"><span className="font-medium tabular-nums">{number.displayPhone}</span>{number.verifiedName ? <span className="text-muted-foreground"> · {number.verifiedName}</span> : null}</p>
-                                        {number.isDefault ? <StatusBadge tone="info">Default</StatusBadge> : <Button size="xs" variant="ghost" disabled={busy !== null} onClick={() => void saveSettings(number.id, { defaultNumberId: number.id }, "Default number changed")}>Make default</Button>}
+                                        <div className="flex flex-wrap items-center gap-1">
+                                            <span className="mr-1 max-w-64 truncate text-xs text-muted-foreground" title={`Can start chats: ${numberAccessText(number, settings?.teams ?? [])}`}>{numberAccessText(number, settings?.teams ?? [])}</span>
+                                            <Button size="xs" variant="ghost" disabled={busy !== null} onClick={() => setNumberTeams(number)}>Teams</Button>
+                                            <Button size="xs" variant="ghost" disabled={busy !== null} onClick={() => setNumberTemplates(number)}>Templates</Button>
+                                            {number.isDefault ? <StatusBadge tone="info">Default</StatusBadge> : <Button size="xs" variant="ghost" disabled={busy !== null} onClick={() => void saveSettings(number.id, { defaultNumberId: number.id }, "Default number changed")}>Make default</Button>}
+                                        </div>
                                     </li>
                                 ))}
                             </ul>
@@ -149,29 +150,7 @@ export default function WhatsAppSettingsPage() {
         </div>
     ));
 
-    const templateList = whenLoaded(() => !connections.length ? noAccount : (
-        <div className="min-w-0 space-y-2">
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-                <p className="min-w-0 flex-1 basis-72 text-sm text-muted-foreground">Write one here or in Meta; Meta approves each one. Only a template can start a chat, or continue one after 24 hours.</p>
-                <div className="flex flex-wrap gap-2">{metaAccounts.map((connection) => <Button key={connection.id} size="sm" variant="outline" disabled={busy !== null} onClick={() => void run(`sync-${connection.id}`, () => sync(connection.id), "Templates couldn't be read")}><RefreshCw className="size-4" aria-hidden />{busy === `sync-${connection.id}` ? "Reading…" : metaAccounts.length > 1 ? `Update from ${connection.name}` : "Update from Meta"}</Button>)}{metaAccounts.length ? <Button size="sm" disabled={busy !== null} onClick={() => setBuilding(true)}><Plus className="size-4" aria-hidden />New template</Button> : null}</div>
-            </div>
-            {!templates.length ? <p className="text-sm text-muted-foreground">No templates yet. Write one with New template, or make it in WhatsApp Manager and update from Meta.</p> : (
-                <ul className="divide-y border-y">
-                    {templates.map((template) => (
-                        <li key={template.id} className="flex items-start justify-between gap-4 py-2">
-                            <div className="min-w-0 space-y-0.5">
-                                <div className="flex flex-wrap items-center gap-2"><p className="break-words text-sm font-medium">{templateTitle(template.name)}</p><span className="text-xs text-muted-foreground">{template.language}</span><StatusBadge tone={template.status === "APPROVED" ? "success" : template.status === "PENDING" ? "warning" : "danger"}>{STATUS_NAMES[template.status] ?? "Not usable"}</StatusBadge></div>
-                                <p className="line-clamp-1 text-sm text-muted-foreground">{renderTemplate(template.components, {}).body}</p>
-                                {template.status === "APPROVED" && template.blockedReason ? <p className="text-sm text-status-warning-foreground">{template.blockedReason}</p> : null}
-                                {template.fields.length && !template.blockedReason ? <Button size="sm" variant="link" className="h-auto p-0" onClick={() => setMapping(template)}>{filled(template)}</Button> : null}
-                            </div>
-                            {template.status === "APPROVED" && !template.blockedReason ? <Switch aria-label={`Show ${templateTitle(template.name)} in the chat`} checked={!template.isHidden} disabled={busy !== null} onCheckedChange={(shown) => void run(template.id, async () => { await apiFetch(`/communications/whatsapp/templates/${template.id}`, { method: "PATCH", body: JSON.stringify({ isHidden: !shown }) }); return shown ? "Shown in the chat" : "Hidden from the chat"; }, "The change couldn't be saved")} /> : null}
-                        </li>
-                    ))}
-                </ul>
-            )}
-        </div>
-    ));
+    const templateList = whenLoaded(() => !connections.length ? noAccount : <TemplatesTab connections={connections} onSynced={() => void load()} refreshKey={templatesChanged} />);
 
     const unknownNumbers = whenLoaded((loaded) => (
         <Section title="Messages from unknown numbers" layout="split" description="When someone who isn't a lead writes to you.">
@@ -210,28 +189,21 @@ export default function WhatsAppSettingsPage() {
     return (
         <div className="min-w-0">
             <PageHeader title="WhatsApp"
-                description={chatOn ? "Chat with leads from your own WhatsApp Business account. Meta bills you directly for messages." : "The provider that sends your WhatsApp campaigns."}
+                description="Chat with leads from your own WhatsApp Business account. Meta bills you directly for messages."
                 actions={chatOn && settings && connections.length ? connectButton : undefined} />
-            {chatOn ? (
-                <SettingsSections label="WhatsApp settings" sections={[
-                    { id: "accounts", label: "Accounts and numbers", content: accounts },
-                    { id: "templates", label: "Templates", content: templateList },
-                    { id: "unknown-numbers", label: "Chat rules", content: <div className="space-y-4">{unknownNumbers}{partnerLogins}</div> },
-                    { id: "campaigns", label: "Campaign provider", content: campaignProvider },
-                ]} />
-            ) : campaignProvider}
+            <SettingsSections label="WhatsApp settings" sections={[
+                { id: "accounts", label: "Accounts and numbers", content: chatOn ? accounts : <PartOff title="Connect your WhatsApp Business account" description="Connect your account from Meta, choose the numbers your team writes from, and chat with leads inside the CRM." /> },
+                { id: "templates", label: "Templates", content: chatOn ? templateList : <PartOff title="Message templates for chats" description="Write WhatsApp templates here, send them to Meta for approval, and choose what fills their blanks." /> },
+                { id: "unknown-numbers", label: "Chat rules", content: chatOn ? <div className="space-y-4">{unknownNumbers}{partnerLogins}</div> : <PartOff title="Rules for chats" description="Choose what happens when an unknown number writes to you, and whether partner logins can chat with their own leads." /> },
+                { id: "connection-log", label: "Connection log", content: chatOn ? <WhatsAppConnectionLog /> : <PartOff title="What Meta sent, and the connection's health" description="See the events Meta sends to your WhatsApp account, whether each was processed, and when the connection stopped or started working." /> },
+                { id: "campaigns", label: "Campaign provider", content: campaignProvider },
+            ]} />
             {editing ? <ConnectDialog connection={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={(next) => { setEditing(null); setWebhook(next); toast.success(next ? "Account connected" : "Account saved"); void load(); }} /> : null}
             {webhook ? <WebhookDialog webhook={webhook} onClose={() => { setWebhook(null); void load(); }} /> : null}
-            {building ? <TemplateBuilderDialog connections={metaAccounts} onClose={() => setBuilding(false)} onCreated={(created) => { setTemplates((current) => [...current.filter((item) => item.id !== created.id), created].sort((left, right) => left.name.localeCompare(right.name))); setBuilding(false); }} /> : null}
-            {mapping ? <TemplateDialog template={mapping} onClose={() => setMapping(null)} onSaved={(saved) => { setTemplates((current) => current.map((item) => (item.id === saved.id ? saved : item))); setMapping(null); }} /> : null}
+            {numberTeams ? <NumberTeamsDialog number={numberTeams} teams={settings?.teams ?? []} onClose={() => setNumberTeams(null)} onSaved={() => { setNumberTeams(null); void load(); }} /> : null}
+            {numberTemplates ? <NumberTemplatesDialog number={numberTemplates} onClose={() => setNumberTemplates(null)} onSaved={() => { setNumberTemplates(null); setTemplatesChanged((current) => current + 1); }} /> : null}
         </div>
     );
-}
-
-function filled(template: AdminTemplate) {
-    const typed = template.fields.filter((field) => !template.variables[field.key]).length;
-    if (!typed) return "All blanks are filled for the sender";
-    return `${typed === template.fields.length ? "" : `${template.fields.length - typed} filled, `}${typed} blank${typed === 1 ? "" : "s"} typed by the sender`;
 }
 
 function ConnectionBadge({ connection }: { connection: Connection }) {

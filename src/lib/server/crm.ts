@@ -1,3 +1,4 @@
+import { createObjectDefinition } from "@/lib/repositories/object-definitions";
 import { leadStatusKey } from "@/lib/lead-status-options";
 import { redactForLog } from "@/lib/log-redaction";
 import { mentionIdsFrom, saveMentions } from "@/lib/server/note-mentions";
@@ -33,7 +34,7 @@ import * as pgReportsDashboards from "@/lib/repositories/reports-dashboards-post
 import * as pgViews from "@/lib/repositories/views-postgres";
 import { SmartViewTab } from "@/types/smart-views";
 import { formatExportDateValue, formatTenantDate, getTenantTimeZone } from "@/lib/server/date-format";
-import { getCurrentUserById } from "@/lib/repositories/auth-admin-postgres";
+import { getActingUserById } from "@/lib/server/acting-user";
 import { enqueueImportJob } from "@/lib/server/job-queue";
 import { MAX_TRANSFER_ATTEMPTS, TRANSFER_LEASE_MS } from "@/lib/server/transfer-limits";
 import { assertSafeOutboundUrl } from "@/lib/server/outbound-request-guard";
@@ -54,7 +55,9 @@ import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { flagNoteTexts, hasFlagCells, invalidFlagReason, planFlagIntake, takeFlagCells, type FlagAccessMap, type FlagCells } from "@/lib/contact-flag-intake";
 import { applyFlagIntakeToLead, flagAccessForUser, type FlagIntake, type FlagIntakeResult } from "@/lib/server/contact-flag-intake";
 import { applySuppressedAddressToLead, type FlagChangeContext } from "@/lib/server/contact-flags";
-import { buildImportReportCsv, importRowFailureReason, reportEntry, type ImportReportEntry } from "@/lib/server/import-report";
+import { buildImportReportCsv, groupImportFailures, importRowFailureReason, reportEntry, type ImportReportEntry } from "@/lib/server/import-report";
+import { importFieldChecker } from "@/lib/server/import-field-check";
+import { findDuplicateForImport, findDuplicatesForImport, type ImportDuplicateAnswer } from "@/lib/server/import-duplicates";
 import { hideContactsInText, hideLeadInText, isFieldHidden, maskHistoryValue, restoreContactsInText } from "@/lib/server/record-privacy";
 import { mayBeHiddenNumber, searchableText, searchClause } from "@/lib/server/list-filters";
 
@@ -323,15 +326,7 @@ async function getObjectId(user: TenantUser, objectName: string) {
   const label = supportedObjects.get(objectName);
   if (!label) throw new Error(`Missing object definition for ${objectName}`);
 
-  const now = new Date().toISOString();
-  const created = await queryOne<{ id: string }>(
-    `insert into "ObjectDefinition" (id, "tenantId", name, label, "isCustom", "createdAt", "updatedAt")
-     values ($1, $2, $3, $4, false, $5, $5)
-     returning id`,
-    [randomUUID(), user.tenantId, objectName, label, now],
-  );
-  if (!created?.id) throw new Error(`Missing object definition for ${objectName}`);
-  return created.id;
+  return createObjectDefinition(user.tenantId, objectName, label);
 }
 
 type LeadFilterCondition = {
@@ -1818,39 +1813,9 @@ function mapImportRow(row: Record<string, unknown>, mappings: ImportMapping[] | 
   return nestCustomFieldTargets(mapped);
 }
 
-async function findDuplicateForImport(user: TenantUser, module: ImportModule, payload: Record<string, unknown>) {
-  if (module === "LEAD" && payload.email) {
-    const row = await queryOne<{ id: string }>(
-      `select id from "Lead"
-       where email = $1 and ${user.tenantId ? '"tenantId" = $2' : '"tenantId" is null'}
-       limit 1`,
-      user.tenantId ? [String(payload.email), user.tenantId] : [String(payload.email)],
-    );
-    return row?.id ?? null;
-  }
-  if (module === "OPPORTUNITY" && payload.leadId && payload.title) {
-    const row = await queryOne<{ id: string }>(
-      `select id from "Opportunity"
-       where "leadId" = $1 and title = $2 and ${user.tenantId ? '"tenantId" = $3' : '"tenantId" is null'}
-       limit 1`,
-      user.tenantId ? [String(payload.leadId), String(payload.title), user.tenantId] : [String(payload.leadId), String(payload.title)],
-    );
-    return row?.id ?? null;
-  }
-  if (module === "ACTIVITY" && payload.leadId && payload.typeId && payload.dueAt) {
-    const row = await queryOne<{ id: string }>(
-      `select id from "Activity"
-       where "leadId" = $1 and "typeId" = $2 and "dueAt" = $3 and ${user.tenantId ? '"tenantId" = $4' : '"tenantId" is null'}
-       limit 1`,
-      user.tenantId
-        ? [String(payload.leadId), String(payload.typeId), String(payload.dueAt), user.tenantId]
-        : [String(payload.leadId), String(payload.typeId), String(payload.dueAt)],
-    );
-    return row?.id ?? null;
-  }
-
-  return null;
-}
+// The duplicate lookup itself is in lib/server/import-duplicates.ts: the preview and the run ask for
+// a batch of rows at a time (findDuplicatesForImport); the single lookup is kept for a row whose
+// key an earlier row of the same batch has just written.
 
 // `flagIntake` (P3 WP-3M, leads only): the row's do-not-contact cells, applied in the same transaction after
 // the suppressed-address rule; only ever turns a flag on (a duplicate merge keeps the stricter value).
@@ -1943,7 +1908,8 @@ async function saveImportedCustomFields(user: TenantUser, module: ImportModule, 
   );
   const permissionModule = module === "LEAD" ? "leads" : module === "OPPORTUNITY" ? "opportunities" : "activities";
   const allowed = sanitizeWritePayload(user, permissionModule, values, typeRow?.typeId ?? null).sanitized;
-  await saveCustomFieldValues(user.tenantId, module, id, typeRow?.typeId ?? null, allowed, client);
+  const { fieldRuleModeFor } = await import("@/lib/server/field-rules");
+  await saveCustomFieldValues(user.tenantId, module, id, typeRow?.typeId ?? null, allowed, client, { rules: fieldRuleModeFor(user, permissionModule, typeRow?.typeId ?? null) });
 }
 
 async function createImportedRecord(user: TenantUser, module: ImportModule, payload: Record<string, unknown>, flagIntake?: FlagIntake) {
@@ -1996,6 +1962,16 @@ function importRowFlagCells(importModule: ImportModule, payload: Record<string, 
   return { cells, ignoredNote: null };
 }
 
+/** Rows the preview looks at together: their duplicates, and the stored values of the records they would update, are read once per batch. */
+const IMPORT_PREVIEW_BATCH = 500;
+
+/**
+ * Rows whose duplicates the run looks up together. Smaller than the preview's batch on purpose: the
+ * answers are as the workspace was when the batch was looked up, so a record somebody else adds
+ * while these rows are being written is not seen until the next batch.
+ */
+const IMPORT_RUN_LOOKUP_ROWS = 100;
+
 /** Rows between report saves while an import runs (the counts and resume point are saved every 25 rows). */
 const IMPORT_REPORT_SAVE_ROWS = 500;
 
@@ -2034,7 +2010,7 @@ export async function previewImportForTenant(user: TenantUser, input: ImportInpu
   let wouldCreate = 0;
   let wouldUpdate = 0;
   let wouldSkip = 0;
-  const rowErrors: Array<{ row: number; message: string }> = [];
+  const rowErrors: Array<{ row: number; message: string; reason: string }> = [];
   const rowWarnings: Array<{ row: number; message: string }> = [];
   let flagCellsSkipped = 0;
   let phonesReadAsInternational = 0;
@@ -2042,28 +2018,80 @@ export async function previewImportForTenant(user: TenantUser, input: ImportInpu
   const defaultPhoneCountry = importModule === "LEAD" ? await getTenantPhoneCountry(user.tenantId) : "IN";
   const flagAccess = flagAccessForUser(user as never);
 
-  for (const [index, row] of rows.entries()) {
-    try {
-      const payload = mapImportRow(row, input.mappings);
-      // P3 WP-3M: an unaccepted flag value fails the row; a flag the importer can't edit is skipped.
-      const { cells, ignoredNote } = importRowFlagCells(importModule, payload, flagAccess);
-      const skippedNotes = flagNoteTexts(planFlagIntake(cells, flagAccess, null).notes.filter(note => note.outcome === "NOT_EDITABLE"));
-      flagCellsSkipped += skippedNotes.length;
-      for (const message of [...skippedNotes, ...(ignoredNote ? [ignoredNote] : [])]) rowWarnings.push({ row: index + 1, message });
-      if (importModule === "LEAD" && payload.phone !== undefined) {
-        const read = phoneForImport(payload.phone, defaultPhoneCountry);
-        payload.phone = read.phone;
-        if (read.warning) { phonesReadAsInternational += 1; rowWarnings.push({ row: index + 1, message: read.warning }); }
+  // Owner's answer 36 (25 Dec 2026): rows the workspace's field rules will refuse are counted here too,
+  // by the same judgement the run's save makes (lib/server/import-field-check.ts). Rows are looked at a
+  // batch at a time: first what needs no reading (flags, phone); then the duplicates of the whole batch
+  // in one query (26 Dec 2026: it was one query per row, lib/server/import-duplicates.ts) and the stored
+  // values of the records the batch would update, read once; then row by row, in the file's order, the
+  // right to import and, for a row with custom columns, its custom values.
+  const fieldChecker = importFieldChecker(user as never, importModule);
+  const fail = (row: number, message: string, reason = message) => rowErrors.push({ row, message, reason });
+  const failureOf = (error: unknown) => (error instanceof AccessDeniedError ? error.userMessage : error instanceof Error ? importRowFailureReason(error.message) : "Row could not be evaluated");
+  // The run writes the rows one after another, so a row that repeats the email (or lead and title) of
+  // an earlier NEW row of the same file is a duplicate of the record that row creates: skipped, or an
+  // update of it. The preview counted both as new until 26 Dec 2026. Each row counted as a create is
+  // remembered by the key the lookup matches by, under a name of its own in place of the id it
+  // doesn't have yet. Not for activities (import-duplicates.ts says why), nor when duplicates are created anyway.
+  const createdEarlier = new Map<string, { id: string; typeId: string | null }>();
+  for (let start = 0; start < rows.length; start += IMPORT_PREVIEW_BATCH) {
+    const batchRows: Array<{ index: number; payload: Record<string, unknown> }> = [];
+    for (let index = start; index < Math.min(rows.length, start + IMPORT_PREVIEW_BATCH); index++) {
+      try {
+        const payload = mapImportRow(rows[index], input.mappings);
+        // P3 WP-3M: an unaccepted flag value fails the row; a flag the importer can't edit is skipped.
+        const { cells, ignoredNote } = importRowFlagCells(importModule, payload, flagAccess);
+        const skippedNotes = flagNoteTexts(planFlagIntake(cells, flagAccess, null).notes.filter(note => note.outcome === "NOT_EDITABLE"));
+        flagCellsSkipped += skippedNotes.length;
+        for (const message of [...skippedNotes, ...(ignoredNote ? [ignoredNote] : [])]) rowWarnings.push({ row: index + 1, message });
+        if (importModule === "LEAD" && payload.phone !== undefined) {
+          const read = phoneForImport(payload.phone, defaultPhoneCountry);
+          payload.phone = read.phone;
+          if (read.warning) { phonesReadAsInternational += 1; rowWarnings.push({ row: index + 1, message: read.warning }); }
+        }
+        batchRows.push({ index, payload });
+      } catch (error) {
+        fail(index + 1, failureOf(error));
       }
-      const duplicateId = await findDuplicateForImport(user, importModule, payload);
-      if (!(duplicateId && duplicateMode === "SKIP")) await assertImportRowAllowed(user, importModule, payload, duplicateId && duplicateMode === "UPDATE" ? duplicateId : null);
-      if (duplicateId && duplicateMode === "SKIP") wouldSkip += 1;
-      else if (duplicateId && duplicateMode === "UPDATE") wouldUpdate += 1;
-      else wouldCreate += 1;
-    } catch (error) {
-      rowErrors.push({ row: index + 1, message: error instanceof AccessDeniedError ? error.userMessage : error instanceof Error ? importRowFailureReason(error.message) : "Row could not be evaluated" });
+    }
+    const duplicates = await findDuplicatesForImport(user, importModule, batchRows.map((item) => item.payload));
+    const hasCustomColumns = (payload: Record<string, unknown>) => !!payload.customFields && typeof payload.customFields === "object";
+    // The stored values of the existing records this batch would update, for the rows with custom columns.
+    if (fieldChecker && duplicateMode === "UPDATE") {
+      const existing = batchRows.flatMap((item, position) => (duplicates[position].id && !duplicates[position].error && hasCustomColumns(item.payload) ? [duplicates[position].id!] : []));
+      if (existing.length) await fieldChecker.load(existing);
+    }
+    for (const [position, item] of batchRows.entries()) {
+      const found = duplicates[position];
+      try {
+        if (found.error) throw found.error;
+        const earlier = !found.id && found.sameAs && duplicateMode !== "CREATE" ? createdEarlier.get(found.sameAs) ?? null : null;
+        const duplicateId = found.id ?? earlier?.id ?? null;
+        const skips = !!duplicateId && duplicateMode === "SKIP";
+        const updates = !!duplicateId && duplicateMode === "UPDATE";
+        // The right to import: an update is checked against the matched record's type; a record an
+        // earlier row creates has that row's type.
+        if (!skips) await assertImportRowAllowed(user, importModule, earlier && updates && importModule === "OPPORTUNITY" ? { ...item.payload, opportunityTypeId: earlier.typeId } : item.payload, updates && found.id ? found.id : null);
+        // The first new row with its key: a later row with the same key is a duplicate of the record it creates.
+        const createsAs = !duplicateId && found.sameAs && duplicateMode !== "CREATE" && !createdEarlier.has(found.sameAs) ? `new-row-${item.index + 1}` : null;
+        // A skipped row writes nothing, so its values are not looked at.
+        const judged = !!fieldChecker && !skips && hasCustomColumns(item.payload);
+        const problem = judged ? await fieldChecker!.check(item.payload, updates ? duplicateId : null, createsAs) : null;
+        if (problem) { fail(item.index + 1, problem.message, problem.reason); continue; }
+        if (skips) wouldSkip += 1;
+        else if (updates) wouldUpdate += 1;
+        else {
+          wouldCreate += 1;
+          if (createsAs) {
+            createdEarlier.set(found.sameAs!, { id: createsAs, typeId: importModule === "OPPORTUNITY" && item.payload.opportunityTypeId ? String(item.payload.opportunityTypeId) : null });
+            if (!judged) fieldChecker?.created(createsAs, item.payload);
+          }
+        }
+      } catch (error) {
+        fail(item.index + 1, failureOf(error));
+      }
     }
   }
+  rowErrors.sort((a, b) => a.row - b.row);
 
   return {
     total: rows.length,
@@ -2072,7 +2100,9 @@ export async function previewImportForTenant(user: TenantUser, input: ImportInpu
     wouldSkip,
     wouldFail: rowErrors.length,
     isDestructive: duplicateMode === "UPDATE" && wouldUpdate > 0,
-    sampleErrors: rowErrors.slice(0, 10),
+    sampleErrors: rowErrors.slice(0, 10).map(({ row, message }) => ({ row, message })),
+    // Every row that won't be imported, by reason, with a few example rows.
+    failReasons: groupImportFailures(rowErrors),
     flagCellsSkipped,
     phonesReadAsInternational,
     sampleWarnings: rowWarnings.slice(0, 10),
@@ -2204,7 +2234,7 @@ export async function processImportJob(importJobId: string) {
     return null;
   }
 
-  const requester = await getCurrentUserById(claimed.userId);
+  const requester = await getActingUserById(claimed.userId);
   const user: TenantUser = requester ? (requester as TenantUser) : { id: claimed.userId, tenantId: claimed.tenantId };
   // P3 WP-3M (found by its native check): the worker has no request context, so with ENFORCE_TENANT_RLS=true
   // every query below without an explicit client (the duplicate lookup, the progress and final status
@@ -2265,6 +2295,28 @@ async function processClaimedImportJob(importJobId: string, claimed: any, attemp
     return row;
   };
 
+  // The duplicates of the next IMPORT_RUN_LOOKUP_ROWS rows in one query (26 Dec 2026: it was one query
+  // per row), read from the rows as they are mapped: what follows for a row (flags, phone) doesn't
+  // touch the values the lookup matches by. Rows are still written one after another, and a row must
+  // see what an earlier row wrote: once a row of the batch creates or updates a record, a later row
+  // of the batch that shares its key is looked up by itself again, as every row was before.
+  let lookedUp: { from: number; answers: ImportDuplicateAnswer[]; written: Set<string> } | null = null;
+  const duplicateOf = async (index: number, payload: Record<string, unknown>) => {
+    if (!lookedUp || index < lookedUp.from || index >= lookedUp.from + lookedUp.answers.length) {
+      const batch: Array<Record<string, unknown> | null> = [];
+      for (let at = index; at < Math.min(rows.length, index + IMPORT_RUN_LOOKUP_ROWS); at++) {
+        try { batch.push(mapImportRow(rows[at], mappings)); } catch { batch.push(null); }
+      }
+      lookedUp = { from: index, answers: await findDuplicatesForImport(writer, importModule, batch), written: new Set() };
+    }
+    const { answers, written } = lookedUp;
+    const answer = answers[index - lookedUp.from];
+    const again = answer.alone || answer.touches.some((key) => written.has(key));
+    const id = again ? await findDuplicateForImport(writer, importModule, payload) : answer.id;
+    if (!again && answer.error) throw answer.error;
+    return { id, writes: () => { for (const key of answer.touches) written.add(key); } };
+  };
+
   for (let index = startIndex; index < rows.length; index++) {
     const row = rows[index];
     if (index % 25 === 0) {
@@ -2286,13 +2338,16 @@ async function processClaimedImportJob(importJobId: string, claimed: any, attemp
         payload.phone = read.phone;
         if (read.warning) extraNotes.push(read.warning);
       }
-      const duplicateId = await findDuplicateForImport(writer, importModule, payload);
+      const duplicate = await duplicateOf(index, payload);
+      const duplicateId = duplicate.id;
       if (duplicateId && duplicateMode === "SKIP") {
         skipped += 1;
         report.push(reportEntry(index + 1, "S", duplicateId, `Duplicate of an existing ${importModule.toLowerCase()} (Skip duplicates).`,
           [...(hasFlagCells(cells) ? ["Its do-not-contact values were not applied (the row was skipped)"] : []), ...extraNotes]));
         continue;
       }
+      // From here the row writes (an update or a create): a later row of this batch with its key looks again.
+      duplicate.writes();
       if (duplicateId && duplicateMode === "UPDATE") {
         await assertImportRowAllowed(writer, importModule, payload, duplicateId);
         const result = await updateImportedRecord(writer, importModule, duplicateId, payload, importModule === "LEAD" ? intake : undefined);
@@ -2341,7 +2396,8 @@ async function processClaimedImportJob(importJobId: string, claimed: any, attemp
 }
 
 // An import that ran out of attempts: failed, with the counts it reached, and the requester told.
-export async function failStaleImportJob(importJobId: string, attempts: number) {
+// `neverStarted`: one that waited too long in the queue; none of its rows were imported.
+export async function failStaleImportJob(importJobId: string, attempts: number, neverStarted = false) {
   const job = await queryOneAsSystem<any>(
     `update "ImportJob"
      set status = 'FAILED', "leaseExpiresAt" = null, "updatedAt" = now(),
@@ -2352,16 +2408,18 @@ export async function failStaleImportJob(importJobId: string, attempts: number) 
          report = jsonb_build_object('version', 1, 'entries', case when jsonb_typeof(progress->'report') = 'array' then progress->'report' else '[]'::jsonb end,
                                      'gaps', (case when jsonb_typeof(progress->'gaps') = 'array' then progress->'gaps' else '[]'::jsonb end) || jsonb_build_array(jsonb_build_array(coalesce((progress->>'reportNext')::int, 0), coalesce((progress->>'next')::int, 0))),
                                      'processedUntil', coalesce((progress->>'next')::int, 0))
-     where id = $1 and status = 'PROCESSING'
+     where id = $1 and status = $3
      returning "tenantId", "userId", module`,
-    [importJobId, `The import stopped ${attempts - 1} times part-way and was not finished. Rows before the stop were imported.`],
+    [importJobId, neverStarted ? "The import never started. Nothing was imported." : `The import stopped ${attempts - 1} times part-way and was not finished. Rows before the stop were imported.`, neverStarted ? "QUEUED" : "PROCESSING"],
   );
   if (!job) return;
   await createUserNotification({
     tenantId: job.tenantId,
     userId: job.userId,
     title: "Import failed",
-    message: `${job.module} import stopped part-way and could not be finished. Check the import's results before running it again.`,
+    message: neverStarted
+      ? `${job.module} import never started, so nothing was imported. Import the file again if you still need it.`
+      : `${job.module} import stopped part-way and could not be finished. Check the import's results before running it again.`,
     data: { type: "imports.process", importJobId, failed: true },
   }).catch(() => undefined);
 }
@@ -2571,7 +2629,7 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
   const partnerTenantWhere = user.tenantId ? '"PartnerProfile"."tenantId" = $2' : '"PartnerProfile"."tenantId" is null';
   const partnerValues = user.tenantId ? [pattern, user.tenantId] : [pattern];
   const [leads, opportunities, activities, tasks, partners, cases, applications] = await Promise.all([
-    canSearch("leads") ? query<any>(`select id, name, company, email, phone from "Lead" where ${leadQuery.where} order by "updatedAt" desc limit 8`, leadQuery.values) : Promise.resolve([]),
+    canSearch("leads") ? query<any>(`select id, name, company, email, phone, "phoneReviewReason" from "Lead" where ${leadQuery.where} order by "updatedAt" desc limit 8`, leadQuery.values) : Promise.resolve([]),
     canSearch("opportunities") ? query<any>(`select id, title, amount, "opportunityTypeId", (select l.name from "Lead" l where l.id = "Opportunity"."leadId") as "leadName" from "Opportunity" where ${opportunityQuery.where} order by "updatedAt" desc limit 8`, opportunityQuery.values) : Promise.resolve([]),
     canSearch("activities") ? query<any>(`select id, notes, "leadId", "opportunityId", "typeId" from "Activity" where ${activityQuery.where} order by "updatedAt" desc limit 8`, activityQuery.values) : Promise.resolve([]),
     canSearch("tasks") ? query<any>(`select id, title, (select l.name from "Lead" l where l.id = "Task"."leadId") as "leadName" from "Task" where ${taskQuery.where} order by "updatedAt" desc limit 8`, taskQuery.values) : Promise.resolve([]),
@@ -2606,6 +2664,7 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
       company: item.company ?? null,
       email: item.email ?? null,
       phone: item.phone ?? null,
+      phoneReviewReason: item.phoneReviewReason ?? null,
     })),
     opportunities: visibleOpportunities.map((item: any) => ({
       id: item.id,
@@ -2823,9 +2882,10 @@ export async function processDueAutomationJobs(limit = 50) {
 export async function updateOpportunityForTenant(
   user: TenantUser,
   id: string,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  options?: pgOpportunities.OpportunityWriteOptions
 ) {
-  return pgOpportunities.updateOpportunityForTenant(user, id, payload);
+  return options ? pgOpportunities.updateOpportunityForTenant(user, id, payload, options) : pgOpportunities.updateOpportunityForTenant(user, id, payload);
 }
 
 export async function deleteOpportunityForTenant(user: TenantUser, id: string) {
