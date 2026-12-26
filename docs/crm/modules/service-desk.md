@@ -23,7 +23,7 @@ No service-desk-specific owner rulings recorded beyond the general ones: Communi
 | Service desk cases (0038), macros, surveys, inbound capture, knowledge base | deployed | Sep 2026 |
 | Case lead visibility, Cases list for non-admins, SLA pause/resume fix | deployed | `c606f5e` |
 | B17 inbound case capture, survey marker atomic, worker fallback via system actor | deployed | `c606f5e` |
-| **Service desk settings rebuilt (24 Dec 2026):** eight tabs, each a table with Add at the top right and windows for add and edit (`settings/service/desk/`). New: items can be edited (the PATCH routes existed), Delete asks first, queue members save once on Save, the inbound email instructions are a "How to connect" window. Case page: status, priority, owner and deadlines in one strip, comments ten at a time (2.6 → 1.4 screens) | locally tested | [UI_REVIEW_2](../UI_REVIEW_2_2026-12-23.md#build-status), [DESIGN_SYSTEM](../DESIGN_SYSTEM.md) |
+| **Service desk settings rebuilt (24 Dec 2026):** eight tabs, each a table with Add at the top right and windows for add and edit (`settings/service/desk/`). New: items can be edited (the PATCH routes existed), Delete asks first, queue members save once on Save, the inbound email instructions are a "How to connect" window. Case page: status, priority, owner and deadlines in one strip, comments ten at a time (2.6 → 1.4 screens) | deployed 25 Dec 2026 (`b0b244f`) | [UI_REVIEW_2](../UI_REVIEW_2_2026-12-23.md#build-status), [DESIGN_SYSTEM](../DESIGN_SYSTEM.md) |
 
 ## Pending
 

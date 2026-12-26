@@ -317,7 +317,7 @@ async function runMode(db: Client, mode: "false" | "true") {
   assert.deepEqual([afterSend.comm - beforeSend.comm, afterSend.legacy - beforeSend.legacy, afterSend.reservations - beforeSend.reservations, afterSend.live - beforeSend.live], [1, 0, 1, 1], tag("one COMM_SERVICE row, one credit reservation, one live snapshot, no legacy row"));
   const row = await outboxRow(refOf(sent));
   assert.deepEqual([row.category, row.entryPoint, row.actorKind, row.consentPurposeKey, row.entityType, row.entityId, row.createdBy, row.senderIdentityId, row.body, row.subject],
-    ["BUSINESS_COMMUNICATION", "INDIVIDUAL", "USER", "business_updates", "LEAD", leads[A.tenantId].lead, adminA.id, A.senderId, "", ""], tag("outbox row: business email, individual send by the person, about the lead; content only in the snapshot"));
+    ["BUSINESS_COMMUNICATION", "INDIVIDUAL", "USER", "business_updates", "LEAD", leads[A.tenantId].lead, adminA.id, A.senderId, "", "Your visit"], tag("outbox row: business email, individual send by the person, about the lead; the subject for the Activity line (owner, 25 Dec 2026), the body only in the snapshot"));
   const reservation = (await db.query(`select state from "CommunicationCreditReservation" where "tenantId" = $1 and "intentRef" = $2`, [A.tenantId, row.id])).rows[0];
   assert.equal(reservation?.state, "RESERVED", tag("credits reserved for the message"));
   const snap = (await snapshots.readSentSnapshotForDispatch({ tenantId: A.tenantId, messageRef: row.id })).document;

@@ -33,7 +33,7 @@ Each workspace can show its own logo and compact icon in the workspace menu/mobi
 - Manual zoom/accessibility/real-device checks of the branding pages (branding handoff).
 - Rest of white-label (decision 8): workspace colours/theme, system and business email from the customer's verified domain for platform mail (new feature idea), invoices/PDF branding, favicons, no Unnatify mention anywhere, own domains for form redirects (phase A decision 10: phase C) (phase C).
 - Failed/ambiguous storage cleanup can leave private orphan files; global storage reservations and antivirus remain platform concerns (branding doc boundaries).
-- Super Admin can set a workspace's logo, name and domain on the workspace page, Branding & domain tab (UI-20): locally tested, browser checked, 23 Dec 2026; waits for the release. Example addresses no longer use a customer's name.
+- Super Admin can set a workspace's logo, name and domain on the workspace page, Branding & domain tab (UI-20): built 23 Dec 2026, deployed 25 Dec 2026 (`b0b244f`). Example addresses no longer use a customer's name.
 
 ## Known issues / risks
 

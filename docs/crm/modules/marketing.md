@@ -26,7 +26,7 @@ Legacy Marketing campaigns (email, SMS, WhatsApp through the workspace's connect
 
 | Item | Status | Release |
 |---|---|---|
-| **WhatsApp campaigns through the workspace's own account (W11), with a test send, every template type and one frequency limit for both routes (25–26 Dec 2026):** [whatsapp.md](whatsapp.md#bulk-campaigns-through-the-workspaces-own-account-w11). `scripts/whatsapp-campaign-smoke.ts` (144 checks) | locally tested, reviewed; not tried on the real Meta | — |
+| **WhatsApp campaigns through the workspace's own account (W11), with a test send, every template type and one frequency limit for both routes (25–26 Dec 2026):** [whatsapp.md](whatsapp.md#bulk-campaigns-through-the-workspaces-own-account-w11). `scripts/whatsapp-campaign-smoke.ts` (144 checks) | committed 26 Dec 2026 (`e686fb3`), not deployed; not tried on the real Meta | — |
 | Marketing communications (0021), journeys (0036), report rollups, campaign launch state (0136) | deployed | Aug–Oct 2026 |
 | Phase A A4: nodemailer SMTP with TLS, unsubscribe, provider webhook tokens (0158), campaign per-recipient unique step (0159), quiet hours, suspension cut-offs (0160) | deployed | `c606f5e` |
 | B16/B17 campaign save scope/atomicity, system-originated messages | deployed | `c606f5e` |

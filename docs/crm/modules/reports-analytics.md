@@ -47,7 +47,7 @@ About 50 inbuilt reports (`inbuilt-reports.ts`), a custom report builder with dr
 | Reporting rollups and schedules (0008, 0009), advanced reports, dashboard tabs/drafts (0133, 0134), report sharing (0131) | deployed | Jul–Oct 2026 |
 | Wave 3: B1 report scope in SQL, B19 workspace days, C9 filter bar, record-access decision, `closedAt` (0138) | deployed | 28 Oct 2026 |
 | Worker PDF fix | deployed | `c606f5e` |
-| **Seven WhatsApp reports (W17; 25–26 Dec 2026):** see the section below. `scripts/whatsapp-reports-smoke.ts` (300 checks) | locally tested, reviewed | — |
+| **Seven WhatsApp reports (W17; 25–26 Dec 2026):** see the section below. `scripts/whatsapp-reports-smoke.ts` (300 checks) | committed 26 Dec 2026 (`e686fb3`), not deployed | — |
 | Email datasets, Email setup/health (WP-M), campaign analytics + attribution (WP-3L, 0199) | deployed | `sha-7eafaae` |
 
 ## Pending
@@ -87,7 +87,7 @@ About 50 inbuilt reports (`inbuilt-reports.ts`), a custom report builder with dr
 
 ## Calls, dispositions and counsellor performance: CP1–CP12 (owner, 23 Dec 2026)
 
-Owner request: "add more inbuilt reports related to productivity, calls, counsellor performance. right now what my counsellors do is call and do disposition. need reports to track this properly with detailed reports and summaries with drilldowns." **Status: locally tested and browser checked (23 Dec 2026), not committed.** The owner's answers are under Decided.
+Owner request: "add more inbuilt reports related to productivity, calls, counsellor performance. right now what my counsellors do is call and do disposition. need reports to track this properly with detailed reports and summaries with drilldowns." **Status: deployed 25 Dec 2026 (`b0b244f`).** The owner's answers are under Decided.
 
 **As built**
 - Reports are in the library like the others. Keys, filters and lists: `src/lib/call-report-keys.ts`; the shared query module: `src/lib/server/reports/calls/`.
@@ -170,7 +170,7 @@ In the library group "WhatsApp", shown only when WhatsApp is on. They use the no
 - Cases and telephony series follow their own module scopes; check before comparing numbers across modules.
 - **Fixed by the release review of 24 Dec 2026 (each with a test):** the whole Call log and Disposition log file, and a scheduled file of them, wait for export approval like their drill-down; "Average first response" on Rep performance is weighted by leads answered (tile, widget and Counsellor performance agree); dispositions follow their lead and opportunity when records are merged and return on un-merge; Data quality counts stored values, so a viewer with phone, name or amount hidden no longer sees everything as "missing"; call record files stop at 25,000 rows with the usual note; Call results refuses more than 300,000 calls; a future callback shields a lead from "not followed up" only while nothing later settled it; a hidden opportunity title is hidden in the campaigns report; schedules use the workspace's time zone for the weekday and day of month; the WhatsApp chat's daily timeline line is no one's activity.
 - Open, older than this release: a dashboard's own Activities trend widget and the report builder still count the WhatsApp chat's daily line as an ordinary activity.
-- **Fixed locally, 25 Dec 2026, live until the next release:** every scheduled report was emailed twice. The schedule sent its own email but left its record at PENDING, and the communications worker emails PENDING records too, with their stored details as raw data. The record is no longer left at PENDING: it says failed until an email is queued, then sent. The second email carried only the report's link, which asks for sign-in since `b0b244f`. A run whose emails can't be queued at all is now recorded as failed and tried again; it used to count as sent.
+- **Still happening in production until the next release (fixed 25 Dec 2026, committed in `e686fb3`):** every scheduled report is emailed twice. The schedule sent its own email but left its record at PENDING, and the communications worker emails PENDING records too, with their stored details as raw data. The record is no longer left at PENDING: it says failed until an email is queued, then sent. The second email carried only the report's link, which asks for sign-in since `b0b244f`. A run whose emails can't be queued at all is now recorded as failed and tried again; it used to count as sent.
 - Fixed locally, 25 Dec 2026: a stored report copy that can't be made is tried again hourly, not every minute, and its failure is told once; a copy left half made by a worker that stopped is taken up again.
 
 ## Where the code is

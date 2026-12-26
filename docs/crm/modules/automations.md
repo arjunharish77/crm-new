@@ -29,7 +29,7 @@ Workflow automations (AutomationV2 builder at `/dashboard/automations-v2`) trigg
 | B18/B19 system automations | deployed | `c606f5e` |
 | WP-3N workflow integration (0202), engagement jobs | deployed | `sha-7eafaae` |
 | MF-02: Frequency limits page wording covers automations | production accepted (`05c5c97`, 22 Dec) | owner browser checks passed 22 Dec |
-| **Step picker and assignment rule (23–24 Dec 2026):** "Add automation step" has a search box and nine groups in two columns (`step-groups.ts`); the assignment rule window has five tabs and no inner scroll; its bin is "Archive" | locally tested | [UI_REVIEW_2](../UI_REVIEW_2_2026-12-23.md#build-status) |
+| **Step picker and assignment rule (23–24 Dec 2026):** "Add automation step" has a search box and nine groups in two columns (`step-groups.ts`); the assignment rule window has five tabs and no inner scroll; its bin is "Archive" | deployed 25 Dec 2026 (`b0b244f`) | [UI_REVIEW_2](../UI_REVIEW_2_2026-12-23.md#build-status) |
 
 ## Pending
 

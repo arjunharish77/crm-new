@@ -33,7 +33,7 @@ This folder is the **single source of truth** for the Unnatify CRM, its Communic
 | [core-records.md](crm/modules/core-records.md) | Leads, opportunities, activities, tasks, lists, views, custom fields, statuses, do-not-contact flags, phone standard |
 | [access-permissions.md](crm/modules/access-permissions.md) | Roles, permission templates, field rules, record scope, ownership, admins, sign-in security |
 | [telephony.md](crm/modules/telephony.md) | Click-to-call, hidden numbers, dispositions, call centre, recordings, custom connector (MCube), Plivo, inbound popup |
-| [voice-bot.md](crm/modules/voice-bot.md) | Voice bots (on hold) |
+| [voice-bot.md](crm/modules/voice-bot.md) | Voice bots (live since 28 Oct 2026, off by default; quality test owed) |
 | [whatsapp.md](crm/modules/whatsapp.md) | WhatsApp chat, templates, automation step; [setup guide](crm/WHATSAPP_SETUP.md) |
 | [communications-email.md](crm/modules/communications-email.md) | Communications service, SES, send intent, senders, domains, routing, credits, templates/builder, campaigns, approvals, preferences, Send email |
 | [marketing.md](crm/modules/marketing.md) | Legacy campaigns, journeys, frequency limits, cost/ROI, messaging Channels plan |

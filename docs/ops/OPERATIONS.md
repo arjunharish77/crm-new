@@ -76,7 +76,7 @@ Rules learned in production:
 - After a pull that changes the Caddyfile: validate in a throwaway container, then `sudo $DC up -d --no-deps --force-recreate caddy` (reload re-reads the old inode). Compare host and container file hashes first.
 - Roll forward only after 0186/0195/0197; `rollback.sh` is not safe across those. Never deploy an image older than G5 step 1.
 - Recreate a single service to load a changed `.env`: `sudo $DC up -d --no-deps --no-build --pull never --force-recreate web` (add `worker` when it reads the same setting).
-- Keep the last two images for rollback (21 Dec: kept `sha-bff205c`, `sha-ae8d52b`; now also `sha-ac99871`); old images can be removed with the owner's approval.
+- Keep the last two images for rollback (since 25 Dec 2026: running `sha-b0b244f`, rollback `sha-dfa57c8`); old images can be removed with the owner's approval.
 
 ### 2.0 Disk clean-up after a release is accepted (25 Dec 2026)
 
@@ -94,6 +94,7 @@ Keep: the running CRM image and its rollback, both `unnatify-comm` images, `vps-
 ### 2.1 Checks on the laptop before a release (25 Dec 2026)
 
 - `npm run db:lint-migrations -- --since <the production commit>`: names, numbers, statements that remove data or lock for long; released files unchanged. A new migration that removes data, rewrites a table or builds an index on an existing table needs a comment directly above the statement: `-- migration-lint: allow <rule>: <reason>`. CI runs the same check.
+- **All of CI's database job, not only its big loop.** A plain run of `scripts/*-smoke.ts` leaves out what `ci.yml` runs in steps of their own: the five checks on an empty cluster (`comm-credit-ledger-smoke`, `comm-routing-rules-smoke`, `comm-template-catalogue-smoke`, `comm-sent-snapshot-smoke`, `comm-composer-email-e2e`), `tenant-branding-smoke` in both modes, the API regression and `access-matrix-smoke`. Run these too before telling the owner a tree is safe to commit (one missed on 26 Dec 2026 turned CI red).
 - `npm run release:notes`: prints migrations, settings, scheduled jobs, new checks, CI and deploy changes, and the rollback steps that follow from them. Paste it into the LEDGER entry and add what only people know.
 - Browser checks: 56 scripted checks of the screens (`scripts/ui-*.cjs`), about ten minutes, against a production build of the tree running locally with the demo workspace on its own database (never the shared development database, never production). Playwright is not part of the project; give its folder:
 
@@ -148,7 +149,7 @@ Separate image and database; follow [../unnatividya/UNNATIVIDYA.md](../unnativid
 
 - **Nightly encrypted off-server backup** (`backup-offsite.sh`, `backup` compose service, phase B B1): `globals.sql`, `crm.dump`, `unnatividya.dump`, `files-in-s3.txt` (app files are in S3 since 13 Dec 2026, protected by bucket versioning) or a files tarball in local mode, `env.age` (without the master key or signing secret), `manifest.json`; each file `age`-encrypted, uploaded with SSE-KMS to `unnatify-crm-backups-433464105528` (Object Lock governance 30 days; backup IAM user can't delete). Last 2 sets also kept in `deploy/vps/backups/staging/`.
 - **Weekly automatic restore test** (`backup-restore-test.sh`) into a throwaway PostgreSQL: checks tenants/users counts, applied migrations, sealed values open with the live keyring (canary key ids `k202612`, `legacyv1`). Latest reported: 21 Dec 2026 (set `daily/20261219T213001Z`): 3 tenants, 18 users, 206 migrations (latest 0206), 5 sealed values, 49 s.
-- The restore test removes its throwaway container **and its data volume** (`docker rm -f -v`, fixed locally 25 Dec 2026, not yet released). Before the fix every run left a restored copy of the database (about 700 MB) on the disk with no container attached; five such copies (13, 15 and 19 Dec) were removed by the owner on 25 Dec 2026. Until the fix is released, check after a run with `sudo docker volume ls -qf dangling=true` and remove what it lists (the six `vps_` volumes are never in that list while their containers exist).
+- The restore test removes its throwaway container **and its data volume** (`docker rm -f -v`, fixed 25 Dec 2026, committed in `e686fb3`, not deployed yet). Before the fix every run left a restored copy of the database (about 700 MB) on the disk with no container attached; five such copies (13, 15 and 19 Dec) were removed by the owner on 25 Dec 2026. Until the fix is released, check after a run with `sudo docker volume ls -qf dangling=true` and remove what it lists (the six `vps_` volumes are never in that list while their containers exist).
 - Pre-deploy backups `predeploy/<stamp>-<tag>` are taken by `deploy.sh`.
 - Targets: RPO 24 h; RTO 4 h (target only — the timed rebuild rehearsal was skipped by the owner on 13 Dec 2026, risk accepted). Point-in-time recovery (WAL archiving) deferred until about 10 customers.
 - Heartbeats to Better Stack (`BACKUP_HEARTBEAT_URL`, `RESTORE_HEARTBEAT_URL` in `.env.backup`) are set (22 Dec 2026); the Better Stack monitors and heartbeats are live — see [../runbooks/MONITORING.md](../runbooks/MONITORING.md).

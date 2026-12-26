@@ -33,7 +33,7 @@
 | Phase A: model scoring off, rule-only scores, AI caps, change-lead-score step removed | deployed | `c606f5e` |
 | G5 step 4: `ML_SERVICE_SECRET` reissued (own value); direct ML auth check 200/401 | deployed | 15 Dec 2026 |
 | AI assistant settings load-error bug fixed (+ ids, keyboard chips) | deployed | `sha-1a09c6a` |
-| **AI spend limits counted strictly (M-6; 25–26 Dec 2026)** and "Test connection" counted: see How it works. `scripts/owner-answers-smoke.ts` (68 checks), `tests/ai-spend.test.ts` | locally tested, reviewed | — |
+| **AI spend limits counted strictly (M-6; 25–26 Dec 2026)** and "Test connection" counted: see How it works. `scripts/owner-answers-smoke.ts` (68 checks), `tests/ai-spend.test.ts` | committed 26 Dec 2026 (`e686fb3`), not deployed | — |
 
 ## Pending
 
