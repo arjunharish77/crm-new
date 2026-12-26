@@ -111,7 +111,7 @@ Module keys (entitlements per workspace, set by the platform admin): CORE, LEADS
 | Branding and custom domains | [branding-domains.md](modules/branding-domains.md) | deployed; custom subdomains switched on 16 Dec; first live domain waiting on UNext DNS |
 | UI and design system | [ui-design-system.md](modules/ui-design-system.md) | review of 23 Dec 2026 built and browser checked, deployed 25 Dec 2026 (`b0b244f`), production accepted by the owner 26 Dec 2026; what is left per package is in the module doc |
 | AI assistant, scoring, ML service | [ai-ml.md](modules/ai-ml.md) | AI assistant deployed; model scoring off |
-| MCP server: AI apps (Claude, ChatGPT) and automated agents | [mcp.md](modules/mcp.md) | implemented locally 26 Dec 2026, not committed; off for every workspace until switched on; migration 0213 not approved for production yet |
+| MCP server: AI apps (Claude, ChatGPT) and automated agents | [mcp.md](modules/mcp.md) | committed 26 Dec 2026 (`30ab024`), not deployed; off for every workspace until switched on; migration 0213 approved |
 | Rewards (gamification, payouts, commission) | [rewards.md](modules/rewards.md) | deployed |
 
 ## Status overview

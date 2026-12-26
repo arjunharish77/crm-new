@@ -171,7 +171,7 @@ The 301 unticked items of the old checklist were checked against the code on 22 
 **Whole modules not built — each needs an owner go-ahead and a plan before any work**
 - Counselling operations (#80–#99; partial bases: task playbooks, call-script objections, reassignment history, document checklist) = G4/MH-12, phase E — [applications-catalog](modules/applications-catalog.md).
 - Quality management and supervisor coaching (#129–#147) — [service-desk](modules/service-desk.md).
-- MCP server for AI apps and agents (#180–#198) — implemented locally 26 Dec 2026, not committed; what is left: [mcp, Pending](modules/mcp.md#pending).
+- MCP server for AI apps and agents (#180–#198) — committed 26 Dec 2026 (`30ab024`), not deployed; what is left: [mcp, Pending](modules/mcp.md#pending).
 - ~~Call outcomes list and linked records of tasks don't check what the person may see~~ (fixed locally 26 Dec 2026, P2 in [mcp](modules/mcp.md)).
 - **Found while building it, in today's CRM, not fixed** (the MCP tools have their own checks for these):
   - *Access:* creating an activity skips the workspace check of the linked record for people with "All records" (`assertActivityLinksAllowed`); a role with leads or tasks set to "none" still sees lead names and phones in the call log report, and tasks in Task productivity; `/api/telephony/call-recordings` and `getCallLogForUser` don't check the role's level for leads and opportunities; some report routes don't check the catalogue's module (cases, campaign ROI, journeys, attribution, suggested actions) — [access-permissions](modules/access-permissions.md), [reports-analytics](modules/reports-analytics.md).

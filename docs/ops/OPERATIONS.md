@@ -94,7 +94,7 @@ Keep: the running CRM image and its rollback, both `unnatify-comm` images, `vps-
 ### 2.1 Checks on the laptop before a release (25 Dec 2026)
 
 - `npm run db:lint-migrations -- --since <the production commit>`: names, numbers, statements that remove data or lock for long; released files unchanged. A new migration that removes data, rewrites a table or builds an index on an existing table needs a comment directly above the statement: `-- migration-lint: allow <rule>: <reason>`. CI runs the same check.
-- **All of CI's database job, not only its big loop.** A plain run of `scripts/*-smoke.ts` leaves out what `ci.yml` runs in steps of their own: the five checks on an empty cluster (`comm-credit-ledger-smoke`, `comm-routing-rules-smoke`, `comm-template-catalogue-smoke`, `comm-sent-snapshot-smoke`, `comm-composer-email-e2e`), `tenant-branding-smoke` in both modes, the API regression and `access-matrix-smoke`. Run these too before telling the owner a tree is safe to commit (one missed on 26 Dec 2026 turned CI red).
+- **All of CI's database job, not only its big loop.** A plain run of `scripts/*-smoke.ts` leaves out what `ci.yml` runs in steps of their own: the five checks on an empty cluster (`comm-credit-ledger-smoke`, `comm-routing-rules-smoke`, `comm-template-catalogue-smoke`, `comm-sent-snapshot-smoke`, `comm-composer-email-e2e`), `tenant-branding-smoke` in both modes, the API regression and `access-matrix-smoke`. Also `npx tsx scripts/communications-p0-isolation-check.ts --run --check-notification-ids`, which lists each table its restricted login may use: a new table that sign-in, sessions or passwords touch must be added there. And all of the first job: `node scripts/check-lockfile.js`, `npm run env:check`, `npm run db:lint-migrations`, both type checks, `npm run lint:crm`, the unit tests. Run these too before telling the owner a tree is safe to commit (steps missed on 26 Dec 2026 turned CI red twice).
 - `npm run release:notes`: prints migrations, settings, scheduled jobs, new checks, CI and deploy changes, and the rollback steps that follow from them. Paste it into the LEDGER entry and add what only people know.
 - Browser checks: 56 scripted checks of the screens (`scripts/ui-*.cjs`), about ten minutes, against a production build of the tree running locally with the demo workspace on its own database (never the shared development database, never production). Playwright is not part of the project; give its folder:
 
@@ -139,7 +139,7 @@ sudo $DC exec -T worker node_modules/.bin/tsx scripts/ops/whatsapp-waiting-repai
 
 It prints one line: how many workspaces it looked at and how many chats it corrected. It works the column `waitingSince` out again from each chat's own messages; it reads out, sends and changes no message, and can be run as often as wanted. **Run it again after any rollback and roll-forward:** an older version stores messages without keeping that column.
 
-**The release with migration 0213** (MCP server, built 26 Dec 2026; 0213 needs the owner's own yes first).
+**The release with migration 0213** (MCP server, built 26 Dec 2026; 0213 approved by the owner on 26 Dec 2026).
 
 - The migration must be in the database before the new version starts, as the deploy script does it. Password changes, deactivating a person and signing out a device write to its tables and fail without them.
 - Nothing opens by itself: the module is off for every workspace until the Super Admin switches it on ([mcp](../crm/modules/mcp.md)).

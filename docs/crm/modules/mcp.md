@@ -1,6 +1,6 @@
 # MCP server (AI apps and agents)
 
-**Status: implemented locally, not committed, not deployed (26 Dec 2026).** Design approved by the owner the same day, P1 to P4 included ("yes, also make sure everything is properly secure and there is no data leakage"). Migration 0213 needs a separate yes before production. What is done and what is left: [Done](#done), [Pending](#pending).
+**Status: committed (`30ab024`, 26 Dec 2026), not deployed.** Design approved by the owner the same day, P1 to P4 included ("yes, also make sure everything is properly secure and there is no data leakage"). Migration 0213 needs a separate yes before production. What is done and what is left: [Done](#done), [Pending](#pending).
 
 MCP (Model Context Protocol) is the standard way for AI apps such as Claude and ChatGPT to use another system. This module lets staff use the CRM from their own AI app, and lets a workspace run automated agents, inside the CRM's own permissions.
 
@@ -150,7 +150,7 @@ The day follows the workspace's time zone. Report totals don't count as records 
 
 All built to [DESIGN_SYSTEM.md](../DESIGN_SYSTEM.md).
 
-## Data (one migration, 0213; needs the owner's approval before use)
+## Data (one migration, 0213; approved by the owner for production on 26 Dec 2026)
 
 Module row `MCP`, with a DISABLED row for every existing workspace (without that row a module counts as on). New tables, all with row-level security except the platform app list: workspace settings, access per user, approved apps, sign-in codes, connections and passes, agents, AI requests, activity log, daily usage. A daily job deletes read entries older than a year and expired requests and passes. Old history isn't changed.
 
@@ -230,7 +230,7 @@ Each step is checked on its own. Later groups: applications, cases, forms, campa
 
 ## Done
 
-All implemented locally on 26 Dec 2026, not committed.
+All built on 26 Dec 2026, committed as `30ab024`.
 
 | Part | Where |
 |---|---|
@@ -261,8 +261,7 @@ All implemented locally on 26 Dec 2026, not committed.
 
 ## Pending
 
-- The commit by the owner.
-- The owner's yes for migration 0213, then a release; then claude.ai and ChatGPT in one workspace. The connect steps on My account › AI apps are from general knowledge and must be checked then.
+- The release (migration 0213 approved, 26 Dec 2026); then claude.ai and ChatGPT in one workspace. The connect steps on My account › AI apps are from general knowledge and must be checked then.
 - Later groups of tools: see [Build order](#build-order).
 
 ## Known limits and open points

@@ -613,3 +613,9 @@ New dated entries go below, newest last. The first entries are the 21 Dec 2026 e
   - **Tried for real:** every new screen on desktop, laptop, phone and dark; the real Claude Code program signed in, connected and signed out against the laptop build.
   - **Not checked:** claude.ai and ChatGPT (they need a public address, so after a release), the Docker image, the website and voice-bot jobs (their code is unchanged).
   - **Next:** the commit by the owner; the owner's own yes for migration 0213 before production ([OPERATIONS §2.2](ops/OPERATIONS.md#22-steps-for-one-release)).
+- **26 Dec 2026, 23:23 IST — MCP committed and pushed by the owner (`30ab024`); CI red in two steps, fixed (locally tested, not committed).** Not deployed.
+  - **Owner's decisions:** release tonight; **migration 0213 approved for production ("yes")**.
+  - **Settings check:** `MCP_PUBLIC_URL` was missing in `deploy/vps/.env.example`; added. Compose sets it, so nothing changes on the server.
+  - **Restricted-login check** (`communications-p0-isolation-check.ts`): a password reset now also ends AI app connections, and the check's own list of allowed tables didn't have the two tables. Added to the check. Production isn't affected: 0213 itself gives `crm_app` its rights on them.
+  - **Why it wasn't found before the commit:** both steps were missing in the list of local checks; now in [OPERATIONS §2.1](ops/OPERATIONS.md#21-checks-on-the-laptop-before-a-release-25-dec-2026).
+  - **Read on production before the release (owner):** the audit log has about 16,800 rows, 39 MB; no index has to be built beforehand for 0212.
