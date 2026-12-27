@@ -28,7 +28,7 @@ export function demoPeopleSpec(workspace: DemoWorkspace) {
         { key: "priya" as const, name: "Priya Nair", email: at("priya"), label: "Counsellor (Own records)", phone: "+919845045678" },
         { key: "arjun" as const, name: "Arjun Reddy", email: at("arjun"), label: "Counsellor (Own records)", phone: "+919845056789" },
         { key: "partner" as const, name: "Vikram Joshi", email: at("partner"), label: "Partner (EduBridge Consultants)", phone: "+919845067890" },
-    ];
+    ].map((person) => ({ ...person, ...workspace.people?.[person.key] }));
 }
 
 export function checkDemoPassword(password: string, policy: Parameters<typeof validatePasswordStrength>[1]): string[] {

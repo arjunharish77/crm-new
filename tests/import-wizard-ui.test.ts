@@ -133,7 +133,7 @@ describe("duplicates step", () => {
         expect(html).toContain("Update the existing record");
         expect(html).toContain("waits for an admin&#x27;s approval");
         expect(html).toContain("Always add as new");
-        expect(html).toContain("its Email is exactly the same");
+        expect(html).toContain("its Email is the same. Capitals and spaces around the email are ignored.");
         expect(html).toContain("Same phone");
         expect(html).not.toContain("Opp rule");
         expect(html).not.toContain("Off rule");

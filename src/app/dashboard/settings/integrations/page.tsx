@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { withArticle } from "@/lib/display/article";
 import { useUrlState } from "@/hooks/use-url-state";
 import { ErrorState } from "@/components/common/error-state";
 import { PageHeader } from "@/components/layout/page-header";
@@ -276,7 +277,7 @@ export default function IntegrationsSettingsPage() {
                             <Alert variant="info">
                                 <Info />
                                 <AlertDescription>
-                                    {csvRows.length} rows detected. Map each CSV column to a {importModule.toLowerCase()} field before importing.
+                                    {csvRows.length} rows detected. Map each CSV column to {withArticle(importModule.toLowerCase())} field before importing.
                                 </AlertDescription>
                             </Alert>
                             <Table>

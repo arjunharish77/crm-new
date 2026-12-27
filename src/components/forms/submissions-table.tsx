@@ -61,6 +61,7 @@ export function SubmissionsTable({ formId }: SubmissionsTableProps) {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [total, setTotal] = useState(0);
+    const [processed, setProcessed] = useState(0);
     const [pageIndex, setPageIndex] = useState(0);
     // This person sees only the submissions of leads they can open; the page says so.
     const [limited, setLimited] = useState(false);
@@ -73,6 +74,7 @@ export function SubmissionsTable({ formId }: SubmissionsTableProps) {
             const data = await apiFetch(`/forms/${formId}/submissions?limit=${limit}&offset=${pageIndex * limit}`);
             setSubmissions(Array.isArray(data.submissions) ? data.submissions : []);
             setTotal(typeof data.total === "number" ? data.total : 0);
+            setProcessed(typeof data.processed === "number" ? data.processed : 0);
             setLimited(data.limited === true);
         } catch (fetchError) {
             console.error(fetchError);
@@ -86,12 +88,6 @@ export function SubmissionsTable({ formId }: SubmissionsTableProps) {
         fetchSubmissions();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [formId, pageIndex]);
-
-    const summary = useMemo(() => {
-        const processed = submissions.filter((submission) => submission.status === "PROCESSED").length;
-        const flagged = submissions.filter((submission) => submission.status !== "PROCESSED").length;
-        return { processed, flagged };
-    }, [submissions]);
 
     const copyAnswers = async (submission: Submission) => {
         try {
@@ -171,7 +167,7 @@ export function SubmissionsTable({ formId }: SubmissionsTableProps) {
             <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
                 <div>
                     <h2 className="text-lg font-semibold tracking-tight">
-                        Submissions ({total})
+                        Submissions ({total.toLocaleString("en-IN")})
                     </h2>
                     <p className="text-sm text-muted-foreground">
                         {limited ? "Submissions of leads you can open." : "Review captured form submissions, lead matches, and spam signals."}
@@ -200,7 +196,7 @@ export function SubmissionsTable({ formId }: SubmissionsTableProps) {
                         Processed
                     </p>
                     <p className="mt-0.5 text-lg font-semibold">
-                        {summary.processed}
+                        {processed.toLocaleString("en-IN")}
                     </p>
                 </Card>
                 <Card className="min-w-[180px] gap-0 rounded-xl px-3.5 py-2.5">
@@ -208,7 +204,7 @@ export function SubmissionsTable({ formId }: SubmissionsTableProps) {
                         Needs review
                     </p>
                     <p className="mt-0.5 text-lg font-semibold">
-                        {summary.flagged}
+                        {(total - processed).toLocaleString("en-IN")}
                     </p>
                 </Card>
             </div>

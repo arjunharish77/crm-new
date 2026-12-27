@@ -26,6 +26,7 @@ Sales › Applications: searchable, paginated application list; create from a le
 
 | Item | Status | Release |
 |---|---|---|
+| **"Create application" everywhere (27 Dec 2026):** the page's button, the window and the lead and opportunity pages used three names | implemented locally | not committed |
 | Module 12 phases 1–6 (catalog schema 0100–0101, eligibility gate 0115) | deployed | Sep–Oct 2026 |
 | Contextual Start application / Create case; application back-links and contact actions; application mobile cards | deployed | `c606f5e` |
 | Applications page click-to-call (Yes/No, "Hidden", no tel:/WhatsApp; plain text when telephony is off) | production accepted (`05c5c97`, 22 Dec) | owner browser checks passed 22 Dec |

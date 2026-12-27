@@ -104,7 +104,9 @@ describe("Lead capture tab (IN-10)", () => {
             { id: "e1", status: "ACCEPTED", leadId: "l1", errorMessage: null, createdAt: "2026-12-16T10:00:00Z" },
             { id: "e2", status: "FAILED", leadId: null, errorMessage: "boom", createdAt: "2026-12-16T10:01:00Z" },
         ];
-        const out = render(createElement(LeadCaptureSection, { s: settings({ inboundEvents: events }) }));
+        const out = render(createElement(LeadCaptureSection, { s: settings({ inboundEvents: events, leadCaptureUrl: "https://crm.example.com/api/integrations/inbound/leads/t1" }) }));
+        expect(out).toContain("https://crm.example.com/api/integrations/inbound/leads/t1");
+        expect(out).not.toContain("YOUR_TENANT_ID");
         expect(out).toContain(">Accepted<");
         expect(out).toContain(">Failed<");
         expect(out).not.toContain(">ACCEPTED<");

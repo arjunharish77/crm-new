@@ -49,4 +49,18 @@ describe("audit entries in words", () => {
     expect(auditFieldChanges(null)).toEqual([]);
     expect(fieldLabel("ownerId")).toBe("Owner");
   });
+
+  // Owner, 27 Dec 2026: no raw data in an entry. The stored data stays under Technical details.
+  it("shows no stored data: names for IDs, words for codes, parts of a setting, workspace dates", () => {
+    const [owner, lost] = ["0d3c1f8e-5a1b-4c39-9d7e-1a2b3c4d5e6f", "1d3c1f8e-5a1b-4c39-9d7e-1a2b3c4d5e6f"];
+    const rows = (changes: object, names = {}) => auditFieldChanges(changes, names).map(({ label, before, after }) => [label, before, after]);
+    expect(rows({ before: { ownerId: owner }, after: { ownerId: lost } }, { [owner]: "Demo Counsellor" })).toEqual([["Owner", "Demo Counsellor", "An item without a name"]]);
+    expect(rows({ before: { status: "OPEN", trigger: "LEAD_CREATED", company: "MBA" }, after: { status: "CLOSED", trigger: "TASK_CREATED", company: "BBA" } }))
+      .toEqual([["Status", "Open", "Closed"], ["Trigger", "Lead created", "Task created"], ["Company", "MBA", "BBA"]]);
+    expect(rows({ before: { hours: { start: "09:00", end: "18:00" } }, after: { hours: { start: "10:00", end: "18:00" } } })).toEqual([["Hours › Start", "09:00", "10:00"]]);
+    expect(rows({ before: null, after: { filters: { field: "source", value: "Website" }, steps: [{ a: 1 }, { a: 2 }] } })).toEqual([["Filters", "—", "Field: source; Value: Website"], ["Steps", "—", "2 items"]]);
+    expect(rows({ before: null, after: { dueAt: "2026-12-27T04:30:00.000Z" } })[0][2]).toMatch(/^27\/12\/2026, /);
+    expect(rows({ diff: { addedLeadIds: [owner, lost], source: "AUTOMATION" } })).toEqual([["Added lead", "—", "2 items"]]);
+    expect(JSON.stringify(rows({ before: { a: { b: { c: { d: { e: 1 } } } } }, after: { a: null } }))).not.toContain("{\\\"");
+  });
 });

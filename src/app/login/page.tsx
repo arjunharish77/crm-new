@@ -21,6 +21,7 @@ import { motion } from "framer-motion";
 import { fadeInUp } from "@/lib/motion";
 import { TenantBrand, usePublicTenantBranding } from "@/components/brand/tenant-brand";
 import { NETWORK_NOT_ALLOWED_MESSAGE } from "@/lib/sign-in-network-message";
+import { useHelpVisible } from "@/components/help/use-help-visible";
 import { brandedAuthPath } from "@/lib/tenant-branding";
 
 const formSchema = z.object({
@@ -33,6 +34,7 @@ export default function LoginPage() {
     const { login } = useAuth();
     const router = useRouter();
     const tenantBrand = usePublicTenantBranding();
+    const helpVisible = useHelpVisible();
     const [submitError, setSubmitError] = useState("");
     const [loading, setLoading] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
@@ -347,7 +349,7 @@ export default function LoginPage() {
                     )}
                 </Card>
                 <p className="mt-6 text-center text-sm text-muted-foreground">
-                    Need help? Contact your administrator
+                    {helpVisible ? <>Need help? Open the <Link href="/help" className="text-primary underline underline-offset-4 hover:no-underline" prefetch={false}>help centre</Link> or contact your administrator.</> : "Need help? Contact your administrator."}
                 </p>
             </motion.div>
         </div>

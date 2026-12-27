@@ -20,6 +20,19 @@ describe("listAuditLogPage", () => {
     expect(db.query.mock.calls[0][1]).toEqual(["t1", 25, 50]);
   });
 
+  it("gives an admin the names behind the IDs in a change, of people and setup only", async () => {
+    const [known, unknown] = ["0d3c1f8e-5a1b-4c39-9d7e-1a2b3c4d5e6f", "1d3c1f8e-5a1b-4c39-9d7e-1a2b3c4d5e6f"];
+    const moved = { ...row, before: { ownerId: known }, after: { ownerId: unknown } };
+    db.query.mockResolvedValueOnce([moved]).mockResolvedValueOnce([{ count: 1 }]).mockResolvedValueOnce([{ id: known, name: "Dev" }]);
+    expect((await listAuditLogPage(admin)).data[0]).toMatchObject({ names: { [known]: "Dev" } });
+    const [sql, values] = db.query.mock.calls[2];
+    expect(values).toEqual(["t1", [known, unknown]]);
+    expect(sql).not.toMatch(/"(Lead|Opportunity|Case)"/);
+    db.query.mockClear().mockResolvedValueOnce([moved]).mockResolvedValueOnce([{ count: 1 }]);
+    await listAuditLogPage(rep);
+    expect(db.query).toHaveBeenCalledTimes(2);
+  });
+
   it("falls back to the record's current name", async () => {
     db.query.mockResolvedValueOnce([{ ...row, before: null, after: null }]).mockResolvedValueOnce([{ count: 1 }]);
     expect((await listAuditLogPage(admin)).data[0].recordName).toBe("Now");

@@ -148,7 +148,7 @@ function EnquiryCalls({ config, update, className }: { config: VoiceBotConfig; u
             <div className="flex items-start justify-between gap-3">
                 <div className="space-y-0.5">
                     <Label htmlFor="calling-enquiries-on">Call new enquiries</Label>
-                    <p className="text-xs text-muted-foreground">Only while the bot is live. Outside calling hours they&apos;re called at the next opening. Imported leads aren&apos;t called. If two live bots choose the same source, the first by name calls.</p>
+                    <p className="text-xs text-muted-foreground">Only while the bot is live. Outside calling hours they&apos;re called at the next opening. Imported leads aren&apos;t called. A source can belong to one live bot only. If another live bot already calls it, this bot can&apos;t be live with it, and the message names that bot.</p>
                 </div>
                 <Switch id="calling-enquiries-on" checked={enquiry.enabled} onCheckedChange={(enabled) => update({ enquiryCalls: { ...enquiry, enabled } })} />
             </div>

@@ -13,6 +13,8 @@ import { toast } from "sonner";
 import { DataTable } from "@/components/ui/data-table";
 import { StatusBadge } from "@/components/common/status-badge";
 import { ListToolbar } from "@/components/common/list-toolbar";
+import { useListActions } from "@/components/lists/use-list-actions";
+import { RowActionsMenu } from "@/components/communications/shared/row-actions-menu";
 import { PAGE_WIDE } from "@/components/layout/page-width";
 import { plural } from "@/lib/bulk-selection";
 import { Button } from "@/components/ui/button";
@@ -45,6 +47,7 @@ type LeadListSummary = {
     description?: string | null;
     type: "SMART" | "STATIC";
     count?: number;
+    createdBy?: string | null;
     isActive?: boolean;
     updatedAt?: string;
     createdAt?: string;
@@ -92,6 +95,8 @@ export default function LeadListsPage() {
             }
         }
     }, []);
+
+    const listActions = useListActions({ onRenamed: fetchLists, onDeleted: fetchLists });
 
     useEffect(() => {
         mountedRef.current = true;
@@ -227,6 +232,19 @@ export default function LeadListsPage() {
                 pageSizeOptions={[25, 50, 100]}
                 onPaginationChange={setPagination}
                 onRowClick={(row) => router.push(`/dashboard/lists/${row.id}`)}
+                rowActions={(list) => {
+                    const rights = listActions.rightsFor(list);
+                    if (!rights.rename && !rights.remove) return null;
+                    return (
+                        <RowActionsMenu
+                            label={`More actions for ${list.name}`}
+                            actions={[
+                                ...(rights.rename ? [{ key: "rename", label: "Rename", onSelect: () => listActions.rename(list) }] : []),
+                                ...(rights.remove ? [{ key: "delete", label: "Delete", destructive: true, onSelect: () => void listActions.remove(list) }] : []),
+                            ]}
+                        />
+                    );
+                }}
                 toolbarActions={
                     <ListToolbar
                         search={{ value: search, onChange: setSearch, placeholder: "Search lists", label: "Search lists" }}
@@ -304,6 +322,8 @@ export default function LeadListsPage() {
                     )}
                 </div>
             </StandardDialog>
+
+            {listActions.dialog}
 
             <AdvancedFilterDrawer
                 open={filterOpen}

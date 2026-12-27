@@ -57,6 +57,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/providers/auth-provider";
 import { useClickToCall } from "@/hooks/use-click-to-call";
+import { useCanShareRecord } from "@/hooks/use-can-share-record";
 import { useCanCreateAnyType, useRecordAccess } from "@/hooks/use-record-access";
 import { useUrlState } from "@/hooks/use-url-state";
 import { useLeadStatuses } from "@/hooks/use-lead-statuses";
@@ -72,13 +73,6 @@ type Tab = (typeof TABS)[number];
 function hasIntegrationsPermission(user: any) {
     const rolePermissions = typeof user?.role === "object" && user?.role ? user.role.permissions : null;
     return Boolean(user?.isTenantAdmin || user?.isPlatformAdmin || rolePermissions?.modules?.integrations === "full");
-}
-
-function canManageSharing(user: any, lead: any) {
-    if (!user || !lead) return false;
-    if (lead.ownerId === user.id) return true;
-    const rolePermissions = typeof user.role === "object" && user.role ? user.role.permissions : null;
-    return Boolean(user.isTenantAdmin || user.isPlatformAdmin || rolePermissions?.recordAccess === "TEAM" || rolePermissions?.recordAccess === "ALL");
 }
 
 // Lead record (UI/UX plan decision 23 and §10.5): the same summary-column-plus-tabs layout,
@@ -107,6 +101,7 @@ export default function LeadDetailPage() {
     const { layout: recordLayout } = useRecordLayout();
 
     const [lead, setLead] = useState<Lead | null>(null);
+    const canShare = useCanShareRecord("leads", lead);
     useRecordTitle(lead?.name);
     const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
     const [opportunityTotal, setOpportunityTotal] = useState(0);
@@ -277,7 +272,7 @@ export default function LeadDetailPage() {
         { label: "AI assistant", icon: <Sparkles className="size-4" />, onSelect: () => setAiOpen(true) },
         { label: "Call with voice bot", icon: <AudioLines className="size-4" />, onSelect: () => setShowVoiceBotDialog(true), hidden: !voiceBotCalling.canCall || !lead.phone || !!lead.phoneReviewReason },
         { label: "Apply task playbook", icon: <ClipboardList className="size-4" />, onSelect: () => setShowPlaybookDialog(true) },
-        { label: "Share", icon: <Users className="size-4" />, onSelect: () => setShowShareDialog(true), hidden: !canManageSharing(user, lead), separatorBefore: true },
+        { label: "Share", icon: <Users className="size-4" />, onSelect: () => setShowShareDialog(true), hidden: !canShare, separatorBefore: true },
         { label: "Merge with another lead", icon: <GitMerge className="size-4" />, onSelect: merge.start, hidden: !merge.canMerge },
         { label: "Push to external system", icon: <Share2 className="size-4" />, onSelect: () => setShowPushDialog(true), hidden: !(hasIntegrationsPermission(user) && dataPlatformEnabled) },
         {
@@ -428,7 +423,7 @@ export default function LeadDetailPage() {
 
                             {tab === "tasks" && <RelatedTasksPanel key={tasksRefreshKey} leadId={lead.id} currentUserId={user?.id} recordName={lead.name || lead.email || "Lead"} onLoaded={setTasks} />}
 
-                            {tab === "applications" && applicationsOn && <LinkedRecordsPanel linked={applications} noun="application" nouns="Applications" createLabel="Start application" onCreate={canUseApplications(user, "create") ? () => setShowApplicationDialog(true) : undefined} />}
+                            {tab === "applications" && applicationsOn && <LinkedRecordsPanel linked={applications} noun="application" nouns="Applications" createLabel="Create application" onCreate={canUseApplications(user, "create") ? () => setShowApplicationDialog(true) : undefined} />}
 
                             {tab === "cases" && serviceDeskEnabled && !cases.denied && <LinkedRecordsPanel linked={cases} noun="case" nouns="Cases" createLabel="Create case" onCreate={() => setShowCaseDialog(true)} />}
 

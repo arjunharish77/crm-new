@@ -32,7 +32,7 @@ export async function guardTenantHostname(request: NextRequest): Promise<NextRes
     if (key !== binding.publicKey) return fail("Branding not found");
     return null;
   }
-  if (path === "/api/public/branding") return null;
+  if (path === "/api/public/branding" || path === "/api/public/help") return null;
   // The public page shell can render its normal unavailable state. Its data/submit routes
   // below enforce the saved form binding before any form details are returned.
   if (/^\/(?:f|public-form)\/[^/]+\/?$/.test(path)) return null;

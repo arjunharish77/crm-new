@@ -128,7 +128,8 @@ function KanbanColumn({ stage, items, onEdit, dragDisabled }: { stage: StageDefi
         id: stage.id,
     });
 
-    const totalValue = items.reduce((sum, item) => sum + (item.amount || 0), 0);
+    // Amounts arrive as text from the database: added as they are, they would be joined, not summed.
+    const totalValue = items.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
 
     return (
         <div

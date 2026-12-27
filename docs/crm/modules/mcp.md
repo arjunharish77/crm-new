@@ -1,6 +1,6 @@
 # MCP server (AI apps and agents)
 
-**Status: version 1 deployed 27 Dec 2026 (`sha-9b80988`), on for the demo workspace only. [Version 2](#version-2-27-dec-2026) is locally tested, not committed, not released; its migration 0214 is approved for production (owner, 27 Dec 2026).** Design approved by the owner the same day, P1 to P4 included ("yes, also make sure everything is properly secure and there is no data leakage"). Migration 0213 approved separately by the owner on 26 Dec 2026 ("yes") and applied. What is done and what is left: [Done](#done), [Pending](#pending).
+**Status: version 1 deployed 27 Dec 2026 (`sha-9b80988`), on for the demo workspace only. [Version 2](#version-2-27-dec-2026) was deployed 27 Dec 2026 (`sha-fa03a99`) with migration 0214.** Design approved by the owner the same day, P1 to P4 included ("yes, also make sure everything is properly secure and there is no data leakage"). Migration 0213 approved separately by the owner on 26 Dec 2026 ("yes") and applied. What is done and what is left: [Done](#done), [Pending](#pending).
 
 MCP (Model Context Protocol) is the standard way for AI apps such as Claude and ChatGPT to use another system. This module lets staff use the CRM from their own AI app, and lets a workspace run automated agents, inside the CRM's own permissions.
 
@@ -261,7 +261,7 @@ All built on 26 Dec 2026, committed as `30ab024`, deployed 27 Dec 2026.
 
 ## Version 2 (27 Dec 2026)
 
-Locally tested, not committed, not deployed. Approved by the owner on 27 Dec 2026: "yes note all these and proceed. do parallel tasks as possible without any impacts. make sure security is proper". 86 tools in 17 groups and 10 guided prompts; each person still sees only those their access allows.
+Deployed 27 Dec 2026 (`sha-fa03a99`). Approved by the owner on 27 Dec 2026: "yes note all these and proceed. do parallel tasks as possible without any impacts. make sure security is proper". 86 tools in 17 groups and 10 guided prompts; each person still sees only those their access allows.
 
 ### Saved AI reports
 
@@ -319,9 +319,9 @@ Accepted, not changed:
 ## Pending
 
 - ~~One workspace on, claude.ai tried there~~ done by the owner on 27 Dec 2026: the demo workspace, claude.ai connected, a report that isn't inbuilt ("Pipeline at risk") made from the CRM's records; its totals add up. **ChatGPT is still to be tried**; it needs a Business, Enterprise or Edu account.
-- The connect steps on My account › AI apps are corrected after the two companies' own help pages (27 Dec 2026, locally tested, not deployed).
+- The connect steps on My account › AI apps are corrected after the two companies' own help pages (deployed 27 Dec 2026 (`sha-fa03a99`)).
 - "Read and change" with a real AI: not tried yet.
-- **Version 2: the owner's try on the laptop, the commit, the release (migration 0214 approved 27 Dec 2026).**
+- **Version 2 is live: owed are saving a report from claude.ai on production, ChatGPT, and "Read and change" with a real AI.**
 - Later groups of tools: forms, automations and journeys, voice bots, partners.
 
 ### Ideas for the next version (27 Dec 2026)

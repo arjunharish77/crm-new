@@ -74,7 +74,8 @@ export async function buildDemoWorkspace(workspace: DemoWorkspace, args: DemoArg
     log("Admissions setup (statuses, fields, catalog, pipelines, dispositions, service desk)…");
     const setup = await configureDemoWorkspace(people);
     log(`${size.leads} leads…`);
-    const leadSpecs = generateLeads(size.leads, rng, 3);
+    const generated = generateLeads(size.leads, rng, 3);
+    const leadSpecs = workspace.leads?.(generated) ?? generated;
     const leads = await seedLeads(people, leadSpecs);
     log(`${size.opportunities} opportunities…`);
     const opportunities = await seedOpportunities(people, setup, leads, generateOpportunities(leadSpecs, size.opportunities, rng));

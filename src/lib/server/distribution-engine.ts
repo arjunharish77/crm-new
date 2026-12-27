@@ -14,6 +14,7 @@ import type { ChangeSource } from "@/lib/change-source";
 import { normalizePhoneConditionValues } from "@/lib/phone-filters";
 import type { CountryCode } from "@/lib/phone";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
+import { loadAgentLimits } from "@/lib/server/agent-limits";
 
 type TenantUser = {
   id: string;
@@ -335,7 +336,7 @@ function isWithinConfiguredWorkingHours(workingHours: unknown, timeZone: string,
 
 // SalesGroup has the exact same workingHours/timezone shape as Team. A rule that targets a
 // SalesGroup (rule.targetGroupId, no explicit pool) applies that group's own hours uniformly to
-// every member; a rule that targets individual users falls back to each candidate's own Team.
+// every member; a rule that targets individual users falls back to each candidate's own Team(s).
 // Deliberately a HARD filter, unlike filterByQuota's graceful degrade-to-full-pool below --
 // quota is an explicitly documented soft preference, but "is this person actually on the clock
 // right now" is a real constraint the same way availability/skills are.
@@ -354,7 +355,19 @@ async function filterByWorkingHours(tenantId: string, rule: RuleRow, bundle: Rul
     return isWithinConfiguredWorkingHours(group.workingHours, group.timezone, now) ? users : [];
   }
 
-  const teamIds = [...new Set(users.map((user) => user.teamId).filter((id): id is string => Boolean(id)))];
+  // The main team ("User"."teamId") decides; someone without one goes by the teams whose member list
+  // (Settings > Teams, "TeamMember") they are on, and is on duty while any of them is.
+  const withoutMainTeam = users.filter((user) => !user.teamId).map((user) => user.id);
+  const listed = withoutMainTeam.length
+    ? await query<{ userId: string; teamId: string }>(
+        'select "userId", "teamId"::text as "teamId" from "TeamMember" where "tenantId" = $1 and "userId" = any($2::text[])',
+        [tenantId, withoutMainTeam],
+        client,
+      )
+    : [];
+  const teamIdsOf = (user: Candidate) => (user.teamId ? [String(user.teamId)] : listed.filter((row) => row.userId === user.id).map((row) => row.teamId));
+
+  const teamIds = [...new Set(users.flatMap(teamIdsOf))];
   if (teamIds.length === 0) return users;
 
   const teams = await query<{ id: string; workingHours: unknown; timezone: string }>(
@@ -364,27 +377,35 @@ async function filterByWorkingHours(tenantId: string, rule: RuleRow, bundle: Rul
   );
   const teamById = new Map(teams.map((team) => [team.id, team]));
   return users.filter((user) => {
-    const team = user.teamId ? teamById.get(user.teamId) : undefined;
-    if (!team) return true;
-    return isWithinConfiguredWorkingHours(team.workingHours, team.timezone, now);
+    const own = teamIdsOf(user).map((id) => teamById.get(id)).filter((team) => team !== undefined);
+    return own.length === 0 || own.some((team) => isWithinConfiguredWorkingHours(team.workingHours, team.timezone, now));
   });
 }
 
+// Open records only (owner decision, 27 Dec 2026): not merged, not deleted, a lead whose status the
+// workspace counts as open, an opportunity whose stage isn't a closed one. A lead's status is looked
+// up once per person and status, not once per lead.
 async function countOpenAssignments(tenantId: string, entityType: EntityType, userIds: string[], client?: Queryable) {
-  if (userIds.length === 0) return new Map<string, number>();
+  const counts = new Map(userIds.map((id) => [id, 0]));
+  if (userIds.length === 0) return counts;
 
-  const table = entityType === "OPPORTUNITY" ? '"Opportunity"' : '"Lead"';
-  const rows = await query<{ ownerId: string | null }>(
-    `select "ownerId" from ${table} where "tenantId" = $1 and "ownerId" = any($2::text[])`,
+  const rows = await query<{ ownerId: string; count: number }>(
+    entityType === "OPPORTUNITY"
+      ? `select o."ownerId", count(*)::int as count
+         from "Opportunity" o left join "StageDefinition" s on s.id = o."stageId" and s."tenantId" = o."tenantId"
+         where o."tenantId" = $1 and o."ownerId" = any($2::text[]) and o."mergedIntoId" is null and o."deletedAt" is null
+           and not coalesce(s."isClosed", false)
+         group by o."ownerId"`
+      : `select "ownerId", sum(count)::int as count
+         from (select "ownerId", status, count(*) as count from "Lead"
+               where "tenantId" = $1 and "ownerId" = any($2::text[]) and "mergedIntoId" is null and "deletedAt" is null
+               group by "ownerId", status) owned
+         where crm_lead_status_category($1, status) = 'OPEN'
+         group by "ownerId"`,
     [tenantId, userIds],
     client,
   );
-
-  const counts = new Map(userIds.map((id) => [id, 0]));
-  for (const record of rows) {
-    if (record.ownerId) counts.set(record.ownerId, (counts.get(record.ownerId) ?? 0) + 1);
-  }
-
+  for (const row of rows) counts.set(row.ownerId, Number(row.count));
   return counts;
 }
 
@@ -718,7 +739,10 @@ async function resolveDistribution(
     const requiredSkills = bundle.availability?.requiredSkills?.length ? bundle.availability.requiredSkills : undefined;
     const skillFiltered = filterBySkills(available, requiredSkills);
     const workingHoursFiltered = await filterByWorkingHours(tenantId, rule, bundle, skillFiltered, client);
-    const quotaFiltered = await filterByQuota(tenantId, entityType, workingHoursFiltered, bundle.quota?.maxAssignmentsPerUser, client);
+    // Agent capacity (agent-limits.ts): a preference like the limits below; everyone when nobody is free.
+    const agentLimits = await loadAgentLimits(tenantId, workingHoursFiltered.map((user) => user.id), client, now);
+    const agentFiltered = agentLimits.free(workingHoursFiltered, (user) => user.id);
+    const quotaFiltered = await filterByQuota(tenantId, entityType, agentFiltered, bundle.quota?.maxAssignmentsPerUser, client);
     const windowCapFiltered = await filterByWindowCap(tenantId, entityType, quotaFiltered, bundle.quota?.maxAssignmentsPerWindow, bundle.quota?.windowPeriod, client);
 
     const selectedUser = await chooseUser(tenantId, entityType, rule, bundle, windowCapFiltered, record, dryRun, client);
@@ -727,6 +751,8 @@ async function resolveDistribution(
     const availableIds = new Set(available.map((user) => user.id));
     const skillIds = new Set(skillFiltered.map((user) => user.id));
     const workingHoursIds = new Set(workingHoursFiltered.map((user) => user.id));
+    const agentIds = new Set(agentFiltered.map((user) => user.id));
+    const quotaIds = new Set(quotaFiltered.map((user) => user.id));
     const windowCapIds = new Set(windowCapFiltered.map((user) => user.id));
     const candidateTrace = allCandidates.map((user) => ({
       id: user.id,
@@ -738,9 +764,13 @@ async function resolveDistribution(
           ? "Missing required skill"
           : !workingHoursIds.has(user.id)
             ? "Outside configured working hours"
-            : !windowCapIds.has(user.id)
-              ? "Reached daily/weekly assignment cap"
-              : undefined,
+            : !agentIds.has(user.id)
+              ? `${agentLimits.reasonFor(user.id)} (Agent capacity)`
+              : !quotaIds.has(user.id)
+                ? "Reached the most open records"
+                : !windowCapIds.has(user.id)
+                  ? "Reached daily/weekly assignment cap"
+                  : undefined,
     }));
 
     if (!assignee?.id) {

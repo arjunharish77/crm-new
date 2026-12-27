@@ -20,6 +20,7 @@ import { SelectField } from "@/components/voice-bots/builder/select-field";
 import { WEBHOOK_DELIVERY_MODE_OPTIONS, WEBHOOK_STEP_PROBLEM_TEXT, webhookDeliveryMode, webhookStepProblem } from "@/lib/automation-webhook-step";
 import { WHATSAPP_STEP } from "@/lib/whatsapp/automation-step";
 import { WhatsAppStepSettings } from "@/components/whatsapp/settings/automation-step";
+import { stepName } from "@/components/automations/trigger-types";
 import { MultiValueDropdown, STEP_EXPLANATIONS } from "./builder-shared";
 import type { AutomationBuilder } from "./use-automation-builder";
 import { OPEN_ESTIMATE_CAVEAT, SUSPECTED_AUTOMATED_NOTE } from "@/lib/automation-engagement-copy";
@@ -69,7 +70,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
             <StandardDialog
                 open={configDialogOpen && Boolean(selectedNode)}
                 onClose={closeStepDialog}
-                title={String(selectedNode?.data?.label ?? "Configure Step")}
+                title={selectedNode ? stepName(selectedNode.data, triggerType) : "Step settings"}
                 subtitle="Choose conditions and actions from controlled lists wherever values are known."
                 maxWidth="md"
                 actions={
@@ -621,8 +622,9 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                 <Textarea aria-label="Comment" rows={3} value={nodeConfig.body || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, body: e.target.value })} />
                                 <label className="flex items-center gap-2 text-sm font-medium">
                                     <Switch checked={nodeConfig.isInternal !== false} onCheckedChange={(checked) => setNodeConfig({ ...nodeConfig, isInternal: checked })} />
-                                    Internal note (not visible to the requester)
+                                    Internal note
                                 </label>
+                                <p className="text-xs text-muted-foreground">The comment is saved on the case, not sent to the requester. When it isn&apos;t an internal note, it counts as the first reply.</p>
                             </div>
                         )}
 

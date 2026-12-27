@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { withArticle } from "@/lib/display/article";
 import { closestCenter, DndContext, DragEndEvent, KeyboardSensor, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -378,7 +379,7 @@ function FieldDialog({ field, objectType, scope, existingKeys, allFields, onClos
         <StandardDialog
             open
             onClose={() => { if (!saving) onClose(); }}
-            title={field ? `Edit “${field.label}”` : scope ? `Add a field to ${scope.typeName}` : `Add a ${NOUN[objectType]} field`}
+            title={field ? `Edit “${field.label}”` : scope ? `Add a field to ${scope.typeName}` : `Add ${withArticle(NOUN[objectType])} field`}
             maxWidth="sm"
             actions={<>
                 <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>

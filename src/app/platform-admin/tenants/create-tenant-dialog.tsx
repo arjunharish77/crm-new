@@ -228,7 +228,7 @@ export function CreateTenantDialog({ onSuccess }: CreateTenantDialogProps) {
                                 <Input
                                     id="adminName"
                                     required
-                                    placeholder="e.g. Ananya Sharma"
+                                    placeholder="e.g. Demo Admin"
                                     value={form.adminName}
                                     onChange={(e) => setForm({ ...form, adminName: e.target.value })}
                                 />
@@ -239,7 +239,7 @@ export function CreateTenantDialog({ onSuccess }: CreateTenantDialogProps) {
                                     id="adminEmail"
                                     required
                                     type="email"
-                                    placeholder="ananya@example.com"
+                                    placeholder="demo.admin@example.com"
                                     value={form.adminEmail}
                                     onChange={(e) => setForm({ ...form, adminEmail: e.target.value })}
                                 />

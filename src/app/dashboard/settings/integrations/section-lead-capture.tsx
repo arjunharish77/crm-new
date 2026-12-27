@@ -21,13 +21,13 @@ import type { IntegrationsSettings } from "./use-integrations-settings";
 // UI audit 2026-12-16: IN-10 event statuses in words (StatusBadge), sentence case, and the shared
 // skeleton and inline error (same as the messaging tab, IN-13).
 export function LeadCaptureSection({ s }: { s: IntegrationsSettings }) {
-    const { sectionState, inboundEvents, testPayload, setTestPayload, testingInbound, testResult, fetchInboundWebhookData, handleSendTestPayload, handleRetryInboundEvent, copyToClipboard } = s;
+    const { sectionState, inboundEvents, testPayload, setTestPayload, testingInbound, testResult, fetchInboundWebhookData, handleSendTestPayload, handleRetryInboundEvent, copyToClipboard, leadCaptureUrl } = s;
     return (
         <div className="min-w-0">{sectionState.inbound === 'loading' ? <FormSkeleton rows={3} label="Loading lead capture" /> : sectionState.inbound === 'error' ? <ErrorState variant="inline" title="Lead capture couldn't be loaded" description="Check your connection and try again." onRetry={fetchInboundWebhookData} /> : <>
                     {/* The address and its secret beside the test console; the log of requests under both. */}
                     <div className="grid min-w-0 gap-x-8 lg:grid-cols-2">
                         <Section title="Lead capture webhook" description="Push leads into the CRM from web forms such as Elementor or Typeform." className="border-b-0">
-                            <ApiBox value="/api/integrations/inbound/leads/YOUR_TENANT_ID" onCopy={copyToClipboard} />
+                            {leadCaptureUrl ? <ApiBox value={leadCaptureUrl} onCopy={copyToClipboard} /> : null}
                             <p className="text-xs text-muted-foreground">
                                 Send a POST body with at least <code>name</code>. Email, phone, company, source, and status are also accepted.
                                 Sign requests with <code>X-Webhook-Timestamp</code> (unix seconds) and <code>X-Webhook-Signature</code>

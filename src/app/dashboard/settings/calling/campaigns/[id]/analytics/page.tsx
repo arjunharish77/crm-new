@@ -18,6 +18,7 @@ type CampaignAnalytics = {
     completed: number;
     exhausted: number;
     doNotCall: number;
+    reached: number;
     contactRate: number;
     avgAttempts: number;
     dispositionBreakdown: Array<{ outcomeName: string; count: number }>;
@@ -61,7 +62,7 @@ function CallCampaignAnalyticsPageContent() {
                 </Card>
                 <Card className="p-3 text-center">
                     <p className="text-xl font-bold">{analytics.contactRate}%</p>
-                    <p className="text-xs text-muted-foreground">Reached</p>
+                    <p className="text-xs text-muted-foreground">Reached ({analytics.reached} answered)</p>
                 </Card>
                 <Card className="p-3 text-center">
                     <p className="text-xl font-bold">{analytics.avgAttempts}</p>
@@ -72,6 +73,8 @@ function CallCampaignAnalyticsPageContent() {
                     <p className="text-xs text-muted-foreground">Do not call</p>
                 </Card>
             </div>
+
+            <p className="text-xs text-muted-foreground">Reached counts people who answered a call and talked. A call nobody answered isn&apos;t counted, also when an outcome was saved for it.</p>
 
             {/* The two breakdowns side by side, as plain tables. */}
             <div className="grid gap-4 md:grid-cols-2">

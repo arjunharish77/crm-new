@@ -744,7 +744,7 @@ async function executeAutomationAction(
       const { awardPointsForEvent } = await import("@/lib/server/gamification");
       const entries = await awardPointsForEvent(actor, entityType, current, triggerEventType, { client });
       const total = entries.reduce((sum: number, entry: any) => sum + Number(entry?.points ?? 0), 0);
-      return entries.length ? `Points awarded: ${total}` : "No points awarded";
+      return entries.length ? `Points awarded: ${total}` : "No points awarded now (no rule matched, a limit was reached, or they wait for approval)";
     }
     const { resolveTargetUserId } = await import("@/lib/server/gamification");
     const targetUserId = resolveTargetUserId(entityType, current as Record<string, any>);

@@ -15,6 +15,9 @@ const state = vi.hoisted(() => ({
   leads: [] as any[],
   opportunities: [] as any[],
   teams: [] as any[],
+  teamMembers: [] as any[],
+  agentAvailability: [] as any[],
+  openTasks: [] as string[],
   salesGroups: [] as any[],
   salesGroupMembers: [] as any[],
   assignmentLogs: [] as any[],
@@ -38,6 +41,9 @@ function resetState() {
   state.leads = [];
   state.opportunities = [];
   state.teams = [];
+  state.teamMembers = [];
+  state.agentAvailability = [];
+  state.openTasks = [];
   state.salesGroups = [];
   state.salesGroupMembers = [];
   state.assignmentLogs = [];
@@ -156,9 +162,20 @@ vi.mock("@/lib/db/query", () => ({
     if (sql.includes('from "User"') && sql.includes("= any(")) {
       return state.users.filter((user) => params[1]?.includes(user.id));
     }
-    if (sql.includes('"ownerId" from "Lead"') || sql.includes('"ownerId" from "Opportunity"')) {
+    // The open count. A row here is open unless the test says otherwise; which records the SQL itself
+    // counts is checked against a real database in scripts/assignment-capacity-smoke.ts.
+    if (sql.includes('group by "ownerId"') || sql.includes('group by o."ownerId"')) {
+      if (sql.includes('from "Task"')) return params[1].map((userId: string) => ({ userId, count: state.openTasks.filter((id) => id === userId).length }));
       const table = sql.includes('"Opportunity"') ? state.opportunities : state.leads;
-      return table.filter((row) => params[1]?.includes(row.ownerId)).map((row) => ({ ownerId: row.ownerId }));
+      return params[1]
+        .map((ownerId: string) => ({ ownerId, count: table.filter((row) => row.ownerId === ownerId && !row.closed).length }))
+        .filter((row: { count: number }) => row.count > 0);
+    }
+    if (sql.includes('from "TeamMember"')) {
+      return state.teamMembers.filter((row) => row.tenantId === params[0] && params[1]?.includes(row.userId));
+    }
+    if (sql.includes('from "AgentAvailability"')) {
+      return state.agentAvailability.filter((row) => params[1]?.includes(row.userId));
     }
     if (sql.includes('"workingHours", timezone from "Team"')) {
       return state.teams.filter((team) => team.tenantId === params[0] && params[1]?.includes(team.id));
@@ -517,6 +534,75 @@ describe("direct Postgres distribution engine", () => {
 
     expect(result.assignedUserId).toBe("user-2");
     expect(state.opportunities.find((o) => o.id === "opp-1")?.ownerId).toBe("user-2");
+  });
+
+  it("counts open records only for the fewest-open choice and for the limit per person", async () => {
+    pushRule({ id: "rule-open", tenantId: "tenant-1", name: "Fewest open", entityType: "LEAD", priority: 10, strategy: "LOAD_BASED", quota: { maxAssignmentsPerUser: 2 }, targets: [{ userId: "user-1" }, { userId: "user-2" }] });
+    state.users.push({ id: "user-1", name: "A" }, { id: "user-2", name: "B" });
+    state.leads.push(
+      ...[1, 2, 3].map((n) => ({ id: `closed-${n}`, tenantId: "tenant-1", ownerId: "user-1", closed: true })),
+      { id: "open-1", tenantId: "tenant-1", ownerId: "user-2" },
+      { id: "lead-1", tenantId: "tenant-1", ownerId: null },
+    );
+    const { distributeRecord } = await import("@/lib/server/distribution-engine");
+    expect((await distributeRecord({ id: "admin-1", tenantId: "tenant-1" }, "LEAD", "lead-1", {})).assignedUserId).toBe("user-1");
+  });
+
+  describe("people with no main team", () => {
+    const rule = () => pushRule({ id: "rule-listed", tenantId: "tenant-1", name: "Hours", entityType: "LEAD", priority: 10, strategy: "ROUND_ROBIN", targets: [{ userId: "user-1" }, { userId: "user-2" }] });
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-06-15T20:00:00.000Z"));
+      rule();
+      state.users.push({ id: "user-1", name: "A", teamId: null }, { id: "user-2", name: "B", teamId: null });
+      state.teams.push(
+        { id: "day", tenantId: "tenant-1", workingHours: { start: "09:00", end: "18:00" }, timezone: "UTC" },
+        { id: "evening", tenantId: "tenant-1", workingHours: { start: "18:00", end: "23:00" }, timezone: "UTC" },
+      );
+      state.leads.push({ id: "lead-1", tenantId: "tenant-1", ownerId: null });
+    });
+
+    it("go by the hours of the teams they are listed in", async () => {
+      state.teamMembers.push({ tenantId: "tenant-1", userId: "user-1", teamId: "day" });
+      const { distributeRecord } = await import("@/lib/server/distribution-engine");
+      expect((await distributeRecord({ id: "admin-1", tenantId: "tenant-1" }, "LEAD", "lead-1", {})).assignedUserId).toBe("user-2");
+    });
+
+    it("are on duty while any of their teams is", async () => {
+      state.teamMembers.push({ tenantId: "tenant-1", userId: "user-1", teamId: "day" }, { tenantId: "tenant-1", userId: "user-1", teamId: "evening" });
+      const { distributeRecord } = await import("@/lib/server/distribution-engine");
+      expect((await distributeRecord({ id: "admin-1", tenantId: "tenant-1" }, "LEAD", "lead-1", {})).assignedUserId).toBe("user-1");
+    });
+  });
+
+  describe("agent capacity", () => {
+    beforeEach(() => {
+      pushRule({ id: "rule-cap", tenantId: "tenant-1", name: "Everyone", entityType: "LEAD", priority: 10, strategy: "ROUND_ROBIN", targets: [{ userId: "user-1" }, { userId: "user-2" }] });
+      state.users.push({ id: "user-1", name: "A" }, { id: "user-2", name: "B" });
+      state.leads.push({ id: "lead-1", tenantId: "tenant-1", ownerId: null });
+      state.openTasks.push("user-1", "user-2");
+    });
+
+    it("passes over a person at their limit and says why in a test run", async () => {
+      state.agentAvailability.push({ userId: "user-1", maxSimultaneousAssignments: 1 });
+      const { distributeRecord, simulateDistribution } = await import("@/lib/server/distribution-engine");
+      const tried = await simulateDistribution({ id: "admin-1", tenantId: "tenant-1" }, "LEAD", { id: "lead-1" });
+      expect(JSON.stringify(tried)).toContain("Reached most open tasks at once (Agent capacity)");
+      expect((await distributeRecord({ id: "admin-1", tenantId: "tenant-1" }, "LEAD", "lead-1", {})).assignedUserId).toBe("user-2");
+    });
+
+    it("assigns as before when everyone is at their limit", async () => {
+      state.agentAvailability.push({ userId: "user-1", maxSimultaneousAssignments: 1 }, { userId: "user-2", maxSimultaneousAssignments: 1 });
+      const { distributeRecord } = await import("@/lib/server/distribution-engine");
+      expect((await distributeRecord({ id: "admin-1", tenantId: "tenant-1" }, "LEAD", "lead-1", {})).assignedUserId).toBe("user-1");
+    });
+
+    it("doesn't stop a person assigning by hand", async () => {
+      state.agentAvailability.push({ userId: "user-1", maxSimultaneousAssignments: 0 });
+      const { reassignRecordOwner } = await import("@/lib/server/distribution-engine");
+      await reassignRecordOwner({ id: "admin-1", tenantId: "tenant-1" }, "LEAD", "lead-1", { newOwnerId: "user-1", reason: "Asked for by name" });
+      expect(state.leads[0].ownerId).toBe("user-1");
+    });
   });
 
   it("uses fallback owner when a matched rule has no available target users", async () => {

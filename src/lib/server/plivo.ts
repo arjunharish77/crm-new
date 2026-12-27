@@ -11,6 +11,7 @@ import { publicAppOrigin } from "@/lib/server/public-app-url";
 import { applyActivitySystemChange } from "@/lib/repositories/activities-postgres";
 import { telephonySource } from "@/lib/change-source";
 import { findSingleLeadByPhone } from "@/lib/server/telephony-lead-match";
+import { loadAgentLimits } from "@/lib/server/agent-limits";
 import { teamForInboundNumber, teamMemberUserIds } from "@/lib/server/telephony-routing";
 
 export type PlivoConfig = {
@@ -261,26 +262,34 @@ export type PlivoInboundRoute = { leadId: string | null; agentId: string | null;
 // An inbound caller who matches exactly one lead rings that lead's owner; anyone else (unknown,
 // or a number shared by several leads) rings the default agent phone. A call to a team's own
 // number (with team assignment on) rings the owner when they are on that team, else every team
-// member's phone at once.
+// member's phone at once. People outside their Agent capacity hours or over a limit are passed over
+// while someone else can take the call; when nobody can, it rings as if there were no limits.
 export async function inboundPlivoTarget(tenantId: string, config: PlivoConfig, fromNumber: string, toNumber?: string | null): Promise<PlivoInboundRoute> {
   const normalized = normalizePhone(fromNumber, plivoCountryCode(config)) ?? "";
   const lead = normalized ? await findSingleLeadByPhone(tenantId, normalized) : null;
   const owner = lead?.ownerId ? await queryOne<{ phone: string | null }>(`select phone from "User" where id = $1 and "tenantId" = $2 limit 1`, [lead.ownerId, tenantId]) : null;
   const ownerTarget = lead?.ownerId ? plivoAgentPhoneForUser(config, lead.ownerId, owner?.phone) : null;
   const team = teamForInboundNumber(config as unknown as Record<string, unknown>, toNumber ?? null);
-  if (team) {
-    const members = await teamMemberUserIds(tenantId, team.teamId);
-    if (lead?.ownerId && ownerTarget && members.includes(lead.ownerId)) {
-      return { leadId: lead.id, agentId: lead.ownerId, target: ownerTarget, targets: [ownerTarget], teamId: team.teamId };
+  const members = team ? await teamMemberUserIds(tenantId, team.teamId) : [];
+  const phones = members.length
+    ? await query<{ id: string; phone: string | null }>(`select id::text as id, phone from "User" where "tenantId"::text = $1 and id::text = any($2::text[])`, [tenantId, members])
+    : [];
+  const byId = new Map(phones.map((row) => [row.id, row.phone]));
+  const ownerId = ownerTarget ? lead?.ownerId ?? null : null;
+  const limits = await loadAgentLimits(tenantId, [...(ownerId ? [ownerId] : []), ...members]);
+  const choose = (mayTake: (userId: string) => boolean): PlivoInboundRoute | null => {
+    const ownerRoute = ownerId && ownerTarget && mayTake(ownerId)
+      ? { leadId: lead?.id ?? null, agentId: ownerId, target: ownerTarget, targets: [ownerTarget], teamId: null }
+      : null;
+    if (team) {
+      if (ownerRoute && members.includes(ownerRoute.agentId)) return { ...ownerRoute, teamId: team.teamId };
+      const targets = [...new Set(members.filter(mayTake).map((id) => plivoAgentPhoneForUser(config, id, byId.get(id))).filter((phone): phone is string => !!phone))].slice(0, MAX_RING_TARGETS);
+      if (targets.length) return { leadId: lead?.id ?? null, agentId: null, target: targets[0], targets, teamId: team.teamId };
     }
-    const phones = members.length
-      ? await query<{ id: string; phone: string | null }>(`select id::text as id, phone from "User" where "tenantId"::text = $1 and id::text = any($2::text[])`, [tenantId, members])
-      : [];
-    const byId = new Map(phones.map((row) => [row.id, row.phone]));
-    const targets = [...new Set(members.map((id) => plivoAgentPhoneForUser(config, id, byId.get(id))).filter((phone): phone is string => !!phone))].slice(0, MAX_RING_TARGETS);
-    if (targets.length) return { leadId: lead?.id ?? null, agentId: null, target: targets[0], targets, teamId: team.teamId };
-  }
-  if (ownerTarget) return { leadId: lead?.id ?? null, agentId: lead?.ownerId ?? null, target: ownerTarget, targets: [ownerTarget], teamId: null };
+    return ownerRoute;
+  };
+  const chosen = choose((userId) => !limits.reasonFor(userId)) ?? choose(() => true);
+  if (chosen) return chosen;
   const target = plivoDefaultAgentTarget(config);
   if (!target) return { leadId: lead?.id ?? null, agentId: null, target: null, targets: [], teamId: null };
   return { leadId: lead?.id ?? null, agentId: await userIdForPhone(tenantId, config, target), target, targets: [target], teamId: null };

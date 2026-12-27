@@ -15,6 +15,7 @@ Workflow automations (AutomationV2 builder at `/dashboard/automations-v2`) trigg
 
 ## Owner decisions
 
+- **27 Dec 2026, assignment rules:** "Fewest open records: stop counting closed records. The maximum per person uses the same count, so it changes too." Agent capacity's hours and limits apply to automatic assignment ([telephony.md](telephony.md)); working hours use the team page's list when a person has no main team ([access-permissions.md](access-permissions.md)).
 - Phase A (3–4 Dec 2026): **3** publishing automations: admins only (journeys: admins or Marketing = Full); **5** apply assignment rules to form leads; **6** model-score conditions match nothing; **12** webhook and app-action steps published by admins; **13** automations that will fail: report only; **14** commission once per opportunity and partner; **15 + 17** per-step webhook mode "wait" (stop on failure, keep earlier steps) or "background" (outbox, retries), nested "wait" inside "Run another automation" accepted (N2); **16** queue events over the per-minute limit; **19** unsubscribe link in automation emails; **22** suspension rules; N1 journeys launched by admins or Marketing = Full.
 - Round 1 (3 Oct 2026): form/automation archive and delete limited to the creator or an admin; builder Steps tab; draft autosave, explicit Publish, versions (decision 29).
 - Voice-bot decision 26 (27 Oct 2026): the five unwired steps (distribute lead/opportunity, calculate_commission, award_points, evaluate_badges) left for later — **the 14 Dec UI review found execution branches for all five in `automations-postgres.ts` (U01 DONE-SOURCE)**; runtime behaviour not certified.
@@ -24,12 +25,14 @@ Workflow automations (AutomationV2 builder at `/dashboard/automations-v2`) trigg
 
 | Item | Status | Release |
 |---|---|---|
+| **Fewer technical words (27 Dec 2026):** the first step on the canvas says when the automation starts ("New lead", never `LEAD_CREATED`; `stepName` in `src/components/automations/trigger-types.ts`); recommended actions choose the list, owner and stage by name instead of an ID; the empty start box in task deadlines shows "Not tracked" in full | implemented locally | not committed |
 | Triggers wired into lead/opportunity/activity create/update; AutomationV2 builder; enrolment (0032) | deployed | Jul–Oct 2026 |
 | Phase A A3 (engine, webhooks wait/background, event backlog, migrations 0154–0156), FIX-A batch | deployed | `c606f5e` |
 | B18/B19 system automations | deployed | `c606f5e` |
 | WP-3N workflow integration (0202), engagement jobs | deployed | `sha-7eafaae` |
 | MF-02: Frequency limits page wording covers automations | production accepted (`05c5c97`, 22 Dec) | owner browser checks passed 22 Dec |
 | **Step picker and assignment rule (23–24 Dec 2026):** "Add automation step" has a search box and nine groups in two columns (`step-groups.ts`); the assignment rule window has five tabs and no inner scroll; its bin is "Archive" | deployed 25 Dec 2026 (`b0b244f`) | [UI_REVIEW_2](../UI_REVIEW_2_2026-12-23.md#build-status) |
+| **Assignment rules count open records only (27 Dec 2026):** "Fewest open records" and the maximum per person leave out closed records; a team's working hours also hold for people who are only on its team page list; Agent capacity is followed, and the test run says why a person was passed over. `distribution-engine.ts`, `scripts/assignment-capacity-smoke.ts`, `tests/distribution-engine-postgres.test.ts` | implemented locally, locally tested | — |
 
 ## Pending
 

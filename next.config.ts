@@ -93,6 +93,8 @@ const nextConfig: NextConfig = {
       { source: "/:path((?!f/|public-form/|api/integrations/telephony/agent-panel/frame).*)*", headers: SECURITY_HEADERS },
       { source: "/f/:slug*", headers: EMBEDDABLE_FORM_HEADERS },
       { source: "/public-form/:id*", headers: EMBEDDABLE_FORM_HEADERS },
+      // Help pictures: their address carries a version, so a browser can keep them.
+      { source: "/help/:picture.webp", has: [{ type: "query", key: "v" }], headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
     ];
   },
   // Moved pages (src/lib/legacy-routes.ts). A config redirect answers before any layout or guard

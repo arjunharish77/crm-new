@@ -85,7 +85,7 @@ New campaign › WhatsApp › Send through "Your WhatsApp account" (the default 
 
 - Chat access is the lead's: `read` to see, `write` to send. Only the lead's owner is notified (workspace admins when there is no owner). Chats without a lead show to admins and users who see all leads.
 - A customer is known by Meta's user ID, phone number, or both. A number two leads share is never guessed; the chat stays unlinked.
-- STOP adds a suppression (`STOP reply`) and START lifts only that. The lead's Do not WhatsApp flag isn't changed by either.
+- STOP adds a suppression (`STOP reply`) and START lifts only that, and what a privacy deletion kept (`Privacy request`, 27 Dec 2026). The lead's Do not WhatsApp flag isn't changed by either.
 - Notifications have no message text, and neither do Activity rows, audit lines or a campaign's recipients.
 - A message is sent once. If Meta's answer is lost it is marked not confirmed and never repeated automatically. A message that waited over 24 hours is closed as too late. A template message is sent a second time by itself only after a refusal that is certainly Meta's own (its own error code) of a message that used a kept upload: the file is uploaded again and the message goes once more. An answer from something in between never leads to a second send. The time one process holds a message grows with the number of files it has to upload.
 - An automation message that can't be sent (Do not WhatsApp, STOP, no phone, an empty blank) is the step's result, and the run carries on.

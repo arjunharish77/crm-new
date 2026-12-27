@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
@@ -21,7 +22,9 @@ import { RecordPicker, type PickedRecord } from "@/components/common/record-pick
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { humanizeEnum } from "@/lib/display/status";
 
-type TeamMember = { id: string; userId: string; role: string | null; joinedAt: string; user: { id: string; name: string; email: string } | null };
+// The team's two lists in one: people whose main team it is (set on their user account) and people
+// added on this page (isListed). A person can be in both.
+type TeamMember = { id: string; userId: string; role: string | null; joinedAt: string | null; isMainTeam: boolean; isListed: boolean; user: { id: string; name: string; email: string } | null };
 type TeamDetail = {
     id: string; name: string; description: string | null; department: string | null;
     timezone: string; isActive: boolean; members: TeamMember[]; memberCount: number;
@@ -162,7 +165,9 @@ export default function TeamDetailPage() {
         const name = member.user?.name || member.user?.email || "this user";
         const ok = await confirm({
             title: `Remove ${name} from ${team.name}?`,
-            description: "They keep their account and records; they just stop counting as part of this team.",
+            description: member.isMainTeam
+                ? `This takes them off the list kept here. ${team.name} stays their main team; to change that, edit their account in Users.`
+                : "They keep their account and records; they just stop counting as part of this team.",
             confirmLabel: "Remove member",
             destructive: true,
         });
@@ -229,7 +234,13 @@ export default function TeamDetailPage() {
 
             <Card className="min-w-0 overflow-hidden py-0">
                 <CardContent className="p-0">
-                    <h2 className="border-b px-3 py-2 text-sm font-semibold">Members ({team.memberCount})</h2>
+                    <div className="border-b px-3 py-2">
+                        <h2 className="text-sm font-semibold">Members ({team.memberCount})</h2>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                            Main team is set on the person&apos;s account in <Link href="/dashboard/settings/access/users" className="text-primary hover:underline">Users</Link>. It decides which records they see and their working hours.
+                            Also in this team means they were added here. It never changes which records they see. Its working hours count only for people with no main team.
+                        </p>
+                    </div>
                     {team.members.length === 0 ? (
                         <EmptyState
                             variant="inline"
@@ -243,6 +254,7 @@ export default function TeamDetailPage() {
                             <TableHeader>
                                 <TableRow>
                                     <TableHead>Name</TableHead>
+                                    <TableHead>In this team as</TableHead>
                                     <TableHead>Role</TableHead>
                                     <TableHead>Leads owned</TableHead>
                                     <TableHead>Opportunities</TableHead>
@@ -258,6 +270,7 @@ export default function TeamDetailPage() {
                                     return (
                                         <TableRow key={member.id}>
                                             <TableCell className="font-medium">{member.user?.name ?? "Unknown"}</TableCell>
+                                            <TableCell data-label="In this team as"><StatusBadge tone={member.isMainTeam ? "info" : "neutral"} label={member.isMainTeam ? "Main team" : "Also in this team"} /></TableCell>
                                             <TableCell data-label="Role" className="text-xs text-muted-foreground">{member.role ? humanizeEnum(member.role) : "Member"}</TableCell>
                                             <TableCell data-label="Leads owned">{row?.leadsOwned ?? 0}</TableCell>
                                             <TableCell data-label="Opportunities">{row?.opportunitiesOwned ?? 0}</TableCell>
@@ -265,18 +278,20 @@ export default function TeamDetailPage() {
                                             <TableCell data-label="Activities">{row?.activitiesCreated ?? 0}</TableCell>
                                             <TableCell data-label="Conversion rate">{row?.conversionRate !== null && row?.conversionRate !== undefined ? `${(row.conversionRate * 100).toFixed(1)}%` : "—"}</TableCell>
                                             <TableCell className="text-right">
-                                                <Button
-                                                    variant="ghost"
-                                                    size="sm"
-                                                    className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                                                    aria-label={`Remove ${member.user?.name ?? "member"} from ${team.name}`}
-                                                    isLoading={removingUserId === member.userId}
-                                                    disabled={removingUserId === member.userId}
-                                                    onClick={() => removeMember(member)}
-                                                >
-                                                    {removingUserId === member.userId ? null : <UserMinus className="size-4" />}
-                                                    Remove
-                                                </Button>
+                                                {member.isListed ? (
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                                        aria-label={`Remove ${member.user?.name ?? "member"} from ${team.name}`}
+                                                        isLoading={removingUserId === member.userId}
+                                                        disabled={removingUserId === member.userId}
+                                                        onClick={() => removeMember(member)}
+                                                    >
+                                                        {removingUserId === member.userId ? null : <UserMinus className="size-4" />}
+                                                        Remove
+                                                    </Button>
+                                                ) : null}
                                             </TableCell>
                                         </TableRow>
                                     );
@@ -291,7 +306,7 @@ export default function TeamDetailPage() {
                 open={addOpen}
                 teamId={team.id}
                 teamName={team.name}
-                memberUserIds={team.members.map((member) => member.userId)}
+                memberUserIds={team.members.filter((member) => member.isListed).map((member) => member.userId)}
                 onClose={() => setAddOpen(false)}
                 onAdded={(name) => {
                     setAddOpen(false);

@@ -30,6 +30,7 @@ import { useArchiveActions } from "@/hooks/use-archive-actions";
 import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
 import { ArchivedItemsSection } from "@/components/common/archived-items-section";
 import { audienceLabel, eventLabel } from "@/lib/display/labels";
+import { LEADERBOARD_RANGE_LABEL, RANGE_OF_PERIOD, leaderboardAudience, partnersNamedOnLeaderboard, type LeaderboardAudience } from "@/lib/gamification";
 
 const TRIGGER_EVENT_TYPES = [
     "LEAD_CREATED",
@@ -532,8 +533,10 @@ export default function GamificationSettingsPage() {
                         </Card>
                     ) },
                     { id: "levels", label: "Levels", content: settings.levels.length === 0 ? (
-                        <EmptyState variant="inline" title="No levels yet" description="A level is reached at a number of points." />
+                        <EmptyState variant="inline" title="No levels yet" description="A level is reached at a number of points. Without levels, none are shown." />
                     ) : (
+                        <div className="space-y-2">
+                        <p className="text-xs text-muted-foreground">Shown on My points and the leaderboard. A level counts every point a person has earned. Spending points on rewards doesn&apos;t lower it.</p>
                         <Card className="max-w-3xl gap-0 overflow-hidden py-0">
                             <Table>
                                 <TableHeader>
@@ -563,44 +566,38 @@ export default function GamificationSettingsPage() {
                                 </TableBody>
                             </Table>
                         </Card>
+                        </div>
                     ) },
                     { id: "leaderboard", label: "Leaderboard", content: (
                         <Card className={panel}>
-                            <Section layout="split" title="What it shows" description="Who is ranked, and over what time.">
+                            <Section layout="split" title="What it shows" description="Who is ranked, and the period it opens with. People can switch to another period.">
                                 <div className="flex flex-wrap gap-x-5 gap-y-3">
                                     <div className={field}>
-                                        <Label htmlFor="gamification-field-1">Scope</Label>
-                                        <Select value={settings.leaderboardConfig.scope ?? "INTERNAL"} onValueChange={(value) => setLeaderboard({ scope: value as any })}>
+                                        <Label htmlFor="gamification-field-1">Who is ranked</Label>
+                                        <Select value={leaderboardAudience(settings.leaderboardConfig)} onValueChange={(value) => setLeaderboard({ scope: value as LeaderboardAudience, includePartners: value !== "INTERNAL" })}>
                                             <SelectTrigger id="gamification-field-1" className="w-44"><SelectValue /></SelectTrigger>
                                             <SelectContent>
                                                 <SelectItem value="INTERNAL">Staff only</SelectItem>
                                                 <SelectItem value="PARTNER">Partners only</SelectItem>
-                                                <SelectItem value="ALL">Everyone</SelectItem>
+                                                <SelectItem value="ALL">Staff and partners</SelectItem>
                                             </SelectContent>
                                         </Select>
                                     </div>
                                     <div className={field}>
-                                        <Label htmlFor="gamification-field-2">Period</Label>
+                                        <Label htmlFor="gamification-field-2">Opens with</Label>
                                         <Select value={settings.leaderboardConfig.period ?? "MONTHLY"} onValueChange={(value) => setLeaderboard({ period: value as any })}>
                                             <SelectTrigger id="gamification-field-2" className="w-44"><SelectValue /></SelectTrigger>
                                             <SelectContent>
-                                                <SelectItem value="WEEKLY">Weekly</SelectItem>
-                                                <SelectItem value="MONTHLY">Monthly</SelectItem>
-                                                <SelectItem value="QUARTERLY">Quarterly</SelectItem>
-                                                <SelectItem value="ALL_TIME">All time</SelectItem>
+                                                {Object.entries(RANGE_OF_PERIOD).map(([period, range]) => <SelectItem key={period} value={period}>{LEADERBOARD_RANGE_LABEL[range]}</SelectItem>)}
                                             </SelectContent>
                                         </Select>
                                     </div>
                                 </div>
                             </Section>
-                            <Section layout="split" title="Partners" description="Whether partners are ranked, and whether their names show.">
+                            <Section layout="split" title="Partners" description="When they are ranked. Partners never see the leaderboard themselves.">
                                 <label className="flex items-center gap-2 text-sm">
-                                    <Switch checked={!!settings.leaderboardConfig.includePartners} onCheckedChange={(checked) => setLeaderboard({ includePartners: checked })} />
-                                    Include partners
-                                </label>
-                                <label className="flex items-center gap-2 text-sm">
-                                    <Switch checked={!!settings.leaderboardConfig.anonymizePartners} onCheckedChange={(checked) => setLeaderboard({ anonymizePartners: checked })} />
-                                    Anonymize partners
+                                    <Switch checked={!partnersNamedOnLeaderboard(settings.leaderboardConfig)} disabled={leaderboardAudience(settings.leaderboardConfig) === "INTERNAL"} onCheckedChange={(checked) => setLeaderboard({ anonymizePartners: checked })} />
+                                    Hide the names of partners (&quot;Partner 1&quot;)
                                 </label>
                             </Section>
                         </Card>
@@ -659,6 +656,7 @@ export default function GamificationSettingsPage() {
                                         <Input id="gamification-field-5" type="number" className="w-28" value={settings.antiGamingRules.requireManagerReviewAbovePoints ?? 0} onChange={(e) => setGuardrail({ requireManagerReviewAbovePoints: Number(e.target.value) || 0 })} />
                                     </div>
                                 </div>
+                                <p className="text-xs text-muted-foreground">A rule that gives more points than the review limit waits in Approvals for a yes from the person&apos;s manager or a workspace admin. A yes gives all its points, also above the daily cap.</p>
                             </Section>
                         </Card>
                     ) },
@@ -786,7 +784,7 @@ export default function GamificationSettingsPage() {
                     </div>
                     <ConditionBuilder
                         title="Award conditions"
-                        description="Optional CRM filters. All selected values are dropdown-backed wherever the app knows the possible values."
+                        description="Optional. Points are given only when the record fits these conditions."
                         fields={conditionFields}
                         conditions={ruleForm.conditions}
                         logic={ruleForm.conditionLogic}
@@ -837,7 +835,7 @@ export default function GamificationSettingsPage() {
                         <Input id="gamification-field-15" value={badgeForm.description} onChange={(e) => setBadgeForm((f) => ({ ...f, description: e.target.value }))} />
                     </div>
                     <div className="space-y-2">
-                        <Label htmlFor="gamification-field-16">Counts What counts</Label>
+                        <Label htmlFor="gamification-field-16">What counts</Label>
                         <Select value={badgeForm.eventType} onValueChange={(v) => setBadgeForm((f) => ({ ...f, eventType: v }))}>
                             <SelectTrigger id="gamification-field-16" className="w-full">
                                 <SelectValue />
@@ -848,8 +846,7 @@ export default function GamificationSettingsPage() {
                         </Select>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                        Counts EARNED points-ledger entries for this event — make sure a Point Rule above awards points
-                        on it, or this badge will never accumulate.
+                        Counts how often the person got points for this. Add a point rule for the same thing, or nobody can earn this badge.
                     </p>
                     <div className="grid gap-4 sm:grid-cols-2">
                         <div className="space-y-2">

@@ -109,9 +109,9 @@ export function PermissionMatrix({ permissions, recordAccess, onChange }: Permis
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                        <SelectItem value="OWN">Owned Records Only (Standard Rep)</SelectItem>
-                        <SelectItem value="TEAM">Team Records (Group Manager)</SelectItem>
-                        <SelectItem value="ALL">All Records (Tenant Admin)</SelectItem>
+                        <SelectItem value="OWN">Own records only</SelectItem>
+                        <SelectItem value="TEAM">Team records</SelectItem>
+                        <SelectItem value="ALL">All records</SelectItem>
                     </SelectContent>
                 </Select>
             </div>

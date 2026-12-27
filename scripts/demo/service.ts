@@ -3,7 +3,7 @@ import { createApplication, saveApplicationEligibility, transitionApplication } 
 import { addCommentToCase, createCaseForTenant, updateCaseForTenant } from "../../src/lib/repositories/cases-postgres";
 import { createKnowledgeBaseArticleVersion, createKnowledgeBaseCategoryForTenant } from "../../src/lib/repositories/knowledge-base-postgres";
 import { int, pick, type Rng } from "./data";
-import { istAt, sql } from "./db";
+import { istAt, istPast, sql } from "./db";
 import type { SeededLead } from "./leads";
 import type { SeededOpportunity } from "./opportunities";
 import type { DemoPeople } from "./people";
@@ -63,7 +63,7 @@ export async function seedApplications(people: DemoPeople, setup: DemoSetup, lea
         if (target === "Fee paid") await move("Fee paid", "First-semester fee received");
 
         // Raw (a): spread the application's history over its weeks.
-        await sql(`update "Application" set "createdAt" = $1, "updatedAt" = $1 where id = $2`, [istAt(startedDaysAgo, 11, index % 60), applicationId]);
+        await sql(`update "Application" set "createdAt" = $1, "updatedAt" = $1 where id = $2`, [istPast(startedDaysAgo, 11, index % 60), applicationId]);
         const history = await sql<{ id: string }>(`select id from "ApplicationStageHistory" where "applicationId" = $1 order by "changedAt", id`, [applicationId]);
         for (const [step, row] of history.entries()) await sql(`update "ApplicationStageHistory" set "changedAt" = $1 where id = $2`, [istAt(Math.max(1, startedDaysAgo - step * 4), 12, step * 7), row.id]);
     }
@@ -86,7 +86,7 @@ export async function seedCases(people: DemoPeople, setup: DemoSetup, leads: See
         const [subject, type] = CASE_SUBJECTS[index % CASE_SUBJECTS.length];
         const priority = state === "breached" ? pick(rng, ["High", "Urgent"] as const) : pick(rng, ["Low", "Medium", "Medium", "High"] as const);
         // P5 fills the requester (name, email, phone) from the lead.
-        const created: any = await createCaseForTenant(head, { subject, description: `${subject}. Raised by ${lead.name.split(" ")[0]} over the phone.`, typeId: types[type], priorityId: priorities[priority], queueId, relatedLeadId: lead.id, relatedOpportunityId: opportunity?.id ?? null });
+        const created: any = await createCaseForTenant(head, { subject, description: `${subject}${/[.?!]$/.test(subject) ? "" : "."} Raised by ${lead.name} over the phone.`, typeId: types[type], priorityId: priorities[priority], queueId, relatedLeadId: lead.id, relatedOpportunityId: opportunity?.id ?? null });
         const responseMinutes = priority === "Urgent" ? 30 : 60;
         const resolutionMinutes = priority === "Urgent" ? 240 : 1440;
         // Breached: well past due. At risk: answered, with the resolution due in about 40 minutes.

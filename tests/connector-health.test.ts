@@ -74,7 +74,7 @@ describe("getConnectorHealthForTenant", () => {
   it("reports database error when the ping throws", async () => {
     dbMocks.queryOne.mockRejectedValueOnce(new Error("connection refused"));
     const checks = await getConnectorHealthForTenant(user);
-    expect(byKey(checks, "database")).toMatchObject({ status: "error", detail: "connection refused" });
+    expect(byKey(checks, "database")).toMatchObject({ status: "error", label: "Database", detail: expect.stringMatching(/^It isn't answering now/) });
   });
 
   it("reports redis and all four worker queues as not_configured when REDIS_URL is unset", async () => {
@@ -139,7 +139,7 @@ describe("getConnectorHealthForTenant", () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const checks = await getConnectorHealthForTenant(user);
-    expect(byKey(checks, "ml_service")).toMatchObject({ status: "not_configured", detail: "Model scoring is switched off (MODEL_SCORING_ENABLED)" });
+    expect(byKey(checks, "ml_service")).toMatchObject({ status: "not_configured", detail: "Switched off for this CRM." });
     expect(fetchMock).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
@@ -156,18 +156,18 @@ describe("getConnectorHealthForTenant", () => {
     vi.unstubAllGlobals();
   });
 
-  it("probes s3 storage with HeadBucket and reports the bucket", async () => {
+  it("probes s3 storage with HeadBucket and says files work, without the bucket", async () => {
     storageMocks.getFileStorageDriver.mockReturnValue("s3");
     s3Mocks.probeS3Bucket.mockResolvedValueOnce({ bucket: "crm-app-files", region: "ap-south-1" });
     const checks = await getConnectorHealthForTenant(user);
-    expect(byKey(checks, "storage")).toMatchObject({ status: "ok", detail: "Driver: s3 (crm-app-files, ap-south-1)" });
+    expect(byKey(checks, "storage")).toMatchObject({ status: "ok", detail: "Files can be saved and opened." });
   });
 
   it("reports s3 storage as an error when the bucket can't be reached", async () => {
     storageMocks.getFileStorageDriver.mockReturnValue("s3");
     s3Mocks.probeS3Bucket.mockRejectedValueOnce(new Error("S3_STORAGE_NOT_CONFIGURED:FILE_STORAGE_S3_BUCKET"));
     const checks = await getConnectorHealthForTenant(user);
-    expect(byKey(checks, "storage")).toMatchObject({ status: "error", detail: expect.stringContaining("FILE_STORAGE_S3_BUCKET") });
+    expect(byKey(checks, "storage")).toMatchObject({ status: "error", detail: expect.stringMatching(/^It isn't answering now/) });
   });
 
   it("reports a communication channel as not_configured with no provider row", async () => {
@@ -199,12 +199,32 @@ describe("getConnectorHealthForTenant", () => {
   it("reports webhooks as ok when at least one is active", async () => {
     crmMocks.listWebhooksForTenant.mockResolvedValue([{ id: "wh-1", isActive: true }, { id: "wh-2", isActive: false }]);
     const checks = await getConnectorHealthForTenant(user);
-    expect(byKey(checks, "webhooks")).toMatchObject({ status: "ok", detail: "1 of 2 subscription(s) active" });
+    expect(byKey(checks, "webhooks")).toMatchObject({ status: "ok", detail: "1 of 2 switched on" });
   });
 
   it("reports telephony as ok only when configured and active", async () => {
     crmMocks.getTelephonySettingsForTenant.mockResolvedValue({ config: { provider: "twilio" }, isActive: true });
     const checks = await getConnectorHealthForTenant(user);
     expect(byKey(checks, "telephony")).toMatchObject({ status: "ok" });
+  });
+
+  // Owner, 27 Dec 2026: an admin reads which part it is and what to do, never a folder, an address or a setting's name.
+  it("never shows a server's folder, address, setting or product name", async () => {
+    const technical = /REDIS|BullMQ|_URL|_ENABLED|Postgres|SMTP|S3|bucket|ECONN|\/tmp|\/var|127\.0|Driver|queue/i;
+    const words = (checks: any[]) => checks.map((check) => `${check.label} ${check.detail ?? ""}`).join("\n");
+    storageMocks.getFileStorageDriver.mockReturnValue("local");
+    expect(words(await getConnectorHealthForTenant(user))).not.toMatch(technical);
+    process.env.REDIS_URL = "redis://localhost:6379";
+    process.env.MODEL_SCORING_ENABLED = "true";
+    expect(words(await getConnectorHealthForTenant(user))).not.toMatch(technical);
+    process.env.ML_SERVICE_URL = "http://127.0.0.1:1";
+    dbMocks.queryOne.mockRejectedValue(new Error("connect ECONNREFUSED 127.0.0.1:5432"));
+    jobQueueMocks.getQueueByClass.mockImplementation(() => { throw new Error("connect ECONNREFUSED redis"); });
+    storageMocks.getFileStorageDriver.mockReturnValue("s3");
+    s3Mocks.probeS3Bucket.mockRejectedValue(new Error("S3_STORAGE_NOT_CONFIGURED:FILE_STORAGE_S3_BUCKET"));
+    const checks = await getConnectorHealthForTenant(user);
+    expect(checks.filter((check) => check.status === "error")).toHaveLength(8);
+    expect(words(checks)).not.toMatch(technical);
+    s3Mocks.probeS3Bucket.mockReset();
   });
 });

@@ -70,7 +70,12 @@ function AgentAvailabilitySettingsPageContent() {
 
     return (
         <div className="min-w-0">
-            <PageHeader title="Agent capacity" description="Who can take calls, when, and how much work they get. Changes save as you make them." />
+            <PageHeader title="Agent capacity" description="Who can take calls, when, and how much work the CRM gives them by itself. Changes save as you make them." />
+            {/* Owner decision, 27 Dec 2026 (lib/server/agent-limits.ts applies it). */}
+            <p className="mb-3 max-w-3xl text-sm text-muted-foreground">
+                Working hours and the two limits count when the CRM chooses a person by itself: assignment rules, auto-assign in a task queue, new cases in a case queue, incoming calls and a voice bot&apos;s hand-over.
+                People can still make calls, and be given work, by hand. If nobody is free, the limits are ignored. An empty box means no limit. Hours are in your workspace&apos;s time zone.
+            </p>
 
             {loading ? (
                 <p className="text-sm text-muted-foreground">Loading…</p>

@@ -55,7 +55,7 @@ const SEARCH_USERS_FROM = 9;
 
 const STRATEGY_HELP: Record<string, string> = {
     ROUND_ROBIN: "Each new record goes to the next person in turn.",
-    LOAD_BASED: "Each new record goes to the person with the fewest open records.",
+    LOAD_BASED: "Each new record goes to the person with the fewest open records. Closed records don't count.",
     SKILL_BASED: "People take turns among those who have every skill listed under Limits.",
     WEIGHTED: "People take turns, and a person with a bigger share gets more records.",
     STICKY_TO_OWNER: "Goes to the person who already owns the related record: the lead's owner for an opportunity, or the owner of a lead with the same email for a new lead. If that person isn't among the people chosen here, people take turns instead.",
@@ -703,7 +703,7 @@ export function RuleBuilder({ open, setOpen, rule, rules, onSave }: RuleBuilderP
 
                         <TabsContent value="limits" className="mt-0 space-y-3">
                             <p className="text-xs text-muted-foreground">
-                                All optional. People marked unavailable in their profile are always skipped; these limits come on top of that.
+                                All optional. People marked unavailable in their profile are always skipped; these limits come on top of that. The working hours and limits in Settings › Agent capacity count here too.
                             </p>
                             <div className="grid gap-3 sm:grid-cols-2">
                                 <div className="space-y-1.5">
@@ -717,7 +717,7 @@ export function RuleBuilder({ open, setOpen, rule, rules, onSave }: RuleBuilderP
                                         onChange={(e) => setConfig({ ...config, maxAssignmentsPerUser: e.target.value ? Number(e.target.value) : undefined })}
                                     />
                                     <p className="text-xs text-muted-foreground">
-                                        If everyone is already at this number, the limit is ignored for that record so it is still assigned.
+                                        Closed records don&apos;t count. If everyone is already at this number, the limit is ignored for that record so it is still assigned.
                                     </p>
                                 </div>
                                 <div className="space-y-1.5">

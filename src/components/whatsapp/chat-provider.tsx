@@ -86,7 +86,7 @@ export function WhatsAppChatProvider({ children }: { children: React.ReactNode }
                     {open ? <ChatAboutContext.Provider value={about}><ChatWindow chatId={chatId} onChat={setChatId} onClose={close} numbers={state.numbers} canSend={state.canSend} isAdmin={state.isAdmin} onRead={load} /></ChatAboutContext.Provider> : null}
                     <button
                         ref={button} type="button" aria-label={label} title={label} aria-expanded={open} aria-controls="whatsapp-window" onClick={() => setOpen((current) => !current)} onPointerEnter={preloadChatWindow} onFocus={preloadChatWindow}
-                        className={cn("fixed bottom-20 right-4 z-40 flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-dialog transition hover:brightness-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 md:bottom-4", open && "max-md:hidden")}
+                        className={cn("fixed bottom-20 right-4 xl:right-[calc(1rem+var(--help-panel,0px))] z-40 flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-dialog transition hover:brightness-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 md:bottom-4", open && "max-md:hidden")}
                     >
                         {open ? <X className="size-5" aria-hidden /> : <MessageCircle className="size-6" aria-hidden />}
                         {unread && !open ? (

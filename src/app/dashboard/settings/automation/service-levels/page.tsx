@@ -107,10 +107,10 @@ export default function TaskSlaPoliciesSettingsPage() {
                                         <TableRow key={priority} aria-label={`${shown.label} priority`}>
                                             <TableCell><StatusBadge tone={shown.tone} label={shown.label} /></TableCell>
                                             <TableCell className="py-1">
-                                                <Input type="number" min={0} className="w-24" placeholder="Not tracked" value={row.firstActionMinutes} aria-label={`${shown.label}: start within (minutes)`} onChange={(event) => updateRow(priority, { firstActionMinutes: event.target.value })} />
+                                                <Input type="number" min={0} className="w-32" placeholder="Not tracked" value={row.firstActionMinutes} aria-label={`${shown.label}: start within (minutes)`} onChange={(event) => updateRow(priority, { firstActionMinutes: event.target.value })} />
                                             </TableCell>
                                             <TableCell className="py-1">
-                                                <Input type="number" min={0} className="w-24" placeholder="Due date" value={row.completionMinutes} aria-label={`${shown.label}: finish within (minutes)`} onChange={(event) => updateRow(priority, { completionMinutes: event.target.value })} />
+                                                <Input type="number" min={0} className="w-32" placeholder="Due date" value={row.completionMinutes} aria-label={`${shown.label}: finish within (minutes)`} onChange={(event) => updateRow(priority, { completionMinutes: event.target.value })} />
                                             </TableCell>
                                             <TableCell>
                                                 <Switch checked={row.isActive} onCheckedChange={(checked) => updateRow(priority, { isActive: checked })} aria-label={`Use the ${shown.label.toLowerCase()} priority deadlines`} />

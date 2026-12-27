@@ -14,7 +14,11 @@ export async function runPrivacyDeleteForLead(user: TenantUser, leadId: string) 
   return pgPrivacy.runPrivacyDeleteForLead(user, leadId);
 }
 
-export async function createPrivacyRequestForContact(user: TenantUser, input: { contactEmail?: string; type?: "EXPORT" | "DELETE" }) {
+export async function findPrivacyLeadsForContact(user: TenantUser, input: { contactEmail?: unknown }) {
+  return pgPrivacy.findPrivacyLeadsForContact(user, input);
+}
+
+export async function createPrivacyRequestForContact(user: TenantUser, input: { contactEmail?: unknown; type?: unknown; leadIds?: unknown }) {
   return pgPrivacy.createPrivacyRequestForContact(user, input);
 }
 

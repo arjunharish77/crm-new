@@ -17,19 +17,22 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useUrlState } from "@/hooks/use-url-state";
 import { formatCount } from "@/lib/display/format";
+import { LEADERBOARD_RANGES, LEADERBOARD_RANGE_LABEL, type LeaderboardAudience, type LeaderboardRange } from "@/lib/gamification";
 import { cn } from "@/lib/utils";
 
 type LeaderboardRow = {
-    userId?: string;
+    // Empty for a partner whose name the workspace hides.
+    userId?: string | null;
     teamId?: string;
     name?: string;
     teamName?: string;
     email?: string | null;
     points: number;
+    level?: { name: string; color: string | null } | null;
 };
+type Leaderboard = { range: LeaderboardRange; audience: LeaderboardAudience; entries: LeaderboardRow[] };
 
-const RANGES = ["7", "30", "90", "all"] as const;
-const RANGE_LABEL: Record<(typeof RANGES)[number], string> = { "7": "7 days", "30": "30 days", "90": "90 days", all: "All time" };
+const WHO: Record<LeaderboardAudience, string> = { INTERNAL: "Staff, ranked by points.", PARTNER: "Partners, ranked by points.", ALL: "Staff and partners, ranked by points." };
 const SCOPES = ["INDIVIDUAL", "TEAM"] as const;
 // The top three get a trophy in these colours (with the rank as text too).
 const TROPHY_TONE = ["text-amber-500", "text-slate-400", "text-orange-700"];
@@ -40,8 +43,9 @@ export default function LeaderboardPage() {
     const { user } = useAuth();
     const gamificationEnabled = useFeature("gamificationEnabled");
     const [scope, setScope] = useUrlState<(typeof SCOPES)[number]>("scope", "INDIVIDUAL", { allowed: SCOPES });
-    const [range, setRange] = useUrlState<(typeof RANGES)[number]>("range", "30", { allowed: RANGES });
-    const [rows, setRows] = useState<LeaderboardRow[]>([]);
+    // Empty until somebody chooses: the board opens with the period from the workspace's settings.
+    const [range, setRange] = useUrlState<LeaderboardRange | "">("range", "", { allowed: LEADERBOARD_RANGES });
+    const [board, setBoard] = useState<Leaderboard | null>(null);
     const [loading, setLoading] = useState(true);
     const [failed, setFailed] = useState(false);
 
@@ -55,14 +59,8 @@ export default function LeaderboardPage() {
         setLoading(true);
         setFailed(false);
         try {
-            const params = new URLSearchParams({ scope });
-            if (range !== "all") {
-                const from = new Date();
-                from.setDate(from.getDate() - Number(range));
-                params.set("from", from.toISOString());
-            }
-            const data = await apiFetch<LeaderboardRow[]>(`/gamification/leaderboard?${params.toString()}`, { signal });
-            setRows(Array.isArray(data) ? data : []);
+            const params = new URLSearchParams({ scope, ...(range ? { range } : {}) });
+            setBoard(await apiFetch<Leaderboard>(`/gamification/leaderboard?${params.toString()}`, { signal }));
         } catch {
             if (!signal.aborted) setFailed(true);
         } finally {
@@ -75,18 +73,19 @@ export default function LeaderboardPage() {
         return <EmptyState title="Gamification isn't turned on" description="Ask an admin to turn on the Gamification module." />;
     }
 
-    const isMine = (row: LeaderboardRow) => (scope === "INDIVIDUAL" ? row.userId === user?.id : !!row.teamId && row.teamId === (user as any)?.teamId);
+    const rows = board?.entries ?? [];
+    const isMine = (row: LeaderboardRow) => (scope === "INDIVIDUAL" ? !!row.userId && row.userId === user?.id : !!row.teamId && row.teamId === (user as any)?.teamId);
 
     return (
         <div className="min-w-0 max-w-[1080px]">
             <PageHeader
                 title="Leaderboard"
-                description="Ranked by points earned."
+                description={board ? WHO[board.audience] : undefined}
                 secondaryActions={<Button variant="outline" asChild><Link href="/dashboard/my-points">My points</Link></Button>}
             />
             <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <SegmentedControl label="Rank" value={scope} onChange={setScope} options={[{ value: "INDIVIDUAL", label: "People" }, { value: "TEAM", label: "Teams" }]} />
-                <SegmentedControl label="Period" value={range} onChange={setRange} options={RANGES.map((value) => ({ value, label: RANGE_LABEL[value] }))} />
+                <SegmentedControl label="Period" value={range || board?.range || ""} onChange={setRange} options={LEADERBOARD_RANGES.map((value) => ({ value, label: LEADERBOARD_RANGE_LABEL[value] }))} />
             </div>
 
             {loading ? (
@@ -96,6 +95,7 @@ export default function LeaderboardPage() {
             ) : rows.length === 0 ? (
                 <EmptyState icon={<Trophy />} title="No points yet in this period" description="Rankings appear once points are awarded. Try a longer period." />
             ) : (
+                <>
                 <ol className="divide-y rounded-xl border bg-card">
                     {rows.map((row, index) => {
                         const mine = isMine(row);
@@ -116,11 +116,21 @@ export default function LeaderboardPage() {
                                     </div>
                                     {row.email ? <div className="truncate text-xs text-muted-foreground">{row.email}</div> : null}
                                 </div>
+                                {row.level ? (
+                                    <span className="flex min-w-0 max-w-28 items-center gap-1.5 text-xs text-muted-foreground sm:max-w-48" title={row.level.name}>
+                                        <span className="size-2.5 shrink-0 rounded-full border" style={{ backgroundColor: row.level.color ?? "transparent" }} aria-hidden />
+                                        <span className="truncate"><span className="sr-only">Level </span>{row.level.name}</span>
+                                    </span>
+                                ) : null}
                                 <span className="shrink-0 text-sm font-semibold tabular-nums">{formatCount(row.points)} pts</span>
                             </li>
                         );
                     })}
                 </ol>
+                <p className="mt-2 text-xs text-muted-foreground">
+                    Points spent on rewards in this period are taken off.{rows.some((row) => row.level) ? " A level counts every point a person ever earned." : ""}
+                </p>
+                </>
             )}
         </div>
     );

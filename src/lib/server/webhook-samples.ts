@@ -25,7 +25,7 @@ const OPPORTUNITY_ID = "opp_sample_1";
 
 const SAMPLE_LEAD = sampleRecord(
   LEAD_COLUMNS,
-  { duplicateWarnings: [], phoneReviewReason: null, phoneCountryCode: "+91", phoneNational: "9876543210", id: LEAD_ID, name: "Asha Verma", email: "asha@example.com", phone: "+919876543210", company: "Example Traders", source: "Website", status: "New", score: 40, tags: ["priority"], createdBy: "user_sample_1", createdAt: WHEN, updatedAt: WHEN, ownerId: "user_sample_1", doNotEmail: false, doNotCall: false, doNotSms: false, doNotWhatsapp: false },
+  { duplicateWarnings: [], phoneReviewReason: null, phoneCountryCode: "+91", phoneNational: "1234567890", id: LEAD_ID, name: "Demo Student 1", email: "demo.student1@example.com", phone: "+911234567890", company: "Example Traders", source: "Website", status: "New", score: 40, tags: ["priority"], createdBy: "user_sample_1", createdAt: WHEN, updatedAt: WHEN, ownerId: "user_sample_1", doNotEmail: false, doNotCall: false, doNotSms: false, doNotWhatsapp: false },
   { customFields: { city: "Pune" }, customFieldLabels: { city: "City" }, assignedUserId: "user_sample_1", predictiveScore: null, pendingNbaCount: 0 },
 );
 
@@ -41,19 +41,19 @@ const SAMPLE_ACTIVITY = sampleRecord(
   {
     duration: null, customFields: {}, customFieldLabels: {}, type: { id: "acttype_sample_1", name: "Call" },
     user: { id: "user_sample_1", name: "Ravi Nair", email: "ravi@example.com" },
-    lead: { id: LEAD_ID, name: "Asha Verma", email: "asha@example.com", company: "Example Traders", status: "New", source: "Website", score: 40, ownerId: "user_sample_1", createdAt: WHEN, updatedAt: WHEN },
+    lead: { id: LEAD_ID, name: "Demo Student 1", email: "demo.student1@example.com", company: "Example Traders", status: "New", source: "Website", score: 40, ownerId: "user_sample_1", createdAt: WHEN, updatedAt: WHEN },
     opportunity: null, auditEvents: [],
   },
 );
 
 const SAMPLE_TASK = sampleRecord(
   TASK_COLUMNS,
-  { id: "task_sample_1", tenantId: TENANT, title: "Call Asha back", description: null, status: "OPEN", priority: "MEDIUM", ownerId: "user_sample_1", createdBy: "user_sample_1", leadId: LEAD_ID, dueAt: WHEN, requireCompletionNote: false, metadata: {}, createdAt: WHEN, updatedAt: WHEN },
+  { id: "task_sample_1", tenantId: TENANT, title: "Call Demo Student 1 back", description: null, status: "OPEN", priority: "MEDIUM", ownerId: "user_sample_1", createdBy: "user_sample_1", leadId: LEAD_ID, dueAt: WHEN, requireCompletionNote: false, metadata: {}, createdAt: WHEN, updatedAt: WHEN },
   { taskId: "task_sample_1" },
 );
 
 const SAMPLE_CASE = sampleRecord(CASE_COLUMNS, {
-  id: "case_sample_1", tenantId: TENANT, caseNumber: "CS-1001", subject: "Cannot log in", description: "The customer cannot reset their password.", typeId: "casetype_sample_1", statusId: "casestatus_sample_1", priorityId: "casepriority_sample_1", queueId: "casequeue_sample_1", ownerId: "user_sample_1", requesterName: "Asha Verma", requesterEmail: "asha@example.com", requesterPhone: "+919876543210", relatedLeadId: LEAD_ID, firstResponseDueAt: WHEN, resolutionDueAt: WHEN, reopenedCount: 0, slaPausedTotalMinutes: 0, createdBy: "user_sample_1", createdAt: WHEN, updatedAt: WHEN,
+  id: "case_sample_1", tenantId: TENANT, caseNumber: "CS-1001", subject: "Cannot log in", description: "The customer cannot reset their password.", typeId: "casetype_sample_1", statusId: "casestatus_sample_1", priorityId: "casepriority_sample_1", queueId: "casequeue_sample_1", ownerId: "user_sample_1", requesterName: "Demo Student 1", requesterEmail: "demo.student1@example.com", requesterPhone: "+911234567890", relatedLeadId: LEAD_ID, firstResponseDueAt: WHEN, resolutionDueAt: WHEN, reopenedCount: 0, slaPausedTotalMinutes: 0, createdBy: "user_sample_1", createdAt: WHEN, updatedAt: WHEN,
 });
 
 function communicationSample(eventType: "SENT" | "FAILED"): Record<string, unknown> {

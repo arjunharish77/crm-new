@@ -32,19 +32,29 @@ export function WorkspaceBrandingProvider({ children }: { children: React.ReactN
   return <BrandingContext.Provider value={value}>{children}</BrandingContext.Provider>;
 }
 
-export function usePublicTenantBranding() {
+/** The signed-in person's workspace, for a link to a page that shows its logo without a sign-in. */
+export const useWorkspaceBranding = () => useContext(BrandingContext).branding;
+
+/** `rememberAs`: keeps the workspace named in the address for the rest of the visit (the help centre). */
+export function usePublicTenantBranding(rememberAs?: string) {
   const [branding, setBranding] = useState<PublicTenantBranding | null>(null);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     const controller = new AbortController();
-    const key = new URLSearchParams(window.location.search).get("workspace");
+    let key = new URLSearchParams(window.location.search).get("workspace");
+    if (rememberAs) {
+      try {
+        if (key) window.sessionStorage.setItem(rememberAs, key);
+        else key = window.sessionStorage.getItem(rememberAs);
+      } catch { /* storage is off: the standard logo */ }
+    }
     fetch(`/api/public/branding${key ? `?workspace=${encodeURIComponent(key)}` : ""}`, { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
       .then(value => { if (!controller.signal.aborted) setBranding(value?.displayName ? value : null); })
       .catch(() => undefined)
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, []);
+  }, [rememberAs]);
   return { branding, loading };
 }
 

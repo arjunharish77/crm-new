@@ -17,6 +17,8 @@ const opportunitiesRepoMocks = vi.hoisted(() => ({ getOpportunityForTenant: vi.f
 const telephonyWebhookMocks = vi.hoisted(() => ({ checkTelephonyComplianceForCall: vi.fn().mockResolvedValue({ allowed: true }) }));
 
 vi.mock("@/lib/db/query", () => dbMocks);
+const txMocks = vi.hoisted(() => ({ query: vi.fn() }));
+vi.mock("@/lib/db/transaction", () => ({ withTransaction: async (_user: unknown, run: (tx: unknown) => Promise<unknown>) => run(txMocks) }));
 vi.mock("@/lib/server/crm", () => crmMocks);
 vi.mock("@/lib/server/marketing-journeys", () => journeyMocks);
 vi.mock("@/lib/repositories/leads-postgres", () => leadsRepoMocks);
@@ -38,6 +40,7 @@ import {
   recordCallCampaignAttemptOutcome,
   assertCanLogCampaignMemberOutcome,
   campaignMemberOutcomeAllowed,
+  CAMPAIGN_DIALLING_MESSAGES,
   CAMPAIGN_MEMBER_MESSAGES,
 } from "@/lib/server/call-campaigns";
 
@@ -58,8 +61,10 @@ describe("call campaigns", () => {
     dbMocks.query.mockReset().mockResolvedValue([]);
     dbMocks.queryOne.mockReset();
     dbMocks.execute.mockReset().mockResolvedValue(1);
+    txMocks.query.mockReset().mockResolvedValue({ rows: [], rowCount: 0 });
     crmMocks.createAuditLog.mockReset().mockResolvedValue(undefined);
     journeyMocks.state.audienceBatches = [];
+    journeyMocks.forEachJourneyAudienceBatch.mockClear();
     leadsRepoMocks.getLeadForTenant.mockReset();
     opportunitiesRepoMocks.getOpportunityForTenant.mockReset();
     telephonyWebhookMocks.checkTelephonyComplianceForCall.mockReset().mockResolvedValue({ allowed: true });
@@ -145,6 +150,50 @@ describe("call campaigns", () => {
     });
   });
 
+  // Owner decision (27 Dec 2026): a changed audience is saved, and the people follow it.
+  describe("changing the audience", () => {
+    const existing = { id: "camp-1", name: "Old", status: "PAUSED", dialledBy: "PEOPLE", voiceBotId: null, module: "LEAD", audienceType: "MANUAL", audienceConfig: { recordIds: ["lead-1", "lead-2"] } };
+    const inCampaign = (people: number) => dbMocks.queryOne.mockResolvedValueOnce(existing).mockResolvedValueOnce({ people });
+
+    it("saves the new audience, and says how many joined and left", async () => {
+      inCampaign(2);
+      journeyMocks.state.audienceBatches = [["lead-2", "lead-3"]];
+      dbMocks.queryOne.mockResolvedValueOnce({ ...existing, audienceType: "LEAD_LIST" });
+      dbMocks.execute.mockReset().mockResolvedValueOnce(0).mockResolvedValueOnce(4).mockResolvedValueOnce(3);
+
+      const saved = await updateCallCampaignForTenant(admin, "camp-1", { module: "LEAD", audienceType: "LEAD_LIST", audienceConfig: { leadListId: "list-1" } });
+
+      expect(saved.audienceChange).toEqual({ joined: 3, left: 4 });
+      const update = dbMocks.queryOne.mock.calls[2];
+      expect(update[0]).toContain('"audienceType"');
+      expect(update[1]).toEqual(expect.arrayContaining(["LEAD_LIST", { leadListId: "list-1" }]));
+      const left = dbMocks.execute.mock.calls[1];
+      expect(left[0]).toContain("status = 'PENDING'"); // only people nobody has called yet
+      expect(left[1]).toEqual(["tenant-a", "camp-1", ["lead-2", "lead-3"]]);
+      expect(JSON.stringify(crmMocks.createAuditLog.mock.calls[0][5])).toContain('"joined":3');
+    });
+
+    it("leaves the people alone when the audience is the same", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce(existing).mockResolvedValueOnce(existing);
+      const saved = await updateCallCampaignForTenant(admin, "camp-1", { name: "New", module: "LEAD", audienceType: "MANUAL", audienceConfig: { recordIds: ["lead-2", "lead-1"] } });
+      expect(saved.audienceChange).toBeUndefined();
+      expect(journeyMocks.forEachJourneyAudienceBatch).not.toHaveBeenCalled();
+      expect(dbMocks.execute).not.toHaveBeenCalled();
+    });
+
+    it("changes nothing when the new audience is empty, unchosen, or of the other module", async () => {
+      inCampaign(2);
+      await expect(updateCallCampaignForTenant(admin, "camp-1", { audienceType: "LEAD_LIST", audienceConfig: { leadListId: "empty" } })).rejects.toThrow("CAMPAIGN_AUDIENCE_EMPTY");
+      dbMocks.queryOne.mockReset().mockResolvedValueOnce(existing);
+      await expect(updateCallCampaignForTenant(admin, "camp-1", { audienceType: "SAVED_VIEW", audienceConfig: { savedViewId: "" } })).rejects.toThrow("CAMPAIGN_AUDIENCE_REQUIRED");
+      dbMocks.queryOne.mockReset();
+      inCampaign(2);
+      await expect(updateCallCampaignForTenant(admin, "camp-1", { module: "OPPORTUNITY" })).rejects.toThrow("CAMPAIGN_MODULE_LOCKED");
+      expect(dbMocks.execute).not.toHaveBeenCalled();
+      expect(CAMPAIGN_DIALLING_MESSAGES.CAMPAIGN_AUDIENCE_EMPTY).toMatch(/nothing was changed/i);
+    });
+  });
+
   describe("deleteCallCampaignForTenant", () => {
     it("throws FORBIDDEN for a non-admin caller", async () => {
       await expect(deleteCallCampaignForTenant(rep, "camp-1")).rejects.toThrow("FORBIDDEN");
@@ -209,10 +258,12 @@ describe("call campaigns", () => {
       await expect(getCallCampaignAnalyticsForTenant(admin, "camp-1")).rejects.toThrow("CALL_CAMPAIGN_NOT_FOUND");
     });
 
-    it("computes contact rate and average attempts", async () => {
+    // Owner decision (27 Dec 2026): Reached doesn't count unanswered calls, whatever outcome was saved.
+    it("counts as reached only people who answered, and gives average attempts", async () => {
       dbMocks.queryOne
         .mockResolvedValueOnce({ createdAt: "2026-01-01T00:00:00.000Z" })
-        .mockResolvedValueOnce({ avgAttempts: "1.5", totalAttempts: "6" });
+        .mockResolvedValueOnce({ avgAttempts: "1.5", totalAttempts: "6" })
+        .mockResolvedValueOnce({ reached: 1 });
       dbMocks.query
         .mockResolvedValueOnce([
           { status: "COMPLETED", count: 3 },
@@ -222,7 +273,8 @@ describe("call campaigns", () => {
 
       const analytics = await getCallCampaignAnalyticsForTenant(admin, "camp-1");
 
-      expect(analytics.contactRate).toBe(75);
+      expect(analytics.reached).toBe(1);
+      expect(analytics.contactRate).toBe(25);
       expect(analytics.avgAttempts).toBe(1.5);
       expect(analytics.dispositionBreakdown).toEqual([{ outcomeName: "Interested", count: 3 }]);
     });

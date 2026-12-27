@@ -241,7 +241,7 @@ function InboundDialog({ row, onClose, onSaved }: { row: InboundAddress | null; 
                 {INBOUND_CHANNELS.map((item) => <SelectItem key={item} value={item}>{channelLabel(item)}</SelectItem>)}
             </SelectField>
             <FormField id="case-inbound-address" label={channel === "EMAIL" ? "Email address" : "Number"} required error={error}>
-                <Input autoFocus value={address} placeholder={channel === "EMAIL" ? "support@yourcompany.com" : "+919876543210"} onChange={(event) => { setAddress(event.target.value); setError(null); }} />
+                <Input autoFocus value={address} placeholder={channel === "EMAIL" ? "support@yourcompany.com" : "+911234567890"} onChange={(event) => { setAddress(event.target.value); setError(null); }} />
             </FormField>
         </DeskDialog>
     );

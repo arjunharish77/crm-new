@@ -1,3 +1,4 @@
+import { formatWorkspaceDate, formatWorkspaceDateTime } from "@/lib/date-format";
 import { humanizeEnum } from "@/lib/display/status";
 
 // How the audit log and My activity say what happened (UI review 23 Dec 2026, S5): "Ananya created
@@ -64,6 +65,7 @@ const NOUNS: Record<string, string> = {
   DISTRIBUTION_RULE_SET: "assignment rule",
   EXPORT_REQUEST: "export",
   GAMIFICATION_POINTS_LEDGER: "points",
+  GAMIFICATION_POINTS_REVIEW: "points for approval",
   GAMIFICATION_REDEMPTION: "reward claim",
   GAMIFICATION_RULE: "points rule",
   GAMIFICATION_SETTINGS: "points settings",
@@ -365,21 +367,47 @@ export function auditHref(row: AuditRow, viewer: { isAdmin: boolean }): string |
   return viewer.isAdmin ? ADMIN_PAGES[type] ?? null : null;
 }
 
-/** The change as field rows (label, before, after), for the detail view. */
-export function auditFieldChanges(changes: { before?: unknown; after?: unknown; diff?: unknown } | null | undefined): Array<{ field: string; label: string; before: string; after: string }> {
-  const object = (value: unknown) => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
+type Names = Record<string, string>;
+type Values = Record<string, unknown>;
+const isObject = (value: unknown): value is Values => !!value && typeof value === "object" && !Array.isArray(value);
+const hasPair = (value: unknown): value is { before?: unknown; after?: unknown } => isObject(value) && ("before" in value || "after" in value);
+
+/**
+ * The change as field rows (label, before, after), for the detail view. A setting made of parts shows the parts that
+ * changed ("Working hours › Start"), and an ID shows the name in `names`, so nobody has to read stored data. The
+ * stored data itself is under Technical details.
+ */
+export function auditFieldChanges(changes: { before?: unknown; after?: unknown; diff?: unknown } | null | undefined, names: Names = {}): Array<{ field: string; label: string; before: string; after: string }> {
+  const object = (value: unknown): Values => (isObject(value) ? value : {});
   const diff = object(changes?.diff);
-  const pairs = Object.entries(diff).filter(([, value]) => value && typeof value === "object" && !Array.isArray(value) && ("before" in (value as object) || "after" in (value as object))) as Array<[string, { before?: unknown; after?: unknown }]>;
   const before = object(changes?.before);
   const after = object(changes?.after);
-  const rows = pairs.length
+  const pairs = Object.entries(diff).filter(([, value]) => hasPair(value)) as Array<[string, { before?: unknown; after?: unknown }]>;
+  const saved = pairs.length
     ? pairs.map(([field, value]) => ({ field, before: value.before, after: value.after }))
     : [...new Set([...Object.keys(before), ...Object.keys(after)])].map((field) => ({ field, before: before[field], after: after[field] }));
-  return rows
-    .filter((row) => !HIDDEN_FIELDS.has(row.field) && JSON.stringify(row.before ?? null) !== JSON.stringify(row.after ?? null))
-    .map((row) => ({ field: row.field, label: fieldLabel(row.field), before: plainValue(row.before), after: plainValue(row.after) }));
+  // Some entries keep only facts beside the change ("Added leads: 3 items"); who made the change is said elsewhere.
+  const facts = Object.entries(diff)
+    .filter(([field, value]) => !hasPair(value) && !SOURCE_FIELDS.has(field) && !saved.some((row) => row.field === field))
+    .map(([field, value]) => ({ field, before: undefined as unknown, after: value }));
+  return [...saved, ...facts]
+    .filter((row) => !HIDDEN_FIELDS.has(row.field) && !same(row.before, row.after))
+    .flatMap((row) => parts(row.field, fieldLabel(row.field), row.before, row.after))
+    .map((row) => ({ field: row.field, label: row.label, before: plainValue(row.before, row.key, names), after: plainValue(row.after, row.key, names) }));
 }
 
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+type Part = { field: string; key: string; label: string; before: unknown; after: unknown };
+function parts(field: string, label: string, before: unknown, after: unknown, depth = 0): Part[] {
+  const key = field.split(".").at(-1) ?? field;
+  if (depth > 2 || !isObject(before) || !isObject(after)) return [{ field, key, label, before, after }];
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .filter((name) => !HIDDEN_FIELDS.has(name) && !same(before[name], after[name]))
+    .flatMap((name) => parts(`${field}.${name}`, `${label} › ${fieldLabel(name)}`, before[name], after[name], depth + 1));
+}
+
+const SOURCE_FIELDS = new Set(["source", "automationId", "executionId", "ruleId", "apiKeyId", "impersonatedBy"]);
 const HIDDEN_FIELDS = new Set(["id", "tenantId", "createdAt", "updatedAt", "deletedAt", "deletedBy", "createdBy", "updatedBy", "hash", "objectId"]);
 
 /** "ownerId" -> "Owner", "conversionProbability" -> "Conversion probability". */
@@ -388,14 +416,50 @@ export function fieldLabel(field: string): string {
   return humanizeEnum(words.toUpperCase());
 }
 
-function plainValue(value: unknown): string {
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+// A single word in capitals can be a name ("MBA"), so it is read as a code only in a field that holds codes.
+const CODE_FIELD = /(status|type|types|priority|channel|level|mode|access|visibility|scope|method|action|operator|logic|provider|state|direction|events?)$/i;
+const SHOWN_PARTS = 6;
+
+/** Every ID inside a saved change, to look their names up. */
+export function idsInChange(value: unknown, found: Set<string> = new Set()): Set<string> {
+  if (typeof value === "string") { if (UUID.test(value)) found.add(value); }
+  else if (value && typeof value === "object") for (const item of Object.values(value)) idsInChange(item, found);
+  return found;
+}
+
+function plainValue(value: unknown, field: string, names: Names, depth = 0): string {
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (Array.isArray(value)) return value.every((item) => typeof item !== "object") ? value.join(", ") || "—" : `${value.length} item${value.length === 1 ? "" : "s"}`;
-  if (typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    const name = record.name ?? record.title ?? record.label;
-    return typeof name === "string" && name ? name : JSON.stringify(value);
+  if (Array.isArray(value)) {
+    const items = `${value.length} item${value.length === 1 ? "" : "s"}`;
+    if (!value.length) return "—";
+    if (value.some((item) => item && typeof item === "object")) {
+      const labels = value.map((item) => (isObject(item) ? ownName(item) : null));
+      return labels.every(Boolean) ? labels.join(", ") : items;
+    }
+    // A list of records without names says how many, not a row of IDs.
+    if (value.some((item) => typeof item === "string" && UUID.test(item) && !names[item])) return items;
+    return value.map((item) => plainValue(item, field, names, depth + 1)).join(", ");
   }
-  return String(value);
+  if (isObject(value)) {
+    const name = ownName(value);
+    if (name) return name;
+    const entries = Object.entries(value).filter(([key, item]) => !HIDDEN_FIELDS.has(key) && item !== null && item !== undefined && item !== "");
+    if (!entries.length) return "—";
+    if (depth > 1) return `${entries.length} value${entries.length === 1 ? "" : "s"}`;
+    const shown = entries.slice(0, SHOWN_PARTS).map(([key, item]) => `${fieldLabel(key)}: ${plainValue(item, key, names, depth + 1)}`);
+    return shown.join("; ") + (entries.length > SHOWN_PARTS ? `; and ${entries.length - SHOWN_PARTS} more` : "");
+  }
+  const text = String(value);
+  if (UUID.test(text)) return names[text] ?? "An item without a name";
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text)) return formatWorkspaceDateTime(text);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return formatWorkspaceDate(text);
+  if (/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(text) || (CODE_FIELD.test(field) && /^[A-Z]{3,}$/.test(text))) return humanizeEnum(text);
+  return text;
+}
+
+function ownName(value: Values): string | null {
+  const name = value.name ?? value.title ?? value.label;
+  return typeof name === "string" && name.trim() ? name : null;
 }

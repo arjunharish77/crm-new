@@ -293,8 +293,9 @@ export function checkCsvText(fileName: string, text: string): CsvCheck {
 /** A sample file for the module: every field as a column, with example values in the first row. */
 export function buildSampleCsv(fields: ImportFieldOption[]): string {
     const example = (field: ImportFieldOption) => {
-        if (field.key === "name") return "Asha Verma";
-        if (field.key === "email") return "asha@example.com";
+        if (field.key === "name") return "Demo Student 1";
+        if (field.key === "email") return "demo.student1@example.com";
+        // A number the import accepts: the example row can be imported as it is.
         if (field.key === "phone") return "+919876543210";
         if (field.key === "title") return "Annual plan";
         if (field.type === "Yes/No") return "no";

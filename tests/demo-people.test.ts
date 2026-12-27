@@ -4,7 +4,7 @@ import { canUseApplications } from "@/lib/application-access";
 import { DEFAULT_SECURITY_POLICY } from "@/lib/server/security-policy";
 import { checkDemoPassword, DEMO_ROLE_PERMISSIONS, demoPeopleSpec } from "../scripts/demo/people";
 import { DEFAULT_DEMO_PASSWORD, DEMO_WORKSPACE } from "../scripts/demo/config";
-import { istAt } from "../scripts/demo/db";
+import { istAt, istPast } from "../scripts/demo/db";
 
 const actor = (key: keyof typeof DEMO_ROLE_PERMISSIONS) => ({ id: "u", tenantId: "t", role: { permissions: DEMO_ROLE_PERMISSIONS[key] } });
 
@@ -36,5 +36,11 @@ describe("demo people", () => {
   it("istAt gives the IST wall-clock time", () => {
     const value = new Date(istAt(0, 10, 30));
     expect((value.getUTCHours() * 60 + value.getUTCMinutes())).toBe(5 * 60); // 10:30 IST = 05:00 UTC
+  });
+  it("istPast never gives a time that is still to come, and keeps the order of the day", () => {
+    const today = [9, 12, 19, 23].map((hour) => new Date(istPast(0, hour, 59)).getTime());
+    expect(Math.max(...today)).toBeLessThanOrEqual(Date.now());
+    expect([...today].sort((a, b) => a - b)).toEqual(today);
+    expect(istPast(3, 9, 5)).toBe(istAt(3, 9, 5));
   });
 });

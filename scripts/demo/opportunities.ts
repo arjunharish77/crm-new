@@ -1,6 +1,6 @@
 import { createOpportunityForTenant } from "../../src/lib/repositories/opportunities-postgres";
 import { PROGRAM_FEES, type OpportunitySpec } from "./data";
-import { istAt, sql } from "./db";
+import { istPast, sql } from "./db";
 import type { SeededLead } from "./leads";
 import type { DemoPeople, DemoPersonKey } from "./people";
 import type { DemoSetup } from "./setup";
@@ -30,7 +30,7 @@ export async function seedOpportunities(people: DemoPeople, setup: DemoSetup, le
         });
         const path = stagePath(spec.stageIndex);
         const days = stageTimeline(spec.createdDaysAgo, path.length);
-        const at = (step: number) => istAt(days[step], 10 + ((index + step) % 8), (index * 11) % 60);
+        const at = (step: number) => istPast(days[step], 10 + ((index + step) % 8), (index * 11) % 60);
         const finalStageId = pipeline.stageIds[path[path.length - 1]];
         const closed = spec.stageIndex >= 5;
         const changedBy = lead.ownerKey === "partner" ? admin.id : lead.ownerId;

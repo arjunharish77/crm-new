@@ -64,14 +64,14 @@ type HelpRow = { token: string; description: string; example: string; alias?: bo
 type CustomPhoneField = { object: "lead" | "opportunity"; key: string; label: string };
 
 const EXAMPLES: Record<PhoneTokenVariant | "base", [string, string]> = {
-  base: ["in the format chosen for this setting", "+91-9876543210"],
-  e164: ["E.164, no separators", "+919876543210"],
-  dashed: ["country code, dash, national number", "+91-9876543210"],
-  digits: ["digits only, with country code", "919876543210"],
-  national: ["national number only", "9876543210"],
+  base: ["in the format chosen for this setting", "+91-1234567890"],
+  e164: ["E.164, no separators", "+911234567890"],
+  dashed: ["country code, dash, national number", "+91-1234567890"],
+  digits: ["digits only, with country code", "911234567890"],
+  national: ["national number only", "1234567890"],
   countryCode: ["country code with plus", "+91"],
   countryCodeDigits: ["country code digits only", "91"],
-  nationalDial: ["national number with trunk 0", "09876543210"],
+  nationalDial: ["national number with trunk 0", "01234567890"],
 };
 
 function rowsFor(base: string, label: string): HelpRow[] {
@@ -87,8 +87,8 @@ function rowsFor(base: string, label: string): HelpRow[] {
 // Non-phone merge fields for the click-to-call request, the disposition push and the Test tab.
 export const TELEPHONY_TOKEN_HELP: HelpRow[] = [
   { token: "{{lead.id}}", description: "CRM lead id", example: "3f2a9c1e-..." },
-  { token: "{{lead.name}}", description: "Lead name", example: "Asha Rao" },
-  { token: "{{lead.email}}", description: "Lead email", example: "asha@example.com" },
+  { token: "{{lead.name}}", description: "Lead name", example: "Demo Student 1" },
+  { token: "{{lead.email}}", description: "Lead email", example: "demo.student1@example.com" },
   { token: "{{lead.status}}", description: "Lead status", example: "NEW" },
   { token: "{{owner.name}}", description: "Name of the lead's owner", example: "Meera" },
   { token: "{{agent.userId}}", description: "CRM user id of the rep placing the call", example: "8c1d2b7a-..." },

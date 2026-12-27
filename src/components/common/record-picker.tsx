@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { withArticle } from "@/lib/display/article";
 import { Check, ChevronsUpDown, Loader2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -163,7 +164,7 @@ export function RecordPicker({
                     disabled={disabled}
                     className={cn("w-full justify-between border-input px-3 font-normal aria-invalid:border-destructive", className)}
                 >
-                    <span className={cn("truncate", !selected && "text-subtle-foreground")}>{selected?.label ?? placeholder ?? `Choose a ${noun}`}</span>
+                    <span className={cn("truncate", !selected && "text-subtle-foreground")}>{selected?.label ?? placeholder ?? `Choose ${withArticle(noun)}`}</span>
                     <ChevronsUpDown className="size-4 shrink-0 opacity-60" />
                 </Button>
             </PopoverTrigger>
@@ -289,7 +290,7 @@ export function RecordMultiPicker({ entity, value, onChange, id, placeholder, ma
                 keepSelection={false}
                 allowClear={false}
                 disabled={value.length >= max}
-                placeholder={placeholder ?? `Add a ${entity}`}
+                placeholder={placeholder ?? `Add ${withArticle(entity)}`}
                 onChange={(picked, record) => {
                     if (!picked) return;
                     if (record) setLabels((current) => ({ ...current, [picked]: record.label }));

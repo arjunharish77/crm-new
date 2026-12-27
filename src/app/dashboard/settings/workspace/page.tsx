@@ -33,9 +33,9 @@ const TIME_ZONES = [
 const CURRENCIES = [["INR", "INR — Indian rupee"], ["USD", "USD — US dollar"], ["EUR", "EUR — Euro"], ["GBP", "GBP — British pound"], ["JPY", "JPY — Japanese yen"]] as const;
 
 const PHONE_DISPLAY_CHOICES: [PhoneDisplayFormat, string][] = [
-    ["DASHED", "Country code - number (+91-9876543210)"],
-    ["E164", "International (+919876543210)"],
-    ["DIGITS", "Digits only (919876543210)"],
+    ["DASHED", "Country code - number (+91-1234567890)"],
+    ["E164", "International (+911234567890)"],
+    ["DIGITS", "Digits only (911234567890)"],
 ];
 
 const EMPTY: WorkspaceSettings = { companyName: "", timezone: DEFAULT_WORKSPACE_TIME_ZONE, currency: "INR", defaultPhoneCountry: "IN", phoneDisplayFormat: "DASHED" };

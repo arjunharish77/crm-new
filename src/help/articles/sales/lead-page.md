@@ -1,0 +1,67 @@
+---
+title: The lead page
+summary: Everything about one person on one page, and what each part is for.
+for: Everyone who works with leads
+order: 40
+screens: /dashboard/leads/[id]
+keywords: lead detail, open lead, student page, timeline, tabs, details, contact, history, share, favourites
+related: sales/update-lead, sales/log-activity, calls/make-a-call
+---
+This page shows one person and everything that happened with them. Read it before you call, so you don't ask Demo Student 1 the same question twice.
+
+1. Open **Leads** and press a name.
+   ![The lead page with its main parts marked](sales-lead-page)
+2. Read the newest lines under **Activity**.
+3. Call, write or add a note from the same page.
+
+## The marked parts
+
+1. **Status**: where the lead is now. The owner is next to it. See [change a lead](sales/update-lead).
+2. **Add**: a note, a task, an activity, an opportunity, a case or an application.
+3. **The three dots**: edit, share, add to favourites and more.
+4. **Contact**: press the email to write, or **Call** to phone.
+5. **The tabs**: the full story, sorted by subject.
+
+The large buttons at the top are for the things you do most: [email](messages/send-email), [WhatsApp](messages/whatsapp-chat) and, after a call, [Disposition](calls/call-outcomes).
+
+## On the left
+
+- **Next task**: the open task that is due first.
+- **Lead Details**: the facts your admin chose to show here.
+- **Can be contacted**: if this line says no email or no calls instead, respect it.
+- **Call Script**: what to say on the call, if your workspace has one.
+
+## The tabs
+
+| Tab | What you find |
+|---|---|
+| **Activity** | Calls, messages, notes and visits, newest first. Press a line to read all of it |
+| **Details** | Every field of this lead |
+| **Opportunities** | What this person may buy. See [opportunities](sales/opportunities) |
+| **Tasks** | What still has to be done |
+| **Applications** | Applications for a programme, with documents |
+| **Cases** | Questions and complaints |
+| **Communications** | Messages sent to and received from this person |
+| **History** | Who changed which field, and when |
+
+Some tabs are missing when your workspace or your role doesn't have that part.
+
+## More actions
+
+The three dots open this list. You only see what your role allows.
+
+![The three dots on a lead, as an admin sees them](sales-lead-more)
+
+## Common questions
+
+### How do I find an old call or note?
+
+On **Activity**, choose a type instead of **All types**, or a period instead of **Any time**. At the end of the list, press **Load older activity**.
+
+### Why does the phone or email say Hidden?
+
+Your role may not see that field. You may still be able to call: the CRM dials without showing the number.
+
+### Does it work on a phone?
+
+Yes. The most used buttons are then at the bottom of the screen.

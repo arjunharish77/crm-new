@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const dbMocks = vi.hoisted(() => ({ query: vi.fn(), queryOne: vi.fn(), execute: vi.fn() }));
 const crmMocks = vi.hoisted(() => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
+const keepMocks = vi.hoisted(() => ({ keepDoNotContact: vi.fn().mockResolvedValue(0) }));
 const storageMocks = vi.hoisted(() => ({
   writePrivateFile: vi.fn().mockResolvedValue({ storageKey: "privacy-exports/tenant-a/req-1/file.json", bucket: "privacy-exports", driver: "local", byteSize: 42, checksum: "abc", contentType: "application/json" }),
   readPrivateFile: vi.fn().mockResolvedValue(Buffer.from("{}")),
@@ -10,6 +11,7 @@ const storageMocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/db/query", () => dbMocks);
 vi.mock("@/lib/server/crm", () => crmMocks);
+vi.mock("@/lib/server/privacy-do-not-contact", () => keepMocks);
 vi.mock("@/lib/storage/file-storage", () => storageMocks);
 
 import {
@@ -37,20 +39,62 @@ describe("createPrivacyRequestForContact", () => {
     await expect(createPrivacyRequestForContact(user, { type: "EXPORT" })).rejects.toThrow("CONTACT_EMAIL_REQUIRED");
   });
 
+  const inLists = (...leads: Record<string, unknown>[]) => dbMocks.query.mockImplementation((sql: string) => Promise.resolve(sql.includes("with recursive found") ? leads : []));
+  const touched = () => dbMocks.execute.mock.calls.length;
+
   it("throws NO_MATCHING_RECORD when no lead matches the email", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce(null);
     await expect(createPrivacyRequestForContact(user, { contactEmail: "nobody@x.com", type: "EXPORT" })).rejects.toThrow("NO_MATCHING_RECORD");
   });
 
-  it("resolves the matching lead by lowercased email and dispatches to export by default", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce({ id: "lead-1" }); // email lookup
-    dbMocks.queryOne.mockResolvedValueOnce(leadRow()); // runPrivacyExportForLead's own lead fetch
-    dbMocks.queryOne.mockResolvedValueOnce({ id: "req-1", status: "PROCESSING" }); // insertPrivacyRequest
+  it("looks the leads up by the email in small letters, without spaces around it, in this workspace only", async () => {
+    inLists(leadRow());
+    dbMocks.queryOne.mockResolvedValue({ id: "req-1", status: "PROCESSING" });
+    await createPrivacyRequestForContact(user, { contactEmail: " JANE@X.COM " });
+    expect(dbMocks.query.mock.calls[0][1]).toEqual(["tenant-a", "jane@x.com"]);
+  });
 
-    await createPrivacyRequestForContact(user, { contactEmail: "JANE@X.COM" });
+  it("puts every lead with the email into one export", async () => {
+    storageMocks.writePrivateFile.mockClear();
+    inLists(leadRow(), leadRow({ id: "lead-2" }));
+    dbMocks.queryOne.mockResolvedValue({ id: "req-1", status: "PROCESSING" });
+    await createPrivacyRequestForContact(user, { contactEmail: "jane@x.com" });
+    expect(storageMocks.writePrivateFile).toHaveBeenCalledTimes(1);
+    const file = JSON.parse(storageMocks.writePrivateFile.mock.calls[0][1].toString());
+    expect(file.leads.map((bundle: any) => bundle.lead.id)).toEqual(["lead-1", "lead-2"]);
+  });
 
-    const lookupCall = dbMocks.queryOne.mock.calls[0];
-    expect(lookupCall[1]).toEqual(["tenant-a", "jane@x.com"]);
+  it.each([undefined, [], "lead-1", [null]])("refuses a deletion without the leads the person confirmed (%j)", async (leadIds) => {
+    inLists(leadRow());
+    await expect(createPrivacyRequestForContact(user, { contactEmail: "jane@x.com", type: "DELETE", leadIds })).rejects.toThrow("PRIVACY_LEADS_NOT_CONFIRMED");
+    expect(touched()).toBe(0);
+  });
+
+  it.each([[["lead-1"]], [["lead-1", "lead-2", "lead-3"]], [["lead-1", "lead-3"]]])("deletes nothing when the leads aren't the confirmed ones any more (%j)", async (leadIds) => {
+    inLists(leadRow(), leadRow({ id: "lead-2" }));
+    await expect(createPrivacyRequestForContact(user, { contactEmail: "jane@x.com", type: "DELETE", leadIds })).rejects.toThrow("PRIVACY_LEADS_CHANGED");
+    expect(touched()).toBe(0);
+    expect(dbMocks.queryOne).not.toHaveBeenCalled();
+  });
+
+  it("refuses a deletion while impersonating before it reads anything", async () => {
+    await expect(createPrivacyRequestForContact({ ...user, isImpersonating: true }, { contactEmail: "jane@x.com", type: "DELETE", leadIds: ["lead-1"] })).rejects.toThrow("IMPERSONATION_BLOCKED:privacy_delete");
+    expect(dbMocks.query).not.toHaveBeenCalled();
+  });
+
+  it("refuses an address that is on too many leads to be one person's", async () => {
+    inLists(...Array.from({ length: 101 }, (_, index) => leadRow({ id: `lead-${index}` })));
+    await expect(createPrivacyRequestForContact(user, { contactEmail: "none@x.com", type: "EXPORT" })).rejects.toThrow("PRIVACY_TOO_MANY_LEADS");
+  });
+
+  it("goes on with the other leads when one fails, and says which", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    inLists(leadRow(), leadRow({ id: "lead-2" }));
+    dbMocks.queryOne.mockImplementation((sql: string, values: unknown[]) => Promise.resolve(sql.includes('from "Lead"') ? leadRow({ id: values[1] }) : { id: `req-${values[3]}` }));
+    dbMocks.execute.mockImplementation((sql: string, values: unknown[]) => (sql.includes('delete from "Task"') && values[1] === "lead-1" ? Promise.reject(new Error("connection lost")) : Promise.resolve(0)));
+    const result = await createPrivacyRequestForContact(user, { contactEmail: "jane@x.com", type: "DELETE", leadIds: ["lead-2", "lead-1"] });
+    expect(result.status).toBe("PARTIAL");
+    expect(result.leads.map((lead) => [lead.id, lead.status])).toEqual([["lead-1", "FAILED"], ["lead-2", "COMPLETED"]]);
+    logged.mockRestore();
   });
 });
 
@@ -157,6 +201,25 @@ describe("runPrivacyDeleteForLead", () => {
     );
   });
 
+  // Owner decision 27 Dec 2026: the person's "don't contact" outlives the deletion.
+  it("keeps the person's don't contact before anything is deleted, and counts it", async () => {
+    dbMocks.queryOne.mockResolvedValueOnce(leadRow({ doNotEmail: true })).mockResolvedValueOnce({ id: "req-1", status: "PROCESSING" });
+    dbMocks.query.mockImplementation((sql: string) => Promise.resolve(sql.includes('select id from "Opportunity"') ? [{ id: "opp-1" }] : []));
+    keepMocks.keepDoNotContact.mockClear().mockResolvedValueOnce(1);
+    await runPrivacyDeleteForLead(user, "lead-1");
+    expect(keepMocks.keepDoNotContact).toHaveBeenCalledWith(user, "tenant-a", expect.objectContaining({ id: "lead-1", doNotEmail: true }), ["opp-1"]);
+    expect(keepMocks.keepDoNotContact.mock.invocationCallOrder[0]).toBeLessThan(dbMocks.execute.mock.invocationCallOrder[0]);
+    expect(dbMocks.execute.mock.calls.some((call) => String(call[0]).includes('delete from "CommunicationSuppression"'))).toBe(false);
+    expect(crmMocks.createAuditLog.mock.calls[0][6]).toMatchObject({ doNotContactKept: 1 });
+  });
+
+  it("deletes nothing when the don't contact couldn't be kept", async () => {
+    dbMocks.queryOne.mockResolvedValueOnce(leadRow()).mockResolvedValueOnce({ id: "req-1", status: "PROCESSING" });
+    keepMocks.keepDoNotContact.mockRejectedValueOnce(new Error("connection lost"));
+    await expect(runPrivacyDeleteForLead(user, "lead-1")).rejects.toThrow("connection lost");
+    expect(dbMocks.execute.mock.calls.some((call) => String(call[0]).includes("delete from"))).toBe(false);
+  });
+
   // Old parked minor (phase B ledger): the files were removed first, so a stop part-way left rows
   // pointing at files that were gone. Rows go first now; files only once their rows are deleted.
   const attachment = { id: "file-1", storageKey: "attachments/tenant-a/file-1.pdf" };
@@ -244,7 +307,7 @@ describe("runPrivacyDeleteForLead", () => {
       return Promise.resolve([]);
     });
     dbMocks.execute.mockImplementation((sql: string) => {
-      if (sql.includes('delete from "Opportunity"')) return Promise.reject(new Error('update or delete on table "Opportunity" violates foreign key constraint'));
+      if (sql.includes('delete from "Opportunity"')) return Promise.reject(Object.assign(new Error('update or delete on table "Opportunity" violates foreign key constraint'), { code: "23503" }));
       return Promise.resolve(0);
     });
 
@@ -252,7 +315,7 @@ describe("runPrivacyDeleteForLead", () => {
 
     expect(result.status).toBe("PARTIAL");
     expect(result.leadDeleted).toBe(false);
-    expect(result.blockedReason).toContain("opp-1");
+    expect(result.blockedReason).toBe("The lead and 1 opportunity were kept: commission or other records that must stay are linked to it. The rest was deleted.");
     const leadDeleteAttempted = dbMocks.execute.mock.calls.some((c) => String(c[0]).includes('delete from "Lead"'));
     expect(leadDeleteAttempted).toBe(false); // never even attempted since a child Opportunity survived
   });

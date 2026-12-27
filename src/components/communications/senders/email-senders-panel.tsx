@@ -167,7 +167,7 @@ export function EmailSendersPanel({ activation = 0 }: { activation?: number } = 
                 <form className="flex min-w-0 flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (personalName.trim()) createPersonal(); }}>
                     <div className="w-72 min-w-0 max-w-full space-y-1.5">
                         <Label htmlFor="personal-name">Your sender name</Label>
-                        <Input id="personal-name" value={personalName} maxLength={100} onChange={(e) => setPersonalName(e.target.value)} placeholder="Priya from Sunrise College" />
+                        <Input id="personal-name" value={personalName} maxLength={100} onChange={(e) => setPersonalName(e.target.value)} placeholder="Demo Counsellor from Sunrise College" />
                     </div>
                     <Button type="submit" disabled={saving || !personalName.trim()}>Use my address</Button>
                 </form>

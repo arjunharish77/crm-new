@@ -18,10 +18,12 @@ import {
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { Keyboard, LogOut, Menu, Monitor, Moon, Palette, Plus, Search, Settings, Sun, UserRound } from 'lucide-react';
+import { CircleHelp, Keyboard, LogOut, Menu, Monitor, Moon, Palette, Plus, Search, Settings, Sun, UserRound } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useAuth } from '@/providers/auth-provider';
 import { NotificationBell } from './notification-bell';
+import { HelpLink, useHelpAddress } from './help-link';
+import { useHelpVisible } from '@/components/help/use-help-visible';
 import { AgentAvailabilityToggle } from './agent-availability-toggle';
 import { useRecordContext } from '@/hooks/use-record-context';
 import { createMenuItems } from '@/lib/create-menu';
@@ -58,12 +60,14 @@ const CreateApplicationDialog = lazyWindow(loadCreateApplication);
 const preload = (...loaders: Array<() => Promise<unknown>>) => { for (const load of loaders) void load().catch(() => undefined); };
 const CREATE_LOADERS = { lead: loadCreateLead, opportunity: loadCreateOpportunity, activity: loadCreateActivity, case: loadCreateCase, application: loadCreateApplication } as const;
 
-export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigation: () => void; navigationOpen: boolean }) {
+export function Header({ onToggleNavigation, navigationOpen, helpOpen, onToggleHelp }: { onToggleNavigation: () => void; navigationOpen: boolean; helpOpen: boolean; onToggleHelp: () => void }) {
     const { user, logout } = useAuth();
     const { theme, setTheme } = useTheme();
     const router = useRouter();
     const pathname = usePathname();
     const { openHelp } = useKeyboardShortcutsHelp();
+    const helpAddress = useHelpAddress();
+    const helpVisible = useHelpVisible();
     const searchShortcut = useShortcutLabel({ key: 'k', meta: true });
 
     // Dialog Control States
@@ -198,6 +202,8 @@ export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigat
 
                     <NotificationBell />
 
+                    <HelpLink open={helpOpen} onToggle={onToggleHelp} />
+
                     <div className="mx-1 hidden h-8 w-px bg-border md:block" />
 
                     <div className="ml-1 flex items-center gap-3">
@@ -228,6 +234,14 @@ export function Header({ onToggleNavigation, navigationOpen }: { onToggleNavigat
                                     {user?.tenantName ? <div className="truncate text-xs font-normal text-muted-foreground">{user.tenantName}</div> : null}
                                 </DropdownMenuLabel>
                                 <DropdownMenuSeparator />
+                                {helpVisible ? (
+                                    <DropdownMenuItem asChild>
+                                        <a href={helpAddress} target="_blank" rel="noopener">
+                                            <CircleHelp className="size-4" />
+                                            Help centre
+                                        </a>
+                                    </DropdownMenuItem>
+                                ) : null}
                                 <DropdownMenuItem onSelect={openHelp}>
                                     <Keyboard className="size-4" />
                                     Keyboard shortcuts

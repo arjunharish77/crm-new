@@ -23,12 +23,13 @@ function publicTelephonySettings(settings: any, tenantId: string | null) {
         hangup: plivoCallbackUrl(tenantId, "event", { source: "hangup" }),
       };
     } catch (error) {
+      // The address comes from APP_DOMAIN on the server (docs/ops/OPERATIONS.md).
       const code = error instanceof Error ? error.message : "";
       plivoCallbackError = code === "PUBLIC_APP_URL_MISSING"
-        ? "The CRM public URL is missing in the running web container. Check APP_DOMAIN in deploy/vps/.env and recreate web and worker."
+        ? "Your CRM's web address isn't set up, so Plivo can't reach it. Ask the people who run your CRM to set it."
         : code === "PUBLIC_APP_URL_HTTPS_REQUIRED"
-          ? "The CRM public URL must use HTTPS. Check APP_DOMAIN in deploy/vps/.env."
-          : "The CRM public URL is invalid. APP_DOMAIN must be a hostname without https:// or a path; recreate web and worker after changing it.";
+          ? "Your CRM's web address must start with https:// before Plivo can use it. Ask the people who run your CRM to change it."
+          : "Your CRM's web address isn't valid, so Plivo can't reach it. Ask the people who run your CRM to check it.";
     }
   }
   const { webhookToken, ...rest } = settings ?? {};

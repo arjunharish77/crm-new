@@ -16,8 +16,8 @@ export const PHONE_DISPLAY_FORMATS = ["DASHED", "E164", "DIGITS"] as const;
 export type PhoneDisplayFormat = typeof PHONE_DISPLAY_FORMATS[number];
 
 export const PHONE_FORMAT_EXAMPLES: Record<PhoneFormat, string> = {
-  DASHED: "+91-9876543210", E164: "+919876543210", DIGITS: "919876543210", NATIONAL: "9876543210",
-  COUNTRY_CODE: "+91", COUNTRY_CODE_DIGITS: "91", NATIONAL_DIAL: "09876543210",
+  DASHED: "+91-1234567890", E164: "+911234567890", DIGITS: "911234567890", NATIONAL: "1234567890",
+  COUNTRY_CODE: "+91", COUNTRY_CODE_DIGITS: "91", NATIONAL_DIAL: "01234567890",
 };
 
 export function isPhoneDisplayFormat(value: unknown): value is PhoneDisplayFormat {

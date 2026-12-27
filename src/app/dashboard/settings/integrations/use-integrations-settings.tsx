@@ -1,6 +1,7 @@
 "use client";
 
 import { useVisibleInterval } from "@/hooks/use-visible-interval";
+import { useAuth } from "@/providers/auth-provider";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { useState, useEffect, useRef } from "react";
 import { Phone } from "lucide-react";
@@ -106,6 +107,9 @@ export function useIntegrationsSettings() {
     const [connectorHealth, setConnectorHealth] = useState<ConnectorHealthCheck[]>([]);
     const [connectorHealthCheckedAt, setConnectorHealthCheckedAt] = useState<string | null>(null);
     const [loadingHealth, setLoadingHealth] = useState(false);
+    const { user } = useAuth();
+    // The whole address, ready to give to whoever looks after the website.
+    const leadCaptureUrl = user?.tenantId && typeof window !== "undefined" ? `${window.location.origin}/api/integrations/inbound/leads/${user.tenantId}` : null;
     const [inboundSettings, setInboundSettings] = useState<InboundWebhookSettings | null>(null);
     const [inboundEvents, setInboundEvents] = useState<InboundWebhookEvent[]>([]);
     const [rotatingInboundSecret, setRotatingInboundSecret] = useState(false);
@@ -906,6 +910,7 @@ export function useIntegrationsSettings() {
         loadingHealth,
         setLoadingHealth,
         inboundSettings,
+        leadCaptureUrl,
         setInboundSettings,
         inboundEvents,
         setInboundEvents,

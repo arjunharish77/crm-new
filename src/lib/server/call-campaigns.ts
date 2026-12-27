@@ -1,7 +1,8 @@
 import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { randomUUID } from "crypto";
-import { query, queryOne, execute } from "@/lib/db/query";
+import { query, queryOne, execute, type Queryable } from "@/lib/db/query";
+import { withTransaction } from "@/lib/db/transaction";
 import { createAuditLog } from "@/lib/server/crm";
 import { forEachJourneyAudienceBatch } from "@/lib/server/marketing-journeys";
 import { canOpenLinked } from "@/lib/server/open-links";
@@ -10,6 +11,7 @@ import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgr
 import { checkTelephonyComplianceForCall } from "@/lib/server/telephony-webhook";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { reportsTo } from "@/lib/server/reporting-line";
+import { CALL_SQL } from "@/lib/server/reports/calls/definitions";
 
 type TenantUser = {
   id: string;
@@ -27,6 +29,9 @@ export const CAMPAIGN_DIALLING_MESSAGES: Record<string, string> = {
   CAMPAIGN_BOT_REQUIRED: "Choose the voice bot that dials this campaign.",
   CAMPAIGN_BOT_NOT_LIVE: "The chosen voice bot isn't live. Make it live first, then start the campaign.",
   CAMPAIGN_DIALLED_BY_BOT: "A voice bot dials this campaign, so there are no calls to take here.",
+  CAMPAIGN_AUDIENCE_REQUIRED: "Choose the list or saved view this campaign calls.",
+  CAMPAIGN_AUDIENCE_EMPTY: "The new audience has nobody in it, so nothing was changed. Choose another audience, or pause the campaign to stop its calls.",
+  CAMPAIGN_MODULE_LOCKED: "This campaign already has people in it, so its module can't be changed. Add a new campaign for the other module.",
 };
 
 // Who dials a campaign (voice bot plan wave F): people pull calls from the Call center, or a
@@ -179,6 +184,75 @@ export async function createCallCampaignForTenant(user: TenantUser, input: Recor
   return row;
 }
 
+type CampaignAudience = { module: "LEAD" | "OPPORTUNITY"; audienceType: "MANUAL" | "LEAD_LIST" | "SAVED_VIEW"; audienceConfig: Record<string, any> };
+
+// Two audiences are the same when they choose the same people the same way.
+function audienceKey(audience: CampaignAudience) {
+  const config = audience.audienceConfig ?? {};
+  const chosen = audience.audienceType === "LEAD_LIST" ? String(config.leadListId ?? "")
+    : audience.audienceType === "SAVED_VIEW" ? String(config.savedViewId ?? "")
+      : [...new Set((Array.isArray(config.recordIds) ? config.recordIds : []).map(String))].sort().join(",");
+  return `${audience.module}|${audience.audienceType}|${chosen}`;
+}
+
+// The audience this update changes to and everyone in it, or null when it stays as it was. Read before
+// anything is written, so an audience that can't be read, or has nobody in it, changes nothing.
+async function changedAudience(user: TenantUser, tenantId: string, existing: CampaignAudience & { id: string }, input: Record<string, unknown>) {
+  if (!("module" in input) && !("audienceType" in input) && !("audienceConfig" in input)) return null;
+  const next: CampaignAudience = {
+    module: input.module === "OPPORTUNITY" || input.module === "LEAD" ? input.module : existing.module,
+    audienceType: ["MANUAL", "LEAD_LIST", "SAVED_VIEW"].includes(String(input.audienceType)) ? (input.audienceType as CampaignAudience["audienceType"]) : existing.audienceType,
+    audienceConfig: input.audienceConfig && typeof input.audienceConfig === "object" ? (input.audienceConfig as Record<string, any>) : existing.audienceConfig ?? {},
+  };
+  if (audienceKey(next) === audienceKey(existing)) return null;
+  if ((next.audienceType === "LEAD_LIST" && !next.audienceConfig.leadListId) || (next.audienceType === "SAVED_VIEW" && !next.audienceConfig.savedViewId)) throw new Error("CAMPAIGN_AUDIENCE_REQUIRED");
+
+  const members = await queryOne<{ people: number }>(`select count(*)::int as people from "CallCampaignMember" where "tenantId" = $1 and "campaignId" = $2`, [tenantId, existing.id]);
+  const hasPeople = Number(members?.people ?? 0) > 0;
+  if (hasPeople && next.module !== existing.module) throw new Error("CAMPAIGN_MODULE_LOCKED");
+  const recordIds: string[] = [];
+  await forEachJourneyAudienceBatch(user, next.module, next.audienceType, next.audienceConfig, async (ids) => { recordIds.push(...ids); });
+  if (hasPeople && !recordIds.length) throw new Error("CAMPAIGN_AUDIENCE_EMPTY");
+  return { ...next, recordIds };
+}
+
+const memberColumn = (campaignModule: string) => (campaignModule === "OPPORTUNITY" ? '"opportunityId"' : '"leadId"');
+
+// Records already in the campaign are skipped (the unique index on campaign and record), and so is an
+// id that isn't a live record of this workspace.
+async function addMembers(tenantId: string, campaignId: string, campaignModule: string, recordIds: string[], client?: Queryable) {
+  return execute(
+    `insert into "CallCampaignMember" (id, "tenantId", "campaignId", ${memberColumn(campaignModule)}, status, "createdAt", "updatedAt")
+     select gen_random_uuid()::text, $1, $2, r.id, 'PENDING', $4, $4
+     from ${campaignModule === "OPPORTUNITY" ? '"Opportunity"' : '"Lead"'} r
+     where r."tenantId" = $1 and r.id = any($3::text[]) and r."deletedAt" is null
+     on conflict do nothing`,
+    [tenantId, campaignId, recordIds, new Date().toISOString()],
+    client,
+  );
+}
+
+// The campaign's people follow its new audience (owner decision, 27 Dec 2026). Someone already called,
+// or taken by an agent, stays with their result; someone nobody has called yet (PENDING, or waiting in a
+// voice bot's queue) leaves when they aren't in the new audience; new people join.
+async function moveMembersToAudience(tenantId: string, campaignId: string, audience: CampaignAudience & { recordIds: string[] }, client: Queryable) {
+  const notInAudience = `not exists (select 1 from unnest($3::text[]) as a(id) where a.id = m.${memberColumn(audience.module)})`;
+  const values = [tenantId, campaignId, audience.recordIds];
+  await execute(
+    `with withdrawn as (
+       update "VoiceBotCall" c set status = 'CANCELLED', "blockedReason" = 'CAMPAIGN_STOPPED', "updatedAt" = now()
+       from "CallCampaignMember" m
+       where m."tenantId" = $1 and m."campaignId" = $2 and c."tenantId" = $1 and c."campaignMemberId" = m.id and c.status = 'QUEUED' and ${notInAudience}
+       returning m.id
+     )
+     update "CallCampaignMember" set status = 'PENDING', "updatedAt" = now() where "tenantId" = $1 and id in (select id from withdrawn)`,
+    values,
+    client,
+  );
+  const left = await execute(`delete from "CallCampaignMember" m where m."tenantId" = $1 and m."campaignId" = $2 and m.status = 'PENDING' and ${notInAudience}`, values, client);
+  return { joined: await addMembers(tenantId, campaignId, audience.module, audience.recordIds, client), left };
+}
+
 export async function updateCallCampaignForTenant(user: TenantUser, id: string, input: Record<string, unknown>) {
   await assertTenantModule(user, "TELEPHONY");
   const tenantId = requireTenantId(user);
@@ -191,12 +265,14 @@ export async function updateCallCampaignForTenant(user: TenantUser, id: string, 
   }
   const nextStatus = "status" in input ? String(input.status) : existing.status;
   const dialling = await resolveDialling(tenantId, input, existing, nextStatus);
+  const audience = await changedAudience(user, tenantId, existing, input);
 
   const now = new Date().toISOString();
-  const row = await queryOne<any>(
+  const save = (client?: Queryable) => queryOne<any>(
     `update "CallCampaign"
      set name = $1, description = $2, "callScriptId" = $3, "dispositionGroupId" = $4, "assignedTeamId" = $5,
-         "retryPolicy" = $6, "callbackPolicy" = $7, status = $8, "updatedAt" = $9, "dialledBy" = $12, "voiceBotId" = $13
+         "retryPolicy" = $6, "callbackPolicy" = $7, status = $8, "updatedAt" = $9, "dialledBy" = $12, "voiceBotId" = $13,
+         module = $14, "audienceType" = $15, "audienceConfig" = $16
      where "tenantId" = $10 and id = $11
      returning ${CAMPAIGN_COLUMNS}`,
     [
@@ -213,8 +289,18 @@ export async function updateCallCampaignForTenant(user: TenantUser, id: string, 
       id,
       dialling.dialledBy,
       dialling.voiceBotId,
+      (audience ?? existing).module,
+      (audience ?? existing).audienceType,
+      (audience ?? existing).audienceConfig ?? {},
     ],
+    client,
   );
+  const row = audience
+    ? await withTransaction({ id: user.id, tenantId }, async (tx) => {
+        const saved = await save(tx);
+        return { ...saved, audienceChange: await moveMembersToAudience(tenantId, id, audience, tx) };
+      })
+    : await save();
   if (existing.dialledBy === "BOT" && existing.status === "ACTIVE" && nextStatus !== "ACTIVE") await withdrawBotCampaignCalls(tenantId, id);
   await createAuditLog(user, "UPDATE", "CALL_CAMPAIGN", id, existing, row, null).catch(() => undefined);
   return row;
@@ -243,16 +329,9 @@ export async function addAudienceToCallCampaign(user: TenantUser, campaignId: st
 
   let requested = 0;
   let added = 0;
-  const now = new Date().toISOString();
-  const column = campaign.module === "OPPORTUNITY" ? '"opportunityId"' : '"leadId"';
   await forEachJourneyAudienceBatch(user, campaign.module, campaign.audienceType, campaign.audienceConfig ?? {}, async (recordIds) => {
     requested += recordIds.length;
-    added += await execute(
-      `insert into "CallCampaignMember" (id, "tenantId", "campaignId", ${column}, status, "createdAt", "updatedAt")
-       select gen_random_uuid()::text, $1, $2, record_id, 'PENDING', $4, $4 from unnest($3::text[]) as record_id
-       on conflict do nothing`,
-      [tenantId, campaignId, recordIds, now],
-    );
+    added += await addMembers(tenantId, campaignId, campaign.module, recordIds);
   });
   return { requested, added };
 }
@@ -279,7 +358,7 @@ export async function getCallCampaignProgressForTenant(user: TenantUser, campaig
 export async function getCallCampaignAnalyticsForTenant(user: TenantUser, campaignId: string) {
   await assertTenantModule(user, "TELEPHONY");
   const tenantId = requireTenantId(user);
-  const campaign = await queryOne<any>(`select "createdAt" from "CallCampaign" where "tenantId" = $1 and id = $2`, [tenantId, campaignId]);
+  const campaign = await queryOne<any>(`select "createdAt", module from "CallCampaign" where "tenantId" = $1 and id = $2`, [tenantId, campaignId]);
   if (!campaign) throw new Error("CALL_CAMPAIGN_NOT_FOUND");
 
   const progress = await getCallCampaignProgressForTenant(user, campaignId);
@@ -288,6 +367,20 @@ export async function getCallCampaignAnalyticsForTenant(user: TenantUser, campai
      from "CallCampaignMember" where "tenantId" = $1 and "campaignId" = $2`,
     [tenantId, campaignId],
   );
+
+  // Reached: someone answered (owner decision, 27 Dec 2026). By the calls themselves, not the outcome an
+  // agent saved: "No answer" is an outcome too. A person's call counts as connected by the same rule as
+  // every call report; a voice bot's when its conversation took place (a machine answering doesn't).
+  const reached = Number((await queryOne<{ reached: number }>(
+    `select count(*)::int as reached from "CallCampaignMember" m
+     where m."tenantId" = $1 and m."campaignId" = $2 and m.attempts > 0
+       and (exists (select 1 from "TelephonyCallLog" c
+                    where c."tenantId" = m."tenantId" and c.${memberColumn(campaign.module)}::text = m.${memberColumn(campaign.module)} and c."startedAt" >= m."createdAt"
+                      and not ${CALL_SQL.incoming} and ${CALL_SQL.person} and ${CALL_SQL.connected})
+         or exists (select 1 from "VoiceBotCall" f join "VoiceBotCall" b on b."tenantId" = f."tenantId" and coalesce(b."firstAttemptId", b.id) = f.id
+                    where f."tenantId" = m."tenantId" and f."campaignMemberId" = m.id and b.status = 'COMPLETED'))`,
+    [tenantId, campaignId],
+  ))?.reached ?? 0);
 
   const dispositionBreakdown = await query<{ outcomeName: string; count: number }>(
     `select coalesce(o.name, 'Unknown') as "outcomeName", count(*)::int as count
@@ -303,7 +396,8 @@ export async function getCallCampaignAnalyticsForTenant(user: TenantUser, campai
 
   return {
     ...progress,
-    contactRate: progress.total > 0 ? Math.round((progress.completed / progress.total) * 10000) / 100 : 0,
+    reached,
+    contactRate: progress.total > 0 ? Math.round((reached / progress.total) * 10000) / 100 : 0,
     avgAttempts: Math.round(Number(attemptStats?.avgAttempts ?? 0) * 100) / 100,
     dispositionBreakdown,
   };

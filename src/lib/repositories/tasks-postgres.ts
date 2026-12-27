@@ -8,6 +8,7 @@ import { createUserNotification } from "@/lib/server/notifications";
 import { getActiveTaskSlaPolicyForPriority } from "@/lib/repositories/task-sla-policies-postgres";
 import { enqueueWebhookEvent } from "@/lib/server/webhook-outbox";
 import { enqueueAppEvent } from "@/lib/server/marketplace-events";
+import { loadAgentLimits } from "@/lib/server/agent-limits";
 import { applyTaskScopeClause } from "@/lib/server/record-scope";
 import { formatTenantDateTime, getTenantTimeZone, getTenantTodayRange } from "@/lib/server/date-format";
 import { assertFilterGroupsSupported, buildGroupedFilterClause, normalizeFilterGroups, type FilterColumnEntry } from "@/lib/query-filters";
@@ -841,7 +842,8 @@ export async function listQueueTasksForTenant(user: TenantUser, queueId: string)
 // Workload balancing: distributes every currently-unclaimed task in a queue across that
 // team's active members, oldest task first, always to whichever member currently has the
 // fewest open tasks -- the same load-based comparison distribution-engine.ts already uses
-// for Lead/Opportunity assignment (countOpenAssignments), applied to Task instead.
+// for Lead/Opportunity assignment (countOpenAssignments), applied to Task instead. People outside their
+// Agent capacity hours or over a limit are passed over while someone else is free.
 export async function autoBalanceQueueForTenant(user: TenantUser, queueId: string) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   const team = await getTeamForTenant(user.tenantId, queueId);
@@ -867,10 +869,11 @@ export async function autoBalanceQueueForTenant(user: TenantUser, queueId: strin
   const openCounts = new Map(memberIds.map((id: string) => [id, 0]));
   for (const row of openCountRows) openCounts.set(row.ownerId, (openCounts.get(row.ownerId) ?? 0) + 1);
 
+  const limits = await loadAgentLimits(user.tenantId, memberIds);
   const now = new Date().toISOString();
   const assigned = [];
   for (const existing of unclaimedTasks) {
-    const [nextMemberId] = [...openCounts.entries()].sort((a, b) => a[1] - b[1])[0];
+    const [nextMemberId] = limits.free([...openCounts.entries()], ([id]) => id).sort((a, b) => a[1] - b[1])[0];
     const task = await queryOne<any>(
       `update "Task" set "claimedBy" = $1, "claimedAt" = $2, "ownerId" = $1, "updatedAt" = $2
        where "tenantId" = $3 and id = $4 returning ${TASK_COLUMNS}`,
@@ -878,6 +881,7 @@ export async function autoBalanceQueueForTenant(user: TenantUser, queueId: strin
     );
     if (!task) continue;
     openCounts.set(nextMemberId, (openCounts.get(nextMemberId) ?? 0) + 1);
+    limits.addOpenTask(nextMemberId);
     await audit(user, "UPDATE", task.id, existing, task, buildDiff(existing, task));
     await emitTaskAutomation(user, "UPDATED", task);
     assigned.push(await shownTask(user, task));

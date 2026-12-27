@@ -43,13 +43,14 @@ This folder is the **single source of truth** for the Unnatify CRM, its Communic
 | [reports-analytics.md](crm/modules/reports-analytics.md) | Reports, dashboards, schedules, email/campaign analytics |
 | [data-import-export.md](crm/modules/data-import-export.md) | CSV import and wizard, exports, privacy exports |
 | [integrations-api.md](crm/modules/integrations-api.md) | API v1, API keys, SCIM, webhooks, forms, external push, marketplace, website push |
-| [mcp.md](crm/modules/mcp.md) | MCP server for AI apps (Claude, ChatGPT) and automated agents: deployed 27 Dec 2026 (`sha-9b80988`), off for every workspace |
+| [mcp.md](crm/modules/mcp.md) | MCP server for AI apps (Claude, ChatGPT) and automated agents: version 2 deployed 27 Dec 2026 (`sha-fa03a99`); on for the demo workspace only |
 | [platform-admin.md](crm/modules/platform-admin.md) | Tenants, modules, Super Admin, health, emergency suspension, demo workspace |
 | [security-secrets.md](crm/modules/security-secrets.md) | G5 keyring, DB roles, RLS, audits, scanning, privacy and legal (DPDP) |
 | [branding-domains.md](crm/modules/branding-domains.md) | Tenant branding, custom CRM subdomains, on-demand TLS |
 | [ui-design-system.md](crm/modules/ui-design-system.md) | Design standard, UI rounds, state of each UI package UI-04…UI-24 |
 | [DESIGN_SYSTEM.md](crm/DESIGN_SYSTEM.md) | **Read before any screen work.** Which shared component to use for each job, sizes, the settings layout, windows, tabs, speed, phone and dark mode, wording, and the checklist before calling a screen done |
 | [ai-ml.md](crm/modules/ai-ml.md) | AI assistant, scoring, ml-service, ML fix plan |
+| [help-centre.md](crm/modules/help-centre.md) | Public help pages at `/help`: how to write a page, take the pictures, and keep both up to date |
 | [rewards.md](crm/modules/rewards.md) | Gamification, partner payouts, commission |
 
 ## The archive rule

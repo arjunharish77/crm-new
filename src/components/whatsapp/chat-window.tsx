@@ -39,7 +39,7 @@ export function ChatWindow({ chatId, onChat, onClose, numbers, canSend, isAdmin,
         <aside
             id="whatsapp-window" aria-label="WhatsApp chats"
             onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) onClose(); }}
-            className="fixed inset-0 z-40 flex flex-col overflow-hidden bg-card md:inset-auto md:bottom-20 md:right-4 md:h-[min(640px,calc(100dvh-10rem))] md:w-[400px] md:rounded-xl md:border md:shadow-dialog"
+            className="fixed inset-0 z-40 flex flex-col overflow-hidden bg-card md:inset-auto md:bottom-20 md:right-4 xl:right-[calc(1rem+var(--help-panel,0px))] md:h-[min(640px,calc(100dvh-10rem))] md:w-[400px] md:rounded-xl md:border md:shadow-dialog"
         >
             {chatId
                 ? <ChatThread key={chatId} chatId={chatId} onBack={() => onChat(null)} onChat={onChat} onClose={onClose} numbers={numbers} canSend={canSend} onRead={onRead} />

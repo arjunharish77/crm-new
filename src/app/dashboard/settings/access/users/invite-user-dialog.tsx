@@ -209,7 +209,7 @@ export function InviteUserDialog({
                     control={control}
                     render={({ field }) => (
                         <Field htmlFor="invite-full-name" label="Full name" error={errors.name?.message}>
-                            <Input id="invite-full-name" {...field} placeholder="e.g. Ananya Sharma" />
+                            <Input id="invite-full-name" {...field} placeholder="e.g. Demo Counsellor 1" />
                         </Field>
                     )}
                 />
@@ -219,7 +219,7 @@ export function InviteUserDialog({
                     control={control}
                     render={({ field }) => (
                         <Field htmlFor="invite-email" label="Email" error={errors.email?.message}>
-                            <Input id="invite-email" {...field} type="email" placeholder="ananya@example.com" />
+                            <Input id="invite-email" {...field} type="email" placeholder="demo.counsellor1@example.com" />
                         </Field>
                     )}
                 />

@@ -23,7 +23,8 @@ const ALWAYS_OPEN = ["My work", "Sales"];
 export function NavigationDrawer({ open, isMobile, toggleDrawer }: { open: boolean; isMobile: boolean; toggleDrawer: () => void }) {
     const pathname = usePathname();
     const { user } = useAuth();
-    const { groups, items, settings } = useNavigationItems();
+    const { groups, settings } = useNavigationItems();
+    const items = groups.flatMap((group) => group.items);
 
     // Super Admins get one way into the platform area; its own menu lists its pages.
     const platform: NavigationItem | null = user?.isPlatformAdmin ? { name: 'Platform admin', href: '/platform-admin', icon: ShieldCheck } : null;

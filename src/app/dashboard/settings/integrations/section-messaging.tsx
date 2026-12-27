@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { withArticle } from "@/lib/display/article";
 import { PhoneFormatSelect } from "@/components/common/phone-format-select";
 import { PhoneTokenHelp } from "@/components/common/phone-token-help";
 
@@ -200,7 +201,7 @@ export function ChannelProviders({ channel, m, title = "Provider", description }
             </LoadGate>
 
             <StandardDialog open={!!draft} onClose={() => { if (!saving) setDraft(null); }} maxWidth="sm"
-                title={draft?.id ? `Edit ${draft.name}` : `Add ${channel === 'EMAIL' ? 'a mail server' : `a ${channelLabel(channel)} provider`}`}
+                title={draft?.id ? `Edit ${draft.name}` : `Add ${channel === 'EMAIL' ? 'a mail server' : withArticle(`${channelLabel(channel)} provider`)}`}
                 subtitle="Passwords and other secrets are never shown again. Leave one empty to keep the saved value."
                 actions={<><Button variant="outline" disabled={saving} onClick={() => setDraft(null)}>Cancel</Button><Button disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save provider'}</Button></>}>
                 {draft ? (

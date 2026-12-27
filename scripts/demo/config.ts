@@ -1,7 +1,12 @@
 // Demo workspace identity, flags and safety rules. Pure: no database and no env reads
 // except through arguments, so it is unit-tested.
 import { NOT_BUILT_MODULE_KEYS } from "../../src/lib/module-availability";
-export type DemoWorkspace = { id: string; name: string; emailDomain: string };
+export type DemoWorkspace = {
+    id: string; name: string; emailDomain: string;
+    /** Other names and numbers than the usual ones (the help centre's pictures, scripts/help/demo.ts). */
+    people?: Record<string, { name: string; phone: string; email: string; label: string }>;
+    leads?: (leads: import("./data").LeadSpec[]) => import("./data").LeadSpec[];
+};
 export const DEMO_WORKSPACE: DemoWorkspace = { id: "7d3f6a2e-5b1c-4e8a-9f20-1a2b3c4d5e6f", name: "Unnati Demo University", emailDomain: "unnati-demo.example" };
 // The smoke test builds and removes its own workspace, so it never touches a real demo.
 export const SMOKE_WORKSPACE: DemoWorkspace = { id: "7d3f6a2e-5b1c-4e8a-9f20-0000000051e0", name: "Unnati Demo University (smoke)", emailDomain: "unnati-demo-smoke.example" };

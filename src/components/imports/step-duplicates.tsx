@@ -22,12 +22,12 @@ export interface WorkspaceDuplicateRule {
 export const IMPORT_MATCH: Record<WizardModule, { fields: string[]; text: string; missing: string }> = {
     LEAD: {
         fields: ["email"],
-        text: "A row matches an existing lead when its Email is exactly the same.",
+        text: "A row matches an existing lead when its Email is the same. Capitals and spaces around the email are ignored.",
         missing: "Rows without an email never match, so they are always added as new leads.",
     },
     OPPORTUNITY: {
         fields: ["leadId", "title"],
-        text: "A row matches an existing opportunity when both its Lead ID and its Opportunity Title are exactly the same.",
+        text: "A row matches an existing opportunity when both its Lead ID and its Opportunity Title are exactly the same, capitals and spaces included.",
         missing: "Rows missing either value never match, so they are always added as new opportunities.",
     },
 };

@@ -1,12 +1,15 @@
 import {
-    Archive, Bot, Boxes, Coins, Database, FileText, Gauge, Globe, HeartPulse, LayoutDashboard, Lock, Mail, OctagonAlert, Package, Route, ServerCrash, ShieldAlert, Star, Timer, UserCog, Users,
+    Archive, Bot, Boxes, Coins, Database, FileText, Gauge, Globe, HeartPulse, LayoutDashboard, Lock, Mail, OctagonAlert, Package, Route, ServerCrash, ShieldAlert, SlidersHorizontal, Star, Timer, UserCog, Users,
     type LucideIcon,
 } from "lucide-react";
 
 // Super Admin menu (UI review 23 Dec 2026, N5): the overview, then Workspaces, Email, Health and
 // Security, in the main menu's quiet style.
 export const PLATFORM_NAV_GROUPS: Array<{ title: string | null; items: Array<{ href: string; label: string; icon: LucideIcon }> }> = [
-    { title: null, items: [{ href: "/platform-admin", label: "Overview", icon: LayoutDashboard }] },
+    { title: null, items: [
+        { href: "/platform-admin", label: "Overview", icon: LayoutDashboard },
+        { href: "/platform-admin/settings", label: "Platform settings", icon: SlidersHorizontal },
+    ] },
     { title: "Workspaces", items: [
         { href: "/platform-admin/tenants", label: "Workspaces", icon: Users },
         { href: "/platform-admin/module-bundles", label: "Module bundles", icon: Boxes },

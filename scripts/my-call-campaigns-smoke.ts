@@ -12,7 +12,7 @@
 import { createRequire } from "module";
 import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
-import { getPool } from "../src/lib/db/pool";
+import { runWithTenantContext } from "../src/lib/db/tenant-context";
 import { getNextCampaignCallForAgent, listMyCallCampaigns } from "../src/lib/server/call-campaigns";
 
 const require = createRequire(import.meta.url);
@@ -20,8 +20,11 @@ const d = require("./db-utils.js");
 
 async function main() {
   for (const url of [d.directDatabaseUrl(), d.appDatabaseUrl()]) assert.ok(["localhost", "127.0.0.1"].includes(new URL(url).hostname), "Local database required");
-  const pool = getPool();
-  const q = (sql: string, args: unknown[] = []) => pool.query(sql, args);
+  const { Pool } = require("pg");
+  const owner = new Pool({ connectionString: d.directDatabaseUrl(), max: 2 });
+  const q = (sql: string, args: unknown[] = []) => owner.query(sql, args);
+  // Each call runs in its caller's workspace context, as a real request does (row security needs it).
+  const as = <T>(user: { id: string; tenantId: string }, run: () => Promise<T>) => runWithTenantContext({ tenantId: user.tenantId, userId: user.id, roleId: null }, run);
   let checks = 0;
   const check = (value: unknown, label: string) => { assert.ok(value, label); checks++; };
 
@@ -68,22 +71,22 @@ async function main() {
     await member("QUEUED", new Date(Date.now() + 3_600_000).toISOString());
     await member("COMPLETED", null);
 
-    const names = async (user: any) => (await listMyCallCampaigns(user)).map((row: any) => row.name).join(" | ");
+    const names = async (user: any) => (await as(user, () => listMyCallCampaigns(user))).map((row: any) => row.name).join(" | ");
     check(await names(teamAgent) === "A open campaign | B team campaign", "a team member sees open campaigns and their team's");
     check(await names(otherAgent) === "A open campaign", "someone outside the team sees only campaigns with no team");
     check(await names(supervisor) === "A open campaign | B team campaign", "a supervisor sees team campaigns too");
     check(!(await names(teamAgent)).includes("draft") && !(await names(teamAgent)).includes("paused"), "only active campaigns are listed");
     check(!(await names(teamAgent)).includes("Other workspace"), "another workspace's campaigns never appear");
 
-    const openRow = (await listMyCallCampaigns(otherAgent)).find((row: any) => row.id === open) as any;
+    const openRow = (await as(otherAgent, () => listMyCallCampaigns(otherAgent))).find((row: any) => row.id === open) as any;
     check(openRow.dueNow === 3, "due now counts pending members and queued members whose retry time has come");
 
-    await assert.rejects(() => getNextCampaignCallForAgent(otherAgent, teamOnly), (error: any) => error?.message === "FORBIDDEN");
+    await assert.rejects(() => as(otherAgent, () => getNextCampaignCallForAgent(otherAgent, teamOnly)), (error: any) => error?.message === "FORBIDDEN");
     checks++; // the next-call endpoint refuses what the list leaves out
 
     console.log(`my-call-campaigns-smoke: ${checks} checks passed`);
   } finally {
-    const tables = (await q(`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'tenantId'`)).rows.map((row) => row.table_name as string);
+    const tables = (await q(`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'tenantId'`)).rows.map((row: any) => row.table_name as string);
     for (const id of [tenantId, otherTenantId]) {
       for (let pass = 0; pass < 6; pass++) for (const table of tables) await q(`delete from "${table.replaceAll('"', '""')}" where "tenantId"::text = $1`, [id]).catch(() => undefined);
       await q(`delete from "Tenant" where id = $1`, [id]);

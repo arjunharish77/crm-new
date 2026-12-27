@@ -78,11 +78,11 @@ describe("direct Postgres gamification", () => {
     queryOneMock.mockResolvedValueOnce({ id: "settings-1", participantConfig: { mode: "ALL" } });
 
     const { getLeaderboard } = await import("@/lib/server/leaderboard");
-    const rows = await getLeaderboard({ id: "admin-1", tenantId: "tenant-1" });
+    const rows = await getLeaderboard({ id: "admin-1", tenantId: "tenant-1" }, { range: "all" });
 
-    expect(rows).toEqual([
-      { userId: "rep-2", name: "Rep Two", email: "two@example.com", points: 30 },
-      { userId: "rep-1", name: "Rep One", email: "one@example.com", points: 15 },
+    expect(rows.entries).toEqual([
+      { userId: "rep-2", name: "Rep Two", email: "two@example.com", points: 30, level: null },
+      { userId: "rep-1", name: "Rep One", email: "one@example.com", points: 15, level: null },
     ]);
   });
 

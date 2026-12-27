@@ -12,6 +12,7 @@ Cases (Module 11, `SERVICE_DESK`): cases linked to leads/opportunities, queues, 
 
 ## Owner decisions
 
+- **27 Dec 2026, case comments:** "Say clearly 'Saved, not sent'. It still counts as the first reply, since staff may have answered by phone. Emailing replies would be a separate feature."
 - **23 Dec 2026 (review Q1): a case is visible to its owner, its queue's members, people who can open the linked lead, and admins**; nobody else. Extended the same day: also the managers above the owner (the hierarchy applies in every module, see [access-permissions](access-permissions.md#how-it-works)). Built locally, locally tested.
 
 No service-desk-specific owner rulings recorded beyond the general ones: Communications P3-Q4 approvals, phase A decision 22 (suspension holds messages), and the case requester phone following the E.164 standard (A9).
@@ -20,6 +21,8 @@ No service-desk-specific owner rulings recorded beyond the general ones: Communi
 
 | Item | Status | Release |
 |---|---|---|
+| **A case comment says what happened to it (27 Dec 2026):** "Saved, not sent", or "Sent", "Waiting to be sent", "Couldn't be sent" when a macro or an automation sent a message with it. The box says that the comment isn't sent; the buttons are "Save note" and "Save without sending". `src/lib/case-comment-delivery.ts`, `scripts/case-comment-delivery-smoke.ts`. The button and window on the Cases page are now "Create case", as everywhere else | implemented locally | not committed |
+| **A queue's turn follows Agent capacity (27 Dec 2026):** a new case in a queue goes to the next member who is free (`src/lib/server/agent-limits.ts`: working hours, most calls a day, most open tasks at once); nobody free, or Telephony off, the next member as before. Members now have one fixed order, so the turn is reliable. An owner chosen by hand is not touched. `scripts/case-queue-capacity-smoke.ts` (10 checks) | implemented locally | not committed |
 | Service desk cases (0038), macros, surveys, inbound capture, knowledge base | deployed | Sep 2026 |
 | Case lead visibility, Cases list for non-admins, SLA pause/resume fix | deployed | `c606f5e` |
 | B17 inbound case capture, survey marker atomic, worker fallback via system actor | deployed | `c606f5e` |
@@ -28,6 +31,7 @@ No service-desk-specific owner rulings recorded beyond the general ones: Communi
 
 ## Pending
 
+- Found 27 Dec 2026, not changed: a further message from the requester (inbound email or WhatsApp added as a comment) also counts as the first reply and stops the first-response clock.
 - Found 27 Dec 2026, not changed: opening a closed case again doesn't clear when it was solved (`resolvedAt`); a case's message history doesn't check that the reader may open the linked lead.
 - **Who can read a case (review B1, Q1):** locally tested, browser checked, 23 Dec 2026; list, page, actions, search, reports and exports follow the rule in Owner decisions. Waits for the release.
 
@@ -37,7 +41,7 @@ No service-desk-specific owner rulings recorded beyond the general ones: Communi
 - Case steps other than `escalate_case` run on their own connections outside the automation run's transaction; `escalate_case` followed by another case step can self-wait (FIX-A parked).
 - `caseRequesterPhone`'s bare catch swallows DB errors inside a transaction (messaging M-15, unverified).
 - The Cases list and the top search find a case by number and by subject, for cases the person can open (UX-13, UI-07; locally tested, 23 Dec 2026).
-- Public help centre (G11) — later.
+- Help pages that a workspace's own customers can read (G11) — later. (The CRM's own [help centre](help-centre.md) is something else.)
 - Old checklist Module 19 Quality Management and Supervisor Coaching (19 items; verified 22 Dec 2026: module not built, needs an owner go-ahead) — see [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md).
 
 ## Known issues / risks

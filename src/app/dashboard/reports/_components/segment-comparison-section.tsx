@@ -62,7 +62,7 @@ export function comparisonTable(segments: Segment[], lists: ComparisonLists): Ta
         key: "comparison", title: "Comparison",
         columns: [
             { key: "group", label: "Group", type: "text" }, { key: "recordCount", label: "Records", type: "count" }, { key: "wonCount", label: "Won", type: "count" },
-            { key: "wonRate", label: "Win rate", type: "rate" }, { key: "avgDealValue", label: "Average won deal", type: "money" },
+            { key: "wonRate", label: "Won share", type: "rate" }, { key: "avgDealValue", label: "Average won deal", type: "money" },
         ],
         rows: segments.map((segment, index) => ({ id: String(index), cells: { ...segment, group: name(segment) } })),
     };
@@ -154,7 +154,7 @@ export function SegmentComparisonSection() {
             </div>
             <Button onClick={compare} disabled={!ready || state === "loading"}>{state === "loading" ? "Comparing…" : "Compare"}</Button>
             {state === "error" ? <ErrorState description="The groups could not be compared. Your choices are kept." onRetry={compare} /> : null}
-            {table ? <><ReportTable table={table} download /><p className="text-xs text-muted-foreground">Won counts records with a won deal. Win rate is won out of all records in the group.</p></> : null}
+            {table ? <><ReportTable table={table} download /><p className="text-xs text-muted-foreground">Won counts records with a won deal. Won share is out of all records in the group, open ones included.</p></> : null}
         </div>
     );
 }

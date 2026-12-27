@@ -1,6 +1,7 @@
 "use client";
 
 import { useShortcutLabel } from "@/lib/keyboard-shortcuts";
+import { withArticle } from "@/lib/display/article";
 import { BuilderWorkspace } from "@/components/layout/builder-workspace";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -1209,7 +1210,7 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                                 </Select>
                                                 {selectedField.mapping === "opportunity.amount" && selectedField.type !== "NUMBER" && (
                                                     <p className="text-xs text-destructive">
-                                                        Amount expects a numeric value. A {selectedField.type.toLowerCase()} field lets visitors
+                                                        Amount expects a numeric value. {withArticle(selectedField.type.toLowerCase()).replace(/^a/, "A")} field lets visitors
                                                         enter text (e.g. &quot;1,00,000&quot;) that will fail to save as an Opportunity amount.
                                                         Change this field&apos;s type to Number.
                                                     </p>

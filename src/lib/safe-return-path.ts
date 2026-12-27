@@ -17,12 +17,12 @@ export function safeReturnPath(from: string | null | undefined, origin: string):
 }
 
 // Pages people open without being signed in (invitation and password links, public forms, survey,
-// unsubscribe and reply-to confirmation links). A background request that answers 401 on one of
+// unsubscribe and reply-to confirmation links, the help centre). A background request that answers 401 on one of
 // these must not send the visitor to /login: on 16 Dec 2026 the inbound-call popup's lead-status
 // load did exactly that on every one of them, so invited users could never set a password.
 const PUBLIC_PAGE_PREFIXES = [
     "/login", "/register", "/forgot-password", "/reset-password", "/accept-invitation", "/bootstrap",
-    "/case-survey", "/reply-to", "/unsubscribe", "/preferences", "/t", "/f", "/public-form",
+    "/case-survey", "/reply-to", "/unsubscribe", "/preferences", "/t", "/f", "/public-form", "/help",
 ];
 
 export function isPublicPagePath(pathname: string): boolean {

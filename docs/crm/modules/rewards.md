@@ -8,7 +8,7 @@
 
 ## How it works
 
-Migrations 0001–0011, 0013, 0034 (partner profile, commission rule, commission ledger, payout cycle, partner invoice, gamification points, badges, advanced settings, redemptions, partner org visibility, enhancements). `CommissionLedger` and `GamificationPointsLedger` are append-only (triggers; in the shared append-only list). Server `commission.ts`, `payouts.ts`, `payout-disputes.ts`, `partner-invoices.ts`, `gamification.ts`, `badges.ts`, `leaderboard.ts`.
+Migrations 0001–0011, 0013, 0034 (partner profile, commission rule, commission ledger, payout cycle, partner invoice, gamification points, badges, advanced settings, redemptions, partner org visibility, enhancements). `CommissionLedger` and `GamificationPointsLedger` are append-only (triggers; in the shared append-only list). Points above "Manager review above" wait in `GamificationPointsReview` (0215); a yes writes the normal ledger row, with the review's id as its own id. Server `commission.ts`, `payouts.ts`, `payout-disputes.ts`, `partner-invoices.ts`, `gamification.ts`, `badges.ts`, `leaderboard.ts`.
 
 ## Owner decisions
 
@@ -17,10 +17,17 @@ Migrations 0001–0011, 0013, 0034 (partner profile, commission rule, commission
 - Audit (8 Sep 2026, Q3): partner payout/commission must be launch-ready (still true as a differentiator; audit §7.4 lists partner commissions, payouts and invoices with disputes, and gamification, as selling points).
 - Gamification PRD `[NEEDS INPUT]` answers (points → money conversion, commission trigger stage) were given in July 2026 during phase 1 build; not re-recorded here (see the archived PRD/prompt).
 
+- 27 Dec 2026: "Levels and Leaderboard settings: make them work. Points above the review limit: send them to a manager to approve, instead of skipping them. Voucher code: show it to the person who redeemed it."
+- 27 Dec 2026: what was already typed under "Mark fulfilled" also becomes visible to the person who redeemed, private notes included: "voucher codes are fine".
+- 27 Dec 2026, safe readings made while building (the owner can change them): a level counts all `EARNED` points ever, so spending, refunds and changes by hand don't move it; "Scope" and "Include partners" became one choice, and saved settings that contradict each other show staff only; the ranking still takes off points spent in the period, as before; a manager's yes isn't cut by the daily cap and doesn't use it up.
+
 ## Done
 
 | Item | Status | Release |
 |---|---|---|
+| Levels on My points and the leaderboard; the leaderboard settings obeyed on the server (who is ranked, first period, hidden partner names never leave it); one control for who is ranked (27 Dec 2026) | implemented locally | next release |
+| Points above the review limit wait in Approvals for an admin or anyone above the person in the reporting line; yes or no with a note, audit log, notifications; `GamificationPointsReview` (0215) (27 Dec 2026) | implemented locally | next release |
+| Voucher code shown to the person who redeemed, with a copy button (27 Dec 2026) | implemented locally | next release |
 | Gamification + partner payouts (migrations 0001–0011), redemptions, enhancements (0034) | deployed | Jul–Sep 2026 |
 | Payouts workspace, payout tabs paged over every cycle | deployed | 5 Oct 2026 |
 | Gamification redemption fix; commission once per deal and partner | deployed | `c606f5e` |
@@ -34,11 +41,14 @@ Migrations 0001–0011, 0013, 0034 (partner profile, commission rule, commission
 
 ## Known issues / risks
 
+- Points skipped by the review limit before 0215 aren't recovered; the audit log has them as SKIP, reason REQUIRES_MANAGER_REVIEW.
+- A badge isn't worked out again when points are approved: they count at the person's next event.
+- A refund for a declined reward counts toward that day's daily cap (older behaviour, unchanged).
 - Test cleanup on CommissionLedger needs the direct connection with `session_replication_role=replica` (append-only trigger).
 
 ## Where the code is
 
-`src/lib/server/{commission,payouts,payout-disputes,partner-invoices,partners,partner-access,partner-change-requests,gamification,badges,leaderboard}.ts`, `src/app/dashboard/{payouts,leaderboard,my-points}/`, `src/components/payouts/`. Migrations 0001–0011, 0013, 0034.
+`src/lib/server/{commission,payouts,payout-disputes,partner-invoices,partners,partner-access,partner-change-requests,gamification,badges,gamification-reviews,leaderboard}.ts`, `src/lib/gamification.ts` (what levels and the leaderboard settings mean, used by server and screens), `src/lib/server/approval-inbox.ts` (Points), `src/app/dashboard/{payouts,leaderboard,my-points}/`, `src/components/payouts/`. Migrations 0001–0011, 0013, 0034, 0215. Tests `tests/{gamification*,leaderboard,approval-inbox}.test.ts`; database smoke `scripts/gamification-smoke.ts`.
 
 ## Older sources
 

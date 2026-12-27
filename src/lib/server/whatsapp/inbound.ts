@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { queryAsSystem, queryOneAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
 import { makesLead, metaErrorCode, nextStatus, optOutRequest, type MessageStatus } from "@/lib/whatsapp/rules";
 import { eventKindOf } from "@/lib/whatsapp/connection-log";
+import { PRIVACY_DO_NOT_CONTACT_REASON } from "@/lib/privacy-requests";
 import { parseMetaWebhook, readWebhookBody, type WhatsAppEvent } from "@/lib/whatsapp/meta-events";
 import { logEvent } from "@/lib/server/logger";
 import { asWorkspace, inWorkspace, whatsAppState } from "@/lib/server/whatsapp/access";
@@ -221,10 +222,11 @@ async function recordStop(tx: Queryable, { tenantId, id, contactPhone }: Convers
   }
 }
 
-// Lifts only what the customer's own STOP set; a block an admin added stays.
+// Lifts what the customer's own STOP set, and what a privacy deletion kept: the lead with the switch is gone,
+// and the customer now asks for messages again. A block an admin added stays.
 async function recordStart(tx: Queryable, { tenantId, id, contactPhone }: Conversation) {
   await tx.query(`update public."WhatsAppConversation" set "optedOutAt" = null where "tenantId" = $1 and id = $2`, [tenantId, id]);
-  if (contactPhone) await tx.query(`delete from "CommunicationSuppression" where "tenantId" = $1 and channel = 'WHATSAPP' and address = $2 and reason = 'STOP reply'`, [tenantId, contactPhone]);
+  if (contactPhone) await tx.query(`delete from "CommunicationSuppression" where "tenantId" = $1 and channel = 'WHATSAPP' and address = $2 and reason = any($3::text[])`, [tenantId, contactPhone, ["STOP reply", PRIVACY_DO_NOT_CONTACT_REASON]]);
 }
 
 async function applyStatus(tx: Queryable, tenantId: string, event: Extract<WhatsAppEvent, { type: "STATUS" }>) {

@@ -827,8 +827,8 @@ export async function createTenantWithAdmin(input: CreateTenantInput, actor?: { 
     await insertReturning("Role", {
       id: roleId,
       tenantId,
-      name: "Tenant Admin",
-      description: "Full access within tenant",
+      name: "Admin",
+      description: "Full access to this workspace",
       permissions: { modules: { leads: "full", opportunities: "full", activities: "full", admin: "full" }, recordAccess: "ALL" },
       createdAt: now,
       updatedAt: now,

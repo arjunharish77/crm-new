@@ -200,7 +200,7 @@ export function TemplateBlanks({ template, variables, onChange, lockable, exampl
                         </div>
                         {field.maxLength ? <p className="text-xs text-muted-foreground">WhatsApp takes up to {field.maxLength} characters here. A lead whose value is longer is left out.</p> : null}
                         {kind === "code" ? <p className="text-xs text-muted-foreground">Choose the field that holds the code. The code is never shown in the chat, the Activity tab, notifications or this automation&apos;s history: they say &quot;Login code sent&quot;.</p> : null}
-                        {onExamplesChange ? <Input aria-label={`Example for ${field.label}`} placeholder="An example for Meta's review, such as Asha" value={examples?.[field.key] ?? ""} maxLength={200} onChange={(event) => onExamplesChange({ ...examples, [field.key]: event.target.value })} /> : null}
+                        {onExamplesChange ? <Input aria-label={`Example for ${field.label}`} placeholder="An example for Meta's review, such as a first name" value={examples?.[field.key] ?? ""} maxLength={200} onChange={(event) => onExamplesChange({ ...examples, [field.key]: event.target.value })} /> : null}
                     </div>
                 );
             })}

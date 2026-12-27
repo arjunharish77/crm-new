@@ -8,13 +8,14 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { LeadStatusBadge } from "@/components/leads/lead-status";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { ListToolbar } from "@/components/common/list-toolbar";
+import { useListActions } from "@/components/lists/use-list-actions";
 import { StatusBadge } from "@/components/common/status-badge";
 import { IconButton } from "@/components/ui/icon-button";
 import { PAGE_WIDE } from "@/components/layout/page-width";
 import { ColumnDef } from "@tanstack/react-table";
-import { AudioLines, Check, Plus, RefreshCw, SearchX, X } from "lucide-react";
+import { AudioLines, Check, Pencil, Plus, RefreshCw, SearchX, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { useAbortableRequest } from "@/hooks/use-abortable-request";
@@ -61,6 +62,7 @@ type LeadListDetail = {
     count: number;
     // Members this user can't see (record access); counted, not shown.
     hiddenCount?: number;
+    createdBy?: string | null;
     updatedAt?: string;
 };
 
@@ -104,6 +106,9 @@ export default function LeadListDetailPage() {
 
     // After a change: the page and search that are open by then.
     const latestFetchList = useLatest(fetchList);
+    const router = useRouter();
+    const listActions = useListActions({ onRenamed: () => void latestFetchList.current(), onDeleted: () => router.replace("/dashboard/lists") });
+    const rights = listActions.rightsFor(list);
 
     // The add picker searches on the server, 50 at a time (UI/UX plan §5.9: it loaded 5,000 leads).
     const [leadSearch, setLeadSearch] = useState("");
@@ -286,6 +291,10 @@ export default function LeadListDetailPage() {
                         ) : null}
                         {can("leads", "export") && visibleCount > 0 ? <QueueExportButton moduleName="LEADS" filters={{ leadListId: listId, q: debouncedSearch || null }} /> : null}
                     </>}
+                    menuItems={list ? [
+                        ...(rights.rename ? [{ label: "Rename", icon: <Pencil className="size-4" />, onSelect: () => listActions.rename(list) }] : []),
+                        ...(rights.remove ? [{ label: "Delete list", icon: <Trash2 className="size-4" />, destructive: true, onSelect: () => void listActions.remove(list) }] : []),
+                    ] : undefined}
                     primaryAction={list?.type === "STATIC" ? (
                         <Button onClick={() => setAddOpen(true)}>
                             <Plus className="size-4" />
@@ -362,6 +371,8 @@ export default function LeadListDetailPage() {
                     />
                 )}
             </div>
+
+            {listActions.dialog}
 
             <CallWithVoiceBotDialog
                 open={voiceBotOpen}

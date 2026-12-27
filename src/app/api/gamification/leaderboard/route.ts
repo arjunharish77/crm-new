@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireInternalUser } from "@/lib/server/auth";
+import { LEADERBOARD_RANGES } from "@/lib/gamification";
 import { getLeaderboard } from "@/lib/server/leaderboard";
 import { forbidden, serverError, unauthorized } from "@/lib/server/http";
 
@@ -13,7 +14,10 @@ export async function GET(request: Request) {
     const from = url.searchParams.get("from");
     const to = url.searchParams.get("to");
 
-    const leaderboard = await getLeaderboard(user, { from, to, scope });
+    // Without a range the board opens with the period saved in the workspace's settings.
+    const range = LEADERBOARD_RANGES.find((value) => value === url.searchParams.get("range")) ?? null;
+
+    const leaderboard = await getLeaderboard(user, { from, to, range, scope });
     return NextResponse.json(leaderboard);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();

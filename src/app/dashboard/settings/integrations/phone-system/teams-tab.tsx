@@ -76,12 +76,12 @@ export function TeamsTab({ draft, onChange, settings }: PhoneSystemTabProps) {
                       </TableCell>
                       <TableCell className={cell}>
                         <span aria-hidden className="mb-1.5 block text-sm font-medium md:hidden">Caller ID</span>
-                        <Input type="tel" inputMode="tel" autoComplete="off" placeholder="+919876543210" aria-label={`Caller ID, row ${n}`} aria-invalid={err.callerId ? true : undefined} aria-describedby={err.callerId ? `team-caller-${index}-error` : undefined} value={row.callerId} onChange={(event) => setRows(updateTeamRow(rows, index, { callerId: event.target.value }))} />
+                        <Input type="tel" inputMode="tel" autoComplete="off" placeholder="+911234567890" aria-label={`Caller ID, row ${n}`} aria-invalid={err.callerId ? true : undefined} aria-describedby={err.callerId ? `team-caller-${index}-error` : undefined} value={row.callerId} onChange={(event) => setRows(updateTeamRow(rows, index, { callerId: event.target.value }))} />
                         {fieldError(`team-caller-${index}-error`, err.callerId)}
                       </TableCell>
                       <TableCell className={cell}>
                         <span aria-hidden className="mb-1.5 block text-sm font-medium md:hidden">Incoming number</span>
-                        <Input type="tel" inputMode="tel" autoComplete="off" placeholder="+919876543211" aria-label={`Incoming number, row ${n}`} aria-invalid={err.inboundNumber ? true : undefined} aria-describedby={err.inboundNumber ? `team-incoming-${index}-error` : undefined} value={row.inboundNumber} onChange={(event) => setRows(updateTeamRow(rows, index, { inboundNumber: event.target.value }))} />
+                        <Input type="tel" inputMode="tel" autoComplete="off" placeholder="+911234567891" aria-label={`Incoming number, row ${n}`} aria-invalid={err.inboundNumber ? true : undefined} aria-describedby={err.inboundNumber ? `team-incoming-${index}-error` : undefined} value={row.inboundNumber} onChange={(event) => setRows(updateTeamRow(rows, index, { inboundNumber: event.target.value }))} />
                         {fieldError(`team-incoming-${index}-error`, err.inboundNumber)}
                       </TableCell>
                       <TableCell className={cell}>
@@ -107,7 +107,7 @@ export function TeamsTab({ draft, onChange, settings }: PhoneSystemTabProps) {
                 <Plus className="size-4" aria-hidden />
                 Add team
               </Button>
-              <p className="text-xs text-muted-foreground">{canAdd ? "Numbers are saved with country code, e.g. +919876543210. A team's incoming number can't be the workspace inbound number." : "Every team already has a row."}</p>
+              <p className="text-xs text-muted-foreground">{canAdd ? "Numbers are saved with country code, e.g. +911234567890. A team's incoming number can't be the workspace inbound number." : "Every team already has a row."}</p>
             </div>
           ) : null}
         </>

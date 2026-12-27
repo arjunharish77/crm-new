@@ -15,6 +15,7 @@ export async function GET(request: Request) {
       createdAt: row.createdAt,
       filePath: row.resultFileObjectId ? `/governance/gdpr/requests/${row.id}/download` : undefined,
       error: row.error,
+      leads: row.requestType === "EXPORT" ? row.resultSummary?.leads ?? null : null,
     }));
     return NextResponse.json(requests);
   } catch (error) {

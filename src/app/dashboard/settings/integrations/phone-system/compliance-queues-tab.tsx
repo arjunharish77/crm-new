@@ -31,7 +31,7 @@ export function ComplianceQueuesTab({ draft, onChange, settings }: PhoneSystemTa
   };
   return (
     <div className="min-w-0">
-      <Section layout="split" id="quiet-hours" title="Quiet hours" description="Calls attempted inside this window are blocked before dialing. The window is in your workspace's time zone (Settings › General).">
+      <Section layout="split" id="quiet-hours" title="Quiet hours" description="Calls attempted inside this window are blocked before dialing. The window is in your workspace's time zone (Settings › Workspace profile).">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Switch id="quiet-hours-enabled" checked={quiet.enabled} onCheckedChange={(enabled) => setQuiet({ enabled })} />
           <Label htmlFor="quiet-hours-enabled">Block click-to-call during quiet hours</Label>
@@ -94,7 +94,7 @@ export function ComplianceQueuesTab({ draft, onChange, settings }: PhoneSystemTa
       <StandardDialog open={adding} onClose={() => setAdding(false)} title="Add a number to the do-not-call list" maxWidth="xs"
         actions={<><Button type="button" variant="outline" onClick={() => setAdding(false)}>Cancel</Button><Button type="button" disabled={saving} onClick={add}>{saving ? "Adding…" : "Add number"}</Button></>}>
         <form onSubmit={(event) => { event.preventDefault(); if (!saving) add(); }}>
-          <FieldInput label="Phone number" type="tel" placeholder="+919876543210" value={newDoNotCallNumber} onChange={onNewDoNotCallNumber} hint="Click-to-call to this number is blocked as soon as it is added." />
+          <FieldInput label="Phone number" type="tel" placeholder="+911234567890" value={newDoNotCallNumber} onChange={onNewDoNotCallNumber} hint="Click-to-call to this number is blocked as soon as it is added." />
           <button type="submit" hidden aria-hidden tabIndex={-1} />
         </form>
       </StandardDialog>

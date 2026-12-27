@@ -1,11 +1,15 @@
 import { randomUUID } from "crypto";
 import { execute, query, queryOne } from "@/lib/db/query";
+import { withTransaction } from "@/lib/db/transaction";
+import { leadListInUseMessage, describeLeadListUsage, leadListRights, type LeadListUsage, type LeadListUse } from "@/lib/lead-lists";
 import * as pgLeads from "@/lib/repositories/leads-postgres";
 
 type TenantUser = {
   id: string;
   tenantId: string | null;
   role?: { permissions?: any } | string | null;
+  isTenantAdmin?: boolean | null;
+  isPlatformAdmin?: boolean | null;
 };
 
 type LeadFilterCondition = {
@@ -254,6 +258,74 @@ export async function leadAudienceForList(user: TenantUser, id: string): Promise
 }
 
 type ListClient = Parameters<typeof execute>[2];
+
+// What would stop working without the list. A campaign that is over no longer needs it, nor does an item in the
+// archive. An automation keeps the list's id inside its steps, so its whole definition is searched.
+const LIST_USES: Array<[LeadListUse, string]> = [
+  ["campaign", `select name from "MarketingCampaign" where "tenantId" = $1 and "audienceType" = 'LEAD_LIST' and "audienceConfig" ->> 'leadListId' = $2 and status not in ('COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED')`],
+  ["journey", `select name from "MarketingJourney" where "tenantId" = $1 and "audienceType" = 'LEAD_LIST' and "audienceConfig" ->> 'leadListId' = $2 and status <> 'ARCHIVED'`],
+  ["callCampaign", `select name from "CallCampaign" where "tenantId" = $1 and "audienceType" = 'LEAD_LIST' and "audienceConfig" ->> 'leadListId' = $2 and status <> 'COMPLETED'`],
+  ["automation", `select name from "AutomationV2" where "tenantId" = $1 and "deletedAt" is null and strpos(concat(trigger, steps, workflow, draft), $2) > 0`],
+  ["recommendedAction", `select name from "NextBestActionRule" where "tenantId" = $1 and "deletedAt" is null and "actionConfig" ->> 'listId' = $2`],
+];
+const NAMES_SHOWN = 3;
+
+async function leadListUsage(user: TenantUser, listId: string, client?: ListClient): Promise<LeadListUsage> {
+  const usage: LeadListUsage = [];
+  const admin = !!(user.isTenantAdmin || user.isPlatformAdmin);
+  for (const [kind, sql] of LIST_USES) {
+    const rows = await query<{ name: string | null }>(`${sql} order by name`, [user.tenantId, listId], client);
+    if (rows.length) usage.push({ kind, count: rows.length, names: admin ? rows.flatMap((row) => (row.name ? [row.name] : [])).slice(0, NAMES_SHOWN) : [] });
+  }
+  return usage;
+}
+
+export class LeadListInUseError extends Error {
+  constructor(readonly usage: LeadListUsage) {
+    super(leadListInUseMessage(usage));
+    this.name = "LeadListInUseError";
+  }
+}
+
+async function ownList(user: TenantUser, id: string, client?: ListClient) {
+  if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
+  const list = await queryOne<any>(`select ${LEAD_LIST_COLUMNS} from "LeadList" where id::text = $1 and "tenantId"::text = $2${client ? " for update" : ""}`, [String(id), user.tenantId], client);
+  if (!list) throw new Error("LEAD_LIST_NOT_FOUND");
+  return { list, rights: leadListRights(user, list) };
+}
+
+/** What uses a list, for the question before it is deleted. */
+export async function getLeadListUsageForTenant(user: TenantUser, id: string): Promise<LeadListUsage> {
+  const { list, rights } = await ownList(user, id);
+  if (!rights.remove) throw new Error("FORBIDDEN");
+  return leadListUsage(user, String(list.id));
+}
+
+export async function renameLeadListForTenant(user: TenantUser, id: string, input: { name?: unknown; description?: unknown }) {
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  if (!name) throw new Error("LEAD_LIST_NAME_REQUIRED");
+  const { list: before, rights } = await ownList(user, id);
+  if (!rights.rename) throw new Error("FORBIDDEN");
+  const description = input.description === undefined ? before.description : typeof input.description === "string" ? input.description.trim() || null : null;
+  const list = await queryOne<any>(
+    `update "LeadList" set name = $1, description = $2, "updatedAt" = now() where id = $3::uuid and "tenantId"::text = $4 returning ${LEAD_LIST_COLUMNS}`,
+    [name, description, String(before.id), user.tenantId]);
+  if (!list) throw new Error("LEAD_LIST_NOT_FOUND");
+  return { before, list };
+}
+
+/** The list and who is in it go; the leads themselves stay. Refused while something still uses the list. */
+export async function deleteLeadListForTenant(user: TenantUser, id: string) {
+  return withTransaction({ id: user.id, tenantId: user.tenantId }, async (tx) => {
+    const { list, rights } = await ownList(user, id, tx);
+    if (!rights.remove) throw new Error("FORBIDDEN");
+    const usage = await leadListUsage(user, String(list.id), tx);
+    if (describeLeadListUsage(usage)) throw new LeadListInUseError(usage);
+    const members = await execute(`delete from "LeadListMember" where "listId" = $1::uuid and "tenantId"::text = $2`, [String(list.id), user.tenantId], tx);
+    await execute(`delete from "LeadList" where id = $1::uuid and "tenantId"::text = $2`, [String(list.id), user.tenantId], tx);
+    return { list, members };
+  });
+}
 
 async function insertLeadListMembers(user: TenantUser, listId: string, leadIds: string[], now = new Date().toISOString(), client?: ListClient) {
   if (leadIds.length === 0) return;

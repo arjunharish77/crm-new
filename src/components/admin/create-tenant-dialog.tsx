@@ -218,7 +218,7 @@ export function CreateTenantDialog({ open, onOpenChange, onSuccess }: CreateTena
                                 control={control}
                                 render={({ field }) => (
                                     <Field label="Admin name" error={errors.adminName?.message}>
-                                        <Input aria-label="Admin name" {...field} placeholder="e.g. Ananya Sharma" />
+                                        <Input aria-label="Admin name" {...field} placeholder="e.g. Demo Counsellor 1" />
                                     </Field>
                                 )}
                             />

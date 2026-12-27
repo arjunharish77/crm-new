@@ -25,17 +25,23 @@ type CallScriptContext = { script: CallScript | null; nbaHints: NbaHint[] };
 // deliberately shows only the TOP next-best-action hint inline (not the full recommendation
 // list, which is already rendered in full by NextBestActionPanel elsewhere on this same page)
 // to avoid duplicating that UI.
-function CallScriptPanelContent({ recordType, recordId }: { recordType: "LEAD" | "OPPORTUNITY"; recordId: string }) {
+// With `campaignId` (a call taken from a call campaign) the campaign's own script comes first.
+type CallScriptPanelProps = { recordType: "LEAD" | "OPPORTUNITY"; recordId: string; campaignId?: string };
+
+function CallScriptPanelContent({ recordType, recordId, campaignId }: CallScriptPanelProps) {
     const [context, setContext] = useState<CallScriptContext | null>(null);
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
+        let current = true;
         setLoading(true);
-        apiFetch<CallScriptContext>(`/call-scripts/for-record?recordType=${recordType}&recordId=${recordId}`)
-            .then(setContext)
-            .catch(() => setContext(null))
-            .finally(() => setLoading(false));
-    }, [recordType, recordId]);
+        apiFetch<CallScriptContext>(`/call-scripts/for-record?recordType=${recordType}&recordId=${recordId}${campaignId ? `&campaignId=${encodeURIComponent(campaignId)}` : ""}`)
+            .then((next) => { if (current) setContext(next); })
+            .catch(() => { if (current) setContext(null); })
+            .finally(() => { if (current) setLoading(false); });
+        // The answer for the call before this one must not replace this one's.
+        return () => { current = false; };
+    }, [recordType, recordId, campaignId]);
 
     if (loading) return null;
     if (!context?.script) return null;
@@ -93,7 +99,7 @@ function CallScriptPanelContent({ recordType, recordId }: { recordType: "LEAD" |
 
 // Renders nothing while the tenant's Telephony module is disabled or suspended (the APIs behind
 // it refuse those requests too); hooks stay unconditional inside CallScriptPanelContent.
-export function CallScriptPanel(props: { recordType: "LEAD" | "OPPORTUNITY"; recordId: string }) {
+export function CallScriptPanel(props: CallScriptPanelProps) {
     const telephonyEnabled = useModuleEnabled("TELEPHONY");
     if (!telephonyEnabled) return null;
     return <CallScriptPanelContent {...props} />;

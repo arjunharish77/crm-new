@@ -29,7 +29,8 @@ const COMMUNICATIONS_ICONS: Record<CommunicationsSectionKey, LucideIcon> = {
     campaigns: Megaphone, templates: LayoutTemplate, senders: AtSign, domains: Globe, reports: MailSearch, setup: ListTodo,
 };
 
-type Entry = NavigationItem & { enabled?: boolean };
+// `searchOnly`: found with the search, not listed in the menu.
+type Entry = NavigationItem & { enabled?: boolean; searchOnly?: boolean };
 
 export function useNavigationItems(): { groups: NavigationGroup[]; items: NavigationItem[]; settings: NavigationItem | null } {
     const { user } = useAuth();
@@ -115,6 +116,8 @@ export function useNavigationItems(): { groups: NavigationGroup[]; items: Naviga
                 ...COMMUNICATIONS_SECTIONS.map((section) => ({
                     name: section.navName, href: section.href, icon: COMMUNICATIONS_ICONS[section.key],
                     enabled: section.key === "campaigns" ? campaigns.view : communications[section.key],
+                    // Its page is in Settings already (owner, 27 Dec 2026).
+                    searchOnly: section.key === "setup",
                     ...(section.key === "campaigns" ? { keywords: ["email campaigns", "whatsapp", "sms", "broadcast"] } : {}),
                 })),
             ] },
@@ -127,10 +130,10 @@ export function useNavigationItems(): { groups: NavigationGroup[]; items: Naviga
                 { name: "Payouts", href: "/dashboard/payouts", icon: BadgeDollarSign, enabled: admin && (features.payoutsEnabled !== false || features.gamificationEnabled !== false) },
             ] },
         ];
-        const shown = groups.map((group) => ({ title: group.title, items: visible(group.items) })).filter((group) => group.items.length > 0);
+        const shown = groups.map((group) => ({ title: group.title, items: visible(group.items.filter((item) => !item.searchOnly)) })).filter((group) => group.items.length > 0);
         return {
             groups: shown,
-            items: shown.flatMap((group) => group.items),
+            items: visible(groups.flatMap((group) => group.items)),
             // Settings is for admins (decision 8); everyone has My account in the account menu.
             settings: admin ? { name: "Settings", href: "/dashboard/settings", icon: SlidersHorizontal } : null,
         };

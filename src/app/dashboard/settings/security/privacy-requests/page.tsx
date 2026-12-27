@@ -8,8 +8,6 @@ import { apiFetch } from '@/lib/api';
 import { formatWorkspaceDate } from '@/lib/date-format';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import {
     Table,
@@ -19,13 +17,12 @@ import {
     TableHeader,
     TableRow,
 } from '@/components/ui/table';
-import { StandardDialog } from '@/components/common/standard-dialog';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { EmptyState } from '@/components/common/empty-state';
 import { TableSkeleton } from '@/components/common/skeletons';
 import { ErrorState } from '@/components/common/error-state';
 import { humanizeEnum } from '@/lib/display/status';
 import { formatCount } from '@/lib/display/format';
+import { NewPrivacyRequest } from './new-privacy-request';
 
 interface GDPRRequest {
     id: string;
@@ -35,6 +32,8 @@ interface GDPRRequest {
     createdAt: string;
     filePath?: string;
     error?: string | null;
+    /** How many leads an export's file holds (from 27 Dec 2026). */
+    leads?: number | null;
 }
 
 // GET /governance/gdpr/requests returns at most this many of the most recent requests.
@@ -62,7 +61,6 @@ export default function GDPRPage() {
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(false);
     const [isAdding, setIsAdding] = useState(false);
-    const [newRequest, setNewRequest] = useState({ contactEmail: '', type: 'EXPORT' });
     const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
     useEffect(() => {
@@ -79,23 +77,6 @@ export default function GDPRPage() {
             setLoadError(true);
         } finally {
             setLoading(false);
-        }
-    };
-
-    const handleCreateRequest = async () => {
-        if (!newRequest.contactEmail) return toast.error('Email is required');
-
-        try {
-            await apiFetch('/governance/gdpr/request', {
-                method: 'POST',
-                body: JSON.stringify(newRequest),
-            });
-            setIsAdding(false);
-            setNewRequest({ contactEmail: '', type: 'EXPORT' });
-            toast.success('Privacy request completed');
-            fetchRequests();
-        } catch (err: any) {
-            toast.error(err?.message || 'Failed to create request');
         }
     };
 
@@ -127,7 +108,7 @@ export default function GDPRPage() {
     return (
         <div className="min-w-0">
             <PageHeader title="Data privacy requests" description="Export or erase a person's data when they ask." primaryAction={newButton()} />
-            <p className="mb-3 text-sm text-muted-foreground">A deletion request removes every lead, opportunity and activity with that email from this workspace. It can&apos;t be undone.</p>
+            <p className="mb-3 text-sm text-muted-foreground">A request covers every lead with the person&apos;s email. You see the leads before anything is exported or deleted. A deletion can&apos;t be undone.</p>
 
             {loading ? (
                 <TableSkeleton rows={5} columns={5} hasToolbar={false} />
@@ -156,6 +137,7 @@ export default function GDPRPage() {
                                         <span className="inline-flex items-center gap-1.5">
                                             {req.type === 'EXPORT' ? <Download className="size-3.5 text-muted-foreground" aria-hidden /> : <Trash2 className="size-3.5 text-muted-foreground" aria-hidden />}
                                             {req.type === 'EXPORT' ? 'Export' : req.type === 'DELETE' ? 'Deletion' : humanizeEnum(req.type)}
+                                            {(req.leads ?? 1) > 1 ? <span className="text-muted-foreground">{formatCount(req.leads!)} leads</span> : null}
                                         </span>
                                     </TableCell>
                                     <TableCell data-label="Status">
@@ -182,47 +164,7 @@ export default function GDPRPage() {
                 </div>
             )}
 
-            <StandardDialog
-                open={isAdding}
-                onClose={() => setIsAdding(false)}
-                title="New privacy request"
-                maxWidth="xs"
-                actions={
-                    <>
-                        <Button variant="outline" onClick={() => setIsAdding(false)}>Cancel</Button>
-                        <Button onClick={handleCreateRequest}>Start request</Button>
-                    </>
-                }
-            >
-                <div className="flex flex-col gap-3 pb-1">
-                    <p className="text-sm text-muted-foreground">Enter the email of the person who asked. Every record with that email is found.</p>
-                    <div className="space-y-1.5">
-                        <Label htmlFor="gdpr-email">Contact email</Label>
-                        <Input
-                            id="gdpr-email"
-                            value={newRequest.contactEmail}
-                            onChange={(e) => setNewRequest({ ...newRequest, contactEmail: e.target.value })}
-                            placeholder="customer@example.com"
-                        />
-                    </div>
-                    <div className="space-y-2">
-                        <Label>Request type</Label>
-                        <RadioGroup
-                            value={newRequest.type}
-                            onValueChange={(value) => setNewRequest({ ...newRequest, type: value })}
-                        >
-                            <label className="flex items-center gap-2 text-sm">
-                                <RadioGroupItem value="EXPORT" id="gdpr-type-export" />
-                                Export their data
-                            </label>
-                            <label className="flex items-center gap-2 text-sm">
-                                <RadioGroupItem value="DELETE" id="gdpr-type-delete" />
-                                Delete their data (can&apos;t be undone)
-                            </label>
-                        </RadioGroup>
-                    </div>
-                </div>
-            </StandardDialog>
+            {isAdding ? <NewPrivacyRequest onClose={() => setIsAdding(false)} onDone={fetchRequests} /> : null}
         </div>
     );
 }

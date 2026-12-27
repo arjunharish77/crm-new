@@ -22,7 +22,7 @@ import { canSeeApprovals } from "@/lib/navigation-access";
 import { useAuth } from "@/providers/auth-provider";
 import { MESSAGING_MOVED_HREF, templateReviewHref } from "@/app/dashboard/settings/messaging/channel-pages";
 
-type ApprovalEntityType = "PAYOUT" | "CAMPAIGN" | "TEMPLATE" | "EXPORT_REQUEST" | "SCORING_MODEL_VERSION" | "PARTNER_CHANGE_REQUEST";
+type ApprovalEntityType = "PAYOUT" | "CAMPAIGN" | "TEMPLATE" | "EXPORT_REQUEST" | "SCORING_MODEL_VERSION" | "PARTNER_CHANGE_REQUEST" | "POINTS_REVIEW";
 
 type ApprovalInboxItem = {
     entityType: ApprovalEntityType;
@@ -46,6 +46,8 @@ const TYPES: Record<ApprovalEntityType, { label: string; href: string }> = {
     // Model versions are a tab of Lead scoring, which opens on Rules.
     SCORING_MODEL_VERSION: { label: "Scoring model", href: "/dashboard/settings/automation/lead-scoring?section=models" },
     PARTNER_CHANGE_REQUEST: { label: "Partner change", href: "/dashboard/settings/access/partners" },
+    // Review opens the record the points were earned on; an activity has no page of its own.
+    POINTS_REVIEW: { label: "Points", href: "" },
 };
 
 // My work › Approvals (UI/UX plan §5.17): one inbox for every request waiting on you, filterable
@@ -112,7 +114,7 @@ export default function ApprovalInboxPage() {
     const visible = type === "all" ? items : items.filter((item) => item.entityType === type);
 
     if (user && !allowed) {
-        return <div className={PAGE_NARROW}><PageHeader title="Approvals" /><ErrorState kind="permission" description="Approvals are for workspace admins and people who may approve email campaigns. A workspace admin can change this in Settings › Roles & permissions." /></div>;
+        return <div className={PAGE_NARROW}><PageHeader title="Approvals" /><ErrorState kind="permission" description="Approvals are for workspace admins, people who may approve email campaigns, and managers when your workspace gives points. A workspace admin can change this in Settings › Roles & permissions." /></div>;
     }
     return (
         <div className={PAGE_NARROW}>
@@ -123,7 +125,7 @@ export default function ApprovalInboxPage() {
             ) : fetchError ? (
                 <ErrorState description={fetchError} onRetry={fetchItems} />
             ) : items.length === 0 ? (
-                <EmptyState icon={<Inbox />} title="Nothing waiting for you" description="Payouts, campaigns, templates, exports, scoring models and partner changes appear here when they need your decision." />
+                <EmptyState icon={<Inbox />} title="Nothing waiting for you" description="Requests you may decide on appear here, such as campaigns, exports, payouts and points above the review limit." />
             ) : (
                 <div className="space-y-3">
                     {typesPresent.length > 1 ? (

@@ -57,7 +57,7 @@ export function AgentMappingTable({ rows, users, onChange, showAgentId }: {
                   </TableCell>
                   <TableCell className="block min-w-0 p-0 md:table-cell md:p-2 md:align-top">
                     <span aria-hidden className="mb-1.5 block text-sm font-medium md:hidden">Agent phone</span>
-                    <Input type="tel" inputMode="tel" autoComplete="off" placeholder="+919876543210" aria-label={`Agent phone, row ${n}`} value={row.phoneNumber} onChange={(event) => update(index, { phoneNumber: event.target.value })} />
+                    <Input type="tel" inputMode="tel" autoComplete="off" placeholder="+911234567890" aria-label={`Agent phone, row ${n}`} value={row.phoneNumber} onChange={(event) => update(index, { phoneNumber: event.target.value })} />
                   </TableCell>
                   {showAgentId ? (
                     <TableCell className="block min-w-0 p-0 md:table-cell md:p-2 md:align-top">
@@ -82,7 +82,7 @@ export function AgentMappingTable({ rows, users, onChange, showAgentId }: {
           <Plus className="size-4" aria-hidden />
           Add agent
         </Button>
-        <p className="text-xs text-muted-foreground">Saved with country code, e.g. +919876543210</p>
+        <p className="text-xs text-muted-foreground">Saved with country code, e.g. +911234567890</p>
       </div>
     </div>
   );

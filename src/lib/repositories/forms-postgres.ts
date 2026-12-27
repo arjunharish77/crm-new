@@ -1341,8 +1341,9 @@ export async function getFormSubmissionsForTenant(user: TenantUser, formId: stri
   // Only those of leads this person can open (owner, 24 Dec 2026); the exported file reads this too.
   const values: unknown[] = [formId, ...tenant.values];
   const scope = andWhere(values, linkedRecordScope(user as any, "item"));
-  const totalRow = await queryOne<{ count: number }>(
-    `select count(*)::int as count from "FormSubmission" item where item."formId" = $1 and item.${tenant.sql}${scope}`,
+  // Of all submissions, not of the page that is shown.
+  const totalRow = await queryOne<{ count: number; processed: number }>(
+    `select count(*)::int as count, count(*) filter (where item.status = 'PROCESSED')::int as processed from "FormSubmission" item where item."formId" = $1 and item.${tenant.sql}${scope}`,
     values,
   );
   const rows = await query<any>(
@@ -1378,6 +1379,7 @@ export async function getFormSubmissionsForTenant(user: TenantUser, formId: stri
       lead: item.leadId ? maskLinkedLead(user as any, leadMap.get(item.leadId) ?? null) : null,
     })),
     total: totalRow?.count ?? 0,
+    processed: totalRow?.processed ?? 0,
     limited: seesOnlySomeRecords(user as any),
   };
 }

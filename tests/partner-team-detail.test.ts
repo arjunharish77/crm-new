@@ -23,7 +23,10 @@ const dbMocks = vi.hoisted(() => {
         return state.User.filter((user) => user.tenantId === params[0] && ids.includes(user.id));
       }
       if (sql.includes('from "TeamMember"')) {
-        return state.TeamMember.filter((member) => member.tenantId === params[0] && member.teamId === params[1]);
+        return state.TeamMember.filter((member) => member.tenantId === params[0] && (params[1] as string[]).includes(member.teamId));
+      }
+      if (sql.includes('from "User"') && sql.includes('"teamId"::text = any')) {
+        return state.User.filter((user) => user.tenantId === params[0] && (params[1] as string[]).includes(user.teamId));
       }
       return [];
     }),
@@ -145,6 +148,25 @@ describe("getTeamForTenant", () => {
     const team = await getTeamForTenant(adminUser, "team-1");
     expect(team).toMatchObject({ id: "team-1", name: "Sales West", memberCount: 1 });
     expect(team!.members[0]).toMatchObject({ userId: "user-1", user: { name: "Bob" } });
+  });
+
+  it("shows both lists: people whose main team it is, and people who are also in it", async () => {
+    dbMocks.state.Team.push({ id: "team-1", tenantId: TENANT, name: "Sales West", isActive: true });
+    dbMocks.state.User.push(
+      { id: "main", tenantId: TENANT, name: "Demo Counsellor 1", teamId: "team-1" },
+      { id: "both", tenantId: TENANT, name: "Demo Counsellor 2", teamId: "team-1" },
+      { id: "also", tenantId: TENANT, name: "Demo Counsellor 3", teamId: "team-2" },
+    );
+    dbMocks.state.TeamMember.push(
+      { id: "tm-1", tenantId: TENANT, teamId: "team-1", userId: "both", role: "MEMBER", joinedAt: "2026-01-01" },
+      { id: "tm-2", tenantId: TENANT, teamId: "team-1", userId: "also", role: "MEMBER", joinedAt: "2026-01-01" },
+    );
+
+    const team = await getTeamForTenant(adminUser, "team-1");
+    expect(team!.memberCount).toBe(3);
+    expect(team!.members.map((member: any) => [member.userId, member.isMainTeam, member.isListed])).toEqual([
+      ["main", true, false], ["both", true, true], ["also", false, true],
+    ]);
   });
 
   it("returns null for a team that doesn't exist", async () => {

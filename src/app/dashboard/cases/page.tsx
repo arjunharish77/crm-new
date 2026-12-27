@@ -266,7 +266,7 @@ function CasesList() {
         <div className="min-w-0">
             <PageHeader title="Cases" description="Track and resolve support cases." actions={<>
                 <QueueExportButton moduleName="REPORTS" filters={tableExportRequest("CASES", new URLSearchParams(caseListRequest(list).split("?")[1]))} />
-                <Button onClick={openCreate}><Plus className="size-4" />New case</Button>
+                <Button onClick={openCreate}><Plus className="size-4" />Create case</Button>
             </>} />
             {configError ? <ErrorState variant="inline" description="Statuses, priorities and queues couldn't be loaded, so filtering and new cases are limited." onRetry={fetchConfig} className="mb-3" /> : null}
             <div className="mb-4 flex flex-wrap items-center gap-2" role="group" aria-label="Case filters">
@@ -353,7 +353,7 @@ function CasesList() {
                         icon: <LifeBuoy />,
                         title: "No cases yet",
                         description: isAdmin ? "Create a case to start tracking a support request." : "You see the cases you own, your queues' cases and the ones for leads you can open.",
-                        action: <Button onClick={openCreate}><Plus className="size-4" />New case</Button>,
+                        action: <Button onClick={openCreate}><Plus className="size-4" />Create case</Button>,
                     }}
                 />
             </Card>
@@ -361,7 +361,7 @@ function CasesList() {
             <StandardDialog
                 open={createOpen}
                 onClose={() => setCreateOpen(false)}
-                title="New case"
+                title="Create case"
                 icon={<LifeBuoy className="size-5" />}
                 maxWidth="sm"
                 actions={

@@ -111,13 +111,14 @@ Module keys (entitlements per workspace, set by the platform admin): CORE, LEADS
 | Branding and custom domains | [branding-domains.md](modules/branding-domains.md) | deployed; custom subdomains switched on 16 Dec; first live domain waiting on UNext DNS |
 | UI and design system | [ui-design-system.md](modules/ui-design-system.md) | review of 23 Dec 2026 built and browser checked, deployed 25 Dec 2026 (`b0b244f`), production accepted by the owner 26 Dec 2026; what is left per package is in the module doc |
 | AI assistant, scoring, ML service | [ai-ml.md](modules/ai-ml.md) | AI assistant deployed; model scoring off |
-| MCP server: AI apps (Claude, ChatGPT) and automated agents | [mcp.md](modules/mcp.md) | deployed 27 Dec 2026 (`sha-9b80988`); off for every workspace until switched on; migration 0213 approved |
+| MCP server: AI apps (Claude, ChatGPT) and automated agents | [mcp.md](modules/mcp.md) | version 1 deployed 27 Dec 2026 (`sha-9b80988`), version 2 the same day (`sha-fa03a99`); off for a workspace until switched on, on for the demo workspace |
 | Rewards (gamification, payouts, commission) | [rewards.md](modules/rewards.md) | deployed |
+| Help centre (public pages at `/help`) | [help-centre.md](modules/help-centre.md) | second design with panel and switch, 27 Dec 2026; not committed (see the last LEDGER entry) |
 
 ## Status overview
 
-- **Production:** CRM `sha-9b80988` (health output 27 Dec 2026 00:10 IST, rollback `sha-b0b244f`: steps in the LEDGER entry; not yet production accepted), Communications `sha-f99273c` (rollback `sha-f0458a2`), voice-bot rebuilt from `dfa57c8`, migrations through 0213: LEDGER, 27 Dec 2026.
-- **Working tree:** everything up to `9b80988` is committed and released; after it only docs changed (27 Dec 2026).
+- **Production:** CRM `sha-fa03a99` (health output 27 Dec 2026 04:07 IST, rollback `sha-9b80988`: steps in the LEDGER entry; not yet production accepted), Communications `sha-f99273c` (rollback `sha-f0458a2`), voice-bot rebuilt from `dfa57c8`, migrations through 0214: LEDGER, 27 Dec 2026.
+- **Working tree:** everything up to `fa03a99` is committed and released; after it, not committed: the help centre, its Super Admin switch, the fixes for everything found while writing it, and migration 0215 (27 Dec 2026).
 - **Program phases** (from the product readiness audit, 3 Dec 2026): A stop-ship — **done and deployed** (13 Dec); B operate safely — backups and restricted login done, the rest on hold; C first segment — partly done through Communications and branding; D usability, E admissions suite, F scale and foundations, G SMB and delighters — planned. After launch: Razorpay billing, the ML fix, the voice bot. Details: [BACKLOG.md](BACKLOG.md).
 - **Communications:** P0 exit recorded 15 Dec; P1 deployed and integration tested, Phase J canary ended early (16 Dec) by owner decision; P2/P3 live for Unnati Vidya; WhatsApp (P4/P5) through Meta deployed 25 Dec, the second part 27 Dec; P6 planned.
 

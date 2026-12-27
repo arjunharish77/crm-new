@@ -1,5 +1,6 @@
 import { query, queryOne } from "@/lib/db/query";
 import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
+import { loadAgentLimits } from "@/lib/server/agent-limits";
 import { normalizeTeamTelephony, telephonyProviderKind, type TeamTelephony } from "@/lib/telephony-config";
 
 const MAX_RECIPIENTS = 25;
@@ -84,7 +85,9 @@ async function leadOwnerId(tenantId: string, leadId: string | null): Promise<str
   return lead?.ownerId ? String(lead.ownerId) : null;
 }
 
-// Who the inbound-call popup goes to: the first rule that finds anyone.
+// Who the inbound-call popup goes to: the first rule that finds anyone. The phone system's own choice
+// (a mapped agent) always stands. Where the CRM chooses, people inside their Agent capacity hours and
+// limits come first; when nobody is, the same rules run again without them.
 export async function resolveInboundPopupRecipients(
   tenantId: string,
   config: Record<string, unknown>,
@@ -94,21 +97,23 @@ export async function resolveInboundPopupRecipients(
   if (mapped.length) return { userIds: mapped, reason: "agent-mapping" };
 
   const owner = (await activeTenantUserIds(tenantId, [await leadOwnerId(tenantId, call.leadId)].filter((id): id is string => !!id)))[0] ?? null;
-
   const team = teamForInboundNumber(config, call.toNumber);
-  if (team) {
-    const members = await teamMemberUserIds(tenantId, team.teamId);
-    if (owner && members.includes(owner)) return { userIds: [owner], reason: "team-number" };
-    if (members.length) return { userIds: members, reason: "team-number" };
-  }
-
-  if (owner) return { userIds: [owner], reason: "lead-owner" };
-
+  const teamMembers = team ? await teamMemberUserIds(tenantId, team.teamId) : [];
   const queueTeamId = config.defaultCallQueueTeamId ? String(config.defaultCallQueueTeamId) : "";
-  if (queueTeamId) {
-    const members = await teamMemberUserIds(tenantId, queueTeamId);
-    if (members.length) return { userIds: members, reason: "queue-team" };
-  }
+  const queueMembers = queueTeamId ? await teamMemberUserIds(tenantId, queueTeamId) : [];
+
+  const limits = await loadAgentLimits(tenantId, [...(owner ? [owner] : []), ...teamMembers, ...queueMembers]);
+  const choose = (mayTake: (userId: string) => boolean): PopupRecipients | null => {
+    const ownerTakes = owner && mayTake(owner) ? owner : null;
+    if (ownerTakes && teamMembers.includes(ownerTakes)) return { userIds: [ownerTakes], reason: "team-number" };
+    const onTeam = teamMembers.filter(mayTake);
+    if (onTeam.length) return { userIds: onTeam, reason: "team-number" };
+    if (ownerTakes) return { userIds: [ownerTakes], reason: "lead-owner" };
+    const onQueue = queueMembers.filter(mayTake);
+    return onQueue.length ? { userIds: onQueue, reason: "queue-team" } : null;
+  };
+  const chosen = choose((userId) => !limits.reasonFor(userId)) ?? choose(() => true);
+  if (chosen) return chosen;
 
   const admins = await query<{ id: string }>(
     `select u.id::text as id from "User" u join "Role" r on r.id = u."roleId"

@@ -142,11 +142,27 @@ function countMatchedConditions(matchConditions: any): number {
 // with more specific (non-empty) conditions that all match wins over a more generic one; a
 // script with zero conditions acts as a catch-all fallback, matching everything but always
 // losing to any script with at least one real matching condition.
-export async function getBestCallScriptForRecord(user: TenantUser, recordType: "LEAD" | "OPPORTUNITY", recordId: string) {
+// A call from a campaign shows that campaign's own script (owner decision, 27 Dec 2026); a campaign
+// without one, or with one that is switched off, shows the best match.
+export async function getBestCallScriptForRecord(user: TenantUser, recordType: "LEAD" | "OPPORTUNITY", recordId: string, campaignId?: string | null) {
   await assertTenantModule(user, "TELEPHONY");
   const tenantId = requireTenantId(user);
+  const campaignScript = campaignId
+    ? await queryOne<any>(
+        `select ${SCRIPT_COLUMNS} from "CallScript"
+         where "tenantId" = $1 and "isActive" = true and id = (select "callScriptId" from "CallCampaign" where "tenantId" = $1 and id = $2)`,
+        [tenantId, campaignId],
+      )
+    : null;
   const record = recordType === "LEAD" ? await getLeadForTenant(user, recordId) : await getOpportunityForTenant(user, recordId);
-  if (!record) throw new Error("RECORD_NOT_FOUND");
+  if (!record) {
+    // A role that can't open the record still takes its campaign call, and the script says nothing about it.
+    if (campaignScript) return { script: campaignScript, nbaHints: [] };
+    throw new Error("RECORD_NOT_FOUND");
+  }
+
+  const nbaHints = async () => (await listRecommendationsForRecord(user, recordType, recordId).catch(() => [])).slice(0, 3);
+  if (campaignScript) return { script: campaignScript, nbaHints: await nbaHints() };
 
   const scripts = await query<any>(
     `select ${SCRIPT_COLUMNS} from "CallScript" where "tenantId" = $1 and "isActive" = true order by "order" asc, "createdAt" asc`,
@@ -164,7 +180,5 @@ export async function getBestCallScriptForRecord(user: TenantUser, recordType: "
     }
   }
 
-  const nbaHints = await listRecommendationsForRecord(user, recordType, recordId).catch(() => []);
-
-  return { script: best, nbaHints: nbaHints.slice(0, 3) };
+  return { script: best, nbaHints: await nbaHints() };
 }

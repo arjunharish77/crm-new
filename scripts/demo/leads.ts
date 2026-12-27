@@ -1,6 +1,6 @@
 import { createLeadForTenant } from "../../src/lib/repositories/leads-postgres";
 import type { LeadSpec } from "./data";
-import { istAt, sql } from "./db";
+import { istPast, sql } from "./db";
 import type { DemoPeople, DemoPersonKey } from "./people";
 
 export const OWNER_SLOTS: readonly DemoPersonKey[] = ["priya", "arjun", "senior"];
@@ -17,7 +17,7 @@ export function leadPayload(spec: LeadSpec): Record<string, unknown> {
     };
 }
 export function createdAtFor(index: number, daysAgo: number): string {
-    return istAt(daysAgo, 9 + ((index * 7) % 11), (index * 13) % 60);
+    return istPast(daysAgo, 9 + ((index * 7) % 11), (index * 13) % 60);
 }
 
 export type SeededLead = LeadSpec & { id: string; ownerKey: DemoPersonKey; ownerId: string; createdAt: string };

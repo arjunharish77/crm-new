@@ -553,7 +553,7 @@ export function JourneysPanel() {
                     )}
                     {form.audienceType === "MANUAL" && (
                         <div className="min-w-0 space-y-1.5">
-                            <Label htmlFor="journey-field-7">Record Ids (comma-separated)</Label>
+                            <Label htmlFor="journey-field-7">Record IDs, with a comma between them</Label>
                             <Input id="journey-field-7"
                                 defaultValue={(form.audienceConfig.recordIds ?? []).join(", ")}
                                 placeholder="record-id-1, record-id-2"
@@ -563,7 +563,7 @@ export function JourneysPanel() {
                     )}
                     <label className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-medium">
                         <Switch checked={form.continuousEnrollment} onCheckedChange={(checked) => setForm((f) => ({ ...f, continuousEnrollment: checked }))} />
-                        Continuously enroll new matching records (worker re-checks the audience periodically)
+                        Keep adding new matching records (the audience is checked again from time to time)
                     </label>
                 </div>
             </StandardDialog>

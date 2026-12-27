@@ -3,7 +3,10 @@ import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/en
 import { randomUUID } from "crypto";
 import { createAuditLog, automationConditionMatches } from "@/lib/server/crm";
 import { userMatchesTargetingConfig, type ParticipantConfig } from "@/lib/server/partner-access";
-import { execute, query, queryOne, jsonbParam, type Queryable } from "@/lib/db/query";
+import { query, queryOne, jsonbParam, type Queryable } from "@/lib/db/query";
+import { bestEffort } from "@/lib/db/transaction-safety";
+import { createUserNotification } from "@/lib/server/notifications";
+import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
 
 type TenantUser = {
   id: string;
@@ -328,6 +331,8 @@ export async function resolveMatchingGamificationRules(
 export async function writeGamificationPointsLedgerEntry(
   user: TenantUser,
   input: {
+    /** The review's id for points a manager approved: one review can never give points twice. */
+    id?: string;
     userId: string;
     gamificationRuleId?: string | null;
     points: number;
@@ -348,7 +353,7 @@ export async function writeGamificationPointsLedgerEntry(
      returning id, "tenantId", "userId", "gamificationRuleId", points, "entryType", "sourceEntityType",
                "sourceEntityId", "triggerEvent", "redemptionId", "createdAt", "createdBy"`,
     [
-      randomUUID(),
+      input.id ?? randomUUID(),
       user.tenantId,
       input.userId,
       input.gamificationRuleId || null,
@@ -425,15 +430,6 @@ export async function awardPointsForEvent(
 
   const entries = [];
   for (const rule of matchingRules) {
-    if (reviewThreshold > 0 && Number(rule.pointsAwarded ?? 0) > reviewThreshold) {
-      await createAuditLog(user as any, "SKIP", "GAMIFICATION_POINTS_LEDGER", rule.id, null, null, {
-        reason: "REQUIRES_MANAGER_REVIEW",
-        pointsAwarded: rule.pointsAwarded,
-        threshold: reviewThreshold,
-        targetUserId,
-      }, client);
-      continue;
-    }
     if (duplicateWindowMinutes > 0 && await hasRecentDuplicateAward(user, {
       userId: targetUserId,
       gamificationRuleId: rule.id,
@@ -446,6 +442,17 @@ export async function awardPointsForEvent(
         reason: "DUPLICATE_EVENT_WINDOW",
         duplicateWindowMinutes,
         targetUserId,
+      }, client);
+      continue;
+    }
+    if (reviewThreshold > 0 && Number(rule.pointsAwarded ?? 0) > reviewThreshold) {
+      await queuePointsForReview(user, {
+        userId: targetUserId,
+        rule,
+        sourceEntityType: entityType,
+        sourceEntityId: record.id ?? null,
+        triggerEvent: triggerEventType,
+        duplicateWindowMinutes,
       }, client);
       continue;
     }
@@ -474,14 +481,85 @@ export async function awardPointsForEvent(
   return entries;
 }
 
+// Points above "Manager review above" wait for a yes (gamification-reviews.ts decides). This runs while
+// a record is being saved, so a fault here is logged and never stops the save or the other points.
+async function queuePointsForReview(
+  user: TenantUser,
+  input: {
+    userId: string;
+    rule: { id: string; name: string; pointsAwarded: number };
+    sourceEntityType: string;
+    sourceEntityId: string | null;
+    triggerEvent: string;
+    duplicateWindowMinutes: number;
+  },
+  client?: Queryable,
+) {
+  const review = await bestEffort(client, "gamification_points_review", async (db) => {
+    const event = [user.tenantId, input.userId, input.rule.id, input.sourceEntityType, input.sourceEntityId, input.triggerEvent];
+    // Decided a moment ago (a yes is in the ledger too, a no only here): the same event isn't asked about again.
+    if (input.duplicateWindowMinutes > 0 && await queryOne(
+      `select id from "GamificationPointsReview"
+       where "tenantId" = $1 and "userId" = $2 and "gamificationRuleId" = $3 and "sourceEntityType" = $4
+         and "sourceEntityId" = $5 and "triggerEvent" = $6 and "createdAt" >= $7
+       limit 1`,
+      [...event, new Date(Date.now() - input.duplicateWindowMinutes * 60_000).toISOString()],
+      db,
+    )) return null;
+    // Already waiting: the unique index keeps it to one.
+    const row = await queryOne<any>(
+      `insert into "GamificationPointsReview"
+        ("tenantId", "userId", "gamificationRuleId", "sourceEntityType", "sourceEntityId", "triggerEvent", id, "ruleName", points)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       on conflict do nothing
+       returning id, "userId", "gamificationRuleId", "ruleName", points, "sourceEntityType", "sourceEntityId", "triggerEvent", status, "createdAt"`,
+      [...event, randomUUID(), input.rule.name, Number(input.rule.pointsAwarded)],
+      db,
+    );
+    if (row) await createAuditLog(user as any, "CREATE", "GAMIFICATION_POINTS_REVIEW", row.id, null, row, null, db);
+    return row;
+  });
+  if (review) await bestEffort(client, "gamification_points_review_notice", (db) => tellPointsApprovers(user, review, db));
+}
+
+// The person's own manager when that person can decide, otherwise the workspace admins.
+async function tellPointsApprovers(user: TenantUser, review: { id: string; userId: string; ruleName: string; points: number }, client?: Queryable) {
+  const person = await queryOne<{ name: string; managerId: string | null }>(
+    `select coalesce(nullif(u.name, ''), u.email) as name, m.id as "managerId"
+     from "User" u
+     left join "User" m on m.id = u."managerId" and m."tenantId" = u."tenantId" and m.id <> u.id and m."deletedAt" is null
+       and coalesce(m.status, 'ACTIVE') = 'ACTIVE'
+       and not exists (select 1 from "Role" r where r.id = m."roleId" and r.permissions ->> 'isPartnerRole' = 'true')
+     where u."tenantId" = $1 and u.id = $2`,
+    [user.tenantId, review.userId],
+    client,
+  );
+  const approvers = person?.managerId ? [person.managerId] : (await query<{ id: string }>(
+    `select u.id from "User" u join "Role" r on r.id = u."roleId"
+     where u."tenantId" = $1 and u."deletedAt" is null and coalesce(u.status, 'ACTIVE') = 'ACTIVE' and ${TENANT_ADMIN_ROLE_SQL}
+     limit 50`,
+    [user.tenantId],
+    client,
+  )).map((admin) => admin.id).filter((id) => id !== review.userId);
+  for (const userId of approvers) {
+    await createUserNotification({
+      tenantId: user.tenantId, userId, title: "Points are waiting for your approval",
+      message: `${person?.name || "Someone"} earned ${Number(review.points).toLocaleString("en-IN")} points for "${review.ruleName}". Approve or reject them in Approvals.`,
+      data: { event: "POINTS_REVIEW", reviewId: review.id },
+    }, client);
+  }
+}
+
 async function getPositivePointsEarnedToday(user: TenantUser, targetUserId: string, client?: Queryable) {
   if (!user.tenantId) return 0;
   const start = new Date();
   start.setUTCHours(0, 0, 0, 0);
+  // Points a manager approved aren't cut by the daily cap, and don't use it up for the rest of that day.
   const rows = await query<any>(
-    `select points
-     from "GamificationPointsLedger"
-     where "tenantId" = $1 and "userId" = $2 and "createdAt" >= $3`,
+    `select l.points
+     from "GamificationPointsLedger" l
+     where l."tenantId" = $1 and l."userId" = $2 and l."createdAt" >= $3
+       and not exists (select 1 from "GamificationPointsReview" r where r."tenantId" = l."tenantId" and r.id = l.id)`,
     [user.tenantId, targetUserId, start.toISOString()],
     client,
   );

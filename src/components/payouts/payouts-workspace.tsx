@@ -310,7 +310,7 @@ function RedemptionsPanel({ onWaitingCount }: { onWaitingCount: (count: number) 
         const who = redemption.user?.name || redemption.user?.email || "this person";
         const reward = redemption.rewardName ?? redemption.redemptionType;
         const text = await askText(status === "FULFILLED"
-            ? { title: `Mark ${reward} fulfilled for ${who}?`, label: "Voucher code or reference (optional)", confirmLabel: "Mark fulfilled" }
+            ? { title: `Mark ${reward} fulfilled for ${who}?`, description: "What you type here is shown to them on My points, with a copy button.", label: "Voucher code or reference (optional)", confirmLabel: "Mark fulfilled" }
             : { title: `Decline ${reward} for ${who}?`, description: `Their ${formatCount(redemption.pointsRedeemed)} points are given back.`, label: "Reason (shown to them)", defaultValue: "We couldn't fulfil this reward", required: true, confirmLabel: "Decline and refund", destructive: true });
         if (text === null) return;
         setBusyId(redemption.id);

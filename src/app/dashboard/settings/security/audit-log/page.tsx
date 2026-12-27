@@ -186,7 +186,7 @@ function EntryDialog({ entry, isAdmin, me, onChange, onClose }: { entry: AuditEn
     const [newComment, setNewComment] = useState("");
     const [busy, setBusy] = useState<"" | "review" | "hold" | "comment">("");
     const open = useRef(true);
-    const changes = auditFieldChanges(entry.changes);
+    const changes = auditFieldChanges(entry.changes, entry.names);
     const href = auditHref(entry, { isAdmin });
 
     const loadComments = useCallback(async () => {

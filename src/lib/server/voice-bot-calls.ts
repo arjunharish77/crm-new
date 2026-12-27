@@ -7,6 +7,7 @@ import {
     escapeXml, getActivePlivoConfig, normalizePhone, plivoAgentPhoneForUser, plivoCallbackUrl, plivoCountryCode, plivoCredentials, plivoDialXml,
     plivoHangupXml, plivoRingTimeout, publicPlivoBaseUrl, syncPlivoEvent, type PlivoConfig,
 } from "@/lib/server/plivo";
+import { loadAgentLimits } from "@/lib/server/agent-limits";
 import { checkTelephonyComplianceForCall, recordTelephonyCallEvent } from "@/lib/server/telephony-webhook";
 import { createCallSession, issueCallStreamUrl } from "@/lib/server/voice-bot-sessions";
 import { loadVoiceBotForSession } from "@/lib/server/voice-bots";
@@ -470,7 +471,8 @@ export async function handleBotMachine(tenantId: string, config: PlivoConfig, fo
 
 // ---- Live transfer (decision 3) ---------------------------------------------------------------------
 // The people a caller is handed to, in order: the lead owner, then the bot's team's agents who
-// are online, fewest calls today first.
+// are online, fewest calls today first. Agent capacity counts here too: people outside their hours or
+// over a limit are left out, unless that leaves nobody.
 async function transferTargets(tenantId: string, config: PlivoConfig, call: CallRow, teamId: string | null) {
     const countryCode = plivoCountryCode(config);
     const targets: Array<{ userId: string | null; phone: string; name: string | null }> = [];
@@ -486,16 +488,17 @@ async function transferTargets(tenantId: string, config: PlivoConfig, call: Call
              join "AgentAvailability" a on a."userId" = u.id and a."tenantId" = u."tenantId" and a.status = 'ONLINE'
              where tm."tenantId" = $1 and tm."teamId"::text = $2 and u."deletedAt" is null and coalesce(u.status, 'ACTIVE') = 'ACTIVE'
              order by (select count(*) from "TelephonyCallLog" c where c."tenantId" = u."tenantId" and c."agentId" = u.id and c."startedAt" >= now() - interval '1 day'), u.name
-             limit 6`,
+             limit 50`,
             [tenantId, teamId],
         );
         for (const agent of agents) {
             const phone = plivoAgentPhoneForUser(config, agent.id, agent.phone);
             if (phone && !targets.some((target) => target.phone === phone)) targets.push({ userId: agent.id, phone, name: agent.name });
-            if (targets.length >= 4) break;
         }
     }
-    return targets.filter((target) => normalizePhone(target.phone, countryCode) !== normalizePhone(config.inboundNumber, countryCode));
+    const reachable = targets.filter((target) => normalizePhone(target.phone, countryCode) !== normalizePhone(config.inboundNumber, countryCode));
+    const limits = await loadAgentLimits(tenantId, reachable.map((target) => target.userId).filter((id): id is string => !!id));
+    return limits.free(reachable, (target) => target.userId).slice(0, 4);
 }
 
 // The bot service asks for a hand-over during a phone call.

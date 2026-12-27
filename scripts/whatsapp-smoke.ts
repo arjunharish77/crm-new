@@ -375,6 +375,16 @@ async function main() {
     await refused(() => template(nikhil, chatId, offer.id, {}), "OPTED_OUT", "after STOP, no templates");
     await deliver(inbound({ phone: priya.phone }, "start"));
     await template(nikhil, chatId, offer.id, {});
+    // What a privacy deletion kept is lifted by START too; a block an admin added isn't.
+    const blockedBy = async (reason: string) => { await q(`insert into "CommunicationSuppression" (id, "tenantId", channel, address, reason, "createdAt") select gen_random_uuid()::text, "tenantId", 'WHATSAPP', "contactPhone", $2, now() from "WhatsAppConversation" where id = $1`, [chatId, reason]); };
+    await blockedBy("Manual suppression");
+    await deliver(inbound({ phone: priya.phone }, "start"));
+    await refused(() => template(nikhil, chatId, offer.id, {}), "OPTED_OUT", "START doesn't lift an admin's block");
+    await q(`delete from "CommunicationSuppression" where channel = 'WHATSAPP' and address = (select "contactPhone" from "WhatsAppConversation" where id = $1)`, [chatId]);
+    await blockedBy("Privacy request");
+    await refused(() => template(nikhil, chatId, offer.id, {}), "OPTED_OUT", "what a privacy deletion kept stops templates");
+    await deliver(inbound({ phone: priya.phone }, "start"));
+    await template(nikhil, chatId, offer.id, {});
     // The same from a tapped button: "Stop" under a marketing template arrives as a button answer, not as text.
     await deliver(inbound({ phone: priya.phone }, "", { type: "button", button: { text: "Stop", payload: "stop" } }));
     await refused(() => template(nikhil, chatId, offer.id, {}), "OPTED_OUT", "a tapped Stop button stops templates too");

@@ -7,7 +7,7 @@ import { Select } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AudioLines, Play, Zap, GitBranch, GitCompare, Clock, Hourglass, Split, Mail, Database, Webhook, User, MinusCircle, Square, Bell, Coins, Sparkles, Award, Tag, ListPlus, ListMinus, Star, Users, MessageCircle, MessageSquare, Blocks, LifeBuoy, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { triggerLabel } from "@/components/automations/trigger-types";
+import { stepName, triggerLabel } from "@/components/automations/trigger-types";
 
 // Node types palette
 export const NODE_TYPES = [
@@ -467,7 +467,7 @@ export function canonicalJson(value: unknown): string {
 
 export function summarizeAutomationChanges(live: any, publishedVersion: number, draft: any): string[] {
     const steps = (definition: any): any[] => (Array.isArray(definition?.workflow?.nodes) ? definition.workflow.nodes : []).filter((node: any) => node?.data?.type !== "trigger");
-    const stepLabel = (node: any) => String(node?.data?.label || String(node?.data?.type ?? "step").replaceAll("_", " "));
+    const stepLabel = (node: any) => stepName(node?.data);
     if (!live || publishedVersion === 0) {
         const count = steps(draft).length;
         return [`First version: starts when ${triggerLabel(draft?.trigger?.type).toLowerCase()}, with ${count} step${count === 1 ? "" : "s"}`];

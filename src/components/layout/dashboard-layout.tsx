@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { noteAppPage } from "@/lib/app-navigation";
 import { ErrorState } from "@/components/common/error-state";
@@ -8,6 +9,7 @@ import { useModuleAccess } from "@/hooks/use-module-access";
 import { permissionModuleForPage } from "@/lib/module-access";
 import { NavigationDrawer } from "./NavigationDrawer";
 import { Header } from "./header";
+import { useHelpAddress } from "./help-link";
 import { PAGE_CONTENT_ID, SkipLink } from "./skip-link";
 import { ImpersonationBanner } from "./impersonation-banner";
 import { MaintenanceBanner } from "./maintenance-banner";
@@ -19,6 +21,9 @@ import { AgentPanelDock } from "@/components/telephony/agent-panel-dock";
 import { WhatsAppChatProvider } from "@/components/whatsapp/chat-provider";
 import { DrilldownProvider } from "@/components/reports/drilldown";
 
+// Fetched the first time someone opens Help.
+const HelpPanel = dynamic(() => import("@/components/help/help-panel").then((loaded) => loaded.HelpPanel), { ssr: false });
+
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
     const [mounted, setMounted] = React.useState(false);
     // Pages wait for sign-in to settle before they render and start loading (round-2 plan P1).
@@ -26,6 +31,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     const [isMobile, setIsMobile] = React.useState(false);
     const [desktopOpen, setDesktopOpen] = React.useState(true);
     const [mobileOpen, setMobileOpen] = React.useState(false);
+    const [helpOpen, setHelpOpen] = React.useState(false);
+    const helpAddress = useHelpAddress();
     const shellRef = React.useRef<HTMLDivElement>(null);
     // Inside Settings the main menu collapses to its icon rail, so the Settings menu has room
     // (UI/UX plan decision 22). Expanding it there lasts until you leave Settings and isn't saved.
@@ -99,7 +106,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     <div ref={chromeRef} className="sticky top-0 z-30 bg-card" data-slot="app-chrome">
                         <ImpersonationBanner />
                         <MaintenanceBanner />
-                        <Header onToggleNavigation={toggleDrawer} navigationOpen={mobileOpen} />
+                        <Header onToggleNavigation={toggleDrawer} navigationOpen={mobileOpen} helpOpen={helpOpen} onToggleHelp={() => setHelpOpen((now) => !now)} />
                     </div>
                     <div id={PAGE_CONTENT_ID} tabIndex={-1} className="min-w-0 flex-1 scroll-mt-(--app-header-offset) px-4 py-3 outline-none in-data-[chat-button=on]:pb-36 md:in-data-[chat-button=on]:pb-16 lg:px-5">
                         {/* A page whose module the role can't use says so instead of looking empty
@@ -109,6 +116,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                         ) : children}
                     </div>
                 </main>
+                {helpOpen ? <HelpPanel fullPage={helpAddress} onClose={() => setHelpOpen(false)} /> : null}
                 <AgentPanelDock />
             </div>
             </DrilldownProvider>

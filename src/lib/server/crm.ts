@@ -1701,6 +1701,25 @@ export async function getLeadListPageForTenant(user: TenantUser, id: string, opt
   return pgLeadLists.getLeadListPageForTenant(user, id, options);
 }
 
+export async function getLeadListUsageForTenant(user: TenantUser, id: string) {
+  return pgLeadLists.getLeadListUsageForTenant(user, id);
+}
+
+export async function renameLeadListForTenant(user: TenantUser, id: string, input: { name?: unknown; description?: unknown }) {
+  const { before, list } = await pgLeadLists.renameLeadListForTenant(user, id, input);
+  await createAuditLog(user, "UPDATE", "LEAD_LIST", list.id, { name: before.name, description: before.description }, { name: list.name, description: list.description }, null).catch((auditError) => {
+    console.error("Lead list audit log failed", redactForLog(auditError));
+  });
+  return list;
+}
+
+export async function deleteLeadListForTenant(user: TenantUser, id: string) {
+  const { list, members } = await pgLeadLists.deleteLeadListForTenant(user, id);
+  await createAuditLog(user, "DELETE", "LEAD_LIST", list.id, { name: list.name, description: list.description, type: list.type, filters: list.filters }, null, { members }).catch((auditError) => {
+    console.error("Lead list audit log failed", redactForLog(auditError));
+  });
+}
+
 export async function addLeadsToLeadListForTenant(user: TenantUser, id: string, leadIds: string[]) {
   const list = await pgLeadLists.addLeadsToLeadListForTenant(user, id, leadIds);
   const addedLeadIds = Array.isArray((list as any).addedLeadIds) ? (list as any).addedLeadIds : [];

@@ -151,7 +151,7 @@ export async function createApplication(user: ApplicationActor, raw: unknown) {
         await query('select pg_advisory_xact_lock(hashtextextended($1,0))', [`application:${user.tenantId}:${user.id}:${input.requestKey}`], tx);
         const prior = await queryOne<{ id: string; requestHash: string }>(`select id,"requestHash" from "Application" where "tenantId"=$1 and "createdBy"=$2 and "requestKey"=$3`, [user.tenantId,user.id,input.requestKey],tx);
         if (prior) {
-            if (prior.requestHash !== hash) throw new ApplicationError(409, 'This request was already used for different application details. Start a new application.');
+            if (prior.requestHash !== hash) throw new ApplicationError(409, 'This request was already used for different application details. Create a new application.');
             const record = await findApplication(user, prior.id, tx);
             if (!record) throw new ApplicationError(404, 'Application is no longer accessible.');
             return { record, replayed: true };

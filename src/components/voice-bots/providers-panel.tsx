@@ -27,7 +27,7 @@ const PROVIDERS: Array<{ key: Provider; title: string; description: string; fiel
     { key: "sarvam", title: "Sarvam speech-to-text", field: "sarvamKey", placeholder: "Sarvam API subscription key", description: "Paid, per minute: hears Indian phone audio and Hindi-English mixing far better than Whisper, and replies start sooner. Used by bots set to Sarvam (Basics tab).", help: "From dashboard.sarvam.ai › API keys. Testing sends a quarter-second of silence." },
     { key: "claude", title: "Claude (Anthropic)", field: "claudeKey", placeholder: "sk-ant-…", description: "Runs the conversation for bots set to Claude, writes call summaries and fields, drafts bots and reviews calls.", help: "From console.anthropic.com › API keys." },
     { key: "google", title: "Google Text-to-Speech", field: "googleKey", placeholder: "AIza…", description: "The bot's voice: Chirp 3 HD Indian Hindi and English voices, free up to the monthly allowance.", help: "A Google Cloud API key with the Text-to-Speech API enabled." },
-    { key: "azure", title: "Azure Speech", field: "azureKey", placeholder: "Key 1 from the Speech resource", description: "Backup voice when Google's free allowance runs out (decision 7).", help: "From the Azure portal › your Speech resource › Keys and endpoint." },
+    { key: "azure", title: "Azure Speech", field: "azureKey", placeholder: "Key 1 from the Speech resource", description: "Backup voice when Google's free allowance runs out.", help: "From the Azure portal › your Speech resource › Keys and endpoint." },
 ];
 
 // Voice bots › Providers (settings template, SaveBar). Keys are write-only: a saved

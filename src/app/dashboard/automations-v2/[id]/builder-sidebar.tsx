@@ -1,6 +1,7 @@
 "use client";
 
 import { automationRunStatusLabel, describeAutomationRunError, describeWebhookDelivery } from "@/lib/automation-run-errors";
+import { stepName } from "@/components/automations/trigger-types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -44,11 +45,11 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                         <li key={node.id} style={{ paddingLeft: `${Math.min(depth, 6) * 12}px` }}>
                                             <div className={cn("flex flex-wrap items-center gap-1 rounded-md border px-2 py-1.5", isSelected && "border-primary bg-primary/5")}>
                                                 <button type="button" className="min-w-0 flex-1 basis-32 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => focusStep(node)}>
-                                                    <span className="block truncate text-sm font-medium">{viaLabel ? <span className="text-muted-foreground">{viaLabel} → </span> : null}{String(node.data?.label ?? type)}</span>
+                                                    <span className="block truncate text-sm font-medium">{viaLabel ? <span className="text-muted-foreground">{viaLabel} → </span> : null}{stepName(node.data, triggerType)}</span>
                                                     <span className="block text-xs text-muted-foreground">{type === "branch" ? "Branch" : type.replace(/_/g, " ")}{connected ? "" : " · not connected"}</span>
                                                 </button>
                                                 {type !== "branch" ? <Button size="sm" variant="ghost" onClick={() => onNodeClick({} as React.MouseEvent, node)}>Configure</Button> : null}
-                                                <Button size="sm" variant="ghost" aria-label={`Add a step after ${String(node.data?.label ?? type)}`} onClick={() => setAddAfterNodeId(node.id)}><Plus className="size-4" /></Button>
+                                                <Button size="sm" variant="ghost" aria-label={`Add a step after ${stepName(node.data, triggerType)}`} onClick={() => setAddAfterNodeId(node.id)}><Plus className="size-4" /></Button>
                                             </div>
                                         </li>
                                     );

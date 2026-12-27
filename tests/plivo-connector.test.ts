@@ -7,7 +7,7 @@ const files = vi.hoisted(() => ({ writePrivateFileStream: vi.fn(), deletePrivate
 const telephony = vi.hoisted(() => ({ recordTelephonyCallEvent: vi.fn(), fireRecordingAvailableAutomation: vi.fn() }));
 vi.mock("@/lib/server/phone", () => ({ getTenantPhoneCountry: vi.fn(async () => "IN") }));
 vi.mock("@/lib/db/query", () => db);
-vi.mock("@/lib/server/module-entitlements", () => ({ assertModuleEnabled: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("@/lib/server/module-entitlements", () => ({ assertModuleEnabled: vi.fn().mockResolvedValue(undefined), isModuleEnabledForTenant: vi.fn(async () => true) }));
 vi.mock("@/lib/server/secret-encryption", () => ({ decryptSecretAtRest: vi.fn(() => "token") }));
 vi.mock("@/lib/server/telephony-webhook", () => telephony);
 vi.mock("@/lib/storage/file-storage", () => files);
@@ -73,7 +73,7 @@ describe("native Plivo connector", () => {
     vi.unstubAllGlobals();
     process.env.APP_URL = "https://crm.example.com";
     db.queryOne.mockReset();
-    db.query.mockReset();
+    db.query.mockReset().mockResolvedValue([]);
     telephony.recordTelephonyCallEvent.mockReset().mockResolvedValue({ id: "log-1" });
     telephony.fireRecordingAvailableAutomation.mockReset().mockResolvedValue(undefined);
     files.writePrivateFileStream.mockReset().mockResolvedValue({ storageKey: "stored", prefix: Buffer.from("ID3") });
@@ -191,6 +191,27 @@ describe("native Plivo connector", () => {
     expect(await inboundPlivoTarget("tenant", config, "+917777777777", "+918045000001")).toMatchObject({ agentId: "m2", targets: ["+919222222222"], teamId: "team-s" });
     db.query.mockResolvedValueOnce([]);
     expect(await inboundPlivoTarget("tenant", { ...config, enableTeamAssignment: false }, "+917777777777", "+918045000001")).toMatchObject({ teamId: null, targets: ["+918888888888"] });
+  });
+
+  it("passes over people at an Agent capacity limit while someone else can answer", async () => {
+    const config = {
+      defaultAgentNumber: "8888888888", inboundNumber: "+911140001111", enableTeamAssignment: true,
+      teamTelephony: [{ teamId: "team-s", callerId: "", inboundNumber: "+918045000001", agentPanelUrl: "" }],
+    };
+    const ring = async (atCap: string[]) => {
+      db.queryOne.mockResolvedValue({ phone: "9222222222" });
+      db.query.mockImplementation(async (sql: string, params: string[][]) => {
+        if (sql.includes('from "Lead"')) return [{ id: "lead", ownerId: "m2" }];
+        if (sql.includes('from "AgentAvailability"')) return atCap.filter((id) => params[1].includes(id)).map((userId) => ({ userId, dailyCallCap: 0 }));
+        if (sql.includes('"TeamMember"')) return [{ id: "m1" }, { id: "m2" }];
+        if (sql.includes("phone from")) return [{ id: "m1", phone: "9111111111" }, { id: "m2", phone: "9222222222" }];
+        return [];
+      });
+      return inboundPlivoTarget("tenant", config, "+917777777777", "+918045000001");
+    };
+    expect(await ring([])).toMatchObject({ agentId: "m2", targets: ["+919222222222"] });
+    expect(await ring(["m2"])).toMatchObject({ agentId: null, targets: ["+919111111111"], teamId: "team-s" });
+    expect(await ring(["m1", "m2"])).toMatchObject({ agentId: "m2", targets: ["+919222222222"] });
   });
 
   it("places a call from the team's caller ID when one is given", async () => {

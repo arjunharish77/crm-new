@@ -213,7 +213,7 @@ function PrivateUrls({ draft, settings }: Pick<PhoneSystemTabProps, "draft" | "s
         {draft.routingLookupUrl ? (
           <>
             {urlBox(draft.routingLookupUrl, shown?.routingLookupUrl, "routing lookup URL")}
-            <p className="text-xs text-muted-foreground">Example: add ?caller=9876543210 to the address. Add &amp;format=text for a reply that is only the owner&apos;s 10-digit number. It uses the same private token as the call-update URL, so Reveal and Get a new URL work on both.</p>
+            <p className="text-xs text-muted-foreground">Example: add ?caller=1234567890 to the address. Add &amp;format=text for a reply that is only the owner&apos;s 10-digit number. It uses the same private token as the call-update URL, so Reveal and Get a new URL work on both.</p>
           </>
         ) : (
           <p className="text-sm text-muted-foreground">Save the phone system once and your private routing lookup URL appears here.</p>

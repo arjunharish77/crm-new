@@ -45,7 +45,7 @@ async function main() {
       results.push({ module, test: 'failed load is distinct; retry recovers', result: 'passed', fixture: true });
       // Create dialogs are inspected but deliberately never submitted.
       if (module === 'cases' || module === 'lists') {
-        const trigger = page.getByRole('button', { name: module === 'cases' ? 'New case' : 'New list', exact: true }).first();
+        const trigger = page.getByRole('button', { name: module === 'cases' ? 'Create case' : 'New list', exact: true }).first();
         await trigger.click();
         const dialog = page.getByRole('dialog');
         await dialog.waitFor();

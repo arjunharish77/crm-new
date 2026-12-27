@@ -1,26 +1,26 @@
 import { NextResponse } from "next/server";
 import { requireTenantAdmin } from "@/lib/server/auth";
 import { createPrivacyRequestForContact } from "@/lib/server/privacy";
-import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { serverError } from "@/lib/server/http";
+import { privacyRequestError } from "@/app/api/governance/gdpr/errors";
 
+// `leadIds`: the leads shown by ../find and agreed to. A deletion is refused without them.
 export async function POST(request: Request) {
   try {
     const user = await requireTenantAdmin(request);
-    const body = await request.json().catch(() => ({}));
-    if (!body?.contactEmail) return badRequest("contactEmail is required");
-    const result = await createPrivacyRequestForContact(user, body);
+    const body = await request.json().catch(() => null);
+    const type = body?.type ?? "EXPORT";
+    if (type !== "EXPORT" && type !== "DELETE") return NextResponse.json({ message: "type must be EXPORT or DELETE" }, { status: 400 });
+    const result = await createPrivacyRequestForContact(user, { contactEmail: body?.contactEmail, type, leadIds: body?.leadIds });
     return NextResponse.json({
       id: result.requestId,
       contactEmail: body.contactEmail,
-      type: body.type === "DELETE" ? "DELETE" : "EXPORT",
+      type,
       status: result.status,
+      leads: result.leads,
       createdAt: new Date().toISOString(),
     });
   } catch (error) {
-    if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
-    if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
-    if (error instanceof Error && error.message === "CONTACT_EMAIL_REQUIRED") return badRequest("contactEmail is required");
-    if (error instanceof Error && error.message === "NO_MATCHING_RECORD") return badRequest("No lead found with this email address");
-    return serverError("Failed to create privacy request", error);
+    return privacyRequestError(error) ?? serverError("Failed to create privacy request", error);
   }
 }

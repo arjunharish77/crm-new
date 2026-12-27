@@ -1432,7 +1432,7 @@ function AddWidgetDialog({ open, widget, defaultTabId, existingWidgets, onClose,
                         </Select>
                     ) : null}
                     <p className="text-xs text-muted-foreground">
-                        Others can see it; only you can change or delete it.
+                        {visibility === 'PRIVATE' ? "Only you can see it." : visibility === 'TEAM' ? "The team you choose can see it. Only you can change or delete it." : "Everyone in this workspace can see it. Only you can change or delete it."}
                     </p>
                 </div>
 

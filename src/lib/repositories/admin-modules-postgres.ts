@@ -72,24 +72,44 @@ async function usersById(tenantId: string, userIds: string[]) {
   return new Map(users.map((user) => [user.id, user]));
 }
 
+// A team's people come from two lists (owner decision, 27 Dec 2026: show both): those whose main team it
+// is ("User"."teamId", set on the user's account; it decides record access) and those added on the
+// team's page ("TeamMember"). Main-team people first, then by name.
+async function membersByTeam(tenantId: string, teamIds: string[]) {
+  const byTeam = new Map<string, any[]>(teamIds.map((id) => [id, []]));
+  if (!teamIds.length) return byTeam;
+  const [listed, main] = await Promise.all([
+    query<any>('select id, "teamId", "userId", role, "joinedAt" from "TeamMember" where "tenantId"::text = $1 and "teamId"::text = any($2::text[])', [tenantId, teamIds]),
+    query<any>('select id, name, email, "teamId" from "User" where "tenantId"::text = $1 and "teamId"::text = any($2::text[]) and "deletedAt" is null', [tenantId, teamIds]),
+  ]);
+  const userMap = await usersById(tenantId, [...new Set(listed.map((member) => member.userId).filter(Boolean))]);
+  const mainTeamOf = new Map(main.map((person) => [person.id, String(person.teamId)]));
+  for (const member of listed) {
+    const person = userMap.get(member.userId);
+    if (person) byTeam.get(String(member.teamId))?.push({ ...member, user: person, isMainTeam: mainTeamOf.get(member.userId) === String(member.teamId), isListed: true });
+  }
+  for (const { teamId, ...person } of main) {
+    const members = byTeam.get(String(teamId));
+    if (members?.some((member) => member.userId === person.id)) continue;
+    members?.push({ id: `main-${person.id}`, teamId, userId: person.id, role: null, joinedAt: null, user: person, isMainTeam: true, isListed: false });
+  }
+  for (const members of byTeam.values()) {
+    members.sort((a, b) => Number(b.isMainTeam) - Number(a.isMainTeam) || String(a.user.name ?? "").localeCompare(String(b.user.name ?? "")));
+  }
+  return byTeam;
+}
+
 export async function listTeamsForTenant(user: TenantUser) {
   const tenantId = requireTenantId(user);
   const teams = await query<any>(
     'select id, name, description, "leadId", department, "workingHours", timezone, "isActive", "defaultRoleId", "defaultSalesGroupId", "createdAt", "updatedAt" from "Team" where "tenantId"::text = $1 order by "createdAt" desc',
     [tenantId],
   );
-  const teamIds = teams.map((team) => String(team.id));
-  const members = teamIds.length
-    ? await query<any>('select id, "teamId", "userId", role, "joinedAt" from "TeamMember" where "tenantId"::text = $1 and "teamId"::text = any($2::text[])', [tenantId, teamIds])
-    : [];
-  const userMap = await usersById(tenantId, [...new Set(members.map((member) => member.userId).filter(Boolean))]);
+  const byTeam = await membersByTeam(tenantId, teams.map((team) => String(team.id)));
 
   return teams.map((team) => {
-    const teamMembers = members
-      .filter((member) => String(member.teamId) === String(team.id))
-      .map((member) => ({ ...member, user: userMap.get(member.userId) ?? null }))
-      .filter((member) => member.user);
-    return { ...team, members: teamMembers, memberCount: teamMembers.length, _count: { members: teamMembers.length } };
+    const members = byTeam.get(String(team.id)) ?? [];
+    return { ...team, members, memberCount: members.length, _count: { members: members.length } };
   });
 }
 
@@ -103,15 +123,8 @@ export async function getTeamForTenant(user: TenantUser, teamId: string) {
     [tenantId, teamId],
   );
   if (!team) return null;
-  const members = await query<any>(
-    'select id, "teamId", "userId", role, "joinedAt" from "TeamMember" where "tenantId"::text = $1 and "teamId"::text = $2',
-    [tenantId, teamId],
-  );
-  const userMap = await usersById(tenantId, [...new Set(members.map((member) => member.userId).filter(Boolean))]);
-  const teamMembers = members
-    .map((member) => ({ ...member, user: userMap.get(member.userId) ?? null }))
-    .filter((member) => member.user);
-  return { ...team, members: teamMembers, memberCount: teamMembers.length, _count: { members: teamMembers.length } };
+  const members = (await membersByTeam(tenantId, [String(team.id)])).get(String(team.id)) ?? [];
+  return { ...team, members, memberCount: members.length, _count: { members: members.length } };
 }
 
 export async function createTeamForTenant(user: TenantUser, input: Record<string, unknown>, client?: Queryable) {

@@ -44,7 +44,7 @@ export function ConversationPanel({ config, update, catalog, fields, teams, prov
                     actions={<Button variant="outline" size="sm" onClick={() => setDraftOpen(true)} disabled={!claudeReady} title={claudeReady ? undefined : "Add a Claude key in Providers"}><Sparkles className="size-4" aria-hidden />Redraft with Claude</Button>}>
                     <div className="grid items-start gap-3 @2xl:grid-cols-2">
                         <PlaceholderTextarea id="bot-opening" label="Opening line" required rows={3} maxLength={600} value={config.openingLine} onChange={(openingLine) => update({ openingLine })}
-                            placeholder="Namaste {{lead.firstName|ji}}, main Unnati Vidya se bol rahi hoon. Aapne MBA ke baare mein poocha tha, kya abhi do minute baat ho sakti hai?"
+                            placeholder="Namaste {{lead.firstName|ji}}, main Demo College se bol rahi hoon. Aapne MBA ke baare mein poocha tha, kya abhi do minute baat ho sakti hai?"
                             error={showErrors && !config.openingLine.trim() ? "Write the opening line." : null} {...textProps} />
                         <Preview config={config} />
                     </div>

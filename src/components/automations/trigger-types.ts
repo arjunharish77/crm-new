@@ -72,3 +72,14 @@ export function triggerLabel(type: string | null | undefined) {
     if (!type) return "Manual trigger";
     return TRIGGER_TYPES.find((trigger) => trigger.value === type)?.label ?? type.replaceAll("_", " ").toLowerCase().replace(/^./, (c) => c.toUpperCase());
 }
+
+/**
+ * A step's name as people read it. The first step says when the automation starts ("New lead"): its saved name is
+ * only "Trigger", or the code of the event ("LEAD_CREATED") in an automation made outside this editor.
+ */
+export function stepName(data: Record<string, any> | null | undefined, triggerType?: string | null): string {
+    const label = String(data?.label ?? "").trim();
+    const code = /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(label);
+    if (data?.type === "trigger" && (!label || label === "Trigger" || code)) return triggerType ? triggerLabel(triggerType) : code ? triggerLabel(label) : "Trigger";
+    return (code ? triggerLabel(label) : label) || String(data?.type ?? "step").replaceAll("_", " ");
+}

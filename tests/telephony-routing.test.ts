@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({ query: vi.fn(), queryOne: vi.fn() }));
 vi.mock("@/lib/db/query", () => db);
+vi.mock("@/lib/server/module-entitlements", () => ({ isModuleEnabledForTenant: vi.fn(async () => true) }));
 
 import { callerIdForUser, externalPopupUrl, resolveInboundPopupRecipients, teamForInboundNumber, teamForUser } from "@/lib/server/telephony-routing";
 
@@ -12,6 +13,7 @@ type Fixture = {
   tenantUsers?: string[];
   primaryTeam?: Record<string, string>;
   memberTeams?: Record<string, string[]>;
+  atCallCap?: string[];
 };
 
 // Answers each query by what it asks for, so the tests don't depend on call order.
@@ -19,6 +21,8 @@ function primeDb(fixture: Fixture) {
   db.queryOne.mockImplementation(async (sql: string) => (sql.includes('from "Lead"') ? { ownerId: fixture.leadOwner ?? null } : null));
   db.query.mockImplementation(async (sql: string, params: unknown[]) => {
     if (sql.includes('from "Role"') || sql.includes('join "Role"')) return (fixture.admins ?? []).map((id) => ({ id }));
+    if (sql.includes('from "AgentAvailability"')) return (fixture.atCallCap ?? []).filter((id) => (params[1] as string[]).includes(id)).map((userId) => ({ userId, dailyCallCap: 0 }));
+    if (sql.includes('from "TelephonyCallLog"')) return [];
     if (sql.includes("any($2::text[])")) return (params[1] as string[]).filter((id) => (fixture.tenantUsers ?? []).includes(id)).map((id) => ({ id }));
     if (sql.includes('"TeamMember" tm where tm."userId" = u.id')) return (fixture.teamMembers?.[String(params[1])] ?? []).map((id) => ({ id }));
     if (sql.includes("rank")) {
@@ -75,6 +79,24 @@ describe("inbound popup recipients", () => {
     const config = { enableTeamAssignment: true, teamTelephony: [{ teamId: "team-s", callerId: "", inboundNumber: "+918045000001", agentPanelUrl: "" }] };
     primeDb({ leadOwner: "owner-1", teamMembers: {}, tenantUsers: ["owner-1"] });
     expect(await resolveInboundPopupRecipients("tenant-1", config, { agentUserId: null, leadId: "lead-1", toNumber: "+918045000001" })).toEqual({ userIds: ["owner-1"], reason: "lead-owner" });
+  });
+});
+
+describe("incoming calls and agent capacity", () => {
+  const team = { enableTeamAssignment: true, teamTelephony: [{ teamId: "team-s", callerId: "", inboundNumber: "+911234567890", agentPanelUrl: "" }], defaultCallQueueTeamId: "team-q" };
+  const people = { leadOwner: "owner-1", teamMembers: { "team-s": ["s-1", "s-2"], "team-q": ["q-1"] }, admins: ["admin-1"], tenantUsers: ["owner-1", "s-1", "s-2", "q-1"] };
+  const toTeam = { agentUserId: null, leadId: "lead-1", toNumber: "+911234567890" };
+
+  it.each([
+    ["a team member at their limit is passed over", ["s-1"], team, toTeam, { userIds: ["s-2"], reason: "team-number" }],
+    ["a whole team at its limit passes the call to the free owner", ["s-1", "s-2"], team, toTeam, { userIds: ["owner-1"], reason: "lead-owner" }],
+    ["an owner at their limit passes the call to the queue team", ["owner-1"], team, { ...toTeam, toNumber: null }, { userIds: ["q-1"], reason: "queue-team" }],
+    ["with nobody free it goes where it went before", ["s-1", "s-2", "owner-1", "q-1"], team, toTeam, { userIds: ["s-1", "s-2"], reason: "team-number" }],
+    ["the owner still gets it when there is nobody else", ["owner-1"], {}, { ...toTeam, toNumber: null }, { userIds: ["owner-1"], reason: "lead-owner" }],
+    ["the phone system's own choice always stands", ["s-1"], team, { ...toTeam, agentUserId: "s-1" }, { userIds: ["s-1"], reason: "agent-mapping" }],
+  ])("%s", async (_label, atCallCap, config, call, expected) => {
+    primeDb({ ...people, atCallCap });
+    expect(await resolveInboundPopupRecipients("tenant-1", config, call)).toEqual(expected);
   });
 });
 

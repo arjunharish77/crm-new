@@ -2,7 +2,6 @@ import { formatMoney } from "@/lib/display/format";
 import { exportLabel } from "@/lib/export-labels";
 import { inbuiltReportOption } from "@/lib/report-catalog";
 import { query } from "@/lib/db/query";
-import { campaignRightsFor } from "@/lib/communication-campaigns/state-machine";
 import { isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { approvePayout } from "@/lib/server/payouts";
 import { updateMarketingCampaignStatusForTenant } from "@/lib/server/marketing-communications";
@@ -11,6 +10,9 @@ import { approveExportRequest, rejectExportRequest } from "@/lib/server/exports"
 import { promoteScoringModelVersion } from "@/lib/server/self-learning-scoring";
 import { decideCampaignApprovalItem, isEngineCampaignApprovalTarget, listCampaignApprovalInbox } from "@/lib/server/communication-campaigns";
 import { assertTemplateVersionApprovable } from "@/lib/server/communication-template-catalogue";
+import { canSeeApprovals } from "@/lib/navigation-access";
+import { eventLabel } from "@/lib/display/labels";
+import { decidePointsReview, listPointsReviewsForApprover } from "@/lib/server/gamification-reviews";
 import { approvePartnerChangeRequest, rejectPartnerChangeRequest } from "@/lib/server/partner-change-requests";
 
 type TenantUser = {
@@ -22,11 +24,13 @@ type TenantUser = {
   isTenantAdmin?: boolean;
   isPartner?: boolean;
   roleId?: string | null;
+  hasReports?: boolean | null;
+  features?: unknown;
   role?: { permissions?: unknown } | string | null;
   permissionTemplates?: Array<{ permissions?: unknown }> | null;
 };
 
-export type ApprovalEntityType = "PAYOUT" | "CAMPAIGN" | "TEMPLATE" | "EXPORT_REQUEST" | "SCORING_MODEL_VERSION" | "PARTNER_CHANGE_REQUEST";
+export type ApprovalEntityType = "PAYOUT" | "CAMPAIGN" | "TEMPLATE" | "EXPORT_REQUEST" | "SCORING_MODEL_VERSION" | "PARTNER_CHANGE_REQUEST" | "POINTS_REVIEW";
 
 export type ApprovalInboxItem = {
   entityType: ApprovalEntityType;
@@ -197,16 +201,36 @@ function listPendingEngineCampaigns(user: TenantUser): Promise<ApprovalInboxItem
   return listCampaignApprovalInbox({ ...user, tenantId: user.tenantId ?? null });
 }
 
-/** True when the person may use the inbox at all: workspace admins, and holders of the campaign Approve right. */
+// Points above the workspace's review limit: an admin sees everyone's, a manager those of the people
+// below them, nobody their own. The record is a link: its own page decides who may open it.
+async function listPendingPoints(user: TenantUser): Promise<ApprovalInboxItem[]> {
+  const rows = await listPointsReviewsForApprover(user);
+  return rows.map((row) => {
+    const page = ({ LEAD: "leads", OPPORTUNITY: "opportunities" } as Record<string, string>)[row.sourceEntityType ?? ""];
+    return {
+      entityType: "POINTS_REVIEW" as const,
+      entityId: row.id,
+      title: `${Number(row.points).toLocaleString("en-IN")} points for ${row.personName}`,
+      summary: `Rule "${row.ruleName}"${row.triggerEvent ? ` (${eventLabel(row.triggerEvent)})` : ""}. Approving gives all of these points, also above the daily cap.`,
+      requestedByName: null,
+      requestedAt: row.createdAt,
+      canReject: true,
+      ...(page && row.sourceEntityId ? { reviewHref: `/dashboard/${page}/${encodeURIComponent(row.sourceEntityId)}` } : {}),
+    };
+  });
+}
+
+/** True when the person may use the inbox at all. The menu's own rule, so the two can't differ. */
 export function canUseApprovalInbox(user: TenantUser): boolean {
-  return !!user.isTenantAdmin || !!user.isPlatformAdmin || campaignRightsFor(user).approve;
+  return canSeeApprovals(user);
 }
 
 export async function listPendingApprovalsForTenant(user: TenantUser): Promise<ApprovalInboxItem[]> {
   if (!user.tenantId) return [];
-  // A non-admin approver (campaign Approve right only) sees only the engine campaign levels.
+  // Anyone else sees only the engine campaign levels they may approve and the points of the people below them.
   if (!user.isTenantAdmin && !user.isPlatformAdmin) {
-    return (await listPendingEngineCampaigns(user).catch(() => [])).sort((a, b) => new Date(a.requestedAt).getTime() - new Date(b.requestedAt).getTime());
+    const own = await Promise.all([listPendingEngineCampaigns(user).catch(() => []), listPendingPoints(user).catch(() => [])]);
+    return own.flat().sort((a, b) => new Date(a.requestedAt).getTime() - new Date(b.requestedAt).getTime());
   }
   const results = await Promise.all([
     listPendingPayouts(user).catch(() => []),
@@ -216,6 +240,7 @@ export async function listPendingApprovalsForTenant(user: TenantUser): Promise<A
     listPendingExportRequests(user).catch(() => []),
     listPendingScoringModelVersions(user).catch(() => []),
     listPendingPartnerChanges(user).catch(() => []),
+    listPendingPoints(user).catch(() => []),
   ]);
   return results.flat().sort((a, b) => new Date(a.requestedAt).getTime() - new Date(b.requestedAt).getTime());
 }
@@ -238,6 +263,8 @@ export async function decideApprovalItem(
   if (entityType === "CAMPAIGN" && (await isEngineCampaignApprovalTarget({ ...user, tenantId: user.tenantId ?? null }, entityId))) {
     return decideCampaignApprovalItem({ ...user, tenantId: user.tenantId ?? null }, entityId, decision, comment ?? null);
   }
+  // Points carry their own check too: an admin or somebody above the person, never the person.
+  if (entityType === "POINTS_REVIEW") return decidePointsReview(user, entityId, decision, comment);
   if (!user.isTenantAdmin && !user.isPlatformAdmin) throw new Error("FORBIDDEN");
 
   if (entityType === "PAYOUT") {

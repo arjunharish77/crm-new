@@ -13,7 +13,7 @@
 import { createRequire } from "module";
 import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
-import { getPool } from "../src/lib/db/pool";
+import { runWithTenantContext } from "../src/lib/db/tenant-context";
 import { claimQueuedCall, getCallQueueHealthForTenant, listQueuedCallsForTeam, releaseQueuedCall } from "../src/lib/server/call-queues";
 
 const require = createRequire(import.meta.url);
@@ -21,8 +21,11 @@ const d = require("./db-utils.js");
 
 async function main() {
   for (const url of [d.directDatabaseUrl(), d.appDatabaseUrl()]) assert.ok(["localhost", "127.0.0.1"].includes(new URL(url).hostname), "Local database required");
-  const pool = getPool();
-  const q = (sql: string, args: unknown[] = []) => pool.query(sql, args);
+  const { Pool } = require("pg");
+  const owner = new Pool({ connectionString: d.directDatabaseUrl(), max: 2 });
+  const q = (sql: string, args: unknown[] = []) => owner.query(sql, args);
+  // Each call runs in its caller's workspace context, as a real request does (row security needs it).
+  const as = <T>(user: { id: string; tenantId: string }, run: () => Promise<T>) => runWithTenantContext({ tenantId: user.tenantId, userId: user.id, roleId: null }, run);
   let checks = 0;
   const check = (value: unknown, label: string) => { assert.ok(value, label); checks++; };
   const rejects = async (run: () => Promise<unknown>, code: string, label: string) => {
@@ -73,31 +76,31 @@ async function main() {
     await queueCall(sales, leadId);
     await queueCall(support);
 
-    const salesQueue: any[] = await listQueuedCallsForTeam(listedMember, sales);
+    const salesQueue: any[] = await as(listedMember, () => listQueuedCallsForTeam(listedMember, sales));
     check(salesQueue.length === 2, "a member on the team's member list sees its queue");
-    check((await listQueuedCallsForTeam(supervisor, sales) as any[]).some((call) => call.leadName === "Queued caller"), "a queued call shows its lead's name to someone who can open the lead");
+    check((await as(supervisor, () => listQueuedCallsForTeam(supervisor, sales)) as any[]).some((call) => call.leadName === "Queued caller"), "a queued call shows its lead's name to someone who can open the lead");
     check(salesQueue.some((call) => call.leadName === null && call.leadClosed === true && call.leadId === leadId), "and says it is closed to someone who can't");
-    check((await listQueuedCallsForTeam(primaryMember, sales)).length === 2, "a member whose primary team it is sees its queue");
-    await rejects(() => listQueuedCallsForTeam(otherTeamRep, sales), "FORBIDDEN", "someone on another team can't read the queue");
-    check((await listQueuedCallsForTeam(supervisor, support)).length === 1, "a supervisor sees any team's queue");
-    await rejects(() => listQueuedCallsForTeam(supervisor, foreignTeam), "TEAM_NOT_FOUND", "another workspace's team isn't found");
+    check((await as(primaryMember, () => listQueuedCallsForTeam(primaryMember, sales))).length === 2, "a member whose primary team it is sees its queue");
+    await rejects(() => as(otherTeamRep, () => listQueuedCallsForTeam(otherTeamRep, sales)), "FORBIDDEN", "someone on another team can't read the queue");
+    check((await as(supervisor, () => listQueuedCallsForTeam(supervisor, support))).length === 1, "a supervisor sees any team's queue");
+    await rejects(() => as(supervisor, () => listQueuedCallsForTeam(supervisor, foreignTeam)), "TEAM_NOT_FOUND", "another workspace's team isn't found");
 
-    const repHealth = await getCallQueueHealthForTenant(otherTeamRep);
+    const repHealth = await as(otherTeamRep, () => getCallQueueHealthForTenant(otherTeamRep));
     check(repHealth.length === 1 && repHealth[0].teamId === support, "queue health shows a rep only their own team");
-    const supervisorHealth = await getCallQueueHealthForTenant(supervisor);
+    const supervisorHealth = await as(supervisor, () => getCallQueueHealthForTenant(supervisor));
     check(supervisorHealth.length === 2, "queue health shows a supervisor every queue");
 
-    const claimed = await claimQueuedCall(listedMember, salesCall);
+    const claimed = await as(listedMember, () => claimQueuedCall(listedMember, salesCall));
     check(claimed?.claimedBy === listedMember.id, "a listed member can claim a call");
-    await rejects(() => releaseQueuedCall(otherTeamRep, salesCall), "FORBIDDEN", "someone on another team can't release it");
-    const released = await releaseQueuedCall(admin, salesCall);
+    await rejects(() => as(otherTeamRep, () => releaseQueuedCall(otherTeamRep, salesCall)), "FORBIDDEN", "someone on another team can't release it");
+    const released = await as(admin, () => releaseQueuedCall(admin, salesCall));
     check(released?.claimedBy === null, "an admin with Own record access can release it");
     const audit = await q(`select action from "AuditLog" where "tenantId" = $1 and "entityId" = $2 order by "createdAt"`, [tenantId, salesCall]);
-    check(audit.rows.map((row) => row.action).join(",") === "CLAIM,RELEASE", "claim and release are both audit-logged");
+    check(audit.rows.map((row: any) => row.action).join(",") === "CLAIM,RELEASE", "claim and release are both audit-logged");
 
     console.log(`call-queue-access-smoke: ${checks} checks passed`);
   } finally {
-    const tables = (await q(`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'tenantId'`)).rows.map((row) => row.table_name as string);
+    const tables = (await q(`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'tenantId'`)).rows.map((row: any) => row.table_name as string);
     for (const id of [tenantId, otherTenantId]) {
       for (let pass = 0; pass < 6; pass++) for (const table of tables) await q(`delete from "${table.replaceAll('"', '""')}" where "tenantId"::text = $1`, [id]).catch(() => undefined);
       await q(`delete from "Tenant" where id = $1`, [id]);

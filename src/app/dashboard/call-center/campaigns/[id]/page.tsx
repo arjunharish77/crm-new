@@ -18,6 +18,7 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useClickToCall } from "@/hooks/use-click-to-call";
 import { LogCallOutcomeDialog } from "@/components/telephony/log-call-outcome-dialog";
+import { CallScriptPanel } from "@/components/telephony/call-script-panel";
 import { PhoneText } from "@/components/common/phone-text";
 
 type CampaignRecord = {
@@ -139,6 +140,14 @@ function CallCampaignWorkspacePageContent() {
                     </div>
                     {refused ? <p role="status" className="mt-3 rounded-lg border bg-muted px-3 py-2 text-sm">{refused}</p> : null}
                 </Card>
+            )}
+
+            {current && (
+                <CallScriptPanel
+                    recordType={current.member.leadId ? "LEAD" : "OPPORTUNITY"}
+                    recordId={(current.member.leadId ?? current.member.opportunityId)!}
+                    campaignId={campaignId}
+                />
             )}
 
             {current && !refused && (

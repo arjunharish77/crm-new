@@ -13,7 +13,7 @@ export async function GET(request: Request) {
     if ((recordType !== "LEAD" && recordType !== "OPPORTUNITY") || !recordId) {
       return badRequest("recordType (LEAD or OPPORTUNITY) and recordId are required");
     }
-    const result = await getBestCallScriptForRecord(user, recordType, recordId);
+    const result = await getBestCallScriptForRecord(user, recordType, recordId, url.searchParams.get("campaignId"));
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();

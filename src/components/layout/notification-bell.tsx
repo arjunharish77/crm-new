@@ -22,7 +22,8 @@ import { formatWorkspaceRelativeTime } from '@/lib/date-format';
 // Tasks open in the tasks page's editor (?taskId=).
 export function resolveNotificationLink(data: any): string | null {
     if (!data || typeof data !== 'object') return null;
-    if (data.event === 'REPORT_SCHEDULE_APPROVAL') return '/dashboard/approvals';
+    if (data.event === 'REPORT_SCHEDULE_APPROVAL' || data.event === 'POINTS_REVIEW') return '/dashboard/approvals';
+    if (data.event === 'POINTS_REVIEW_DECIDED') return '/dashboard/my-points';
     if (data.event === 'REPORT_SCHEDULES_PAUSED' || data.event === 'REPORT_SCHEDULE_HANDED_OVER' || data.event === 'REPORT_SCHEDULE_REJECTED' || data.event === 'REPORT_SCHEDULE_APPROVAL_TAKEN_BACK') return '/dashboard/reports/schedules';
     if (data.event === 'MCP_REQUEST' && data.requestId) return `/dashboard/ai-requests?request=${encodeURIComponent(data.requestId)}`;
     if (data.event === 'MCP_AGENT_ENDING') return '/dashboard/settings/integrations/ai-apps?section=agents';

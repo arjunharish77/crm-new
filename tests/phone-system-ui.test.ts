@@ -33,7 +33,7 @@ describe("AgentMappingTable", () => {
     }
     expect(out).toContain('type="tel"');
     expect(out).toContain("Add agent");
-    expect(out).toContain("Saved with country code, e.g. +919876543210");
+    expect(out).toContain("Saved with country code, e.g. +911234567890");
   });
   it("hides the agent id column for Plivo", () => {
     const out = table({ showAgentId: false });

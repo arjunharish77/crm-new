@@ -1,4 +1,5 @@
 import { query } from "@/lib/db/query";
+import { idsInChange } from "@/lib/display/audit";
 import { hideLeadInText, isFieldHidden, maskHistoryValue } from "@/lib/server/record-privacy";
 import { withReadableHistory } from "@/lib/server/merged-fields";
 import { closeLinkedColumns } from "@/lib/server/open-links";
@@ -123,7 +124,7 @@ export async function listAuditLogPage(user: AuditViewer, filters: AuditPageFilt
   ]);
 
   const total = Number(counted[0]?.count ?? 0);
-  return {
+  const result = {
     // Saved changes, and the names shown with them, follow the field rules (23 Dec 2026).
     // A lead this person can't open isn't named in what they did either (27 Dec 2026).
     data: (await closeLinkedColumns(user as any, (await withReadableHistory(user as any, rows)).map((row) => ({ ...row, leadId: row.relatedLeadId })), { lead: ["relatedLeadId", "relatedLeadName"] })).map((raw) => {
@@ -163,6 +164,25 @@ export async function listAuditLogPage(user: AuditViewer, filters: AuditPageFilt
     page,
     pageSize,
   };
+  if (!admin) return result;
+  const names = await namesInChanges(user, result.data.map((entry) => entry.changes));
+  return { ...result, data: result.data.map((entry) => ({ ...entry, names: Object.fromEntries([...idsInChange(entry.changes)].flatMap((id) => (names.has(id) ? [[id, names.get(id)!]] : []))) })) };
+}
+
+// What a saved change points at by ID: people and the parts of the workspace's setup, which every admin can see.
+// Never a lead or another record: whether this person may see its name is a question of its own.
+const NAMED_TABLES = ["User", "Team", "SalesGroup", "Role", "PermissionTemplate", "OpportunityType", "StageDefinition", "ActivityType", "CaseQueue", "CaseStatus", "CaseType", "CasePriority", "LeadList", "Program", "ApplicationStage"];
+const IDS_AT_ONCE = 1_000;
+
+async function namesInChanges(user: AuditViewer, changes: unknown[]): Promise<Map<string, string>> {
+  const found = new Set<string>();
+  for (const change of changes) idsInChange(change, found);
+  const ids = [...found].slice(0, IDS_AT_ONCE);
+  if (!ids.length || !user.tenantId) return new Map();
+  const rows = await query<{ id: string; name: string | null }>(
+    NAMED_TABLES.map((table) => `select id::text as id, name from "${table}" where "tenantId"::text = $1 and id::text = any($2::text[])`).join(" union all "),
+    [user.tenantId, ids]);
+  return new Map(rows.flatMap((row) => (row.name ? [[row.id, row.name] as [string, string]] : [])));
 }
 
 /** The pick lists: people (admins only), and the actions and record types that appear in the log. */

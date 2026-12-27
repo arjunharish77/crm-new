@@ -65,8 +65,8 @@ describe("webhook sample payloads", () => {
 
   it("formats phones in the chosen format and adds phoneFormats", async () => {
     const body = JSON.parse((await subscriptionWebhookSamples("tenant-1", "NATIONAL")).find((item) => item.eventType === "LEAD_CREATED")!.body);
-    expect(body.data.phone).toBe("9876543210");
-    expect(body.data.phoneFormats.e164).toBe("+919876543210");
+    expect(body.data.phone).toBe("1234567890");
+    expect(body.data.phoneFormats.e164).toBe("+911234567890");
   });
 
   it("carries every column the producers select, so a new column is noticed", () => {
@@ -97,7 +97,7 @@ describe("webhook sample payloads", () => {
       expect(sample.method).toBe("POST");
       expect(sample.headers["x-webhook-event"]).toBe("AUTOMATION_WEBHOOK");
       expect(sample.headers["content-type"]).toBe("application/json");
-      expect(JSON.parse(sample.body).record.phone).toBe("+919876543210");
+      expect(JSON.parse(sample.body).record.phone).toBe("+911234567890");
       expect(sample.curl).toContain("curl -X POST 'https://example.com/hook'");
     });
 

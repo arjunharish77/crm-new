@@ -168,6 +168,8 @@ export const PLATFORM_ACTION_LABELS: Record<string, string> = {
   MCP_APP_ADDED: "AI app added",
   MCP_APP_CHANGED: "AI app changed",
   MCP_LIMIT_CEILINGS_CHANGED: "AI app limits changed",
+  HELP_CENTRE_SHOWN: "Help centre shown",
+  HELP_CENTRE_HIDDEN: "Help centre hidden",
 };
 export const platformActionLabel = (value: unknown) => lookup(PLATFORM_ACTION_LABELS, value);
 

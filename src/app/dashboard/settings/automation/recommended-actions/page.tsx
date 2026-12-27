@@ -58,11 +58,11 @@ type Rule = {
 const ACTION_TYPES = [
     { value: "CREATE_TASK", label: "Create task" },
     { value: "CALL_LEAD", label: "Call lead" },
-    { value: "SEND_EMAIL", label: "Send Email (creates a reminder task)" },
+    { value: "SEND_EMAIL", label: "Send email (creates a reminder task)" },
     { value: "SEND_WHATSAPP", label: "Send WhatsApp (creates a reminder task)" },
     { value: "SEND_SMS", label: "Send SMS (creates a reminder task)" },
     { value: "ASSIGN_OWNER", label: "Reassign owner" },
-    { value: "ADD_TO_LIST", label: "Add to List (Lead only)" },
+    { value: "ADD_TO_LIST", label: "Add to a list" },
     { value: "UPDATE_FIELD", label: "Update field" },
     { value: "SCHEDULE_ACTIVITY", label: "Schedule activity" },
     { value: "ESCALATE_TO_MANAGER", label: "Escalate to manager" },
@@ -76,18 +76,44 @@ const CONDITION_FIELDS: Record<Module, ConditionFieldOption[]> = {
         { key: "predictiveScore.scoreBand", label: "Score band", type: "select", options: ["HOT", "WARM", "COLD", "RISK"] },
         { key: "predictiveScore.conversionProbability", label: "Conversion probability", type: "number" },
         { key: "predictiveScore.stallRisk", label: "Stall risk", type: "number" },
-        { key: "ownerId", label: "Owner user ID", type: "text" },
+        { key: "ownerId", label: "Owner", type: "select", options: [] },
     ],
     OPPORTUNITY: [
-        { key: "stageId", label: "Stage ID", type: "text" },
+        { key: "stageId", label: "Stage", type: "select", options: [] },
         { key: "amount", label: "Amount", type: "number" },
         { key: "priority", label: "Priority", type: "select", options: ["LOW", "MEDIUM", "HIGH", "URGENT"] },
         { key: "predictiveScore.scoreBand", label: "Score band", type: "select", options: ["HOT", "WARM", "COLD", "RISK"] },
         { key: "predictiveScore.winProbability", label: "Win probability", type: "number" },
         { key: "predictiveScore.stallRisk", label: "Stall risk", type: "number" },
-        { key: "ownerId", label: "Owner user ID", type: "text" },
+        { key: "ownerId", label: "Owner", type: "select", options: [] },
     ],
 };
+
+type Choice = { value: string; label: string };
+
+// People, stages and lists by name, so nobody has to look up an ID. A list that couldn't be loaded leaves a text box.
+function useRuleChoices(module: Module) {
+    const [choices, setChoices] = useState<{ ownerId: Choice[]; stageId: Choice[]; lists: Choice[] | null }>({ ownerId: [], stageId: [], lists: null });
+    useEffect(() => {
+        const controller = new AbortController();
+        const load = (path: string, read: (rows: any[]) => Partial<typeof choices>, failed: Partial<typeof choices> = {}) =>
+            apiFetch<any[]>(path, { signal: controller.signal })
+                .then((rows) => read(Array.isArray(rows) ? rows : []))
+                .catch(() => failed)
+                .then((patch) => { if (!controller.signal.aborted) setChoices((current) => ({ ...current, ...patch })); });
+        load("/users", (rows) => ({ ownerId: rows.map((person) => ({ value: person.id, label: person.name || person.email })) }));
+        // Only a list people choose the leads for: a smart list is filled by its filters.
+        if (module === "LEAD") load("/lead-lists", (rows) => ({ lists: rows.filter((list) => list.type === "STATIC").map((list) => ({ value: list.id, label: list.name })) }), { lists: [] });
+        else load("/opportunity-types", (rows) => ({ stageId: rows.flatMap((type) => (type.stages ?? []).map((stage: any) => ({ value: stage.id, label: `${type.name}: ${stage.name}` }))) }));
+        return () => controller.abort();
+    }, [module]);
+    return choices;
+}
+
+function conditionFieldsFor(module: Module, scoring: boolean, choices: ReturnType<typeof useRuleChoices>, statusOptions: Choice[]): ConditionFieldOption[] {
+    return withoutModelScoreFields(CONDITION_FIELDS[module], scoring).map((field) =>
+        field.key === "status" ? { ...field, options: statusOptions } : field.key === "ownerId" || field.key === "stageId" ? { ...field, options: choices[field.key] } : field);
+}
 
 type ConditionGroup = { conditions: CrmCondition[]; conditionLogic: "AND" | "OR" };
 
@@ -115,6 +141,13 @@ const EMPTY_RULE_FORM: {
     requiresApproval: false,
 };
 
+// A rule keeps the list it was saved with, also when that list is gone.
+function listOptions(lists: Choice[] | null, chosen: unknown): Choice[] {
+    const known = lists ?? [];
+    if (typeof chosen !== "string" || !chosen || known.some((list) => list.value === chosen)) return known;
+    return [...known, { value: chosen, label: lists === null ? "Loading…" : "A list that no longer exists" }];
+}
+
 const LOAD_ERROR = (retry: () => void) => <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm">Unable to load recommendation settings. <Button variant="outline" size="sm" onClick={retry}>Retry</Button></div>;
 const actionLabel = (value: string) => (ACTION_TYPES.find((option) => option.value === value)?.label ?? value).replace(/ \(.*\)$/, "");
 
@@ -129,7 +162,8 @@ function RulesPanel({ module, refreshToken, onArchived }: { module: Module; refr
     const [form, setForm] = useState(EMPTY_RULE_FORM);
     const statusOptions = useLeadStatusOptions(form);
     const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
-    const conditionFields = (module: Module) => withoutModelScoreFields(CONDITION_FIELDS[module], modelScoringOn).map((field) => (module === "LEAD" && field.key === "status" ? { ...field, options: statusOptions } : field));
+    const choices = useRuleChoices(module);
+    const conditionFields = conditionFieldsFor(module, modelScoringOn, choices, statusOptions);
 
     const nextSignal = useAbortableRequest();
     const fetchRules = useCallback(async () => {
@@ -267,7 +301,7 @@ function RulesPanel({ module, refreshToken, onArchived }: { module: Module; refr
                         <Select value={form.actionType} onValueChange={(value) => setForm((f) => ({ ...f, actionType: value }))}>
                             <SelectTrigger id={`nba-action-type-${module}`} className="w-full"><SelectValue /></SelectTrigger>
                             <SelectContent>
-                                {ACTION_TYPES.map((option) => (
+                                {ACTION_TYPES.filter((option) => module === "LEAD" || option.value !== "ADD_TO_LIST" || form.actionType === "ADD_TO_LIST").map((option) => (
                                     <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
                                 ))}
                             </SelectContent>
@@ -276,7 +310,7 @@ function RulesPanel({ module, refreshToken, onArchived }: { module: Module; refr
                     <ConditionBuilder
                         title="Eligibility conditions"
                         description="A record must match these to be considered for this rule."
-                        fields={conditionFields(module)}
+                        fields={conditionFields}
                         conditions={form.eligibilityConditions.conditions}
                         logic={form.eligibilityConditions.conditionLogic}
                         onLogicChange={(conditionLogic) => setForm((f) => ({ ...f, eligibilityConditions: { ...f.eligibilityConditions, conditionLogic } }))}
@@ -330,11 +364,14 @@ function RulesPanel({ module, refreshToken, onArchived }: { module: Module; refr
                     )}
                     {form.actionType === "ADD_TO_LIST" && (
                         <div className="space-y-1.5">
-                            <Label htmlFor={`nba-list-id-${module}`}>List ID</Label>
-                            <Input id={`nba-list-id-${module}`}
-                                value={(form.actionConfig.listId as string) || ""}
-                                onChange={(e) => setForm((f) => ({ ...f, actionConfig: { ...f.actionConfig, listId: e.target.value } }))}
-                            />
+                            <Label htmlFor={`nba-list-id-${module}`}>List</Label>
+                            <Select value={(form.actionConfig.listId as string) || ""} onValueChange={(listId) => setForm((f) => ({ ...f, actionConfig: { ...f.actionConfig, listId } }))}>
+                                <SelectTrigger id={`nba-list-id-${module}`} className="w-full"><SelectValue placeholder={choices.lists === null ? "Loading…" : "Choose a list"} /></SelectTrigger>
+                                <SelectContent>
+                                    {listOptions(choices.lists, form.actionConfig.listId).map((list) => <SelectItem key={list.value} value={list.value}>{list.label}</SelectItem>)}
+                                </SelectContent>
+                            </Select>
+                            <p className="text-xs text-muted-foreground">{choices.lists?.length === 0 ? "There is no list to choose. Make one on the Lists page that isn't filled by filters." : "Lists filled by filters aren't shown: leads can't be added to them by hand."}</p>
                         </div>
                     )}
                     <label className="flex items-center gap-2 text-sm font-medium">
@@ -368,7 +405,7 @@ function LimitsPanel({ module }: { module: Module }) {
     const [savingStrategy, setSavingStrategy] = useState(false);
     const statusOptions = useLeadStatusOptions(strategy?.suppressionConditions ?? null);
     const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
-    const conditionFields = withoutModelScoreFields(CONDITION_FIELDS[module], modelScoringOn).map((field) => (module === "LEAD" && field.key === "status" ? { ...field, options: statusOptions } : field));
+    const conditionFields = conditionFieldsFor(module, modelScoringOn, useRuleChoices(module), statusOptions);
     const noun = module === "LEAD" ? "leads" : "opportunities";
 
     const nextSignal = useAbortableRequest();

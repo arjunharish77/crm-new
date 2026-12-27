@@ -27,6 +27,8 @@ The owner's brief, in short (23 and 24 Dec 2026): compact, little scrolling, not
 | A two-to-five-way view switch | `Segmented` | `src/components/ui/segmented.tsx` | List / Calendar, Board / List, Design / Preview, Light / Dark / System. Not for navigation and not for filters. |
 | A window | `StandardDialog` | `src/components/common/standard-dialog.tsx` | `maxWidth` `xs` 444 px (a few boxes), `sm` 600 px (the default), `md` 900 px (two columns or a table). `lg` is not for new work. `title`, optional `subtitle`, `actions` at the bottom right with the main button last. See section 5. |
 | A side panel | `StandardSheet` | `src/components/common/standard-sheet.tsx` | Only for long editors, previews and filters that are used beside the page. A short form is a window. |
+| Help beside a screen | `HelpPanel` | `src/components/help/help-panel.tsx` | Opened only by the Help button in the header. At 1280 px and up it takes a 400 px column and the screen moves over; what is fixed to the right edge must leave room with `right-[calc(…+var(--help-panel,0px))]`, as the chat button does. |
+| A long text to read (help pages) | `HelpBody` | `src/components/help/help-body.tsx` | One card per part with a mark and a count, numbered steps joined by a line, framed and numbered pictures, questions that fold open. |
 | A group of settings saved together | `Section` | `src/components/common/section.tsx` | `layout="split"` puts the title and help on the left and the controls on the right. Controls are short (section 6). |
 | A labelled form box | `FormField`, `ErrorSummary` | `src/components/common/form-field.tsx` | Label above, help below, error under the box. Around a Radix `Select` the label is not connected by itself: give the trigger an `aria-label` or use the pattern in `src/components/voice-bots/builder/select-field.tsx`. |
 | A pick list | `Select` from `ui/select` | `src/components/ui/select.tsx` | Never the browser's own `<select>`. For a long or searchable list use `RecordPicker` (`src/components/common/record-picker.tsx`). |
@@ -67,6 +69,9 @@ The owner's brief, in short (23 and 24 Dec 2026): compact, little scrolling, not
 ## 5. Windows
 
 - Title says the action ("Add status", "Edit rule"); the main button repeats it ("Add status", "Save changes"). "Add" for something new everywhere; not "Create" in one place and "New" in another.
+- One name for one thing (27 Dec 2026): the button that opens a window, the window and its main button say the same ("Create case", "Create application").
+- Deleting something other things use: ask the server what uses it first; if anything does, say what and don't offer to delete (`useListActions` in `src/components/lists/use-list-actions.tsx`).
+- No IDs, codes or server settings on a screen: a pick list by name, words for codes, and `withArticle` (`src/lib/display/article.ts`) for "a" or "an" before a word that changes.
 - Layout: one column in 444 and 600 px windows; two columns only at 900 px. Short boxes side by side when they belong together (name and code, from and to).
 - A window must fit a 768 px high screen without a long scroll inside. If it cannot, split it with tabs (as the assignment rule window does) or move rare options under "More options" (as the task window does), opening that part by itself when the record already uses something in it.
 - **Typed text is never lost by accident.** A window with text boxes calls `useEditorDismissGuard(dirty, saving)` (`src/hooks/use-editor-dismiss-guard.ts`), or puts `<UnsavedGuard dirty pending />` (`src/app/dashboard/settings/components/unsaved-guard.tsx`) inside its `StandardDialog`, so Escape, a click outside and the close button ask "Discard your unsaved changes?". While a save is pending the window cannot be closed. Cancel asks the same question when something has been typed (owner, 25 Dec 2026: keep asking); with nothing typed it closes at once. The question is the app's own and needs `DialogsProvider`, which the root layout keeps above every provider that can open a window; without one the guard falls back to the browser's question and never traps the person.
@@ -138,7 +143,8 @@ All settings pages follow one layout, so a person who has learned one has learne
 5. Nothing was lost: every request, field, validation, permission gate and confirmation the old screen had is still there (compare with `git show <commit>:<file>` when you rebuild a screen).
 6. Old addresses redirect; links across the app and the smoke scripts under `scripts/ui-*.cjs` use the new names.
 7. Wording follows section 10. Dates, numbers and phone numbers use the shared formatters.
-8. The docs are updated: the module doc under `docs/crm/modules/`, `docs/crm/BACKLOG.md`, a dated entry in `docs/LEDGER.md`, and this file when you add or change a shared pattern.
+8. The help centre is updated: `npx tsx scripts/help/affected.ts` lists the pages and pictures this change touches ([help-centre.md](modules/help-centre.md)).
+9. The docs are updated: the module doc under `docs/crm/modules/`, `docs/crm/BACKLOG.md`, a dated entry in `docs/LEDGER.md`, and this file when you add or change a shared pattern.
 
 ## 12. Worked examples to copy
 

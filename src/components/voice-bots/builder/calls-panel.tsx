@@ -191,7 +191,7 @@ function CallMyPhoneDialog({ botId, open, onClose, onStarted }: { botId: string;
             maxWidth="sm" actions={<><Button variant="outline" onClick={onClose} disabled={starting}>Cancel</Button><Button onClick={start} isLoading={starting} disabled={starting}><PhoneOutgoing className="size-4" />Call me</Button></>}>
             <form onSubmit={(event) => { event.preventDefault(); start(); }}>
                 <FormField id="test-phone-number" label="Your phone (optional)" help="Leave empty to use the phone on your profile. A Plivo call costs about ₹0.38 a minute.">
-                    <Input type="tel" inputMode="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="98765 43210" autoFocus />
+                    <Input type="tel" inputMode="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="12345 67890" autoFocus />
                 </FormField>
             </form>
         </StandardDialog>

@@ -40,6 +40,8 @@ type CallCampaign = {
     dialledBy: "PEOPLE" | "BOT";
     voiceBotId: string | null;
     memberCounts: Record<string, number>;
+    // Only in the answer to a save that changed the audience.
+    audienceChange?: { joined: number; left: number };
 };
 
 type Option = { id: string; name: string };
@@ -199,6 +201,7 @@ function CallCampaignsSettingsPageContent() {
                             return exists ? current.map((c) => (c.id === saved.id ? { ...c, ...saved } : c)) : [...current, { ...saved, memberCounts: {} }];
                         });
                         setDialog({ open: false, campaign: null });
+                        if (saved.audienceChange) load(); // the people changed, so the counts did
                     }}
                 />
             )}
@@ -239,6 +242,7 @@ function CampaignDialog({
     const [voiceBots, setVoiceBots] = useState<Option[]>([]);
     const botDialled = dialledBy === "BOT";
     const dialledLocked = campaign.status === "ACTIVE";
+    const hasPeople = totalMembers(campaign.memberCounts ?? {}) > 0;
 
     useEffect(() => {
         if (!voiceBotCalling.canCall) return;
@@ -259,6 +263,10 @@ function CampaignDialog({
     const save = async () => {
         if (!name.trim()) {
             toast.error("Name is required");
+            return;
+        }
+        if ((audienceType === "LEAD_LIST" && !leadListId) || (audienceType === "SAVED_VIEW" && !savedViewId)) {
+            toast.error(audienceType === "LEAD_LIST" ? "Choose a list" : "Choose a saved view");
             return;
         }
         setSaving(true);
@@ -285,7 +293,8 @@ function CampaignDialog({
                 ? await apiFetch<CallCampaign>(`/call-campaigns/${campaign.id}`, { method: "PATCH", body: JSON.stringify(payload) })
                 : await apiFetch<CallCampaign>("/call-campaigns", { method: "POST", body: JSON.stringify(payload) });
             onSaved(saved);
-            toast.success(campaign.id ? "Call campaign updated" : "Call campaign created");
+            const change = saved.audienceChange;
+            toast.success(!campaign.id ? "Call campaign created" : change ? `Call campaign updated: ${change.joined} joined, ${change.left} left` : "Call campaign updated");
         } catch (error: any) {
             toast.error(error?.message || "Failed to save call campaign");
         } finally {
@@ -318,7 +327,7 @@ function CampaignDialog({
                     </div>
                     <div className="space-y-1.5">
                         <Label htmlFor="campaign-module">Module</Label>
-                        <Select value={module} onValueChange={(value) => setModule(value as CallCampaign["module"])}>
+                        <Select value={module} disabled={hasPeople} onValueChange={(value) => setModule(value as CallCampaign["module"])}>
                             <SelectTrigger id="campaign-module" className="w-full"><SelectValue /></SelectTrigger>
                             <SelectContent>
                                 <SelectItem value="LEAD">Lead</SelectItem>
@@ -406,6 +415,13 @@ function CampaignDialog({
                         <Textarea id="campaign-record-ids" rows={3} value={manualIds} onChange={(e) => setManualIds(e.target.value)} placeholder="lead-id-1&#10;lead-id-2" />
                     </div>
                 )}
+
+                {campaign.id ? (
+                    <p className="text-xs text-muted-foreground">
+                        If you change the audience, saving updates the people in this campaign. People already called stay, with their result. People not called yet leave if they aren&apos;t in the new audience. New people join.
+                        {hasPeople ? " The module can't change, because the campaign already has people in it." : ""}
+                    </p>
+                ) : null}
 
                 {!botDialled ? (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

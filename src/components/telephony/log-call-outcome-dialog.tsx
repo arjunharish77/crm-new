@@ -233,7 +233,7 @@ export function LogCallOutcomeDialog({
                             <div className="space-y-1.5">
                                 <Label htmlFor="disposition-sub-outcome">Sub-outcome {subRequired && <span className="text-destructive">*</span>}</Label>
                                 <Select value={subOutcomeId} onValueChange={setSubOutcomeId}>
-                                    <SelectTrigger id="disposition-sub-outcome" className="w-full"><SelectValue placeholder={`Choose a ${selectedOutcome.name} sub-outcome`} /></SelectTrigger>
+                                    <SelectTrigger id="disposition-sub-outcome" className="w-full"><SelectValue placeholder="Choose a sub-outcome" /></SelectTrigger>
                                     <SelectContent>
                                         {subOutcomes.map((outcome) => <SelectItem key={outcome.id} value={outcome.id}>{outcome.name}</SelectItem>)}
                                     </SelectContent>

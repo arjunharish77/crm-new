@@ -2,13 +2,17 @@ import { randomUUID } from "crypto";
 import { addressSpellings } from "@/lib/lead-identity";
 import { execute, query, queryOne } from "@/lib/db/query";
 import { fieldPermissionMap } from "@/lib/field-permission-map";
+import { applyRecordScopeClause } from "@/lib/server/record-scope";
+import { maskFieldsForUser } from "@/lib/server/field-permissions";
 import { maskLinkedColumns } from "@/lib/server/record-privacy";
 import { createAuditLog } from "@/lib/server/crm";
 import { forgetDeletedRecordsOfLead } from "@/lib/server/recycle-bin";
 import { writePrivateFile, deletePrivateFile } from "@/lib/storage/file-storage";
 import { assertAccountActiveForDownload } from "@/lib/server/file-download-guards";
+import { keepDoNotContact } from "@/lib/server/privacy-do-not-contact";
 import { assertNotImpersonating } from "@/lib/server/sessions";
-import { logEvent } from "@/lib/server/logger";
+import { errorDetail, logEvent } from "@/lib/server/logger";
+import { PRIVACY_MAX_LEADS, type PrivacyLead, type PrivacyLeadState, type PrivacyRequestResult } from "@/lib/privacy-requests";
 
 type TenantUser = { id: string; tenantId: string | null; isPlatformAdmin?: boolean; isImpersonating?: boolean };
 
@@ -34,22 +38,113 @@ export async function listPrivacyRequestsForTenant(user: TenantUser) {
   return maskLinkedColumns(user as any, rows, { lead: { contactEmail: "email" } });
 }
 
-// Public entry point matching how a real Subject Access Request actually arrives -- by the
-// requester's email, not an internal record id (the settings UI collects "Contact Email",
-// matching the existing, previously-dead GDPR page's own design, which already got this right).
-export async function createPrivacyRequestForContact(user: TenantUser, input: { contactEmail?: string; type?: "EXPORT" | "DELETE" }) {
-  if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
-  const email = input.contactEmail?.trim().toLowerCase();
+// A request arrives with the person's email, not a record id. It covers every lead with that email (owner
+// decision, 27 Dec 2026): in the lists, merged into another lead, or waiting in the recycle bin. Leads merged
+// into one of them are the same person and would come back to the lists once it is gone, so they are covered too.
+type PersonLead = {
+  id: string;
+  state: PrivacyLeadState;
+  record: Record<string, any>;
+  /** Merged into a lead with another email, which this request doesn't cover. */
+  mergedElsewhere: boolean;
+};
+
+const emailKey = (email: unknown) => (typeof email === "string" ? email.trim().toLowerCase() : "");
+
+async function leadsOfPerson(tenantId: string, email: string): Promise<PersonLead[]> {
+  const inLists = await query<any>(
+    `with recursive found as (
+       select id from "Lead" where "tenantId" = $1 and lower(btrim(email)) = $2
+       union
+       select merged.id from "Lead" merged join found on merged."mergedIntoId" = found.id where merged."tenantId" = $1
+     ) select l.* from "Lead" l where l."tenantId" = $1 and l.id in (select id from found) order by l."createdAt", l.id`, [tenantId, email]);
+  const ids = inLists.map((lead) => lead.id);
+  const inBin = await query<{ record: any }>(
+    `select b.snapshot -> 'record' as record from "RecycleBinItem" b
+      where b."tenantId" = $1 and b."recordType" = 'LEAD' and not (b."recordId" = any($3::text[]))
+        and (lower(btrim(b.snapshot -> 'record' ->> 'email')) = $2 or b.snapshot -> 'record' ->> 'mergedIntoId' = any($3::text[]))
+      order by b."deletedAt", b."recordId"`, [tenantId, email, ids]);
+  const people: PersonLead[] = [
+    ...inLists.map((record) => ({ id: record.id, state: record.mergedIntoId ? "MERGED" as const : "ACTIVE" as const, record, mergedElsewhere: !!record.mergedIntoId && !ids.includes(record.mergedIntoId) })),
+    ...inBin.map(({ record }) => ({ id: record.id, state: "RECYCLE_BIN" as const, record, mergedElsewhere: false })),
+  ];
+  if (!people.length) throw new Error("NO_MATCHING_RECORD");
+  // An address on this many leads is a stand-in someone typed, not one person's.
+  if (people.length > PRIVACY_MAX_LEADS) throw new Error("PRIVACY_TOO_MANY_LEADS");
+  return people;
+}
+
+function contactEmailOf(input: { contactEmail?: unknown }) {
+  const email = emailKey(input.contactEmail);
   if (!email) throw new Error("CONTACT_EMAIL_REQUIRED");
-  const requestType = input.type === "DELETE" ? "DELETE" : "EXPORT";
+  return email;
+}
 
-  const lead = await queryOne<{ id: string }>(`select id from "Lead" where "tenantId" = $1 and lower(email) = $2 and "mergedIntoId" is null order by "createdAt" asc limit 1`, [
-    user.tenantId,
-    email,
+/** The first step of a request: what it would cover, as this person may see it. */
+export async function findPrivacyLeadsForContact(user: TenantUser, input: { contactEmail?: unknown }): Promise<PrivacyLead[]> {
+  if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
+  const people = await leadsOfPerson(user.tenantId, contactEmailOf(input));
+  const ids = people.map((lead) => lead.id);
+  const values: unknown[] = [user.tenantId, ids];
+  const clauses = ['l."tenantId" = $1', "l.id = any($2::text[])"];
+  applyRecordScopeClause(clauses, values, user as any, "LEAD", 1, "l");
+  const [visible, owners, counts] = await Promise.all([
+    query<{ id: string }>(`select l.id from "Lead" l where ${clauses.join(" and ")}`, values),
+    query<{ id: string; name: string | null }>(`select id, coalesce(name, email) as name from "User" where "tenantId" = $1 and id = any($2::text[])`, [user.tenantId, people.map((lead) => lead.record.ownerId).filter(Boolean)]),
+    query<{ leadId: string; count: number }>(
+      `select o."leadId", count(*)::int as count from (
+         select "leadId" from "Opportunity" where "tenantId" = $1 and "leadId" = any($2::text[])
+         union all
+         select snapshot -> 'record' ->> 'leadId' from "RecycleBinItem" where "tenantId" = $1 and "recordType" = 'OPPORTUNITY' and snapshot -> 'record' ->> 'leadId' = any($2::text[])
+       ) o group by o."leadId"`, [user.tenantId, ids]),
   ]);
-  if (!lead) throw new Error("NO_MATCHING_RECORD");
+  return people.map(({ id, state, record, mergedElsewhere }) => {
+    // A lead outside this person's record access is counted, never described. (The recycle bin is open to every admin.)
+    const closed = state !== "RECYCLE_BIN" && !visible.some((row) => row.id === id);
+    if (closed) return { id, state, mergedElsewhere, closed, name: null, email: null, createdAt: null, ownerName: null, opportunities: null };
+    const shown = maskFieldsForUser(user as any, "leads", {
+      name: record.name ?? null, email: record.email ?? null, createdAt: new Date(record.createdAt).toISOString() as string | null,
+      ownerId: record.ownerId ?? null, ownerName: owners.find((owner) => owner.id === record.ownerId)?.name ?? null,
+    });
+    return { id, state, mergedElsewhere, closed, name: shown.name, email: shown.email, createdAt: shown.createdAt, ownerName: shown.ownerName, opportunities: counts.find((row) => row.leadId === id)?.count ?? 0 };
+  });
+}
 
-  return requestType === "DELETE" ? runPrivacyDeleteForLead(user, lead.id) : runPrivacyExportForLead(user, lead.id);
+/**
+ * The second step: `leadIds` are the leads the person was shown and agreed to. If those aren't exactly the leads
+ * with this email any more, nothing is done and they must look again. An export goes into one file and one
+ * request; a deletion is one request for each lead, because each can end differently.
+ */
+export async function createPrivacyRequestForContact(user: TenantUser, input: { contactEmail?: unknown; type?: unknown; leadIds?: unknown }): Promise<PrivacyRequestResult> {
+  if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
+  const email = contactEmailOf(input);
+  const erase = input.type === "DELETE";
+  if (erase) assertNotImpersonating(user, "privacy_delete");
+  const confirmed = Array.isArray(input.leadIds) ? new Set(input.leadIds.filter((id): id is string => typeof id === "string" && !!id)) : null;
+  if (erase && !confirmed?.size) throw new Error("PRIVACY_LEADS_NOT_CONFIRMED");
+
+  const people = await leadsOfPerson(user.tenantId, email);
+  if (confirmed && (confirmed.size !== people.length || people.some((lead) => !confirmed.has(lead.id)))) throw new Error("PRIVACY_LEADS_CHANGED");
+
+  if (!erase) {
+    const result = await exportLeads(user, people.map((lead) => lead.record));
+    return { status: "COMPLETED", requestId: result.requestId, leads: [] };
+  }
+
+  const leads: PrivacyRequestResult["leads"] = [];
+  // Merged leads first: a lead that goes before the ones merged into it would bring those back to the lists.
+  for (const lead of [...people].sort((a, b) => Number(b.state === "MERGED") - Number(a.state === "MERGED"))) {
+    try {
+      const result = await runPrivacyDeleteForLead(user, lead.id);
+      leads.push({ id: lead.id, requestId: result.requestId, status: result.status as "COMPLETED" | "PARTIAL", reason: result.blockedReason });
+    } catch (error) {
+      // Its own request says FAILED. The others still go.
+      logEvent("error", "PRIVACY_DELETE_LEAD_FAILED", { tenantId: user.tenantId, leadId: lead.id, ...errorDetail(error) });
+      leads.push({ id: lead.id, requestId: null, status: "FAILED", reason: "Something went wrong. Start the request again to delete what is left." });
+    }
+  }
+  const all = (status: string) => leads.every((lead) => lead.status === status);
+  return { status: all("COMPLETED") ? "COMPLETED" : all("FAILED") ? "FAILED" : "PARTIAL", requestId: leads.find((lead) => lead.requestId)?.requestId ?? null, leads };
 }
 
 export async function getPrivacyRequestDownload(user: TenantUser, requestId: string) {
@@ -101,6 +196,20 @@ async function completeRequest(id: string, patch: { status: "COMPLETED" | "PARTI
   );
 }
 
+/** What of this lead waits in the recycle bin: itself, its opportunities, and rows that lost their link to them. */
+async function deletedRecordsOf(tenantId: string, leadId: string) {
+  const items = await query<{ recordType: string; recordId: string; deletedAt: Date; snapshot: any }>(
+    `select "recordType", "recordId", "deletedAt", snapshot from "RecycleBinItem" where "tenantId" = $1
+       and (("recordType" = 'LEAD' and "recordId" = $2) or ("recordType" = 'OPPORTUNITY' and snapshot -> 'record' ->> 'leadId' = $2))`, [tenantId, leadId]);
+  const lostLinks = (table: string): string[] => items.flatMap(({ snapshot }) => Object.entries(snapshot?.links ?? {}).filter(([key]) => key.startsWith(`${table}.`)).flatMap(([, ids]) => ids as string[]));
+  return {
+    items,
+    opportunityIds: items.filter((item) => item.recordType === "OPPORTUNITY").map((item) => item.recordId),
+    activityIds: lostLinks("Activity"),
+    formSubmissionIds: lostLinks("FormSubmission"),
+  };
+}
+
 // Right-to-access export: bundles everything this app knows about one Lead -- and everything
 // tied to its Opportunities -- into a single JSON file. Deliberately NOT reusing the
 // module-scoped CSV export pipeline (exports.ts): that system produces one CSV per module per
@@ -108,59 +217,74 @@ async function completeRequest(id: string, patch: { status: "COMPLETED" | "PARTI
 // new, purpose-built orchestration rather than a CSV-shaped export.
 export async function runPrivacyExportForLead(user: TenantUser, leadId: string) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
-  const tenantId = user.tenantId;
-  const lead = await queryOne<any>(`select * from "Lead" where "tenantId" = $1 and id = $2 limit 1`, [tenantId, leadId]);
+  const lead = await queryOne<any>(`select * from "Lead" where "tenantId" = $1 and id = $2 limit 1`, [user.tenantId, leadId]);
   if (!lead) throw new Error("LEAD_NOT_FOUND");
+  return exportLeads(user, [lead]);
+}
 
+/** Everything the CRM holds about one lead. `lead`: its row, or the copy of it in the recycle bin. */
+async function everythingAbout(tenantId: string, lead: Record<string, any>) {
+  const leadId: string = lead.id;
+  const deleted = await deletedRecordsOf(tenantId, leadId);
+  const opportunities = await query<any>(`select * from "Opportunity" where "tenantId" = $1 and "leadId" = $2`, [tenantId, leadId]);
+  const opportunityIds = [...opportunities.map((o) => o.id), ...deleted.opportunityIds];
+
+  const [activities, tasks, notesLead, notesOpps, consent, consentHistory, emailLogsLead, emailLogsOpps, outboxLead, outboxOpps, fileObjectsLead, fileObjectsOpps] = await Promise.all([
+    query<any>(`select * from "Activity" where "tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[]) or (id = any($4::text[]) and "leadId" is null))`, [tenantId, leadId, opportunityIds, deleted.activityIds]),
+    query<any>(`select * from "Task" where "tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[]))`, [tenantId, leadId, opportunityIds]),
+    query<any>(`select * from "Note" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, leadId]),
+    query<any>(`select * from "Note" where "tenantId" = $1 and "entityType" = 'OPPORTUNITY' and "entityId" = any($2::text[])`, [tenantId, opportunityIds]),
+    query<any>(`select * from "CommunicationConsent" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, leadId]),
+    query<any>(`select * from "CommunicationConsentHistory" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2 order by "createdAt" desc`, [tenantId, leadId]),
+    query<any>(`select * from "EmailLog" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, leadId]),
+    query<any>(`select * from "EmailLog" where "tenantId" = $1 and "entityType" = 'OPPORTUNITY' and "entityId" = any($2::text[])`, [tenantId, opportunityIds]),
+    query<any>(`select * from "CommunicationOutbox" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, leadId]),
+    query<any>(`select * from "CommunicationOutbox" where "tenantId" = $1 and "entityType" = 'OPPORTUNITY' and "entityId" = any($2::text[])`, [tenantId, opportunityIds]),
+    query<any>(`select id, "originalFilename", "contentType", "byteSize", "createdAt" from "FileObject" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, leadId]),
+    query<any>(`select id, "originalFilename", "contentType", "byteSize", "createdAt" from "FileObject" where "tenantId" = $1 and "entityType" = 'OPPORTUNITY' and "entityId" = any($2::text[])`, [tenantId, opportunityIds]),
+  ]);
+
+  const whatsappChats = await query<any>(`select id, "contactPhone", "contactName", "contactUsername", "createdAt" from "WhatsAppConversation" where "tenantId" = $1 and "leadId" = $2`, [tenantId, leadId]);
+  const whatsappMessages = await query<any>(
+    `select id, "conversationId", direction, kind, body, media, status, "occurredAt", "deliveredAt", "readAt" from "WhatsAppMessage" where "tenantId" = $1 and "conversationId" = any($2::text[]) order by "occurredAt"`,
+    [tenantId, whatsappChats.map((chat) => chat.id)]);
+
+  const suppressionAddresses = addressSpellings([lead.email, lead.phone]);
+  const suppressions = suppressionAddresses.length
+    ? await query<any>(`select * from "CommunicationSuppression" where "tenantId" = $1 and address = any($2::text[])`, [tenantId, suppressionAddresses])
+    : [];
+
+  return {
+    lead,
+    opportunities,
+    activities,
+    tasks,
+    notes: [...notesLead, ...notesOpps],
+    communicationConsent: consent,
+    communicationConsentHistory: consentHistory,
+    communicationSuppressions: suppressions,
+    emailLogs: [...emailLogsLead, ...emailLogsOpps],
+    communicationOutbox: [...outboxLead, ...outboxOpps],
+    attachments: [...fileObjectsLead, ...fileObjectsOpps],
+    whatsappChats,
+    whatsappMessages,
+    // Deleted, but still kept for a restore, with the tasks and notes that went along.
+    ...(deleted.items.length ? { recycleBin: deleted.items } : {}),
+  };
+}
+
+// One request and one file for all of them. A single lead's file keeps the shape it always had.
+async function exportLeads(user: TenantUser, leads: Record<string, any>[]) {
+  const tenantId = user.tenantId!;
+  const leadId: string = leads[0].id;
   const request = await insertPrivacyRequest(tenantId, "EXPORT", leadId, user.id);
 
   try {
-    const opportunities = await query<any>(`select * from "Opportunity" where "tenantId" = $1 and "leadId" = $2`, [tenantId, leadId]);
-    const opportunityIds = opportunities.map((o) => o.id);
+    const bundles: Awaited<ReturnType<typeof everythingAbout>>[] = [];
+    for (const lead of leads) bundles.push(await everythingAbout(tenantId, lead));
+    const exportedAt = new Date().toISOString();
 
-    const [activities, tasks, notesLead, notesOpps, consent, consentHistory, emailLogsLead, emailLogsOpps, outboxLead, outboxOpps, fileObjectsLead, fileObjectsOpps] = await Promise.all([
-      query<any>(`select * from "Activity" where "tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[]))`, [tenantId, leadId, opportunityIds]),
-      query<any>(`select * from "Task" where "tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[]))`, [tenantId, leadId, opportunityIds]),
-      query<any>(`select * from "Note" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, leadId]),
-      query<any>(`select * from "Note" where "tenantId" = $1 and "entityType" = 'OPPORTUNITY' and "entityId" = any($2::text[])`, [tenantId, opportunityIds]),
-      query<any>(`select * from "CommunicationConsent" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, leadId]),
-      query<any>(`select * from "CommunicationConsentHistory" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2 order by "createdAt" desc`, [tenantId, leadId]),
-      query<any>(`select * from "EmailLog" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, leadId]),
-      query<any>(`select * from "EmailLog" where "tenantId" = $1 and "entityType" = 'OPPORTUNITY' and "entityId" = any($2::text[])`, [tenantId, opportunityIds]),
-      query<any>(`select * from "CommunicationOutbox" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, leadId]),
-      query<any>(`select * from "CommunicationOutbox" where "tenantId" = $1 and "entityType" = 'OPPORTUNITY' and "entityId" = any($2::text[])`, [tenantId, opportunityIds]),
-      query<any>(`select id, "originalFilename", "contentType", "byteSize", "createdAt" from "FileObject" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, leadId]),
-      query<any>(`select id, "originalFilename", "contentType", "byteSize", "createdAt" from "FileObject" where "tenantId" = $1 and "entityType" = 'OPPORTUNITY' and "entityId" = any($2::text[])`, [tenantId, opportunityIds]),
-    ]);
-
-    const whatsappChats = await query<any>(`select id, "contactPhone", "contactName", "contactUsername", "createdAt" from "WhatsAppConversation" where "tenantId" = $1 and "leadId" = $2`, [tenantId, leadId]);
-    const whatsappMessages = await query<any>(
-      `select id, "conversationId", direction, kind, body, media, status, "occurredAt", "deliveredAt", "readAt" from "WhatsAppMessage" where "tenantId" = $1 and "conversationId" = any($2::text[]) order by "occurredAt"`,
-      [tenantId, whatsappChats.map((chat) => chat.id)]);
-
-    const suppressionAddresses = addressSpellings([lead.email, lead.phone]);
-    const suppressions = suppressionAddresses.length
-      ? await query<any>(`select * from "CommunicationSuppression" where "tenantId" = $1 and address = any($2::text[])`, [tenantId, suppressionAddresses])
-      : [];
-
-    const bundle = {
-      exportedAt: new Date().toISOString(),
-      lead,
-      opportunities,
-      activities,
-      tasks,
-      notes: [...notesLead, ...notesOpps],
-      communicationConsent: consent,
-      communicationConsentHistory: consentHistory,
-      communicationSuppressions: suppressions,
-      emailLogs: [...emailLogsLead, ...emailLogsOpps],
-      communicationOutbox: [...outboxLead, ...outboxOpps],
-      attachments: [...fileObjectsLead, ...fileObjectsOpps],
-      whatsappChats,
-      whatsappMessages,
-    };
-
-    const json = JSON.stringify(bundle, null, 2);
+    const json = JSON.stringify(bundles.length === 1 ? { exportedAt, ...bundles[0] } : { exportedAt, leads: bundles }, null, 2);
     const filename = `privacy-export-${leadId}-${Date.now()}.json`;
     const storageKey = `privacy-exports/${tenantId}/${request.id}/${filename}`;
     const stored = await writePrivateFile(storageKey, Buffer.from(json, "utf8"), { bucket: "privacy-exports", contentType: "application/json" });
@@ -174,16 +298,18 @@ export async function runPrivacyExportForLead(user: TenantUser, leadId: string) 
       [fileObjectId, tenantId, stored.driver, stored.bucket, stored.storageKey, filename, stored.contentType, stored.byteSize, stored.checksum, request.id, {}, user.id, now],
     );
 
+    const total = (count: (bundle: (typeof bundles)[number]) => number) => bundles.reduce((sum, bundle) => sum + count(bundle), 0);
     const summary = {
-      opportunities: opportunities.length,
-      activities: bundle.activities.length,
-      tasks: tasks.length,
-      notes: bundle.notes.length,
-      communicationRecords: bundle.emailLogs.length + bundle.communicationOutbox.length,
-      attachments: bundle.attachments.length,
+      leads: bundles.length,
+      opportunities: total((bundle) => bundle.opportunities.length),
+      activities: total((bundle) => bundle.activities.length),
+      tasks: total((bundle) => bundle.tasks.length),
+      notes: total((bundle) => bundle.notes.length),
+      communicationRecords: total((bundle) => bundle.emailLogs.length + bundle.communicationOutbox.length),
+      attachments: total((bundle) => bundle.attachments.length),
     };
     await completeRequest(request.id, { status: "COMPLETED", resultFileObjectId: fileObjectId, resultSummary: summary });
-    await createAuditLog(user as any, "EXPORT", "PRIVACY_REQUEST", request.id, null, summary, { entityType: "LEAD", entityId: leadId }).catch(() => undefined);
+    await createAuditLog(user as any, "EXPORT", "PRIVACY_REQUEST", request.id, null, summary, { entityType: "LEAD", entityId: leadId, leadIds: leads.map((lead) => lead.id) }).catch(() => undefined);
 
     return { requestId: request.id, status: "COMPLETED", summary };
   } catch (error) {
@@ -201,11 +327,14 @@ export async function runPrivacyExportForLead(user: TenantUser, leadId: string) 
 // kind of settled financial record real-world erasure requests are routinely allowed to
 // exclude). Reported honestly as PARTIAL with the specific blocking reason, rather than
 // silently succeeding or throwing an opaque 500.
+// What it keeps on purpose: the person's "don't contact" (keepDoNotContact), by address only.
 export async function runPrivacyDeleteForLead(user: TenantUser, leadId: string) {
   assertNotImpersonating(user, "privacy_delete");
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   const tenantId = user.tenantId;
-  const lead = await queryOne<any>(`select * from "Lead" where "tenantId" = $1 and id = $2 limit 1`, [tenantId, leadId]);
+  const deleted = await deletedRecordsOf(tenantId, leadId);
+  const lead = await queryOne<any>(`select * from "Lead" where "tenantId" = $1 and id = $2 limit 1`, [tenantId, leadId])
+    ?? deleted.items.find((item) => item.recordType === "LEAD")?.snapshot.record;
   if (!lead) throw new Error("LEAD_NOT_FOUND");
 
   const request = await insertPrivacyRequest(tenantId, "DELETE", leadId, user.id);
@@ -214,22 +343,26 @@ export async function runPrivacyDeleteForLead(user: TenantUser, leadId: string) 
 
   try {
     const opportunities = await query<{ id: string }>(`select id from "Opportunity" where "tenantId" = $1 and "leadId" = $2`, [tenantId, leadId]);
-    const opportunityIds = opportunities.map((o) => o.id);
+    // Those in the recycle bin too: their messages, files and scores are still in place.
+    const opportunityIds = [...opportunities.map((o) => o.id), ...deleted.opportunityIds];
+
+    // First, so that a stop part-way never loses it.
+    const doNotContactKept = await keepDoNotContact(user, tenantId, lead, opportunityIds);
 
     const deletedCounts: Record<string, number> = {};
     deletedCounts.tasks = await execute(`delete from "Task" where "tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[]))`, [tenantId, leadId, opportunityIds]);
     // Custom field values of those activities, and of the lead and its opportunities, go too.
     deletedCounts.customFieldValues = await execute(
       `delete from "CustomFieldValue" where "tenantId" = $1 and ("recordId" = $2 or "recordId" = any($3::text[])
-         or "recordId" in (select id from "Activity" where "tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[]))))`,
-      [tenantId, leadId, opportunityIds],
+         or "recordId" in (select id from "Activity" where "tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[]) or (id = any($4::text[]) and "leadId" is null))))`,
+      [tenantId, leadId, opportunityIds, deleted.activityIds],
     );
-    deletedCounts.activities = await execute(`delete from "Activity" where "tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[]))`, [tenantId, leadId, opportunityIds]);
+    deletedCounts.activities = await execute(`delete from "Activity" where "tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[]) or (id = any($4::text[]) and "leadId" is null))`, [tenantId, leadId, opportunityIds, deleted.activityIds]);
     deletedCounts.notes =
       (await execute(`delete from "Note" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, leadId])) +
       (await execute(`delete from "Note" where "tenantId" = $1 and "entityType" = 'OPPORTUNITY' and "entityId" = any($2::text[])`, [tenantId, opportunityIds]));
     deletedCounts.opportunityStageHistory = await execute(`delete from "OpportunityStageHistory" where "tenantId" = $1 and "opportunityId" = any($2::text[])`, [tenantId, opportunityIds]);
-    deletedCounts.formSubmissions = await execute(`delete from "FormSubmission" where "tenantId" = $1 and "leadId" = $2`, [tenantId, leadId]);
+    deletedCounts.formSubmissions = await execute(`delete from "FormSubmission" where "tenantId" = $1 and ("leadId" = $2 or (id = any($3::text[]) and "leadId" is null))`, [tenantId, leadId, deleted.formSubmissionIds]);
     deletedCounts.leadListMemberships = await execute(`delete from "LeadListMember" where "tenantId" = $1 and "leadId" = $2`, [tenantId, leadId]);
     deletedCounts.recordScores =
       (await execute(`delete from "RecordScore" where "tenantId" = $1 and "recordType" = 'LEAD' and "recordId" = $2`, [tenantId, leadId])) +
@@ -266,35 +399,39 @@ export async function runPrivacyDeleteForLead(user: TenantUser, leadId: string) 
       (await execute(`delete from "CommunicationOutbox" where "tenantId" = $1 and "entityType" = 'OPPORTUNITY' and "entityId" = any($2::text[])`, [tenantId, opportunityIds]));
     deletedCounts.consent = await execute(`delete from "CommunicationConsent" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, leadId]);
     deletedCounts.consentHistory = await execute(`delete from "CommunicationConsentHistory" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, leadId]);
-    const suppressionAddresses = [lead.email, lead.phone].filter(Boolean);
-    deletedCounts.suppressions = suppressionAddresses.length
-      ? await execute(`delete from "CommunicationSuppression" where "tenantId" = $1 and address = any($2::text[])`, [tenantId, suppressionAddresses])
-      : 0;
 
     // Opportunities of this lead, and duplicates of it, that were deleted and wait in the recycle bin.
     deletedCounts.recycleBin = await forgetDeletedRecordsOfLead(tenantId, leadId);
 
     let blockedReason: string | null = null;
     let opportunitiesDeleted = 0;
-    for (const oppId of opportunityIds) {
+    let linked = false;
+    const isLinked = (error: unknown) => (error as { code?: string })?.code === "23503";
+    for (const opportunity of opportunities) {
       try {
-        opportunitiesDeleted += await execute(`delete from "Opportunity" where "tenantId" = $1 and id = $2`, [tenantId, oppId]);
+        opportunitiesDeleted += await execute(`delete from "Opportunity" where "tenantId" = $1 and id = $2`, [tenantId, opportunity.id]);
       } catch (error) {
-        blockedReason = `Opportunity ${oppId} could not be deleted (${error instanceof Error ? error.message : "referenced by other records"}); its child data was still removed.`;
+        linked ||= isLinked(error);
       }
     }
     deletedCounts.opportunities = opportunitiesDeleted;
 
     let leadDeleted = false;
-    if (opportunitiesDeleted === opportunityIds.length) {
+    const kept = opportunities.length - opportunitiesDeleted;
+    if (!kept) {
       try {
         await execute(`delete from "Lead" where "tenantId" = $1 and id = $2`, [tenantId, leadId]);
         leadDeleted = true;
       } catch (error) {
-        blockedReason = `Lead could not be deleted (${error instanceof Error ? error.message : "referenced by other records"}).`;
+        blockedReason = isLinked(error)
+          ? "The lead was kept: other records that must stay are linked to it. The rest was deleted."
+          : "The lead couldn't be deleted because something went wrong. The rest was deleted. Start the request again.";
       }
     } else {
-      blockedReason = blockedReason ?? "One or more Opportunities could not be deleted, so the Lead itself was kept to avoid an orphaned reference.";
+      const which = kept === 1 ? "1 opportunity" : `${kept} opportunities`;
+      blockedReason = linked
+        ? `The lead and ${which} were kept: commission or other records that must stay are linked to ${kept === 1 ? "it" : "them"}. The rest was deleted.`
+        : `${which} couldn't be deleted because something went wrong, so the lead was kept too. The rest was deleted. Start the request again.`;
     }
 
     // Every row that named a stored file is gone: now the files themselves. One that storage refuses
@@ -313,11 +450,12 @@ export async function runPrivacyDeleteForLead(user: TenantUser, leadId: string) 
       entityId: leadId,
       leadDeleted,
       deletedCounts,
+      doNotContactKept,
       blockedReason,
     }).catch(() => undefined);
 
     const status = leadDeleted && !blockedReason ? "COMPLETED" : "PARTIAL";
-    await completeRequest(request.id, { status, resultSummary: { leadDeleted, ...deletedCounts }, error: blockedReason });
+    await completeRequest(request.id, { status, resultSummary: { leadDeleted, ...deletedCounts, doNotContactKept }, error: blockedReason });
     return { requestId: request.id, status, leadDeleted, deletedCounts, blockedReason };
   } catch (error) {
     // The rows of these files were already deleted before the failure, so nothing would ever find

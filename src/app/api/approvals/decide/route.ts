@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireInternalUser } from "@/lib/server/auth";
 import { canUseApprovalInbox, decideApprovalItem, type ApprovalEntityType } from "@/lib/server/approval-inbox";
+import { POINTS_REVIEW_NOTE_MAX } from "@/lib/approval-inbox-ui";
 import { badRequest, forbidden, serverError, unauthorized, userMessage } from "@/lib/server/http";
 import { SCHEDULE_CHANGED_MESSAGE } from "@/lib/server/report-schedule-approvals";
 import { legacyCampaignErrorResponse } from "@/lib/server/marketing-campaign-http";
@@ -10,10 +11,11 @@ import { campaignErrorResponse } from "@/lib/server/communication-campaigns-http
 import { TemplateCatalogueError } from "@/lib/server/communication-template-catalogue";
 import { templateErrorResponse } from "@/lib/server/communication-template-http";
 
-const ENTITY_TYPES: ApprovalEntityType[] = ["PAYOUT", "CAMPAIGN", "TEMPLATE", "EXPORT_REQUEST", "SCORING_MODEL_VERSION", "PARTNER_CHANGE_REQUEST"];
+const ENTITY_TYPES: ApprovalEntityType[] = ["PAYOUT", "CAMPAIGN", "TEMPLATE", "EXPORT_REQUEST", "SCORING_MODEL_VERSION", "PARTNER_CHANGE_REQUEST", "POINTS_REVIEW"];
 
 // Workspace admins decide every type. P3 WP-3H: a holder of "Email campaigns: Approve" may decide engine
 // campaign approval levels (decideApprovalItem checks the right, the approver rule and self-approval);
+// points above the review limit are also decided by somebody above the person (gamification-reviews.ts);
 // every other type still needs an admin.
 export async function POST(request: Request) {
   try {
@@ -42,6 +44,9 @@ export async function POST(request: Request) {
     if (error instanceof Error && error.message === "SCORING_MODEL_VERSION_REJECTION_NOT_SUPPORTED") return badRequest("A scoring model version can't be rejected -- it simply stays unpromoted");
     if (error instanceof Error && error.message === "TEMPLATE_SELF_APPROVAL") return forbidden("You can't approve a template you wrote. Ask another admin to review it.");
     if (error instanceof Error && error.message === "TEMPLATE_APPROVAL_INVALID_TRANSITION") return NextResponse.json({ message: "This template is no longer waiting for approval" }, { status: 409 });
+    if (error instanceof Error && error.message === "POINTS_REVIEW_OWN") return forbidden("You can't decide on your own points. Your manager or another admin does that.");
+    if (error instanceof Error && error.message === "POINTS_REVIEW_ALREADY_DECIDED") return userMessage("Somebody else has just decided on these points. Reload the page to see what is still waiting.", 409);
+    if (error instanceof Error && error.message === "POINTS_REVIEW_NOTE_TOO_LONG") return badRequest(`Keep the reason to ${POINTS_REVIEW_NOTE_MAX} characters or fewer.`);
     if (error instanceof Error && error.message.endsWith("_NOT_FOUND")) return NextResponse.json({ message: "Not found" }, { status: 404 });
     if (error instanceof Error && (error.message.includes("NOT_PENDING") || error.message.startsWith("INVALID_"))) return badRequest(error.message);
     return serverError("Failed to record approval decision", error);

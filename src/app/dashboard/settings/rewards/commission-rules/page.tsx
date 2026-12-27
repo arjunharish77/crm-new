@@ -323,7 +323,7 @@ export default function CommissionRulesPage() {
 
                     <ConditionBuilder
                         title="Eligibility conditions"
-                        description="Use dropdown-backed CRM fields so payout rules are reliable and auditable."
+                        description="The commission is recorded only for opportunities that match these conditions."
                         fields={conditionFields}
                         conditions={form.conditions}
                         logic={form.conditionLogic}

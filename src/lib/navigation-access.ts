@@ -10,6 +10,8 @@ export type NavigationUser = {
     isPartner?: boolean | null;
     role?: unknown;
     permissionTemplates?: unknown;
+    hasReports?: boolean | null;
+    features?: unknown;
 } | null | undefined;
 
 function rolePermissions(user: NavigationUser): Record<string, any> | null {
@@ -34,10 +36,16 @@ export function canViewMetrics(user: NavigationUser): boolean {
     return metrics === "full" || (!!metrics && typeof metrics === "object" && !!((metrics as { read?: boolean }).read || (metrics as { manage?: boolean }).manage));
 }
 
-/** The approval inbox: admins, and people who may approve email campaigns (canUseApprovalInbox on the server). */
+/** Somebody reports to them, so they decide on those people's points above the review limit (gamification-reviews.ts). */
+export function managesPeople(user: NavigationUser): boolean {
+    return !!user?.hasReports && !isPartnerUser(user);
+}
+
+/** The approval inbox: admins, people who may approve email campaigns, and managers while Gamification is on (the server asks this too). */
 export function canSeeApprovals(user: NavigationUser): boolean {
     if (!user || isPartnerUser(user)) return false;
-    return isWorkspaceAdmin(user) || campaignRightsFor(user as Parameters<typeof campaignRightsFor>[0]).approve;
+    if (isWorkspaceAdmin(user) || campaignRightsFor(user as Parameters<typeof campaignRightsFor>[0]).approve) return true;
+    return managesPeople(user) && (user.features as { gamificationEnabled?: boolean } | null | undefined)?.gamificationEnabled !== false;
 }
 
 /** Journeys: admins, and roles with Marketing journeys set to Read or more (assertJourneyPermission "view"). */

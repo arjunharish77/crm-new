@@ -114,7 +114,7 @@ export default function ApplicationsPage() {
                     ) : null}
                     <QueueExportButton moduleName="REPORTS" filters={tableExportRequest("APPLICATIONS", { search: search.trim() })} />
                 </>}
-                primaryAction={canUseApplications(user, "create") ? <Button onClick={() => setOpen(true)}><Plus className="size-4" />New application</Button> : undefined}
+                primaryAction={canUseApplications(user, "create") ? <Button onClick={() => setOpen(true)}><Plus className="size-4" />Create application</Button> : undefined}
             />
             {/* A table with server paging instead of a card grid (UI/UX plan §5.16). */}
             <DataTable

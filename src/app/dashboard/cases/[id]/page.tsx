@@ -21,6 +21,7 @@ import { PageSkeleton } from "@/components/common/skeletons";
 import { ErrorState } from "@/components/common/error-state";
 import { formatWorkspaceDateTime, formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { cn } from "@/lib/utils";
+import { COMMENT_DELIVERY_LABELS, type CommentDelivery } from "@/lib/case-comment-delivery";
 import { DetailPageHeader } from "@/components/detail-shell/detail-page-header";
 import { HistoryCard } from "@/components/governance/history-card";
 import { CaseRatingCard } from "@/components/cases/case-rating-card";
@@ -198,12 +199,12 @@ export default function CaseDetailPage() {
         }
     };
 
-    // A suggested article goes into the reply box as a customer-visible reply, for the agent to edit.
+    // A suggested article goes into the comment box as an answer, for the agent to edit.
     const insertArticle = (article: { title: string; body?: string | null }) => {
         setCommentBody((current) => [current.trim(), article.body?.trim() || article.title].filter(Boolean).join("\n\n"));
         setCommentInternal(false);
         window.setTimeout(() => document.getElementById("case-comment")?.focus(), 0);
-        toast.success("Article added to your reply as a customer-visible reply");
+        toast.success("Article added to the comment box");
     };
 
     const sendArticleFeedback = async (articleId: string, isHelpful: boolean) => {
@@ -227,6 +228,7 @@ export default function CaseDetailPage() {
         try {
             await apiFetch(`/cases/${params.id}/comments`, { method: "POST", body: JSON.stringify({ body: commentBody.trim(), isInternal: commentInternal }) });
             setCommentBody("");
+            toast.success(commentInternal ? "Note saved" : "Saved, not sent");
             fetchCase().then(() => setShowNewest(true));
         } catch (error: any) {
             toast.error(error?.message || "The comment couldn't be added");
@@ -396,12 +398,14 @@ export default function CaseDetailPage() {
                                             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                                                 <span className="text-xs font-bold">{authorName(comment.authorId)}</span>
                                                 <span className="text-xs text-muted-foreground" title={formatWorkspaceDateTime(comment.createdAt)}>{formatWorkspaceRelativeTime(comment.createdAt)}</span>
-                                                {comment.isInternal && (
+                                                {comment.isInternal ? (
                                                     <Badge variant="outline" className="ml-auto gap-1 text-xs">
                                                         <Lock className="size-3" />
                                                         Internal
                                                     </Badge>
-                                                )}
+                                                ) : comment.delivery ? (
+                                                    <span className="ml-auto text-xs text-muted-foreground">{COMMENT_DELIVERY_LABELS[comment.delivery as CommentDelivery]}</span>
+                                                ) : null}
                                             </div>
                                             <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm">{comment.body}</p>
                                         </li>
@@ -410,14 +414,20 @@ export default function CaseDetailPage() {
                             </>
                         )}
                         <div className="mt-3 space-y-2">
-                            <Textarea id="case-comment" aria-label="Comment" rows={2} placeholder="Add a comment…" value={commentBody} onChange={(e) => setCommentBody(e.target.value)} />
+                            <Textarea id="case-comment" aria-label="Comment" rows={2} placeholder="Add a comment…" value={commentBody} aria-describedby={commentInternal ? undefined : "case-comment-help"} onChange={(e) => setCommentBody(e.target.value)} />
+                            {commentInternal ? null : (
+                                <p id="case-comment-help" role="status" className="text-xs text-muted-foreground">
+                                    This is saved on the case, not sent to the requester.{record.firstRespondedAt ? "" : " It counts as the first reply, because you may have answered by phone."}
+                                    {record.openLeadId ? <> To send your answer, write an email from <Link className="underline" href={`/dashboard/leads/${record.openLeadId}`}>the lead page</Link>.</> : null}
+                                </p>
+                            )}
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <label className="flex items-center gap-2 text-sm">
                                     <Checkbox checked={commentInternal} onCheckedChange={(checked) => setCommentInternal(!!checked)} />
-                                    Internal note (not visible to requester)
+                                    Internal note
                                 </label>
                                 <Button size="sm" onClick={handleAddComment} disabled={commentSubmitting || !commentBody.trim()}>
-                                    {commentSubmitting ? "Posting…" : "Post"}
+                                    {commentSubmitting ? "Saving…" : commentInternal ? "Save note" : "Save without sending"}
                                 </Button>
                             </div>
                         </div>

@@ -138,7 +138,7 @@ export function CreateApplicationDialog({ open, onClose, defaults }: { open: boo
         <StandardDialog
             open={open}
             onClose={close}
-            title="New application"
+            title="Create application"
             subtitle="The application number is assigned when you save."
             actions={
                 <>

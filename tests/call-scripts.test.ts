@@ -140,6 +140,27 @@ describe("call scripts and guidance", () => {
       expect(result.script.id).toBe("specific");
     });
 
+    // Owner decision (27 Dec 2026): a campaign's own script comes before the best match.
+    it("shows the campaign's script when the call is from a campaign", async () => {
+      leadsRepoMocks.getLeadForTenant.mockResolvedValue({ id: "lead-1", source: "Website" });
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "campaign-script", name: "Open day calls" });
+      const result = await getBestCallScriptForRecord(rep, "LEAD", "lead-1", "camp-1");
+      expect(result.script.id).toBe("campaign-script");
+      expect(dbMocks.queryOne.mock.calls[0][1]).toEqual(["tenant-a", "camp-1"]);
+
+      // No script on the campaign, or a switched-off one: the best match, as before.
+      dbMocks.queryOne.mockResolvedValueOnce(null);
+      dbMocks.query.mockResolvedValueOnce([{ id: "fallback", matchConditions: {} }]);
+      expect((await getBestCallScriptForRecord(rep, "LEAD", "lead-1", "camp-1")).script.id).toBe("fallback");
+    });
+
+    it("shows the campaign's script to a caller whose role can't open the record", async () => {
+      leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce(null);
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "campaign-script" });
+      expect(await getBestCallScriptForRecord(rep, "LEAD", "lead-1", "camp-1")).toEqual({ script: { id: "campaign-script" }, nbaHints: [] });
+      expect(nbaMocks.listRecommendationsForRecord).not.toHaveBeenCalled();
+    });
+
     it("falls back to the catch-all script when no specific script matches", async () => {
       leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1", source: "Referral", predictiveScore: { scoreBand: "COLD" } });
       dbMocks.query.mockResolvedValueOnce([

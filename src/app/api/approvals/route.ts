@@ -5,7 +5,8 @@ import { forbidden, serverError, unauthorized } from "@/lib/server/http";
 
 // Gap checklist Module 10's "approval inbox" item -- a single, unified cross-module list.
 // Workspace admins see every source. P3 WP-3H: a holder of "Email campaigns: Approve" who isn't an admin
-// sees only the engine campaign approval levels they may decide (partners never reach this route).
+// sees only the engine campaign approval levels they may decide (partners never reach this route), and a
+// manager the points of the people below them.
 export async function GET(request: Request) {
   try {
     const user = await requireInternalUser(request);

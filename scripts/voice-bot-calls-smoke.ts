@@ -209,6 +209,17 @@ async function main() {
 
         // ---- Hand-over: owner, then the online agent, then the bot's own "nobody is free" ------------------------
         const sessionId = claim!.sessionId;
+        // Agent capacity (27 Dec 2026): someone at their limit isn't rung while another person is free.
+        const mostCalls = async (userId: string, most: number | null) => q(`insert into "AgentAvailability" (id, "tenantId", "userId", status, "dailyCallCap") values ($1, $2, $3, 'ONLINE', $4)
+             on conflict ("tenantId", "userId") do update set "dailyCallCap" = excluded."dailyCallCap"`, [randomUUID(), tenantId, userId, most]);
+        const ringsAtHandOver = async () => ((await requestVoiceBotTransfer(sessionId, { reason: "wants to apply" })) as any).people;
+        await mostCalls(ownerId, 0);
+        equal(await ringsAtHandOver(), 1, "a hand-over leaves out the owner at their most calls a day");
+        await mostCalls(agentId, 0);
+        equal(await ringsAtHandOver(), 2, "and with nobody free it rings everyone, as without limits");
+        for (const id of [ownerId, agentId]) await mostCalls(id, null);
+        plivoTransfers.length = 0;
+        await q(`delete from "Notification" where "tenantId" = $1`, [tenantId]);
         const transfer = await requestVoiceBotTransfer(sessionId, { reason: "wants to apply", transcript: [{ role: "caller", text: "Mujhe kisi se baat karni hai" }] });
         equal(transfer, { ok: true, people: 2 }, "a hand-over rings the owner, then the online team agent");
         check(plivoTransfers[0]?.url.endsWith("/Call/uuid-1/") && plivoTransfers[0].body.legs === "aleg" && plivoTransfers[0].body.aleg_url.includes("flow=bot-transfer"), "through Plivo's transfer API");

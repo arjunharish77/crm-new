@@ -313,7 +313,7 @@ async function rightsOf(person: Person, layers: Layer[], parts: ReviewLine[], ty
   const givenBy = (asks: (only: Person) => boolean) => layers.filter((layer) => asks(layer.only)).map((layer) => layer.from).join(", ") || TOGETHER;
   const switchFrom = (allowed: boolean, right: "manage" | "approve") => (person.isTenantAdmin ? adminFrom(person) : allowed ? givenBy((only) => campaignRightsFor(only)[right]) : person.isPartner ? "Partner logins never get this" : "Not switched on in the role or a template");
   lines.push(yesNo("approve-requests", "Approve exports, payouts and other requests", isWorkspaceAdmin(person), admin ? role : ADMINS_ONLY));
-  lines.push(yesNo("approvals-inbox", "Open the approvals inbox", canUseApprovalInbox(person as any), admin ? role : rights.approve ? switchFrom(true, "approve") : "Only admins and people who approve email campaigns"));
+  lines.push(yesNo("approvals-inbox", "Open the approvals inbox", canUseApprovalInbox(person as any), admin ? role : rights.approve ? switchFrom(true, "approve") : canUseApprovalInbox(person as any) ? "People report to them: they decide on those people's points" : "Only admins, people who approve email campaigns, and managers while Gamification is on"));
   lines.push(yesNo("email-campaigns-manage", "Create and send email campaigns", rights.manage, switchFrom(rights.manage, "manage")));
   lines.push(yesNo("email-campaigns-approve", "Approve email campaigns", rights.approve, switchFrom(rights.approve, "approve"), rights.approve ? "Never their own" : undefined));
   lines.push(yesNo("message-campaigns", "WhatsApp and SMS campaigns", canUseMessageCampaigns(person, true), admin ? role : ADMINS_ONLY));

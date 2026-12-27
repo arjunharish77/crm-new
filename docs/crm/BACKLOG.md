@@ -15,7 +15,7 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 | When | Item | Module | Source |
 |---|---|---|---|
 | ~~before 29 Dec 2026 23:39 IST~~ | ~~Unnati Vidya SES check~~ **done 26 Dec 2026, healthy; the owner keeps SES**, and the way back to the old route closes on 29 Dec by itself. Later: raise volume step by step, and tighten DMARC (`p=none`) after some weeks of clean reports, once every sender of the domain passes | [communications-email](modules/communications-email.md) | LEDGER 26 Dec |
-| ~~release~~ | ~~Release with migrations 0211, 0212 and 0213~~ deployed 27 Dec 2026, 00:10 IST (`sha-9b80988`); the owner's look at the live CRM is owed | [CRM](CRM.md) | LEDGER 27 Dec |
+| ~~release~~ | ~~Releases with migrations 0211 to 0214~~ deployed 27 Dec 2026, 00:10 IST (`sha-9b80988`) and 04:07 IST (`sha-fa03a99`); the owner's look at the live CRM is owed | [CRM](CRM.md) | LEDGER 27 Dec |
 | Sundays from 04:30 IST, until that release | Remove the database copy the restore test leaves (about 700 MB each): `sudo docker volume ls -qf dangling=true`, look at what it lists, then remove by name | [OPERATIONS §3](../ops/OPERATIONS.md#3-backups-and-restore-tests) | LEDGER 25 Dec |
 | on/after 30 Dec 2026 | SMTP rollback path (P1 Q7: kept 14 days after the 16 Dec SES cutover). The SES check is healthy (26 Dec 2026), so the next step is to prepare the SMTP removal for the owner's approval on or after 30 Dec; nothing changes until then | [communications-email](modules/communications-email.md) | P1 ledger Q7; owner 22 Dec |
 | **on/after 15 Jan 2027** | **Retire legacyV1 (G5 step 6):** remove legacyV1 from the keyring, `CRM_SECRET_KEY_RETIRED_IDS=legacyv1` for 31 days, `secrets-keycheck.ts retire legacyv1`; then drop the separate "master key" password-manager entry | [security-secrets](modules/security-secrets.md) | P1 ledger 15 Dec; SECRET_KEYS.md |
@@ -30,6 +30,10 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 
 ## 2. P1 — In progress and ready to finish
 
+### Help centre (owner, 27 Dec 2026)
+- Built on the laptop with the second design, the help panel, What's new and the Super Admin switch (migration 0215): 0215 approved for production (27 Dec 2026); the owner commits first, the deploy waits for the owner's word — [help-centre](modules/help-centre.md).
+- **Later (owner agreed to put these off):** "Was this helpful?" under each page, a list of searches that found nothing, Hindi and other languages, short videos.
+
 ### Current work: UI, usability and reports (owner, 23 Dec 2026)
 - **Review done, fixes deployed 25 Dec 2026 (`b0b244f`); production accepted 26 Dec 2026 (the owner checked reports, a lead page, Views, Settings and Failed jobs on the live CRM, nothing wrong):** [UI_REVIEW_2026-12-23.md](UI_REVIEW_2026-12-23.md). Order: (1) right numbers and access, (2) readable reports, (3) everyday work, (4) navigation and names, (5) email, marketing, settings and Super Admin, (6) phone, dark mode, accessibility and speed. Owner decisions Q1–Q4 are answered.
 - **Second review (layout, density, windows, speed), 23 Dec 2026: built and deployed 25 Dec 2026 (`b0b244f`)**, with the settings rework and [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) — [UI_REVIEW_2_2026-12-23.md](UI_REVIEW_2_2026-12-23.md). The lead page stays as it is (owner).
@@ -38,13 +42,28 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 - **Hidden fields, drill-down window, exports everywhere (owner, 23 Dec 2026; deployed 25 Dec 2026 in `b0b244f`):** hidden values never leave the server, drill-downs open in a window, and lists, reports and drill-downs can be exported — [access-permissions](modules/access-permissions.md), [data-import-export](modules/data-import-export.md). Left: check the AI assistant with hidden fields once a workspace with AI is available.
 - **Decided 23 Dec 2026:** first-response limit per workspace, from 2 working hours (deployed 25 Dec); scheduled reports of people who left are paused and handed over by an admin (deployed 25 Dec); a scheduled file of any report goes only to the person who set it up (deployed 25 Dec) — [reports-analytics](modules/reports-analytics.md).
 - **UI and report items: all built that need no owner decision, new table or new content (23 Dec 2026; deployed 25 Dec 2026 in `b0b244f`).** What is left:
-  - **UI and usability:** Help content, a check with Safari, Firefox, tablet width, 200% zoom and a screen reader (UI-24), fewer requests on record pages — [ui-design-system](modules/ui-design-system.md#pending).
-  - **Reports:** counsellor targets with bulk import by email: design approved 25 Dec 2026, to build next when the owner says so (its own migration); quotas and forecasting (rest of MH-19); the unused `ReportDefinition` table (H5) — [reports-analytics](modules/reports-analytics.md#pending).
+  - **UI and usability:** a check with Safari, Firefox, tablet width, 200% zoom and a screen reader (UI-24), fewer requests on record pages — [ui-design-system](modules/ui-design-system.md#pending).
+  - **Reports:** targets of any kind (people and teams, weekly or monthly, rewards, bulk import by email): new design approved 27 Dec 2026, to build when the owner says so (migration 0216, a release of its own); quotas and forecasting (rest of MH-19); the unused `ReportDefinition` table (H5) — [reports-analytics](modules/reports-analytics.md#pending).
   - **One to-do list:** built 25 Dec 2026, committed, waits for the release — [core-records](modules/core-records.md#done).
   - **Recycle bin:** deployed 27 Dec 2026 (`sha-9b80988`, migration 0211) — [core-records](modules/core-records.md#done).
   - **Saved filters on every device:** built 25 Dec 2026, committed, waits for the release — [core-records](modules/core-records.md#done).
   - **Housekeeping:** unused `src/components/common/notes-panel.tsx`; ~~four outdated browser check scripts~~ (all brought up to date, 25 Dec 2026).
-- **Owner questions open (asked one at a time):** what to do with `ReportDefinition` (H5); Help content; a minors indicator and an own word for "Company" (rest of UI-23; guardian and course fields were declined on 25 Dec 2026).
+- **Owner questions open (asked one at a time):** what to do with `ReportDefinition` (H5); a minors indicator and an own word for "Company" (rest of UI-23; guardian and course fields were declined on 25 Dec 2026).
+
+### Found while writing the help centre (27 Dec 2026)
+
+Every screen was read and compared with the code to write its [help page](modules/help-centre.md). **The owner asked for all of it to be fixed ("also fix all the issues found"), in the same release: fixed on 27 Dec 2026, not committed.** What changed, per part: [LEDGER](../LEDGER.md), entry "help centre, second design, and the fixes".
+
+What is left:
+- **A privacy deletion doesn't reach everything (owner to decide):** older export files, copies kept in the merge log, applications, cases, call logs and saved incoming webhooks stay. The help page names applications, cases and call records. (Its "don't contact" part is done: owner 27 Dec 2026, "A", it is kept.)
+- **"Don't contact" by number:** no screen lifts an SMS or WhatsApp entry from the lists (WhatsApp: the customer's START does), and a new lead whose number is on a list reads "Can be contacted" for calls, SMS and WhatsApp although the CRM blocks them; for email the switch turns on by itself.
+- **Teams:** a voice bot's hand-over, placing a form's lead by team, shared views and the team check of a call campaign still read one of the two team lists. Adding or removing a team member isn't in the audit log.
+- **Call script:** a lead page opened from a campaign shows the best matching script, not the campaign's.
+- **Points:** badges aren't worked out again when a manager approves waiting points; the ranking still takes off points that were spent (the page says so).
+- **Cases:** a further message from the requester counts as the first reply. Emailing an answer from a case isn't possible yet (planned, not started).
+- **AI apps:** `readCase` calls the comments of a case "reply".
+- `/api/settings/integrations/health` answers any signed-in user (it holds no secret).
+- Three test scripts (`voice-bot-calls`, `case-points-fixes`, `automation-step-handlers`) can't set up their workspace with row security switched on (off in production). Test only; correct them before phase F.
 
 ### WhatsApp settings, template types, reports, and the owner's answers (built 25–26 Dec 2026; deployed 27 Dec 2026)
 What was built: [LEDGER](../LEDGER.md), entry of 26 Dec 2026. One migration, **0212**, applied on production 27 Dec 2026. What it leaves:
@@ -151,7 +170,7 @@ What was built: [LEDGER](../LEDGER.md), entry of 26 Dec 2026. One migration, **0
 ### Phase G — general SMB and delighters
 - MH-13 Google/Microsoft sign-in then SAML; MH-15 calendar and email sync + `.ics` invites (G3); MH-19 targets, quotas, forecasting; MH-21 products/quotes/invoices (CPQ-lite) — [access-permissions](modules/access-permissions.md), [reports-analytics](modules/reports-analytics.md).
 - P1 must-haves: MH-11 counsellor Android app with SIM call logging; MH-16 email/push/digest notifications (G2, H2; @mentions in notes with an in-app notification are built, 23 Dec 2026); MH-17 partner lead registration and performance (G6) — [rewards](modules/rewards.md); MH-18 ~~dependent picklists, validation rules~~ (built 25 Dec 2026, local), education starter pack; MH-20 OpenAPI reference (G7), Zapier/Pabbly/Make apps — [integrations-api](modules/integrations-api.md).
-- P2 must-haves: Hindi interface, multi-currency, custom objects, landing pages, public help centre (G11), ISO 27001, entrance test and interview scheduling.
+- P2 must-haves: Hindi interface, multi-currency, custom objects, landing pages, ISO 27001, entrance test and interview scheduling.
 - Delighters (audit §7.3): WhatsApp-first counsellor inbox; AI summaries of human calls; speed-to-lead autopilot + missed-call number; AI chat widget / WhatsApp bot from the knowledge base (G10); counselling booking links; power/progressive dialler; ROI to enrolment with conversions back to Google/Meta; publisher scorecard; student referral programme; per-rep email sequences.
 - Not this round (round-2 §7.7): G4 Counseling workspace, G8 languages, G9 offline/installable app, H5 unused ReportDefinition table.
 - Marketplace connectors beyond lead sources (round-2 wave 8 catalogue) — [integrations-api](modules/integrations-api.md).
@@ -171,7 +190,7 @@ The 301 unticked items of the old checklist were checked against the code on 22 
 **Whole modules not built — each needs an owner go-ahead and a plan before any work**
 - Counselling operations (#80–#99; partial bases: task playbooks, call-script objections, reassignment history, document checklist) = G4/MH-12, phase E — [applications-catalog](modules/applications-catalog.md).
 - Quality management and supervisor coaching (#129–#147) — [service-desk](modules/service-desk.md).
-- MCP server for AI apps and agents (#180–#198) — version 1 deployed 27 Dec 2026 (`sha-9b80988`); [version 2](modules/mcp.md#version-2-27-dec-2026) (saved AI reports and eleven more additions) locally tested, waits for the owner's try, the commit and the release (migration 0214 approved 27 Dec 2026); ideas not built yet: [mcp, Pending](modules/mcp.md#pending).
+- MCP server for AI apps and agents (#180–#198) — version 1 deployed 27 Dec 2026 (`sha-9b80988`); [version 2](modules/mcp.md#version-2-27-dec-2026) (saved AI reports and eleven more additions) deployed 27 Dec 2026 (`sha-fa03a99`), migration 0214; ideas not built yet: [mcp, Pending](modules/mcp.md#pending).
 - ~~Call outcomes list and linked records of tasks don't check what the person may see~~ (fixed locally 26 Dec 2026, P2 in [mcp](modules/mcp.md)).
 - **Found while building it, in today's CRM** (the MCP tools have their own checks for these). Struck through: closed on 27 Dec 2026, locally tested, not released:
   - *Access:* ~~creating an activity skips the workspace check of the linked record for people with "All records" (`assertActivityLinksAllowed`); a role with leads or tasks set to "none" still sees lead names and phones in the call log report, and tasks in Task productivity; `/api/telephony/call-recordings` and `getCallLogForUser` don't check the role's level for leads and opportunities; some report routes don't check the catalogue's module (cases, campaign ROI, journeys, attribution, suggested actions)~~ — [access-permissions](modules/access-permissions.md), [reports-analytics](modules/reports-analytics.md).

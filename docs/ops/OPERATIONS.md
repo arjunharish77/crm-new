@@ -76,7 +76,7 @@ Rules learned in production:
 - After a pull that changes the Caddyfile: validate in a throwaway container, then `sudo $DC up -d --no-deps --force-recreate caddy` (reload re-reads the old inode). Compare host and container file hashes first.
 - Roll forward only after 0186/0195/0197; `rollback.sh` is not safe across those. Never deploy an image older than G5 step 1.
 - Recreate a single service to load a changed `.env`: `sudo $DC up -d --no-deps --no-build --pull never --force-recreate web` (add `worker` when it reads the same setting).
-- Keep the last two images for rollback (since 27 Dec 2026: running `sha-9b80988`, rollback `sha-b0b244f`; `sha-30ab024` was only built, never run); old images can be removed with the owner's approval.
+- Keep the last two images for rollback (since 27 Dec 2026, 04:07 IST: running `sha-fa03a99`, rollback `sha-9b80988`; `sha-b0b244f` is older; `sha-30ab024` was only built, never run); old images can be removed with the owner's approval.
 
 ### 2.0 Disk clean-up after a release is accepted (25 Dec 2026)
 
@@ -144,6 +144,10 @@ It prints one line: how many workspaces it looked at and how many chats it corre
 - The migration must be in the database before the new version starts, as the deploy script does it. Password changes, deactivating a person and signing out a device write to its tables and fail without them.
 - Nothing opens by itself: the module is off for every workspace until the Super Admin switches it on ([mcp](../crm/modules/mcp.md)).
 - On a rollback, also remove the job schedule `mcp.upkeep` by hand. The tables can stay.
+
+**The release with migration 0214** (MCP version 2, deployed 27 Dec 2026): one new empty table, nothing to do before or after. On a rollback the table can stay.
+
+**The release with migration 0215** (help centre, points approval and the fixes of 27 Dec 2026; not released): two new tables, `"PlatformSettings"` (one row, help centre shown) and `"GamificationPointsReview"` (empty). It changes no existing table. It has to run before the new image starts, which `deploy.sh` does: without the second table the automation step "Award gamification points" fails, and without the first one the help links stay hidden. After the deploy: Super Admin → Platform settings shows the switch. On a rollback both tables can stay; points that wait for approval stay waiting until the new version is back.
 
 ### Communications containers
 Deployed separately with `sudo deploy/vps/scripts/deploy-communications.sh <sha> --build` (built on the VPS from the same checkout; `--with-provisioner` includes the provisioner; `--allow-unready crm_ping` before the internal API is on). Running image: `unnatify-comm:sha-f99273c` (22 Dec 2026; previous `sha-f0458a2`). Settings in `deploy/vps/.env.communications` (from `communications.env.example`); secrets in `/opt/unnatify-secrets/comm/` (uid 10010, 0400) switched on by `COMM_*_HOST_FILE` lines in `.env`. Readiness: `readyz() { sudo $DC --profile comm exec -T "$1" node -e "fetch('http://127.0.0.1:8080/readyz').then(r=>r.text()).then(console.log)"; }`. Credential check: `apps/communications/src/ops/credential-check.ts` in the container. Kill switches (T1–T13 in the archived P2/P3 runbook) include `COMM_SES_SEND_MODE=off`, `COMM_TENANT_SEND_ENABLED=false`, `COMM_TENANT_DISPATCH_ENABLED=false`, platform route back to SMTP in the P1-4.7 console, per-workspace routing, the platform emergency stop.

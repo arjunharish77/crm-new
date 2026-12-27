@@ -24,6 +24,8 @@ export type AuditEntry = {
   leadId: string | null;
   leadName: string | null;
   changes: { before?: unknown; after?: unknown; diff?: unknown } | null;
+  /** The names behind the IDs in `changes` (admins only). */
+  names?: Record<string, string>;
   metadata: Record<string, any> | null;
   reviewStatus: AuditReviewStatus;
   reviewer: { name: string; email: string } | null;

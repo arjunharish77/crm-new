@@ -133,7 +133,7 @@ describe("sample CSV", () => {
         expect(parsed.ok).toBe(true);
         if (!parsed.ok) return;
         expect(parsed.file.headers).toEqual(fields.map((field) => field.key));
-        expect(parsed.file.rows[0].name).toBe("Asha Verma");
+        expect(parsed.file.rows[0].name).toBe("Demo Student 1");
         const matched = autoMatchColumns(parsed.file.headers, fields);
         expect(Object.values(matched)).toEqual(fields.map((field) => field.key));
     });

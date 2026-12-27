@@ -55,24 +55,24 @@ function PlivoFields({ draft, onChange, plivoCallbackUrls, plivoCallbackError, o
           <p role="status" className="text-sm text-muted-foreground">{testResult ?? "Save credentials first; this check does not place a call."}</p>
         </div>
       </Section>
-      <Section layout="split" title="How calls ring" description="Click-to-call rings the agent's phone first, then dials the customer. An incoming call rings the owner of the one lead with that number; unknown callers, or a number shared by several leads, ring the default agent phone. If the owner doesn't answer, the default agent phone rings next; if nobody answers, the caller hears the message and the call goes to the missed-call queue.">
+      <Section layout="split" title="How calls ring" description="Click-to-call rings the agent's phone first, then dials the customer. An incoming call rings the owner of the one lead with that number; unknown callers, or a number shared by several leads, ring the default agent phone. If the owner doesn't answer, the default agent phone rings next; if nobody answers, the caller hears the message and the call goes to the missed-call queue. People outside their working hours or at a limit in Agent capacity are passed over while someone else can answer.">
         <FieldInput className="max-w-xs" label="Ring time before a call counts as unanswered (seconds, 10–120)" type="number" value={draft.plivoRingTimeoutSeconds} onChange={(plivoRingTimeoutSeconds) => onChange({ plivoRingTimeoutSeconds })} />
         <FieldTextarea label="Message for inbound callers when nobody answers (blank uses a standard message)" rows={2} value={draft.plivoUnavailableMessage} onChange={(plivoUnavailableMessage) => onChange({ plivoUnavailableMessage })} />
       </Section>
-      <Section layout="split" title="Recording" description="Off means Plivo is not instructed to record new calls. On saves completed MP3 recordings to the private app-storage volume; playback and download follow CRM record permissions. Follow your calling-consent policy.">
+      <Section layout="split" title="Recording" description="Off means Plivo is not instructed to record new calls. On keeps an MP3 of each finished call in the CRM; only people who can open the record can play or download it. Follow your calling-consent policy.">
         <div className="flex items-center gap-3">
           <Switch id="plivo-recording-toggle" checked={draft.plivoRecordingEnabled} onCheckedChange={(plivoRecordingEnabled) => onChange({ plivoRecordingEnabled })} />
-          <Label htmlFor="plivo-recording-toggle">Record calls and store audio on this VPS</Label>
+          <Label htmlFor="plivo-recording-toggle">Record calls and keep the recordings in the CRM</Label>
         </div>
       </Section>
-      <Section layout="split" title="Plivo application URLs" description="Create a Plivo Application with these URLs and assign it to your inbound number. Click-to-call sends its own URLs with each call, so outbound calls work without the Application. If APP_URL changes, update the Application.">
+      <Section layout="split" title="Plivo application URLs" description="Create a Plivo Application with these URLs and assign it to your inbound number. Click-to-call sends its own URLs with each call, so outbound calls work without the Application. If your CRM's web address changes, copy the new URLs here into the Application.">
         {plivoCallbackUrls ? (
           <>
             <div><p className="text-xs text-muted-foreground">Answer URL (POST)</p><ApiBox value={plivoCallbackUrls.answer} onCopy={onCopy} /></div>
             <div><p className="text-xs text-muted-foreground">Hangup URL (POST)</p><ApiBox value={plivoCallbackUrls.hangup} onCopy={onCopy} /></div>
           </>
         ) : (
-          <p role="alert" className="text-xs text-destructive">{plivoCallbackError ?? "Public callback URLs are unavailable. Refresh this section after checking the server configuration."}</p>
+          <p role="alert" className="text-xs text-destructive">{plivoCallbackError ?? "The URLs aren't available right now. Reload the page; if it stays like this, ask the people who run your CRM."}</p>
         )}
       </Section>
     </>

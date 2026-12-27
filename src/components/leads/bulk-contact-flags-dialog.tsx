@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { withArticle } from "@/lib/display/article";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -57,7 +58,7 @@ export function BulkContactFlagsDialog({
                 done: "updated",
                 succeeded: result.updated,
                 noun,
-                failures: result.skipped.map((item) => ({ label: recordLabel?.(item.id) ?? `A ${noun[0]}`, reason: BULK_SKIP_REASON_LABELS[item.reason] ?? item.reason })),
+                failures: result.skipped.map((item) => ({ label: recordLabel?.(item.id) ?? withArticle(noun[0]).replace(/^a/, "A"), reason: BULK_SKIP_REASON_LABELS[item.reason] ?? item.reason })),
                 skipped: result.unchanged ? { count: result.unchanged, why: "already set" } : undefined,
             });
             onClose();

@@ -1,3 +1,4 @@
+import { commentDeliveries, type CommentEvents } from "@/lib/case-comment-delivery";
 import { randomUUID } from "crypto";
 import { heldMessageColumn, TEXT_LEFT_OUT } from "@/lib/server/merged-fields";
 import { canUseModule } from "@/lib/module-access";
@@ -8,6 +9,7 @@ import { tenantPhoneForStorage } from "@/lib/server/phone";
 import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
 import { DatabaseError } from "@/lib/db/errors";
 import { assertModuleEnabled, isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
+import { loadAgentLimits } from "@/lib/server/agent-limits";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
 import { createUserNotification } from "@/lib/server/notifications";
 import { enqueueWebhookEvent, type WebhookEventType } from "@/lib/server/webhook-outbox";
@@ -179,12 +181,16 @@ async function nextCaseNumber(tenantId: string, client: TransactionClient) {
 
 async function assignFromQueueRoundRobin(tenantId: string, queueId: string, client: TransactionClient) {
   await client.query('select pg_advisory_xact_lock(hashtext($1))', [`case-queue:${queueId}`]);
-  const members = await query<{ userId: string }>('select "userId" from "CaseQueueMembership" where "tenantId" = $1 and "queueId" = $2', [tenantId, queueId], client);
+  // The cursor is a place in this list, so the list keeps one order.
+  const members = await query<{ userId: string }>('select "userId" from "CaseQueueMembership" where "tenantId" = $1 and "queueId" = $2 order by "createdAt", "userId"', [tenantId, queueId], client);
   if (members.length === 0) return null;
 
   const queueRow = await queryOne<{ roundRobinCursor: number }>('select "roundRobinCursor" from "CaseQueue" where "tenantId" = $1 and id = $2', [tenantId, queueId], client);
   const cursor = queueRow?.roundRobinCursor ?? -1;
-  const nextIndex = (cursor + 1) % members.length;
+  // Agent capacity (agent-limits.ts): the next member who is free, or simply the next one when nobody is.
+  const limits = await loadAgentLimits(tenantId, members.map((member) => member.userId), client);
+  const inTurn = members.map((_, step) => (cursor + 1 + step) % members.length);
+  const nextIndex = limits.free(inTurn, (index) => members[index].userId)[0];
   await execute('update "CaseQueue" set "roundRobinCursor" = $1, "updatedAt" = $2 where "tenantId" = $3 and id = $4', [nextIndex, new Date().toISOString(), tenantId, queueId], client);
   return members[nextIndex].userId;
 }
@@ -344,6 +350,20 @@ export async function listCasesForTenant(user: TenantUser, filters: CaseFilters 
   return { data: data.map((row: any) => maskCaseForUser(user as any, row)), meta: { total: totalRow?.count ?? 0, page, limit } };
 }
 
+// What was sent or came in around this case, to say of each comment whether it reached the requester.
+async function commentEvents(tenantId: string, row: { id: string; relatedLeadId: string | null }): Promise<CommentEvents> {
+  const message = `o."createdBy" as by, o.status, o."createdAt" from "CommunicationOutbox" o where o."tenantId" = $1`;
+  const [received, macroMessages, approvals, leadEmails] = await Promise.all([
+    query<{ commentId: string }>('select "commentId" from "CaseInboundMessage" where "tenantId" = $1 and "caseId" = $2 and "commentId" is not null', [tenantId, row.id]),
+    query<any>(`select ${message} and o."entityType" = 'CASE' and o."entityId" = $2 and o."sourceType" = 'CASE_MACRO' and o."sourceId" is not null order by o."createdAt"`, [tenantId, row.id]),
+    query<any>(`select "requestedBy" as by, status, "createdAt" from "PrivilegedActionRequest" where "tenantId" = $1 and "targetType" = 'CASE' and "targetId" = $2 and "actionType" = 'CASE_MACRO_EXTERNAL_REPLY' order by "createdAt"`, [tenantId, row.id]),
+    row.relatedLeadId
+      ? query<any>(`select ${message} and o."entityType" = 'LEAD' and o."entityId" = $2 and o.channel = 'EMAIL' and o."createdBy" in (select "authorId" from "CaseComment" where "tenantId" = $1 and "caseId" = $3 and not "isInternal") order by o."createdAt"`, [tenantId, row.relatedLeadId, row.id])
+      : [],
+  ]);
+  return { received: received.map((item) => item.commentId), macroMessages, approvals, leadEmails };
+}
+
 // Null for a missing case and for one this person can't open. `viewerAccess` says why they can
 // open it, `openLeadId` is the lead to link to (the surviving one after a merge; null when they
 // can't open it).
@@ -362,7 +382,9 @@ export async function getCaseForTenant(user: TenantUser, id: string) {
     query<any>('select id, "tenantId", "caseId", "assignedToId", "assignedById", "queueId", reason, "assignedAt" from "CaseAssignmentLog" where "tenantId" = $1 and "caseId" = $2 order by "assignedAt" desc', [tenantId, id]),
   ]);
 
-  return maskCaseForUser(user as any, { ...row, comments, assignmentLog, viewerAccess, openLeadId: openLead?.id ?? null });
+  const deliveries = comments.some((comment) => !comment.isInternal) ? commentDeliveries(comments as any[], await commentEvents(tenantId, row)) : null;
+  const told = comments.map((comment) => ({ ...comment, delivery: deliveries?.get(comment.id) ?? null }));
+  return maskCaseForUser(user as any, { ...row, comments: told, assignmentLog, viewerAccess, openLeadId: openLead?.id ?? null });
 }
 
 export type CreateCaseInput = {
@@ -579,9 +601,8 @@ export async function addCommentToCase(user: TenantUser, caseId: string, input: 
   );
   if (!comment) throw new Error("CASE_COMMENT_INSERT_FAILED");
 
-  // A customer-facing reply (not an internal note) satisfies the first-response SLA the
-  // first time it happens -- an internal note never should, or the SLA clock could be
-  // satisfied without the requester ever actually hearing back.
+  // A comment that isn't an internal note counts as the first reply, though saving it sends nothing: the
+  // person may have answered by phone (owner, 27 Dec 2026). The case page says both. An internal note never counts.
   if (!isInternal && !existing.firstRespondedAt) {
     await execute('update "Case" set "firstRespondedAt" = $1, "updatedAt" = $1 where "tenantId" = $2 and id = $3', [now, tenantId, caseId], undefined);
   }

@@ -10,7 +10,7 @@ import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { useRecordTitle } from "@/components/app-states/page-title";
 import { WHATSAPP_STEP } from "@/lib/whatsapp/automation-step";
-import { TRIGGER_TYPES } from "@/components/automations/trigger-types";
+import { TRIGGER_TYPES, stepName } from "@/components/automations/trigger-types";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
 import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
 import { VOICE_BOT_CALL_FIELDS, ACTIVITY_FIELDS, APP_EVENT_FIELDS, COMMUNICATION_FIELDS, LEAD_FIELDS, NODE_TYPES, OPPORTUNITY_FIELDS, OPPORTUNITY_TRIGGER_SCOPES, TASK_FIELDS, branchIdForLabel, configForNode, initialEdges, initialNodes, layoutWorkflow, multiIfLabels, nodeAllowedForScope, normalizeMultiIfElseBranches, sameConfig, samePosition, summarizeAutomationChanges } from "./builder-shared";
@@ -600,7 +600,7 @@ export function useAutomationBuilder() {
             return;
         }
         if (nodeConfigDirty) {
-            toast.error(`Apply or revert your changes to the "${String(selectedNodeCurrent?.data?.label ?? "selected")}" step before publishing`);
+            toast.error(`Apply or revert your changes to the "${selectedNodeCurrent ? stepName(selectedNodeCurrent.data, triggerType) : "selected"}" step before publishing`);
             return;
         }
         if (snapshot !== savedSnapshot && !(await saveDraft())) return;
@@ -808,6 +808,7 @@ export function useAutomationBuilder() {
         type: "expressive",
         data: {
             ...node.data,
+            label: stepName(node.data, triggerType),
             nodeId: node.id,
             onAddChild: (nodeId: string) => setAddAfterNodeId(nodeId),
             onCloneNode: cloneNodeById,

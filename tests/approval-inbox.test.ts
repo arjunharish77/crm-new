@@ -33,6 +33,8 @@ vi.mock("@/lib/server/communication-campaigns", () => ({
   decideCampaignApprovalItem: engineMocks.decideCampaignApprovalItem,
 }));
 vi.mock("@/lib/server/communication-template-catalogue", () => ({ assertTemplateVersionApprovable: engineMocks.assertTemplateVersionApprovable }));
+const pointsMocks = vi.hoisted(() => ({ listPointsReviewsForApprover: vi.fn().mockResolvedValue([]), decidePointsReview: vi.fn().mockResolvedValue({ id: "review-1", status: "APPROVED" }) }));
+vi.mock("@/lib/server/gamification-reviews", () => pointsMocks);
 vi.mock("@/lib/server/partner-change-requests", () => ({
   approvePartnerChangeRequest: domainMocks.approvePartnerChangeRequest,
   rejectPartnerChangeRequest: domainMocks.rejectPartnerChangeRequest,
@@ -136,6 +138,28 @@ describe("decideApprovalItem", () => {
     expect(domainMocks.approvePartnerChangeRequest).toHaveBeenCalledWith(adminUser, "request-1", "ok");
     await decideApprovalItem(adminUser, "PARTNER_CHANGE_REQUEST", "request-1", "REJECT", "no");
     expect(domainMocks.rejectPartnerChangeRequest).toHaveBeenCalledWith(adminUser, "request-1", "no");
+  });
+});
+
+// Points above the review limit (27 Dec 2026): a manager who isn't an admin finds them here too.
+describe("points above the review limit", () => {
+  const manager = { id: "mgr", tenantId: "tenant-1", hasReports: true };
+  const waiting = { id: "review-1", points: 2000, personName: "Demo Counsellor 1", ruleName: "Paid fee", triggerEvent: "STAGE_CHANGED", sourceEntityType: "OPPORTUNITY", sourceEntityId: "opp-1", createdAt: "2026-01-01T00:00:00Z" };
+
+  it("lists them in words, with a link to the record", async () => {
+    pointsMocks.listPointsReviewsForApprover.mockResolvedValueOnce([waiting, { ...waiting, id: "review-2", sourceEntityType: "ACTIVITY", createdAt: "2026-01-02T00:00:00Z" }]);
+    const [first, second] = await listPendingApprovalsForTenant(manager);
+    expect(first).toEqual({
+      entityType: "POINTS_REVIEW", entityId: "review-1", title: "2,000 points for Demo Counsellor 1", requestedByName: null, requestedAt: waiting.createdAt, canReject: true,
+      summary: 'Rule "Paid fee" (Stage changed). Approving gives all of these points, also above the daily cap.', reviewHref: "/dashboard/opportunities/opp-1",
+    });
+    expect(second.reviewHref).toBeUndefined();
+  });
+
+  it("leaves the decision, and who may make it, to the points themselves", async () => {
+    await decideApprovalItem(manager, "POINTS_REVIEW", "review-1", "REJECT", "Counted before");
+    expect(pointsMocks.decidePointsReview).toHaveBeenCalledWith(manager, "review-1", "REJECT", "Counted before");
+    await expect(decideApprovalItem(manager, "PAYOUT", "payout-1", "APPROVE")).rejects.toThrow("FORBIDDEN");
   });
 });
 

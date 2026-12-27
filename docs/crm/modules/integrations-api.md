@@ -34,6 +34,9 @@ Public API v1 and API keys, SCIM, webhooks (outbound subscriptions and inbound),
 
 | Item | Status | Release |
 |---|---|---|
+| **Connection health in plain words (27 Dec 2026):** no server folders, settings or product names; each line says what the part does and what to do. The technical reason goes to the server log. `src/lib/server/connector-health.ts` | implemented locally | not committed |
+| **Lead capture shows the whole address (27 Dec 2026)** of this workspace, ready to copy, instead of `YOUR_TENANT_ID` | implemented locally | not committed |
+| **Form submissions: Processed and Needs review count all answers (27 Dec 2026)**, not only those on the page | implemented locally | not committed |
 | **Dependent questions in forms, and pairs that don't fit refused from outside (25–26 Dec 2026):** see above. `scripts/field-rules-smoke.ts` (145 checks), `scripts/form-on-record-smoke.ts` (67) | deployed 27 Dec 2026 (`sha-9b80988`) | — |
 | Lead+opportunity form creation and external push (LeadSquared) | deployed | Aug 2026 |
 | Duplicate rules, lead/opportunity create APIs, idempotency | deployed | Sep 2026 |

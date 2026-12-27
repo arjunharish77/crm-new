@@ -148,6 +148,9 @@ export const PLATFORM_AUDIT_ACTIONS: Readonly<Record<string, Rule>> = {
   MCP_APP_ADDED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: MCP_APP_FIELDS },
   MCP_APP_CHANGED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: MCP_APP_FIELDS },
   MCP_LIMIT_CEILINGS_CHANGED: { actors: ADMIN, tenant: "forbidden", reason: true, fields: ["requestsPerMinute", "recordsPerDay", "changesPerDay", "bulkRecords"] },
+  // Super Admin › Platform settings (platform-settings.ts).
+  HELP_CENTRE_SHOWN: { actors: ADMIN, tenant: "forbidden", fields: ["helpCentreVisible"] },
+  HELP_CENTRE_HIDDEN: { actors: ADMIN, tenant: "forbidden", fields: ["helpCentreVisible"] },
   // Platform-scoped approval requests (suspend, unsuspend, impersonation).
   PRIVILEGED_ACTION_REQUESTED: { actors: ADMIN, tenant: "optional", fields: ["actionType", "targetType", "targetId", "status"] },
   PRIVILEGED_ACTION_APPROVED: { actors: ADMIN, tenant: "optional", fields: ["actionType", "targetType", "targetId", "status"] },

@@ -52,6 +52,17 @@ beforeEach(() => {
 });
 
 describe("the menu shows only what the role can use (B5)", () => {
+  it("Email setup is in Settings: the search finds it, the menu doesn't list it", () => {
+    session.user = admin;
+    session.access = { ...NO_COMMUNICATIONS_ACCESS, campaigns: true, templates: true, setup: true } as Record<string, boolean>;
+    let result: ReturnType<typeof useNavigationItems> | null = null;
+    const Probe = () => { result = useNavigationItems(); return null; };
+    renderToStaticMarkup(createElement(Probe));
+    const found = result!.items.filter((item) => item.name === "Email setup");
+    expect(found).toHaveLength(1);
+    expect(result!.groups.flatMap((group) => group.items).map((item) => item.href)).not.toContain(found[0]!.href);
+  });
+
   it("a counsellor has no Approvals, Campaigns, Journeys or Settings", () => {
     const hrefs = menu().map((item) => item.href);
     for (const href of ["/dashboard/approvals", "/dashboard/communications/campaigns", "/dashboard/marketing", "/dashboard/settings", "/dashboard/imports"]) expect(hrefs, href).not.toContain(href);
@@ -76,6 +87,12 @@ describe("the menu shows only what the role can use (B5)", () => {
     for (const user of [counsellor, approver, admin, { ...counsellor, isPlatformAdmin: true }]) expect(canSeeApprovals(user)).toBe(canUseApprovalInbox(user as never));
     expect([counsellor, approver, admin].map(canSeeApprovals)).toEqual([false, true, true]);
     expect(canSeeApprovals(partner)).toBe(false);
+    // A manager decides on the points of the people below them, while Gamification is on (27 Dec 2026).
+    const manager = { ...counsellor, hasReports: true };
+    for (const [user, sees] of [[manager, true], [{ ...manager, features: { gamificationEnabled: true } }, true], [{ ...manager, features: { gamificationEnabled: false } }, false]] as const) {
+      expect([canSeeApprovals(user), canUseApprovalInbox(user as never)]).toEqual([sees, sees]);
+    }
+    expect(canSeeApprovals({ ...partner, hasReports: true })).toBe(false);
     expect(canSeeApprovals(null)).toBe(false);
   });
 

@@ -1,5 +1,6 @@
 import { isTenantAdminPermissions } from "@/lib/tenant-admin";
-import { getTenantTimeZone, getTenantTodayRange, zonedWallClockParts } from "@/lib/server/date-format";
+import { getTenantTimeZone, getTenantTodayRange } from "@/lib/server/date-format";
+import { isWithinWorkingHours } from "@/lib/server/agent-limits";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/db/query";
@@ -21,23 +22,7 @@ function hasAvailabilityAdminAccess(user: TenantUser) {
   return Boolean(user.isTenantAdmin || user.isPlatformAdmin || isTenantAdminPermissions(rolePermissions));
 }
 
-// Working hours are the workspace's local hours (the container's clock is UTC).
-function parseTimeOfDay(value: unknown, fallback: string) {
-  const [hoursRaw, minutesRaw] = String(value || fallback).split(":");
-  return { hours: Math.max(0, Math.min(23, Number(hoursRaw || 0))), minutes: Math.max(0, Math.min(59, Number(minutesRaw || 0))) };
-}
-
-export function isWithinWorkingHours(now: Date, workingHours: { enabled?: boolean; start?: string; end?: string } | undefined, timeZone: string) {
-  if (!workingHours?.enabled) return true; // no configured hours -- treat as always available
-  const start = parseTimeOfDay(workingHours.start, "09:00");
-  const end = parseTimeOfDay(workingHours.end, "18:00");
-  const parts = zonedWallClockParts(now, timeZone);
-  const minutesNow = parts.hour * 60 + parts.minute;
-  const startMinutes = start.hours * 60 + start.minutes;
-  const endMinutes = end.hours * 60 + end.minutes;
-  const crossesMidnight = startMinutes > endMinutes;
-  return crossesMidnight ? minutesNow >= startMinutes || minutesNow < endMinutes : minutesNow >= startMinutes && minutesNow < endMinutes;
-}
+export { isWithinWorkingHours };
 
 function defaultAvailability(userId: string) {
   return {
