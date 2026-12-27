@@ -285,7 +285,7 @@ async function main() {
     await refused(() => as(nikhil, () => readChatFile(nikhil, priyaChat, picture.messageId, "card.9.header.media")), "NOT_FOUND", "a part the message doesn't have is not found");
     const timeline = await as(nikhil, async () => {
       const activityId = (await q(`select "activityId" from "WhatsAppMessage" where id = $1`, [picture.messageId]))[0].activityId as string;
-      const loaded = await loadTimelineMessages(nikhil, tenantId, priya.id, [activityId]);
+      const loaded = await loadTimelineMessages(nikhil, tenantId, { type: "LEAD", id: priya.id }, [activityId]);
       return timelineEntry(nikhil, loaded.byActivity.get(activityId)!, loaded.canRead);
     });
     equal([timeline.excerpt, (timeline.whatsapp?.message.template as any)?.media?.name], ["Template: Picture note", "open-day.jpg"], "the lead's Activity entry and its \"View message\" carry the same");

@@ -4,7 +4,7 @@ import { EMAIL_REPORT_DATASETS, EMAIL_REPORT_KEYS } from "@/lib/communication-re
 import { MORE_REPORT_KEYS, type MoreReportKey } from "@/lib/more-report-keys";
 import { inbuiltReportOption, INBUILT_REPORT_OPTIONS, reportStatus } from "@/lib/report-catalog";
 import { datasetStatus } from "@/lib/report-datasets";
-import { REPORT_FILTER_SUPPORT } from "@/lib/report-filter-support";
+import { isOwnerFilterHidden, reportFilterSupport } from "@/lib/report-filter-support";
 import { NUMERIC_TYPES } from "@/lib/report-format";
 import { presentReport, type ReportTable } from "@/lib/report-presentation";
 import { EmailReportError, getEmailReportForTenant } from "@/lib/server/comm-email-reports";
@@ -57,6 +57,7 @@ const MORE_RECORDS: Partial<Record<MoreReportKey, Record<string, string>>> = {
   task_productivity: { overdue: "task" },
   admissions_funnel: { waiting: "opportunity" },
   campaign_influence: { records: "opportunity" },
+  close_reasons: { records: "opportunity" },
 };
 
 /** Not offered to AI apps, and why. */
@@ -135,25 +136,18 @@ export function withoutPartnerFigures(key: string, payload: unknown): unknown {
   return report;
 }
 
-// Reports made of one field. They have no place for someone from whom that field is hidden: with a filter
-// on one person or day, the totals would say it.
-const MADE_OF: Record<string, ["leads" | "opportunities", string]> = {
-  funnel_conversion_by_stage: ["opportunities", "stageId"], funnel_explorer: ["opportunities", "stageId"], cohort_funnel_progression: ["opportunities", "stageId"],
-  lead_coverage: ["leads", "status"],
-};
-export const isReportOfHiddenField = (user: User, key: string) => Object.hasOwn(MADE_OF, key) && isFieldHidden(user, ...MADE_OF[key]);
 const STAGE_COLUMN = /^stage(?:Name)?$/;
 
-const isOffered = (user: User, key: string) => Object.hasOwn(MCP_REPORTS, key) && reportStatus(user, key) === "open" && !isReportOfHiddenField(user, key);
+const isOffered = (user: User, key: string) => Object.hasOwn(MCP_REPORTS, key) && reportStatus(user, key) === "open";
 
 /** The inbuilt reports this account can open, with what each one accepts. */
 export function reportMenu(user: User) {
   return INBUILT_REPORT_OPTIONS.filter((option) => isOffered(user, option.value)).map((option) => {
     const { choice, every } = MCP_REPORTS[option.value];
-    const support = REPORT_FILTER_SUPPORT[option.value] ?? { dates: true, owner: true };
+    const support = reportFilterSupport(option.value, user) ?? { dates: true, owner: true };
     return {
       report: option.value, name: option.label, group: option.category, about: OWN_DESCRIPTION[option.value] ?? option.description,
-      filters: [...(support.dates ? ["from", "to"] : []), ...(support.owner ? ["owner", "team"] : [])],
+      filters: [...(support.dates ? ["from", "to"] : []), ...(support.owner && !isOwnerFilterHidden(user, option.value) ? ["owner", "team"] : [])],
       ...(choice ? { choice: choice.values ? `${choice.what}: ${choice.values.join(", ")}` : choice.what } : {}),
       ...(every ? { every: every.join(", ") } : {}),
       ...(isCallReportKey(option.value) && datasetStatus(user, "lead") === "open" ? { hasRecords: true } : {}),
@@ -260,7 +254,7 @@ export async function runInbuiltReport(caller: McpCaller, reader: McpCaller["use
     tables.push(answer);
   }
 
-  const support = REPORT_FILTER_SUPPORT[key];
+  const support = reportFilterSupport(key, user);
   const ignored = new Set<string>(payload?.period?.ignoredFilters ?? []);
   if (support && !support.dates && (input.from || input.to)) ignored.add("dates");
   if (support && !support.owner) { if (input.owner) ignored.add("owner"); if (input.team) ignored.add("team"); }

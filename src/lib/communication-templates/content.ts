@@ -89,6 +89,8 @@ export const previewSchema = z
   .object({
     /** A lead the viewer may open: its masked values fill the preview. */
     sampleLeadId: recordId.optional(),
+    /** Or an opportunity they may open: its own values, with its student's phone and email. */
+    sampleOpportunityId: recordId.optional(),
     /** Values typed by the viewer for keys (used where no sample record value exists). */
     sampleValues: sampleValuesSchema.optional(),
     /** WP-3C: load the author's remote (https) images in the sandboxed HTML preview. Off by default. */
@@ -98,11 +100,11 @@ export const previewSchema = z
 export type PreviewInput = z.infer<typeof previewSchema>;
 /** Preview of unsaved content (the editor's live preview). */
 export const previewContentSchema = z
-  .object({ content: templateContentSchema, channel: z.enum(TEMPLATE_CHANNELS).default("EMAIL"), sampleLeadId: recordId.optional(), sampleValues: sampleValuesSchema.optional(), loadImages: z.boolean().optional() })
+  .object({ content: templateContentSchema, channel: z.enum(TEMPLATE_CHANNELS).default("EMAIL"), sampleLeadId: recordId.optional(), sampleOpportunityId: recordId.optional(), sampleValues: sampleValuesSchema.optional(), loadImages: z.boolean().optional() })
   .strict();
 /** WP-3O follow-up: the read-only approved-version read (query string, so text booleans). */
 export const approvedReadQuerySchema = z
-  .object({ sampleLeadId: recordId.optional(), loadImages: z.enum(["true", "false"]).optional() })
+  .object({ sampleLeadId: recordId.optional(), sampleOpportunityId: recordId.optional(), loadImages: z.enum(["true", "false"]).optional() })
   .strict();
 export const listFilterSchema = z
   .object({

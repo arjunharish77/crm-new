@@ -24,7 +24,8 @@ function withPictures(article: HelpArticle): HelpArticle {
 
 let loaded: HelpArticle[] | null = null;
 export function helpArticles(): HelpArticle[] {
-  if (loaded && process.env.NODE_ENV === "production") return loaded;
+  // Read again each time only while somebody works on the pages.
+  if (loaded && process.env.NODE_ENV !== "development") return loaded;
   loaded = HELP_SECTIONS.flatMap(({ slug: section }) => {
     let files: string[] = [];
     try { files = readdirSync(path.join(FOLDER, section)); } catch { /* a section without pages yet */ }

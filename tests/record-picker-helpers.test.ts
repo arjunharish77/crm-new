@@ -11,6 +11,11 @@ describe("record picker helpers", () => {
   it("labels an opportunity with its lead as detail", () => {
     expect(toRecord("opportunity", { id: "o1", title: "University 3 – MBA 2026", lead: { name: "Kabir" } })).toEqual({ id: "o1", label: "University 3 – MBA 2026", detail: "Kabir" });
   });
+  it("labels an application with its number, and says whose it is", () => {
+    expect(toRecord("application", { id: "a1", applicationNumber: "APP-7", applicantName: "Kabir", programName: "MBA" })).toEqual({ id: "a1", label: "APP-7", detail: "Kabir · MBA" });
+    // The applicant's name is left out by the server when it is hidden from the person.
+    expect(toRecord("application", { id: "a2", applicationNumber: "APP-8", applicantName: null, programName: "MBA" }).detail).toBe("MBA");
+  });
   it("reads plain and paginated list responses", () => {
     expect(listOf([{ id: 1 }])).toEqual([{ id: 1 }]);
     expect(listOf({ data: [{ id: 2 }], total: 1 })).toEqual([{ id: 2 }]);

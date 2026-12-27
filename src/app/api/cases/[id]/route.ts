@@ -37,7 +37,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
     if (error instanceof Error && error.message === "CASE_STATUS_NOT_FOUND") return NextResponse.json({ message: "Case status not found" }, { status: 400 });
     if (error instanceof Error && error.message === "CASE_CONFIG_INVALID") return userMessage("Choose a case type, priority and queue from this workspace.", 400);
-    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Service Desk module is disabled for this tenant");
+    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Service desk is not enabled for this workspace");
     return serverError("Failed to update case", error);
   }
 }

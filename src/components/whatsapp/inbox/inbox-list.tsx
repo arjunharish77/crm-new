@@ -49,7 +49,7 @@ function InboxRow({ chat, selected, showPhone, showNumber, ownersHidden, now, on
     const waited = waitedText(chat.waitingSince, now);
     const left = timeLeft(chat.window.closesAt, now);
     // Whose chat it is, for chats that aren't this person's own; and whether that person has read the last message.
-    const whose = !chat.leadId ? "Not a lead yet" : chat.mine || ownersHidden ? null : chat.ownerName ?? "No owner";
+    const whose = !chat.leadId ? "Not a lead yet" : chat.leadClosed ? chat.opportunityTitle ?? "Opportunity" : chat.mine || ownersHidden ? null : chat.ownerName ?? "No owner";
     const seen = chat.mine || chat.ownerSeen === null ? null : chat.ownerSeen ? "Read" : "Not read yet";
     const about = [showPhone && chat.phone !== chat.name ? chat.phone : null, whose, seen, !waited && left ? `${left} to reply` : null, showNumber ? `on ${chat.number.name ?? chat.number.phone}` : null].filter(Boolean).join(" · ");
     return (

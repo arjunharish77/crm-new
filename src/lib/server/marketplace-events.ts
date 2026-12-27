@@ -1,3 +1,5 @@
+import { backgroundStep } from "@/lib/server/background-step";
+import { GROUP_PASS_MS, inGroups } from "@/lib/server/in-groups";
 import { formatPhonePayload, phonePayloadNeedsCountry } from "@/lib/phone";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { assertTenantModule, isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
@@ -52,6 +54,10 @@ async function todayUsageCount(appId: string, today: string) {
 // and fire anyway, a real cross-tenant fan-out bug this rework closes.
 export async function enqueueAppEvent(tenantId: string | null, eventType: WebhookEventType, payload: Record<string, unknown>) {
   if (!tenantId) return;
+  return backgroundStep("app event", () => queueAppEvent(tenantId, eventType, payload), { eventType });
+}
+
+async function queueAppEvent(tenantId: string, eventType: WebhookEventType, payload: Record<string, unknown>) {
   const apps = await query<{ appId: string; dailyDeliveryLimit: number | null }>(
     `select distinct s."appId", a."dailyDeliveryLimit"
      from "TenantAppEventSubscription" s
@@ -68,24 +74,27 @@ export async function enqueueAppEvent(tenantId: string | null, eventType: Webhoo
   const today = now.slice(0, 10);
   const recordId = typeof payload.id === "string" ? payload.id : randomUUID();
   for (const { appId, dailyDeliveryLimit } of apps) {
+    // One app that can't be told doesn't keep the event from the others.
     const idempotencyKey = `${eventType}:${recordId}`;
 
+    const add = (sql: string, params: unknown[]) => backgroundStep("app event", () => execute(sql, params), { eventType, appId }).catch(() => undefined);
+
     if (dailyDeliveryLimit != null && (await todayUsageCount(appId, today)) >= dailyDeliveryLimit) {
-      await execute(
+      await add(
         `insert into "TenantAppDelivery" (id, "tenantId", "appId", "eventType", payload, "idempotencyKey", status, attempts, error, "createdAt", "updatedAt")
          values ($1, $2, $3, $4, $5, $6, 'CANCELLED', 0, $7, $8, $8)
          on conflict ("tenantId", "appId", "idempotencyKey") do nothing`,
         [randomUUID(), tenantId, appId, eventType, payload, idempotencyKey, `Daily delivery limit of ${dailyDeliveryLimit} reached`, now],
-      ).catch(() => undefined);
+      );
       continue;
     }
 
-    await execute(
+    await add(
       `insert into "TenantAppDelivery" (id, "tenantId", "appId", "eventType", payload, "idempotencyKey", status, attempts, "nextRetryAt", "createdAt", "updatedAt")
        values ($1, $2, $3, $4, $5, $6, 'PENDING', 0, $7, $7, $7)
        on conflict ("tenantId", "appId", "idempotencyKey") do nothing`,
       [randomUUID(), tenantId, appId, eventType, payload, idempotencyKey, now],
-    ).catch(() => undefined);
+    );
   }
 }
 
@@ -122,7 +131,8 @@ async function incrementAppUsage(tenantId: string, appId: string, isError: boole
   }
 }
 
-async function deliverOne(row: { id: string; tenantId: string; appId: string; eventType: string; payload: any; attempts: number }) {
+/** "STOP" when the app's address didn't answer (or asked for a pause): its other events wait for the next run. */
+async function deliverOne(row: { id: string; tenantId: string; appId: string; eventType: string; payload: any; attempts: number }): Promise<"STOP" | void> {
   const app = await queryOne<{ webhookUrl: string | null; name: string }>(`select "webhookUrl", name from "MarketplaceApp" where id = $1`, [row.appId]);
   // Scoped by tenantId too, not just appId -- an app with multiple installing tenants has one
   // TenantAppSecret row per tenant (migration 0066); fetching by appId alone would pick an
@@ -171,6 +181,7 @@ async function deliverOne(row: { id: string; tenantId: string; appId: string; ev
     return;
   }
 
+  const outcome = httpStatus === null || httpStatus === 429 || httpStatus >= 500 ? "STOP" : undefined;
   const nextAttempts = row.attempts + 1;
   if (nextAttempts >= MAX_ATTEMPTS) {
     // Dead-lettered: FAILED is terminal, same convention webhook-outbox.ts already
@@ -192,7 +203,7 @@ async function deliverOne(row: { id: string; tenantId: string; appId: string; ev
         category: "INTEGRATIONS",
       }).catch(() => undefined);
     }
-    return;
+    return outcome;
   }
 
   await execute(
@@ -200,6 +211,7 @@ async function deliverOne(row: { id: string; tenantId: string; appId: string; ev
     [nextAttempts, new Date(Date.now() + backoffMs(nextAttempts)).toISOString(), httpStatus, responseBody, latencyMs, errorMessage, now, row.id],
   );
   await upsertAppHealth(row.tenantId, row.appId, "DEGRADED", errorMessage);
+  return outcome;
 }
 
 // Worker-invoked recurring job, identical shape to processWebhookOutbox: claims due rows one
@@ -207,31 +219,64 @@ async function deliverOne(row: { id: string; tenantId: string; appId: string; ev
 // WP07 (F04): BACKGROUND_JOB, disposition B -- worker-invoked recurring job with no incoming
 // request and therefore no ambient tenant context; discovers due deliveries across every
 // tenant at once by design.
-export async function processAppEventDeliveries(limit = 25) {
-  const now = new Date().toISOString();
-  // One that stopped more than a day ago is too old to send: the app would take it for news.
-  await executeAsSystem(
-    `update "TenantAppDelivery" set status = 'FAILED', error = 'Sending stopped part-way', "updatedAt" = $1 where status = 'SENDING' and "updatedAt" < now() - interval '1 day'`,
-    [now],
-  );
-  const due = await queryAsSystem<{ id: string }>(
+async function deliverDueAppEvents(limit: number, hold: Set<string>, groupMs?: number) {
+  const due = await queryAsSystem<{ id: string; appId: string }>(
+    // Apps take turns, each one's oldest first, so an app with a long queue doesn't push the others back.
     // SENDING for over ten minutes: the worker stopped while sending it.
-    `select id from "TenantAppDelivery"
-     where (status = 'PENDING' and ("nextRetryAt" is null or "nextRetryAt" <= $1)) or (status = 'SENDING' and "updatedAt" < now() - interval '10 minutes')
-     order by "createdAt" asc limit $2`,
-    [now, limit],
+    `select id, "appId" from (
+       select id, "appId", "createdAt", row_number() over (partition by "appId" order by "createdAt", id) as turn from "TenantAppDelivery"
+       where ((status = 'PENDING' and ("nextRetryAt" is null or "nextRetryAt" <= $1)) or (status = 'SENDING' and "updatedAt" < now() - interval '10 minutes'))
+         and not ("appId" = any($3::text[]))
+     ) d
+     order by turn, "createdAt" limit $2`,
+    [new Date().toISOString(), limit, [...hold]],
   );
   let processed = 0;
-  for (const item of due) {
+  const cut = await inGroups(due, (item) => item.appId, APPS_AT_ONCE, async (item) => {
     const claimed = await queryOneAsSystem<any>(
       `update "TenantAppDelivery" set status = 'SENDING', "updatedAt" = $1 where id = $2 and (status = 'PENDING' or (status = 'SENDING' and "updatedAt" < now() - interval '10 minutes')) returning id, "tenantId", "appId", "eventType", payload, attempts`,
       [new Date().toISOString(), item.id],
     );
-    if (!claimed) continue;
-    await runWithTenantContext({ tenantId: claimed.tenantId, userId: null, roleId: null }, () => deliverOne(claimed));
+    if (!claimed) return;
+    const outcome = await runWithTenantContext({ tenantId: claimed.tenantId, userId: null, roleId: null }, () => deliverOne(claimed));
     processed += 1;
-  }
+    if (outcome === "STOP") hold.add(item.appId);
+    return outcome;
+  }, groupMs);
+  return { more: cut || due.length >= limit, processed };
+}
+
+/** One that stopped more than a day ago is too old to send: the app would take it for news. */
+const dropOldAppEvents = () => executeAsSystem(
+  `update "TenantAppDelivery" set status = 'FAILED', error = 'Sending stopped part-way', "updatedAt" = $1 where status = 'SENDING' and "updatedAt" < now() - interval '1 day'`,
+  [new Date().toISOString()],
+);
+
+export async function processAppEventDeliveries(limit = 25) {
+  await dropOldAppEvents();
+  const { processed } = await deliverDueAppEvents(limit, new Set());
   return { processed };
+}
+
+const APPS_AT_ONCE = 5;
+let drainingApps = false;
+/** The worker's tick: delivers what is due until nothing is left or the time is up (it used to be 25 a minute, BE-6). */
+export async function drainAppEventDeliveries({ timeBudgetMs = 40_000, batch = 50 } = {}) {
+  if (drainingApps) return { processed: 0, busy: true };
+  drainingApps = true;
+  try {
+    await dropOldAppEvents();
+    const stopAt = Date.now() + timeBudgetMs;
+    const hold = new Set<string>();
+    let processed = 0;
+    while (true) {
+      const pass = await deliverDueAppEvents(batch, hold, GROUP_PASS_MS);
+      processed += pass.processed;
+      if (!pass.more || Date.now() >= stopAt) return { processed, busy: false };
+    }
+  } finally {
+    drainingApps = false;
+  }
 }
 
 export async function listAppDeliveriesForTenant(user: TenantUser, appId: string, limit = 50) {

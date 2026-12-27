@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { serverListUrl, toServerQuery } from "@/components/views/smart-view-server-query";
+import { getSmartViewFields } from "@/components/views/smart-view-fields";
+import { applySmartViewFilters } from "@/components/views/smart-view-filtering";
+import { filterPhrases } from "@/components/views/view-display";
+import { chipsFromGroups } from "@/lib/filter-groups";
 import { applyFilterCondition, assertFilterGroupsSupported, resolveRelativeDateRange, UnsupportedFilterError, type FilterColumnEntry } from "@/lib/query-filters";
 
 describe("Smart View filters on the server", () => {
@@ -24,6 +28,21 @@ describe("Smart View filters on the server", () => {
         const team = toServerQuery("OPPORTUNITIES", { logic: "AND", conditions: [{ id: "1", field: "teamSegment", operator: "equals", value: "CURRENT_TEAM" }] });
         expect(team).toMatchObject({ group: { conditions: [{ field: "ownerId", operator: "equals", value: "@myteam" }] } });
         expect(owner("is_empty", "")).toEqual({ ok: false, field: "ownerSegment" });
+    });
+
+    it("filters and words 'last activity, not in the last 7 days', on the server and in the browser alike", () => {
+        const condition = { id: "1", field: "lastActivityAt", operator: "not_in_last_days" as const, value: 7 };
+        for (const kind of ["LEADS", "OPPORTUNITIES"] as const) {
+            expect(toServerQuery(kind, { logic: "AND", conditions: [condition] })).toEqual({ ok: true, group: { logic: "AND", conditions: [{ field: "lastActivityAt", operator: "not_in_last_days", value: 7 }] } });
+            expect(filterPhrases({ logic: "AND", conditions: [condition] }, getSmartViewFields(kind))).toEqual(["Last activity isn't in the last 7 days"]);
+        }
+        const daysAgo = (days: number) => ({ id: days, lastActivityAt: new Date(Date.now() - days * 86_400_000).toISOString() });
+        const records = [daysAgo(0), daysAgo(5), daysAgo(9), { id: -1, lastActivityAt: null }];
+        const found = (operator: "in_last_days" | "not_in_last_days") => applySmartViewFilters(records, { logic: "AND", conditions: [{ ...condition, operator }] }).map((record) => record.id);
+        expect(found("in_last_days")).toEqual([0, 5]);
+        expect(found("not_in_last_days")).toEqual([9, -1]);
+        const chips = chipsFromGroups([{ id: "g", logic: "AND", conditions: [{ ...condition, value: 1 }] }], () => {}, { field: () => "Last activity", value: (_, value) => String(value) });
+        expect(chips[0].label).toBe("Last activity not in the last 1 day");
     });
 
     it("reports a field the server can't filter on, so the tab filters in the browser", () => {

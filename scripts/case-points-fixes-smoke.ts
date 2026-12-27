@@ -9,6 +9,7 @@ import { createRequire } from "module";
 import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
+import { runWithTenantContext } from "../src/lib/db/tenant-context";
 import { createTenantWithAdmin, getCurrentUserById } from "../src/lib/repositories/auth-admin-postgres";
 import { createTenantRole, createTenantScopedUser } from "../src/lib/server/admin";
 import { createLeadForTenant } from "../src/lib/repositories/leads-postgres";
@@ -25,8 +26,13 @@ async function main() {
   let checks = 0;
   const check = (value: unknown, label: string) => { assert.ok(value, label); checks++; };
   const stamp = randomUUID().slice(0, 8);
+  // The workspace is set up by the platform; the checks themselves run as its people, also with row security on.
+  const isolation = process.env.ENFORCE_TENANT_RLS;
+  process.env.ENFORCE_TENANT_RLS = "false";
   const { tenantId, userId: adminId } = await createTenantWithAdmin({ name: `Case points smoke ${stamp}`, adminName: "Smoke Admin", adminEmail: `cps.${stamp}@smoke.invalid`, adminPassword: "Smoke-Pass-2026!" });
+  process.env.ENFORCE_TENANT_RLS = isolation ?? "false";
   try {
+    await runWithTenantContext({ tenantId, userId: adminId, roleId: null }, async () => {
     const admin: any = await getCurrentUserById(adminId);
     const role = await createTenantRole(tenantId, { name: "Rep", permissions: { recordAccess: "OWN", modules: { leads: "write", opportunities: "write", activities: "write", tasks: "write" } } } as any);
     const repId = ((await createTenantScopedUser(tenantId, { name: "Rep", email: `rep.${stamp}@smoke.invalid`, password: "Smoke-Pass-2026!", roleId: role.id } as any)) as any).id as string;
@@ -69,6 +75,7 @@ async function main() {
     await assertCaseLinksVisible(rep, { relatedLeadId: lead.id }); checks++;
     const options = await listCaseCreateOptions(rep);
     check(options.statuses.length > 0 && options.queues.length > 0 && options.priorities.length > 0, "a non-admin gets statuses, queues and priorities");
+    });
     console.log(`case-points-fixes smoke OK (${checks} checks)`);
   } finally {
     // The ledger refuses DELETE; the direct (owner) connection skips its trigger for this cleanup only.

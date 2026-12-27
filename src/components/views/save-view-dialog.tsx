@@ -28,6 +28,7 @@ import { useAuth } from "@/providers/auth-provider";
 import { isPartnerUser, isWorkspaceAdmin } from "@/lib/navigation-access";
 import { WORKING_ROW_ACTIONS } from "@/components/views/view-row-actions";
 import { cn } from "@/lib/utils";
+import { usedByLines, type UsedBy } from "@/lib/used-by";
 import { FilterConfig } from "@/types/filters";
 import { SmartViewCountChip, SmartViewModule, SmartViewScope, SmartViewSort, SmartViewTab } from "@/types/smart-views";
 import { apiFetch } from "@/lib/api";
@@ -145,6 +146,15 @@ export function SaveViewDialog({
     const [referenceOptions, setReferenceOptions] = useState<Omit<SmartViewReferenceOptions, "users">>({});
     const wasOpenRef = useRef(false);
     const isEditing = Boolean(initialView?.id);
+    // What reads this view: a change here also changes who a campaign reaches.
+    const [readers, setReaders] = useState<{ id: string; lines: string[] } | null>(null);
+    const viewId = open ? initialView?.id : undefined;
+    useEffect(() => {
+        if (!viewId) return;
+        let current = true;
+        apiFetch<{ uses: UsedBy }>(`/saved-views/${viewId}/used-by`).then((found) => { if (current) setReaders({ id: viewId, lines: usedByLines(found.uses) }); }).catch(() => undefined);
+        return () => { current = false; };
+    }, [viewId]);
     // Only ask for lists this person may read: the user list is refused to partners, partner records
     // to anyone but admins, and people, teams and roles are needed only to share a view.
     const { user } = useAuth();
@@ -517,6 +527,9 @@ export function SaveViewDialog({
             }
         >
             <div className="space-y-4">
+                {readers && readers.id === viewId && readers.lines.length ? (
+                    <p role="note" className="break-words rounded-md bg-muted px-3 py-2 text-sm">Used by {readers.lines.join("; ")}. A change here also changes who they reach or what they show.</p>
+                ) : null}
                 <div className="space-y-1.5">
                     <Label htmlFor="save-view-name">View name</Label>
                     <Input id="save-view-name" placeholder="My day" value={name} onChange={(event) => setName(event.target.value)} autoFocus={!startTab} />

@@ -15,17 +15,26 @@ import { createRequire } from "module";
 import { createHmac, randomUUID } from "crypto";
 import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
+import { runInWorkspace } from "../src/lib/db/tenant-context";
 import { encryptSecretAtRest } from "../src/lib/server/secret-encryption";
-import { plivoV3SignedString, syncPlivoEvent } from "../src/lib/server/plivo";
-import { recordTelephonyCallEvent } from "../src/lib/server/telephony-webhook";
+import { plivoV3SignedString, syncPlivoEvent as syncPlivoEventNow } from "../src/lib/server/plivo";
+import { recordTelephonyCallEvent as recordTelephonyCallEventNow } from "../src/lib/server/telephony-webhook";
 import { HOUSEKEEPING_RULES } from "../src/lib/server/housekeeping";
 import { POST } from "../src/app/api/integrations/telephony/plivo/[tenantId]/[action]/route";
+import { withTemporaryTenantRole } from "./lib/temporary-tenant-role";
 
 const require = createRequire(import.meta.url);
 const d = require("./db-utils.js");
 
 const PUBLIC_URL = "https://crm.smoke.invalid";
 const AUTH_TOKEN = "smoke-plivo-token";
+
+// What a signed-in person does runs in their workspace, as the server does it for a request; Plivo's callbacks, the bot
+// service and the worker are left to name their workspace themselves. So the checks also hold with row security on.
+const tenantId = randomUUID();
+const asRequest = <A extends unknown[], T>(run: (...args: A) => Promise<T>) => (...args: A) => runInWorkspace(tenantId, () => run(...args));
+const syncPlivoEvent = asRequest(syncPlivoEventNow);
+const recordTelephonyCallEvent = asRequest(recordTelephonyCallEventNow);
 
 async function main() {
   for (const url of [d.directDatabaseUrl(), d.appDatabaseUrl()]) assert.ok(["localhost", "127.0.0.1"].includes(new URL(url).hostname), "Local database required");
@@ -35,7 +44,6 @@ async function main() {
   let checks = 0;
   const check = (value: unknown, label: string) => { assert.ok(value, label); checks++; };
   const equal = (actual: unknown, expected: unknown, label: string) => { assert.deepEqual(actual, expected, label); checks++; };
-  const tenantId = randomUUID();
   try {
     await q(`insert into "Tenant" (id, name, "updatedAt") values ($1, 'Plivo smoke', now())`, [tenantId]);
     await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status) values ($1, $2, 'TELEPHONY', 'ENABLED')`, [randomUUID(), tenantId]);
@@ -137,6 +145,6 @@ async function main() {
   }
 }
 
-main()
+withTemporaryTenantRole(main)
   .catch((error) => { console.error(error); process.exitCode = 1; })
   .finally(() => process.exit(process.exitCode ?? 0));

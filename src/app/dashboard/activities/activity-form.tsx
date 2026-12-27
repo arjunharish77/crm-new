@@ -22,6 +22,8 @@ import { RecordPicker } from '@/components/common/record-picker';
 import { useAuth } from '@/providers/auth-provider';
 import { ActivityType } from '@/types/activities';
 import { formFieldType } from '@/lib/custom-field-types';
+import { pickableTypes } from '@/lib/type-choices';
+import { formatWorkspaceDateTimeInput, workspaceDateTimeInputToIso } from '@/lib/date-format';
 
 interface ActivityFormProps {
     initialData?: any;
@@ -33,14 +35,6 @@ interface ActivityFormProps {
 const NONE_VALUE = '__none__';
 const LINK_REQUIRED_MESSAGE = 'Choose the lead or opportunity this activity is for';
 
-function toDatetimeLocalValue(value?: string | null) {
-    if (!value) return '';
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return '';
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
 export function ActivityForm({ initialData, onSuccess, onCancel }: ActivityFormProps) {
     const { user } = useAuth();
     // Mirrors the server rule (activities-postgres assertActivityLinksAllowed): users who only see
@@ -49,12 +43,14 @@ export function ActivityForm({ initialData, onSuccess, onCancel }: ActivityFormP
     const linkRequired = !!rolePermissions?.isPartnerRole || rolePermissions?.recordAccess === 'OWN' || rolePermissions?.recordAccess === 'TEAM';
     const { metadata: coreMetadata, loading: coreLoading } = useObjectMetadata('activity');
     const [loadedActivityTypes, setActivityTypes] = useState<ActivityType[]>([]);
-    // Only the types the person may create (new) or edit (existing) are offered; an existing
-    // activity's own type always stays in the list (21 Dec 2026).
+    // Only the types the person may create (new) or edit (existing) are offered. System types (calls, sent
+    // messages, page visits, voice bots) are logged by the CRM itself, and closed types take nothing new; an
+    // existing activity's own type always stays in the list (21 and 27 Dec 2026).
     const { can } = useRecordAccess();
     const activityTypes = useMemo(() => {
         const action = initialData?.id ? 'edit' : 'create';
-        return loadedActivityTypes.filter((type) => type.id === initialData?.typeId || can('activities', action, type.id));
+        const own = initialData?.id ? initialData.typeId : null;
+        return pickableTypes(loadedActivityTypes, own).filter((type) => type.id === own || (!type.isSystem && can('activities', action, type.id)));
     }, [loadedActivityTypes, can, initialData?.id, initialData?.typeId]);
     const [typeSpecificFields, setTypeSpecificFields] = useState<any[]>([]);
     const [selectedTypeId, setSelectedTypeId] = useState<string>(initialData?.typeId || '');
@@ -94,9 +90,7 @@ export function ActivityForm({ initialData, onSuccess, onCancel }: ActivityFormP
             if (cancelled) return;
 
             if (typesResult.status === 'fulfilled') {
-                // System types (calls, sent messages, page visits, voice bots) are logged by the
-                // CRM itself and can't be picked here.
-                setActivityTypes(Array.isArray(typesResult.value) ? typesResult.value.filter((type) => !type.isSystem && type.isActive !== false) : []);
+                setActivityTypes(Array.isArray(typesResult.value) ? typesResult.value : []);
             } else {
                 setActivityTypes([]);
                 setBootstrapError("Some activity setup data could not be loaded. You can still log a basic activity.");
@@ -237,10 +231,10 @@ export function ActivityForm({ initialData, onSuccess, onCancel }: ActivityFormP
                         <Input
                             id="activity-due-at"
                             type="datetime-local"
-                            value={toDatetimeLocalValue(hookField.value)}
+                            value={formatWorkspaceDateTimeInput(hookField.value)}
                             onChange={(e) => {
                                 const raw = e.target.value;
-                                hookField.onChange(raw ? new Date(raw).toISOString() : null);
+                                hookField.onChange(workspaceDateTimeInputToIso(raw));
                             }}
                         />
                     </div>

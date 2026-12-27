@@ -59,11 +59,14 @@ export function WhatsAppChatProvider({ children }: { children: React.ReactNode }
         return () => { delete document.documentElement.dataset.chatWindow; };
     }, [enabled, open]);
 
-    const openChat = useCallback((id: string) => { setChatId(id); setOpen(true); }, []);
+    // From the list, a notification or the inbox: not from an opportunity's page.
+    const openChat = useCallback((id: string) => { setAbout(null); setChatId(id); setOpen(true); }, []);
+    // Back to the list: the next chat isn't opened from that opportunity any more.
+    const showChat = useCallback((id: string | null) => { if (!id) setAbout(null); setChatId(id); }, []);
     const openLead = useCallback((leadId: string, from?: { opportunityId?: string | null }) => {
         preloadChatWindow();
-        apiFetch<{ conversationId: string }>("/communications/whatsapp/chats", { method: "POST", body: JSON.stringify({ leadId }) })
-            .then((result) => { setAbout(from?.opportunityId ? { leadId, opportunityId: from.opportunityId } : null); openChat(result.conversationId); }, (error) => toast.error(error?.message || "The chat couldn't be opened"));
+        apiFetch<{ conversationId: string }>("/communications/whatsapp/chats", { method: "POST", body: JSON.stringify({ leadId, ...(from?.opportunityId ? { opportunityId: from.opportunityId } : {}) }) })
+            .then((result) => { openChat(result.conversationId); setAbout(from?.opportunityId ? { leadId, opportunityId: from.opportunityId } : null); }, (error) => toast.error(error?.message || "The chat couldn't be opened"));
     }, [openChat]);
     useEffect(() => {
         if (!enabled) return;
@@ -83,7 +86,7 @@ export function WhatsAppChatProvider({ children }: { children: React.ReactNode }
             {children}
             {state.enabled ? (
                 <>
-                    {open ? <ChatAboutContext.Provider value={about}><ChatWindow chatId={chatId} onChat={setChatId} onClose={close} numbers={state.numbers} canSend={state.canSend} isAdmin={state.isAdmin} onRead={load} /></ChatAboutContext.Provider> : null}
+                    {open ? <ChatAboutContext.Provider value={about}><ChatWindow chatId={chatId} onChat={showChat} onClose={close} numbers={state.numbers} canSend={state.canSend} canUseLeads={state.canUseLeads} isAdmin={state.isAdmin} onRead={load} /></ChatAboutContext.Provider> : null}
                     <button
                         ref={button} type="button" aria-label={label} title={label} aria-expanded={open} aria-controls="whatsapp-window" onClick={() => setOpen((current) => !current)} onPointerEnter={preloadChatWindow} onFocus={preloadChatWindow}
                         className={cn("fixed bottom-20 right-4 xl:right-[calc(1rem+var(--help-panel,0px))] z-40 flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-dialog transition hover:brightness-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 md:bottom-4", open && "max-md:hidden")}

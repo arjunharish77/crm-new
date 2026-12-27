@@ -20,6 +20,14 @@ describe("the format of a help page", () => {
     expect(blockText(blocks)).toContain("Leads");
   });
 
+  it("keeps an example exactly as it is written, and doesn't read it as text", () => {
+    const { blocks } = page("Send this:\n```\n{ \"a\": **1** }\n\n# not a heading\n```\nDone.");
+    expect(blocks.map((block) => block.kind)).toEqual(["paragraph", "code", "paragraph"]);
+    expect(blocks[1]).toEqual({ kind: "code", text: '{ "a": **1** }\n\n# not a heading' });
+    expect(() => page("```\nno end")).toThrow("three backticks");
+    expect(() => page("```json\n{}\n```")).toThrow("three backticks");
+  });
+
   it("refuses what it doesn't know, so nothing is shown half-drawn", () => {
     expect(() => page("<b>no</b>")).toThrow();
     expect(() => page("# Too big")).toThrow();

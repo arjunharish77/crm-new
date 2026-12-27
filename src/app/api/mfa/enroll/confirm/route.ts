@@ -19,7 +19,7 @@ export async function POST(request: Request) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "MFA_ALREADY_ENABLED") return conflict("Two-factor is already on");
     if (error instanceof Error && error.message === "MFA_ENROLLMENT_NOT_STARTED") return badRequest("Start enrollment first");
-    if (error instanceof Error && error.message === "INVALID_MFA_CODE") return badRequest("Invalid code -- check your authenticator app and try again");
+    if (error instanceof Error && error.message === "INVALID_MFA_CODE") return badRequest("That code isn't right. Check your authenticator app and try again.");
     return serverError("Failed to confirm MFA enrollment", error);
   }
 }

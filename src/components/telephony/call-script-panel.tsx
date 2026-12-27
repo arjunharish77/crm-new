@@ -4,6 +4,8 @@ import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { useEffect, useState } from "react";
 import { FileText, ShieldAlert, HelpCircle, Sparkles } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { CALL_CAMPAIGN_PARAM } from "@/lib/call-campaign-link";
+import { useUrlState } from "@/hooks/use-url-state";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 
@@ -25,10 +27,13 @@ type CallScriptContext = { script: CallScript | null; nbaHints: NbaHint[] };
 // deliberately shows only the TOP next-best-action hint inline (not the full recommendation
 // list, which is already rendered in full by NextBestActionPanel elsewhere on this same page)
 // to avoid duplicating that UI.
-// With `campaignId` (a call taken from a call campaign) the campaign's own script comes first.
+// With `campaignId` (a call taken from a call campaign) the campaign's own script comes first. A record opened
+// from a campaign carries it in its address (`campaignRecordHref`), so the record's page shows the same script.
 type CallScriptPanelProps = { recordType: "LEAD" | "OPPORTUNITY"; recordId: string; campaignId?: string };
 
-function CallScriptPanelContent({ recordType, recordId, campaignId }: CallScriptPanelProps) {
+function CallScriptPanelContent({ recordType, recordId, campaignId: ownCampaignId }: CallScriptPanelProps) {
+    const [openedFrom] = useUrlState<string>(CALL_CAMPAIGN_PARAM, "");
+    const campaignId = ownCampaignId ?? openedFrom;
     const [context, setContext] = useState<CallScriptContext | null>(null);
     const [loading, setLoading] = useState(true);
 

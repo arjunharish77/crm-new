@@ -9,13 +9,16 @@ import { RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { StandardDialog } from "@/components/common/standard-dialog";
 
-export type ReportRoot = "lead" | "opportunity" | "activity";
+export type ReportRoot = "lead" | "opportunity" | "activity" | "target";
 
 export const ROOT_OPTIONS: Array<{ value: ReportRoot; label: string }> = [
     { value: "lead", label: "Leads" },
     { value: "opportunity", label: "Opportunities" },
     { value: "activity", label: "Activities" },
+    { value: "target", label: "Results of targets" },
 ];
+/** What a metric can count: a target's result isn't one of the records it counts by day. */
+export const METRIC_ROOT_OPTIONS = ROOT_OPTIONS.filter((option) => option.value !== "target");
 
 
 export { OBJECT_LABELS, formatFieldLabel } from "@/lib/report-fields";
@@ -45,6 +48,7 @@ export const OBJECTS_BY_ROOT: Record<ReportRoot, string[]> = {
     lead: ["lead", "leadOwner", "opportunity", "opportunityOwner", "stage", "activity", "activityType", "activityCreator", "assignmentLog", "assignedTo", ...NEW_SATELLITE_OBJECTS, ...SHARED_EVENT_OBJECTS],
     opportunity: ["opportunity", "opportunityOwner", "lead", "leadOwner", "stage", "activity", "activityType", "activityCreator", "assignmentLog", "assignedTo", ...NEW_SATELLITE_OBJECTS, ...SHARED_EVENT_OBJECTS, ...PARTNER_OBJECTS],
     activity: ["activity", "activityType", "activityCreator", "lead", "leadOwner", "opportunity", "opportunityOwner", "stage"],
+    target: ["target"],
 };
 
 

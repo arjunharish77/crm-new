@@ -14,8 +14,8 @@ export function recordLink(type: LinkedRecord, id: string) {
   return `${appBaseUrlString()}/dashboard/${PAGES[type](encodeURIComponent(id))}`;
 }
 
-/** An activity has no page of its own: it is on its lead's or opportunity's. */
-export function activityLink(row: { leadId?: string | null; opportunityId?: string | null }) {
-  if (row.leadId) return recordLink("lead", row.leadId);
-  return row.opportunityId ? recordLink("opportunity", row.opportunityId) : null;
+/** An activity has no page of its own: it is on its lead's or opportunity's, whichever this account can open. */
+export function activityLink(row: { leadId?: string | null; leadClosed?: boolean; opportunityId?: string | null; opportunityClosed?: boolean }) {
+  if (row.leadId && !row.leadClosed) return recordLink("lead", row.leadId);
+  return row.opportunityId && !row.opportunityClosed ? recordLink("opportunity", row.opportunityId) : null;
 }

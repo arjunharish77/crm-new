@@ -4,6 +4,7 @@ import { auditMetadataFor } from "@/lib/change-source";
 import { query, queryOne, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
 import { createUserNotification } from "@/lib/server/notifications";
+import { inTeamsSql, teamIdsOfUser } from "@/lib/server/team-lists";
 import { smartViewModuleLabel } from "@/components/views/smart-view-fields";
 import { SmartViewModule, SmartViewTab } from "@/types/smart-views";
 
@@ -58,7 +59,7 @@ type SavedViewInput = {
 
 const SAVED_VIEW_COLUMNS = 'id, name, module, "isPublic", config, "createdBy", "viewCount", "lastOpenedAt", "isArchived", "archivedAt", "createdAt", "updatedAt"';
 
-function isSavedViewAdmin(user: TenantUser) {
+export function isSavedViewAdmin(user: TenantUser) {
   return !!(user.isTenantAdmin || user.isPlatformAdmin);
 }
 
@@ -184,18 +185,12 @@ async function getSavedViewAccessProfile(user: TenantUser, client?: Queryable) {
     return { roleId: user.roleId ?? null, teamIds: new Set<string>(), salesGroupIds: new Set<string>() };
   }
 
-  const [userRows, teamRows, salesGroupRows] = await Promise.all([
-    query<any>('select "roleId", "teamId" from "User" where "tenantId" = $1 and id = $2 limit 1', [user.tenantId, user.id], client),
-    query<any>('select "teamId" from "TeamMember" where "tenantId" = $1 and "userId" = $2', [user.tenantId, user.id], client),
-    query<any>('select "groupId" from "SalesGroupMember" where "tenantId" = $1 and "userId" = $2', [user.tenantId, user.id], client),
-  ]);
-
-  const teamIds = new Set<string>();
-  const directTeamId = userRows[0]?.teamId;
-  if (directTeamId) teamIds.add(directTeamId);
-  for (const member of teamRows) {
-    if (member.teamId) teamIds.add(member.teamId);
-  }
+  const { tenantId } = user;
+  const roles = () => query<any>('select "roleId" from "User" where "tenantId" = $1 and id = $2 limit 1', [tenantId, user.id], client);
+  const teams = () => teamIdsOfUser(tenantId, user.id, client);
+  const groups = () => query<any>('select "groupId" from "SalesGroupMember" where "tenantId" = $1 and "userId" = $2', [tenantId, user.id], client);
+  // One at a time inside a transaction: it has one connection.
+  const [userRows, teamIds, salesGroupRows] = client ? [await roles(), await teams(), await groups()] : await Promise.all([roles(), teams(), groups()]);
 
   return {
     roleId: user.roleId ?? userRows[0]?.roleId ?? null,
@@ -213,7 +208,7 @@ async function getSavedViewAccessProfile(user: TenantUser, client?: Queryable) {
 export async function resolveSavedViewShareTargets(tenantId: string, targets: SavedViewShareTargets) {
   const [teamMembers, groupMembers, roleMembers] = await Promise.all([
     targets.sharedTeamIds?.length
-      ? query<any>('select "userId" from "TeamMember" where "tenantId" = $1 and "teamId"::text = any($2::text[])', [tenantId, targets.sharedTeamIds])
+      ? query<any>(`select u.id as "userId" from "User" u where u."tenantId" = $1 and u."deletedAt" is null and ${inTeamsSql("u", "$1", "$2")}`, [tenantId, targets.sharedTeamIds])
       : Promise.resolve([]),
     targets.sharedSalesGroupIds?.length
       ? query<any>('select "userId" from "SalesGroupMember" where "tenantId" = $1 and "groupId" = any($2::text[])', [tenantId, targets.sharedSalesGroupIds])
@@ -232,22 +227,56 @@ export async function resolveSavedViewShareTargets(tenantId: string, targets: Sa
   return query<any>('select id, name, email from "User" where "tenantId" = $1 and id = any($2::text[])', [tenantId, [...userIds]]);
 }
 
+/** Shared with the whole workspace: chosen so, or shared without naming anyone. */
+function isForEveryone(config: ReturnType<typeof normalizeSavedViewConfig>) {
+  if (config.scope === "TENANT_DEFAULT") return true;
+  return config.scope === "SHARED" && !config.sharedUserIds.length && !config.sharedTeamIds.length && !config.sharedSalesGroupIds.length && !config.sharedRoleIds.length;
+}
+
 function canUseSavedView(user: TenantUser, view: any, access: Awaited<ReturnType<typeof getSavedViewAccessProfile>>) {
   const config = normalizeSavedViewConfig({ ...(view.config ?? {}), module: view.module });
   if (view.createdBy === user.id) return true;
-  if (config.scope === "TENANT_DEFAULT") return true;
-  const hasTargets =
-    config.sharedUserIds.length > 0 ||
-    config.sharedTeamIds.length > 0 ||
-    config.sharedSalesGroupIds.length > 0 ||
-    config.sharedRoleIds.length > 0;
-  if (config.scope === "SHARED" && !hasTargets) return true;
+  // "Only me": the people it was shared with before stay in its settings, but don't count.
+  if (view.config?.scope === "PRIVATE") return false;
+  if (isForEveryone(config)) return true;
   if (!config.scope && view.isPublic) return true;
   if (config.sharedUserIds.includes(user.id)) return true;
   if (access.roleId && config.sharedRoleIds.includes(access.roleId)) return true;
   if (config.sharedTeamIds.some((teamId: string) => access.teamIds.has(teamId))) return true;
   if (config.sharedSalesGroupIds.some((groupId: string) => access.salesGroupIds.has(groupId))) return true;
   return false;
+}
+
+// Changing or deleting a view: its owner, or an admin who can open it. Someone else's private view is
+// as good as not there, for an admin too.
+async function assertMayChangeSavedView(user: TenantUser, view: any, client?: Queryable) {
+  if (view.createdBy === user.id) return;
+  if (!isSavedViewAdmin(user)) throw new Error("FORBIDDEN");
+  if (!canUseSavedView(user, view, await getSavedViewAccessProfile(user, client))) throw new Error("SAVED_VIEW_NOT_FOUND");
+}
+
+/** Refuses everybody but the view's owner and an admin who can open it, as saving it does. */
+export async function assertMayChangeSavedViewById(user: TenantUser, id: string) {
+  const view = await queryOne<any>(
+    `select id, module, "isPublic", config, "createdBy" from "CustomReport"
+     where id = $1 and "tenantId" = $2 and "chartType" = 'SAVED_VIEW' and "deletedAt" is null limit 1`,
+    [id, user.tenantId],
+  );
+  if (!view) throw new Error("SAVED_VIEW_NOT_FOUND");
+  await assertMayChangeSavedView(user, view);
+}
+
+/** Whether this person can open the view (false too when it was deleted or belongs to another workspace). */
+export async function canOpenSavedView(user: { id: string; tenantId: string }, id: string, client?: Queryable): Promise<boolean> {
+  const view = await queryOne<any>(
+    `select module, "isPublic", config, "createdBy" from "CustomReport"
+     where id = $1 and "tenantId" = $2 and "chartType" = 'SAVED_VIEW' and "deletedAt" is null limit 1`,
+    [id, user.tenantId],
+    client,
+  );
+  if (!view) return false;
+  const person = { id: user.id, tenantId: user.tenantId };
+  return canUseSavedView(person, view, await getSavedViewAccessProfile(person, client));
 }
 
 // A View that's existed for a while and hasn't been opened recently (or ever) is "stale" --
@@ -344,17 +373,27 @@ async function notifySavedViewChanged(user: TenantUser, row: any, reason: "updat
   }
 }
 
-async function clearOtherDefaultSavedViews(user: TenantUser, module: string, exceptId?: string, client?: Queryable) {
+// The default is a mark on the view itself: a view marked so opens first for everyone who can open it, or
+// for one kind of person (defaultPersona). Setting it takes the mark off what it replaces: the person's own
+// views and, when the view is for everyone, the other views for everyone; same kind of person only. Marks
+// on views that other people made for themselves or their team stay. Which one opens: defaultViewId (view-tabs.ts).
+async function clearOtherDefaultSavedViews(user: TenantUser, view: { id?: string; module: string; config: any }, client?: Queryable) {
   const tenantClause = user.tenantId ? '"tenantId" = $2' : '"tenantId" is null';
-  const values = user.tenantId ? [module.toUpperCase(), user.tenantId] : [module.toUpperCase()];
+  const rowModule = view.module.toUpperCase();
+  const values = user.tenantId ? [rowModule, user.tenantId] : [rowModule];
   const rows = await query<any>(
-    `select id, config from "CustomReport" where "chartType" = 'SAVED_VIEW' and module = $1 and ${tenantClause}`,
+    `select id, config, "createdBy" from "CustomReport" where "chartType" = 'SAVED_VIEW' and module = $1 and ${tenantClause}`,
     values,
     client,
   );
+  const next = normalizeSavedViewConfig(view.config);
 
-  for (const item of rows.filter((row) => row.id !== exceptId)) {
-    const config = buildSavedViewConfig({ isDefault: false }, { ...(item.config ?? {}), module });
+  for (const item of rows) {
+    if (item.id === view.id) continue;
+    const other = normalizeSavedViewConfig(item.config ?? {});
+    if (!other.isDefault || other.defaultPersona !== next.defaultPersona) continue;
+    if (item.createdBy !== user.id && !(isForEveryone(next) && isForEveryone(other))) continue;
+    const config = buildSavedViewConfig({ isDefault: false }, { ...(item.config ?? {}), module: rowModule });
     await query(
       'update "CustomReport" set config = $1, "updatedAt" = $2 where id = $3',
       [config, new Date().toISOString(), item.id],
@@ -417,11 +456,11 @@ export async function recordSavedViewOpened(user: TenantUser, id: string) {
 export async function createSavedViewForTenant(user: TenantUser, input: SavedViewInput) {
   return withTransaction(user, async (client) => {
     const now = new Date().toISOString();
-    if (input.isDefault) {
-      await clearOtherDefaultSavedViews(user, input.module, undefined, client);
-    }
     const scope = input.scope ?? (input.isShared ? "SHARED" : "PRIVATE");
     const config = buildSavedViewConfig({ ...input, scope }, { module: input.module });
+    if (input.isDefault) {
+      await clearOtherDefaultSavedViews(user, { module: input.module, config }, client);
+    }
     const row = await queryOne<any>(
       `insert into "CustomReport"
         (id, "tenantId", name, description, module, config, schedule, "chartType", "isPublic", "isActive", "createdBy", "createdAt", "updatedAt")
@@ -460,8 +499,8 @@ export async function updateSavedViewForTenant(user: TenantUser, id: string, inp
     if (!existing) throw new Error("SAVED_VIEW_NOT_FOUND");
     // Permission review fix: update/delete previously had no ownership check at all -- any
     // authenticated tenant user could edit or delete any other user's private View just by
-    // knowing its id. Only the creator or a tenant/platform admin may mutate it now.
-    if (existing.createdBy !== user.id && !isSavedViewAdmin(user)) throw new Error("FORBIDDEN");
+    // knowing its id. Only the creator, or an admin who can open it, may mutate it now.
+    await assertMayChangeSavedView(user, existing, client);
 
     let ownerId = existing.createdBy;
     if (input.ownerId !== undefined && input.ownerId !== existing.createdBy) {
@@ -471,11 +510,10 @@ export async function updateSavedViewForTenant(user: TenantUser, id: string, inp
       ownerId = input.ownerId;
     }
 
-    if (input.isDefault) {
-      await clearOtherDefaultSavedViews(user, existing.module, id, client);
-    }
-
     const config = buildSavedViewConfig(input, { ...((existing as any).config ?? {}), module: existing.module });
+    if (input.isDefault) {
+      await clearOtherDefaultSavedViews(user, { id, module: existing.module, config }, client);
+    }
     const scope = config.scope;
     const isArchived = input.isArchived ?? existing.isArchived;
     const archivedAt = input.isArchived === undefined ? existing.archivedAt : input.isArchived ? new Date().toISOString() : null;
@@ -615,6 +653,6 @@ export async function deleteSavedViewForTenant(user: TenantUser, id: string) {
     values,
   );
   if (!existing) return null;
-  if (existing.createdBy !== user.id && !isSavedViewAdmin(user)) throw new Error("FORBIDDEN");
+  await assertMayChangeSavedView(user, existing);
   return archiveItemForTenant(user as any, "saved-view", id);
 }

@@ -1,6 +1,6 @@
 import { query, queryOne } from "@/lib/db/query";
 import {
-  ACTION_WORDS, RECORD_ACCESS_WORDS, RECORD_ACTION_ROUTES, TEMPLATE_ACTIONS, TOGETHER, countText, explainRecord, explainSeeing, lastAgreeing, levelFromChecks, markWorkspaceOff, partLine, signInBlock,
+  ACTION_WORDS, RECORD_ACCESS_WORDS, RECORD_ACTION_ROUTES, TEMPLATE_ACTIONS, TOGETHER, countText, explainRecord, explainSeeing, lastAgreeing, levelFromChecks, markRightsOff, markWorkspaceOff, partLine, signInBlock,
   type AccessReview, type ActionCell, type ActionRoute, type FieldGroup, type FieldLine, type PeoplePage, type RecordCount, type ReviewLine, type ReviewTone, type TypeRow, type WhyAnswer,
 } from "@/lib/access-review";
 import { canUseApplications } from "@/lib/application-access";
@@ -472,9 +472,8 @@ export async function reviewAccess(admin: Admin, personId: string): Promise<Acce
   // Modules tab shows also says when the workspace has the module switched off (a platform admin is
   // not held to that, as in assertModuleEnabled).
   const parts = partsOf(person, layers);
-  const shownParts = person.isPlatformAdmin || !moduleStates
-    ? { lines: parts, shown: [] as string[] }
-    : markWorkspaceOff(parts, (key) => (moduleStates.states[key] === false ? moduleStates.names[key] ?? key : null));
+  const offName = (key: string) => (!person.isPlatformAdmin && moduleStates?.states[key] === false ? moduleStates.names[key] ?? key : null);
+  const shownParts = markWorkspaceOff(parts, offName);
   const types = typesOf(person, layers, parts, opportunityTypes, activityTypes);
   const level = recordAccessLevel(person);
   const account = await accountOf(person, row, line.length);
@@ -499,7 +498,7 @@ export async function reviewAccess(admin: Admin, personId: string): Promise<Acce
     types,
     fields: fieldsOf(person, layers, opportunityTypes, activityTypes, customFields),
     fieldNotes: fieldNotesOf(person),
-    rights: await rightsOf(person, layers, parts, types, opportunityTypes, activityTypes),
+    rights: markRightsOff(await rightsOf(person, layers, parts, types, opportunityTypes, activityTypes), offName),
   };
 }
 

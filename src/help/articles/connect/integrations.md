@@ -35,7 +35,7 @@ People then find **Push to external system** in the menu of a lead or opportunit
 
 ## Is everything working?
 
-The tab **Connection health** shows what is **Working** and what is **Not set up**. Press **Refresh** to check again. If something is **Not working** for longer than a few minutes, tell the people who run your CRM.
+The tab **Connection health** shows what is **Working** and what is **Not set up**. Press **Refresh** to check again. A line says **Needs attention** when it is set up but many calls, messages or webhooks of the last 24 hours failed, for example because a key is no longer valid. When calls, webhooks, campaign messages or automation messages keep failing, admins also get a notification once a day. If something is **Not working** for longer than a few minutes, tell the people who run your CRM.
 
 ## Common questions
 

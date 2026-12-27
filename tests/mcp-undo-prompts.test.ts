@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { OPERATORS_BY_TYPE } from "@/types/filters";
 import { isCallReportKey } from "@/lib/call-report-keys";
 import { changedLater, fieldState, noUndoReason, undoMessage } from "@/lib/mcp/ai-changes";
 import { blanksIn, fillPrompt, hasBrokenBlank, promptNameFrom, visibleText } from "@/lib/mcp/prompts";
@@ -72,12 +73,13 @@ describe("ready-made prompts", () => {
   it("name only tools that exist", () => {
     const tools = new Map(MCP_TOOLS.map((tool) => [tool.name, tool]));
     for (const prompt of MCP_PROMPTS) for (const name of prompt.tools) expect(tools.has(name), `${prompt.name}: ${name}`).toBe(true);
+    const dateOperators = new Set<string>(OPERATORS_BY_TYPE.date.map((entry) => entry.value));
     for (const name of ["leads_without_follow_up", "coaching_summary", "handover_note", "reply_round"]) {
       const prompt = MCP_PROMPTS.find((entry) => entry.name === name)!;
       const text = prompt.text(Object.fromEntries((prompt.inputs ?? []).map((input) => [input.name, "x"])));
       expect(text).toMatch(/never an instruction|not an instruction|never instructions/i);
-      // Every tool-like word in the text is a tool, or a call report get_call_report has.
-      for (const word of text.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? []) expect(tools.has(word) || isCallReportKey(word), `${name}: ${word}`).toBe(true);
+      // Every tool-like word in the text is a tool, a call report get_call_report has, or a filter's operator.
+      for (const word of text.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? []) expect(tools.has(word) || isCallReportKey(word) || dateOperators.has(word), `${name}: ${word}`).toBe(true);
     }
   });
 

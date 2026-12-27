@@ -81,6 +81,7 @@ import { ConditionalLogicBuilder } from "./logic-builder";
 import { useFeature } from "@/components/auth/feature-gate";
 import { safeFormRedirectUrl } from "@/lib/forms/redirect-url";
 import { isFormModuleEnabled } from "@/lib/forms/module-entitlements";
+import { pickableTypes } from "@/lib/type-choices";
 
 // --- Types ---
 // Options normally used to be plain strings (the same string served as both the stored
@@ -391,7 +392,7 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
             key: OPPORTUNITY_TYPE_FIELD_KEY,
             label: "Opportunity type",
             type: "SELECT",
-            options: opportunityTypes.map((type) => ({ value: type.id, label: type.name })),
+            options: pickableTypes(opportunityTypes).map((type) => ({ value: type.id, label: type.name })),
         }] : [];
         const seen = new Set<string>();
         return [

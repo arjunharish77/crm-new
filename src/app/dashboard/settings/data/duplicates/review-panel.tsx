@@ -3,10 +3,11 @@ import { ModuleGate } from "@/components/common/module-gate";
 import { PanelHeader } from "@/components/layout/panel-header";
 import { SegmentedControl } from "@/components/common/page-tabs";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { GitMerge, History, RefreshCw, ShieldOff, Sparkles } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { formatCount } from "@/lib/display/format";
 import { useAbortableRequest } from "@/hooks/use-abortable-request";
 import { Card, CardContent } from "@/components/ui/card";
 import { ListPager, usePagedList } from "@/components/common/list-pager";
@@ -103,7 +104,11 @@ function DedupePanel({ entityType }: { entityType: EntityType }) {
 
     useEffect(load, [entityType]);
 
+    // Where the last scan stopped. A changed rule starts from the first name again.
+    const goOn = useRef<{ entityType: string; next: number } | null>(null);
+
     const toggleRule = async (rule: MatchRule, isActive: boolean) => {
+        goOn.current = null;
         try {
             await apiFetch(`/dedupe/rules/${rule.id}`, { method: "PATCH", body: JSON.stringify({ isActive }) });
             setRules((current) => current.map((r) => (r.id === rule.id ? { ...r, isActive } : r)));
@@ -113,6 +118,7 @@ function DedupePanel({ entityType }: { entityType: EntityType }) {
     };
 
     const updateThreshold = async (rule: MatchRule, threshold: number) => {
+        goOn.current = null;
         try {
             await apiFetch(`/dedupe/rules/${rule.id}`, { method: "PATCH", body: JSON.stringify({ threshold }) });
             setRules((current) => current.map((r) => (r.id === rule.id ? { ...r, threshold } : r)));
@@ -124,8 +130,11 @@ function DedupePanel({ entityType }: { entityType: EntityType }) {
     const runScan = async () => {
         setScanning(true);
         try {
-            const result = await apiFetch<{ candidatesFound: number }>("/dedupe/scan", { method: "POST", body: JSON.stringify({ entityType }) });
-            toast.success(result.candidatesFound > 0 ? `Found ${result.candidatesFound} candidate duplicate group(s)` : "No new duplicates found");
+            const from = goOn.current?.entityType === entityType ? goOn.current.next : 0;
+            const result = await apiFetch<{ candidatesFound: number; more: boolean; next?: number }>("/dedupe/scan", { method: "POST", body: JSON.stringify({ entityType, from }) });
+            goOn.current = result.next ? { entityType, next: result.next } : null;
+            const found = result.candidatesFound ? `${formatCount(result.candidatesFound)} new possible ${result.candidatesFound === 1 ? "duplicate" : "duplicates"} found` : result.more ? "Nothing new so far" : "No new duplicates found";
+            toast.success(found, result.more ? { description: "There is more to look through. Run the scan again to go on from here." } : undefined);
             load();
         } catch (error: any) {
             toast.error(error?.message || "Failed to run scan");

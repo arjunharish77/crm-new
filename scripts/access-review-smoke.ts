@@ -471,6 +471,7 @@ async function main() {
     equal([ownNoReports, adminNoReports].map((one) => one.parts.filter((line) => line.key !== "reports")), [ownOn, adminOn].map((one) => one.parts.filter((line) => line.key !== "reports")), "every other line is exactly as before");
     equal([adminNoReports.workspaceOff, partlyOffNotes(adminNoReports.parts).length, partlyOffNotes(adminOn.parts).length], [[], 1, 0], "Reports is not named a second time under the table; a line there says what goes on and what stops");
     equal(lineExportText(part(adminNoReports, "reports")), "Off for this workspace (dashboard counts stay on; role level: Full)", "the downloaded file says the same in one cell");
+    equal([right(adminOn, "reports-manager").value, right(adminNoReports, "reports-manager").value, right(adminNoReports, "reports-manager").from, right(adminNoReports, "delete-leads").value], ["Yes", "Off for this workspace", REPORTS_SWITCH, "Yes"], "and the rights to reports aren't a Yes while nobody can open one");
     // The truth of it, from the real routes.
     const widgetsOff = await everyWidget();
     for (const name of ["leads", "leadsBySource", "leadsTrend", "deals", "activities"] as const) equal(widgetsOff[name], widgetsOn[name], `a dashboard's own figure (${name}) is the same with Reports off`);

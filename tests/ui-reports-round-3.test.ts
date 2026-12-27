@@ -108,5 +108,6 @@ describe("small display helpers", () => {
     expect(touchTitle({ channel: "FORM_SUBMISSION", touchType: "FIRST" } as never)).toBe("Sent a form");
     expect(touchTitle({ channel: "X", touchType: "CONVERSION" } as never)).toBe("Opportunity created");
     expect(touchDetail({ source: "google", medium: "cpc", campaign: "x", campaignName: "MBA June", journeyName: null } as never)).toBe("MBA June · google · cpc");
+    expect(touchDetail({ source: "google", medium: null, campaign: null, campaignName: null, journeyName: null, formName: "Enquiry" } as never)).toBe("Enquiry · google");
   });
 });

@@ -9209,5 +9209,788 @@
     "share": 0.3333333333333333
    }
   ]
+ },
+ "targets": {
+  "reportKey": "targets",
+  "generatedAt": "2026-12-27T10:40:42.868Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-11-01",
+   "to": "2026-12-27",
+   "note": "Weeks and months that share a day with the dates are shown whole.",
+   "ignoredFilters": []
+  },
+  "totals": {
+   "targets": 4,
+   "results": 68,
+   "reached": 8,
+   "people": 4,
+   "teams": 18,
+   "teamsReached": 1
+  },
+  "targets": [
+   {
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "WEEK",
+    "periodStart": "2026-12-21",
+    "target": "Calls connected",
+    "period": "21 to 27 Dec 2026",
+    "reached": 2,
+    "people": 4,
+    "state": "Running",
+    "reachedShare": 0.5
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000002",
+    "periodType": "WEEK",
+    "periodStart": "2026-12-21",
+    "target": "Follow-ups done",
+    "period": "21 to 27 Dec 2026",
+    "reached": 0,
+    "people": 4,
+    "state": "Running",
+    "reachedShare": 0
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "MONTH",
+    "periodStart": "2026-12-01",
+    "target": "Calls connected",
+    "period": "Dec 2026",
+    "reached": 1,
+    "people": 4,
+    "state": "Running",
+    "reachedShare": 0.25
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000003",
+    "periodType": "MONTH",
+    "periodStart": "2026-12-01",
+    "target": "Fees won",
+    "period": "Dec 2026",
+    "reached": 1,
+    "people": 3,
+    "state": "Running",
+    "reachedShare": 0.3333333333333333
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000004",
+    "periodType": "MONTH",
+    "periodStart": "2026-12-01",
+    "target": "New opportunities",
+    "period": "Dec 2026",
+    "reached": 1,
+    "people": 3,
+    "state": "Running",
+    "reachedShare": 0.3333333333333333
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "WEEK",
+    "periodStart": "2026-11-23",
+    "target": "Calls connected",
+    "period": "23 to 29 Nov 2026",
+    "reached": 0,
+    "people": 4,
+    "state": "Closed",
+    "reachedShare": 0
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000002",
+    "periodType": "WEEK",
+    "periodStart": "2026-11-23",
+    "target": "Follow-ups done",
+    "period": "23 to 29 Nov 2026",
+    "reached": 1,
+    "people": 4,
+    "state": "Closed",
+    "reachedShare": 0.25
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "WEEK",
+    "periodStart": "2026-11-16",
+    "target": "Calls connected",
+    "period": "16 to 22 Nov 2026",
+    "reached": 0,
+    "people": 4,
+    "state": "Closed",
+    "reachedShare": 0
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000002",
+    "periodType": "WEEK",
+    "periodStart": "2026-11-16",
+    "target": "Follow-ups done",
+    "period": "16 to 22 Nov 2026",
+    "reached": 1,
+    "people": 4,
+    "state": "Closed",
+    "reachedShare": 0.25
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "WEEK",
+    "periodStart": "2026-11-09",
+    "target": "Calls connected",
+    "period": "9 to 15 Nov 2026",
+    "reached": 0,
+    "people": 4,
+    "state": "Closed",
+    "reachedShare": 0
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000002",
+    "periodType": "WEEK",
+    "periodStart": "2026-11-09",
+    "target": "Follow-ups done",
+    "period": "9 to 15 Nov 2026",
+    "reached": 0,
+    "people": 4,
+    "state": "Closed",
+    "reachedShare": 0
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "WEEK",
+    "periodStart": "2026-11-02",
+    "target": "Calls connected",
+    "period": "2 to 8 Nov 2026",
+    "reached": 1,
+    "people": 4,
+    "state": "Closed",
+    "reachedShare": 0.25
+   }
+  ],
+  "people": [
+   {
+    "personId": "00000000-0000-4000-a000-000000000005",
+    "person": "Demo Counsellor 1",
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "WEEK",
+    "periodStart": "2026-12-21",
+    "target": "Calls connected",
+    "period": "21 to 27 Dec 2026",
+    "team": "Admissions – South",
+    "value": 18,
+    "goal": 15,
+    "share": 1.2,
+    "state": "Reached",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000006",
+    "person": "Demo Counsellor 3",
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "WEEK",
+    "periodStart": "2026-12-21",
+    "target": "Calls connected",
+    "period": "21 to 27 Dec 2026",
+    "team": "Admissions – South",
+    "value": 14,
+    "goal": 15,
+    "share": 0.93,
+    "state": "Running",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000007",
+    "person": "Demo Counsellor 2",
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "WEEK",
+    "periodStart": "2026-12-21",
+    "target": "Calls connected",
+    "period": "21 to 27 Dec 2026",
+    "team": "Admissions – South",
+    "value": 8,
+    "goal": 15,
+    "share": 0.53,
+    "state": "Running",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000008",
+    "person": "Demo Manager",
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "WEEK",
+    "periodStart": "2026-12-21",
+    "target": "Calls connected",
+    "period": "21 to 27 Dec 2026",
+    "team": "Admissions – South",
+    "value": 8,
+    "goal": 3,
+    "share": 2.66,
+    "state": "Reached",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000005",
+    "person": "Demo Counsellor 1",
+    "targetId": "00000000-0000-4000-a000-000000000002",
+    "periodType": "WEEK",
+    "periodStart": "2026-12-21",
+    "target": "Follow-ups done",
+    "period": "21 to 27 Dec 2026",
+    "team": "Admissions – South",
+    "value": 3,
+    "goal": 5,
+    "share": 0.6,
+    "state": "Running",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000006",
+    "person": "Demo Counsellor 3",
+    "targetId": "00000000-0000-4000-a000-000000000002",
+    "periodType": "WEEK",
+    "periodStart": "2026-12-21",
+    "target": "Follow-ups done",
+    "period": "21 to 27 Dec 2026",
+    "team": "Admissions – South",
+    "value": 3,
+    "goal": 5,
+    "share": 0.6,
+    "state": "Running",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000008",
+    "person": "Demo Manager",
+    "targetId": "00000000-0000-4000-a000-000000000002",
+    "periodType": "WEEK",
+    "periodStart": "2026-12-21",
+    "target": "Follow-ups done",
+    "period": "21 to 27 Dec 2026",
+    "team": "Admissions – South",
+    "value": 3,
+    "goal": 5,
+    "share": 0.6,
+    "state": "Running",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000007",
+    "person": "Demo Counsellor 2",
+    "targetId": "00000000-0000-4000-a000-000000000002",
+    "periodType": "WEEK",
+    "periodStart": "2026-12-21",
+    "target": "Follow-ups done",
+    "period": "21 to 27 Dec 2026",
+    "team": "Admissions – South",
+    "value": 2,
+    "goal": 5,
+    "share": 0.4,
+    "state": "Running",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000006",
+    "person": "Demo Counsellor 3",
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "MONTH",
+    "periodStart": "2026-12-01",
+    "target": "Calls connected",
+    "period": "Dec 2026",
+    "team": "Admissions – South",
+    "value": 36,
+    "goal": 50,
+    "share": 0.72,
+    "state": "Running",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000005",
+    "person": "Demo Counsellor 1",
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "MONTH",
+    "periodStart": "2026-12-01",
+    "target": "Calls connected",
+    "period": "Dec 2026",
+    "team": "Admissions – South",
+    "value": 33,
+    "goal": 60,
+    "share": 0.55,
+    "state": "Running",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000007",
+    "person": "Demo Counsellor 2",
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "MONTH",
+    "periodStart": "2026-12-01",
+    "target": "Calls connected",
+    "period": "Dec 2026",
+    "team": "Admissions – South",
+    "value": 22,
+    "goal": 50,
+    "share": 0.44,
+    "state": "Running",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000008",
+    "person": "Demo Manager",
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "MONTH",
+    "periodStart": "2026-12-01",
+    "target": "Calls connected",
+    "period": "Dec 2026",
+    "team": "Admissions – South",
+    "value": 14,
+    "goal": 10,
+    "share": 1.4,
+    "state": "Reached",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   }
+  ],
+  "teams": [
+   {
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "WEEK",
+    "periodStart": "2026-12-21",
+    "target": "Calls connected",
+    "period": "21 to 27 Dec 2026",
+    "team": "Admissions – South",
+    "value": 48,
+    "goal": 48,
+    "share": 1,
+    "state": "Reached",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000002",
+    "periodType": "WEEK",
+    "periodStart": "2026-12-21",
+    "target": "Follow-ups done",
+    "period": "21 to 27 Dec 2026",
+    "team": "Admissions – South",
+    "value": 11,
+    "goal": 20,
+    "share": 0.55,
+    "state": "Running",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "MONTH",
+    "periodStart": "2026-12-01",
+    "target": "Calls connected",
+    "period": "Dec 2026",
+    "team": "Admissions – South",
+    "value": 105,
+    "goal": 170,
+    "share": 0.61,
+    "state": "Running",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000003",
+    "periodType": "MONTH",
+    "periodStart": "2026-12-01",
+    "target": "Fees won",
+    "period": "Dec 2026",
+    "team": "Admissions – South",
+    "value": 23797000,
+    "goal": 25000000,
+    "share": 0.95,
+    "state": "Running",
+    "__types": {
+     "value": "money",
+     "goal": "money"
+    }
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000004",
+    "periodType": "MONTH",
+    "periodStart": "2026-12-01",
+    "target": "New opportunities",
+    "period": "Dec 2026",
+    "team": "Admissions – South",
+    "value": 57,
+    "goal": 60,
+    "share": 0.95,
+    "state": "Running",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "WEEK",
+    "periodStart": "2026-11-23",
+    "target": "Calls connected",
+    "period": "23 to 29 Nov 2026",
+    "team": "Admissions – South",
+    "value": 12,
+    "goal": 48,
+    "share": 0.25,
+    "state": "Not reached",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000002",
+    "periodType": "WEEK",
+    "periodStart": "2026-11-23",
+    "target": "Follow-ups done",
+    "period": "23 to 29 Nov 2026",
+    "team": "Admissions – South",
+    "value": 11,
+    "goal": 20,
+    "share": 0.55,
+    "state": "Not reached",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "WEEK",
+    "periodStart": "2026-11-16",
+    "target": "Calls connected",
+    "period": "16 to 22 Nov 2026",
+    "team": "Admissions – South",
+    "value": 21,
+    "goal": 48,
+    "share": 0.43,
+    "state": "Not reached",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000002",
+    "periodType": "WEEK",
+    "periodStart": "2026-11-16",
+    "target": "Follow-ups done",
+    "period": "16 to 22 Nov 2026",
+    "team": "Admissions – South",
+    "value": 12,
+    "goal": 20,
+    "share": 0.6,
+    "state": "Not reached",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "WEEK",
+    "periodStart": "2026-11-09",
+    "target": "Calls connected",
+    "period": "9 to 15 Nov 2026",
+    "team": "Admissions – South",
+    "value": 5,
+    "goal": 48,
+    "share": 0.1,
+    "state": "Not reached",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000002",
+    "periodType": "WEEK",
+    "periodStart": "2026-11-09",
+    "target": "Follow-ups done",
+    "period": "9 to 15 Nov 2026",
+    "team": "Admissions – South",
+    "value": 2,
+    "goal": 20,
+    "share": 0.1,
+    "state": "Not reached",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   },
+   {
+    "targetId": "00000000-0000-4000-a000-000000000001",
+    "periodType": "WEEK",
+    "periodStart": "2026-11-02",
+    "target": "Calls connected",
+    "period": "2 to 8 Nov 2026",
+    "team": "Admissions – South",
+    "value": 11,
+    "goal": 48,
+    "share": 0.22,
+    "state": "Not reached",
+    "__types": {
+     "value": "count",
+     "goal": "count"
+    }
+   }
+  ],
+  "byPerson": [
+   {
+    "person": "Demo Manager",
+    "reached": 3,
+    "targets": 14
+   },
+   {
+    "person": "Demo Counsellor 1",
+    "reached": 2,
+    "targets": 18
+   },
+   {
+    "person": "Demo Counsellor 3",
+    "reached": 2,
+    "targets": 18
+   },
+   {
+    "person": "Demo Counsellor 2",
+    "reached": 1,
+    "targets": 18
+   }
+  ],
+  "cut": false
+ },
+ "close_reasons": {
+  "reportKey": "close_reasons",
+  "generatedAt": "2026-12-27T12:55:53.977Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-11-28",
+   "to": "2026-12-27",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "totals": {
+   "won": 45,
+   "lost": 13,
+   "wonWithout": 0,
+   "lostWithout": 0,
+   "wonValue": 34724500,
+   "lostValue": 8222000
+  },
+  "lost": [
+   {
+    "reason": "Not eligible",
+    "opportunities": 4,
+    "value": 2487000,
+    "share": 0.3076923076923077
+   },
+   {
+    "reason": "Chose another university",
+    "opportunities": 3,
+    "value": 2390000,
+    "share": 0.23076923076923078
+   },
+   {
+    "reason": "Fees too high",
+    "opportunities": 3,
+    "value": 975000,
+    "share": 0.23076923076923078
+   },
+   {
+    "reason": "Postponed to a later intake",
+    "opportunities": 3,
+    "value": 2370000,
+    "share": 0.23076923076923078
+   }
+  ],
+  "won": [
+   {
+    "reason": "Good placements",
+    "opportunities": 22,
+    "value": 18637000,
+    "share": 0.4888888888888889
+   },
+   {
+    "reason": "Scholarship offered",
+    "opportunities": 14,
+    "value": 9940000,
+    "share": 0.3111111111111111
+   },
+   {
+    "reason": "Close to home",
+    "opportunities": 9,
+    "value": 6147500,
+    "share": 0.2
+   }
+  ],
+  "people": [
+   {
+    "personId": "00000000-0000-4000-b000-000000000001",
+    "person": "Demo Counsellor 3",
+    "team": "Admissions – South",
+    "won": 10,
+    "lost": 7,
+    "wonWithout": 0,
+    "lostWithout": 0,
+    "wonValue": 7214500,
+    "lostValue": 3577000,
+    "usualLoss": "Fees too high"
+   },
+   {
+    "personId": "00000000-0000-4000-b000-000000000002",
+    "person": "Demo Counsellor 1",
+    "team": "Admissions – South",
+    "won": 12,
+    "lost": 2,
+    "wonWithout": 0,
+    "lostWithout": 0,
+    "wonValue": 7727500,
+    "lostValue": 1537500,
+    "usualLoss": "Chose another university"
+   },
+   {
+    "personId": "00000000-0000-4000-b000-000000000003",
+    "person": "Demo Counsellor 2",
+    "team": "Admissions – South",
+    "won": 11,
+    "lost": 2,
+    "wonWithout": 0,
+    "lostWithout": 0,
+    "wonValue": 8855000,
+    "lostValue": 2312500,
+    "usualLoss": "Chose another university"
+   },
+   {
+    "personId": "00000000-0000-4000-b000-000000000004",
+    "person": "Demo Partner",
+    "team": null,
+    "won": 12,
+    "lost": 2,
+    "wonWithout": 0,
+    "lostWithout": 0,
+    "wonValue": 10927500,
+    "lostValue": 795000,
+    "usualLoss": "Not eligible"
+   }
+  ],
+  "records": [
+   {
+    "opportunityId": "00000000-0000-4000-b000-000000000005",
+    "title": "University 8 – MBA 2026",
+    "type": "University 8 – MBA",
+    "stage": "Lost",
+    "reason": "Chose another university",
+    "amount": 1062500,
+    "closedAt": "2026-12-27T02:55:52.942Z",
+    "personId": "00000000-0000-4000-b000-000000000003",
+    "person": "Demo Counsellor 2",
+    "team": "Admissions – South",
+    "result": "Lost"
+   },
+   {
+    "opportunityId": "00000000-0000-4000-b000-000000000006",
+    "title": "University 6 – B.Com (Hons) 2026",
+    "type": "University 6 – B.Com (Hons)",
+    "stage": "Lost",
+    "reason": "Fees too high",
+    "amount": 225000,
+    "closedAt": "2026-12-26T12:13:00.000Z",
+    "personId": "00000000-0000-4000-b000-000000000001",
+    "person": "Demo Counsellor 3",
+    "team": "Admissions – South",
+    "result": "Lost"
+   },
+   {
+    "opportunityId": "00000000-0000-4000-b000-000000000007",
+    "title": "University 3 – MBA 2026",
+    "type": "University 3 – MBA",
+    "stage": "Fee paid",
+    "reason": "Good placements",
+    "amount": 937500,
+    "closedAt": "2026-12-26T12:04:00.000Z",
+    "personId": "00000000-0000-4000-b000-000000000002",
+    "person": "Demo Counsellor 1",
+    "team": "Admissions – South",
+    "result": "Won"
+   },
+   {
+    "opportunityId": "00000000-0000-4000-b000-000000000008",
+    "title": "University 3 – MBA 2026",
+    "type": "University 3 – MBA",
+    "stage": "Fee paid",
+    "reason": "Good placements",
+    "amount": 1250000,
+    "closedAt": "2026-12-26T11:52:00.000Z",
+    "personId": "00000000-0000-4000-b000-000000000004",
+    "person": "Demo Partner",
+    "team": null,
+    "result": "Won"
+   },
+   {
+    "opportunityId": "00000000-0000-4000-b000-000000000009",
+    "title": "University 2 – B.Tech CSE 2026",
+    "type": "University 2 – B.Tech CSE",
+    "stage": "Fee paid",
+    "reason": "Scholarship offered",
+    "amount": 1360000,
+    "closedAt": "2026-12-26T11:05:00.000Z",
+    "personId": "00000000-0000-4000-b000-000000000002",
+    "person": "Demo Counsellor 1",
+    "team": "Admissions – South",
+    "result": "Won"
+   },
+   {
+    "opportunityId": "00000000-0000-4000-b000-000000000010",
+    "title": "University 2 – B.Tech CSE 2026",
+    "type": "University 2 – B.Tech CSE",
+    "stage": "Fee paid",
+    "reason": "Scholarship offered",
+    "amount": 1360000,
+    "closedAt": "2026-12-26T10:45:00.000Z",
+    "personId": "00000000-0000-4000-b000-000000000002",
+    "person": "Demo Counsellor 1",
+    "team": "Admissions – South",
+    "result": "Won"
+   }
+  ]
  }
 }

@@ -126,7 +126,8 @@ describe("filters can't test a hidden value", () => {
         expect(taskWhere(phone, { groups: [{ field: "title", operator: "contains", value: "98765" }] }).sql).toMatch(/ and false$/);
         const named = taskWhere(contacts, { groups: [{ field: "title", operator: "contains", value: "Asha" }] });
         expect(named.sql).toContain('named.id = "Task"."leadId"');
-        expect(named.sql).toContain('regexp_replace("title"');
+        // The name goes first: with a number in it, it wouldn't be found once that number is taken out.
+        expect(named.sql).toContain('regexp_replace(regexp_replace(replace("title"');
         const open = taskWhere(everything, { groups: [{ field: "title", operator: "contains", value: "98765" }] });
         expect(open.sql).toContain('"title" ilike');
         expect(open.sql).not.toContain("false");

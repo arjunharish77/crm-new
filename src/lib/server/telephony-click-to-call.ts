@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { execute, queryOne } from "@/lib/db/query";
+import { execute, query, queryOne } from "@/lib/db/query";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { formatPhone, isPhoneFormat } from "@/lib/phone";
@@ -14,8 +14,10 @@ import { keptSecretGuard, keptSecretPreviewWarnings, resolveKeptHeaders } from "
 import { sealSecret } from "@/lib/server/secret-encryption";
 import { telephonySettingErrorMessage } from "@/lib/server/telephony-setting-errors";
 import { getLeadDialNumberForTenant, getLeadForTenant } from "@/lib/repositories/leads-postgres";
+import { canUseModule } from "@/lib/module-access";
+import { AccessDeniedError } from "@/lib/server/module-access-error";
 import { isLeadPhoneHiddenFor } from "@/lib/server/field-permissions";
-import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
+import { getOpportunityDialLeadForTenant, getOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
 import { getTelephonySettingsForTenant, prepareTelephonySettings } from "@/lib/server/telephony-settings";
 import { callerIdForUser } from "@/lib/server/telephony-routing";
 import type { TenantUser } from "@/lib/server/crm";
@@ -36,29 +38,87 @@ function templateFromConfig(config: Record<string, any>, tenantId: string | null
   };
 }
 
+type DialledLead = { id: string; number: string | null };
+
+/**
+ * The lead or opportunity of a running call campaign this person may take calls for: they call it without being able
+ * to open it (a role without Leads, a colleague's lead). Its lead, with the number for the dialler only; null otherwise.
+ */
+async function campaignLeadToDial(user: TenantUser, record: { leadId: string } | { opportunityId: string }): Promise<DialledLead | null> {
+  const [column, id] = "leadId" in record ? ["leadId", record.leadId] : ["opportunityId", record.opportunityId];
+  const found = await query<DialledLead & { assignedTeamId: string | null }>(
+    `select distinct c."assignedTeamId"::text as "assignedTeamId", l.id, case when l."phoneReviewReason" is null then nullif(btrim(l.phone), '') end as number
+     from "CallCampaignMember" m
+     join "CallCampaign" c on c."tenantId" = m."tenantId" and c.id = m."campaignId" and c.status = 'ACTIVE' and c."dialledBy" = 'PEOPLE'
+     left join "Opportunity" o on o."tenantId" = m."tenantId" and o.id = m."opportunityId" and o."deletedAt" is null
+     join "Lead" l on l."tenantId" = m."tenantId" and l.id = coalesce(m."leadId", o."leadId") and l."deletedAt" is null
+     where m."tenantId" = $1 and m."${column}" = $2`,
+    [user.tenantId, id],
+  );
+  if (!found.length) return null;
+  // Loaded lazily: call-campaigns imports crm.ts, which imports this module.
+  const { mayTakeCampaignCalls } = await import("@/lib/server/call-campaigns");
+  for (const { assignedTeamId, ...lead } of found) if (await mayTakeCampaignCalls(user, user.tenantId!, assignedTeamId)) return lead;
+  return null;
+}
+
+/**
+ * Whom a call is for. A record named in the request must be one this person can open, or one they may call without
+ * opening it: the lead of an opportunity they can open, a record of a call campaign they take calls for, or the
+ * record of a call they are calling back. Anything else is refused, with a typed number too: the call is logged on it.
+ */
+async function callTarget(user: TenantUser, input: Record<string, unknown>, typedNumber: string) {
+  // Hidden phone numbers (16 Dec 2026): without a typed number the call is placed by record -- a
+  // call to call back (callLogId), else the lead's stored phone. The browser never sees the number.
+  // Loaded lazily: call-log-access imports crm.ts, which imports this module.
+  const calledBack = async () => (input.callLogId ? (await import("@/lib/server/call-log-access")).getCallDialTargetForUser(user as any, String(input.callLogId)) : null);
+  let callBack = typedNumber ? null : await calledBack();
+  const leadId = input.leadId ? String(input.leadId) : callBack?.leadId ?? null;
+  let opportunityId = input.opportunityId ? String(input.opportunityId) : callBack?.opportunityId ?? null;
+  // The record's own functions apply the record access; the role's level for the module is asked here.
+  const lead: any = leadId && canUseModule(user as any, "leads", "read") ? await getLeadForTenant(user, leadId) : null;
+  const opportunity: any = opportunityId && canUseModule(user as any, "opportunities", "read") ? await getOpportunityForTenant(user, opportunityId) : null;
+  const leadRecord: any = lead ?? (opportunity?.lead && (!leadId || opportunity.lead.id === leadId) ? opportunity.lead : null);
+  // A lead they can't open: the server dials it. Its number is the opportunity's own; nothing else is told.
+  let closedLead: DialledLead | null = null;
+  if (!leadRecord && opportunity) {
+    const linked = await getOpportunityDialLeadForTenant(user, opportunity.id);
+    if (linked && (!leadId || linked.id === leadId)) closedLead = linked;
+  }
+  const leadClosed = !!leadId && !leadRecord && !closedLead;
+  const opportunityClosed = !!opportunityId && !opportunity;
+  if (leadClosed || opportunityClosed) {
+    callBack ??= await calledBack();
+    const fromCampaign = async (record: { leadId: string } | { opportunityId: string }) => {
+      const dialled = await campaignLeadToDial(user, record);
+      if (dialled && !leadRecord && (!leadId || dialled.id === leadId)) closedLead ??= dialled;
+      return !!dialled;
+    };
+    const leadAllowed = !leadClosed || callBack?.leadId === leadId || (await fromCampaign({ leadId: leadId! }));
+    const opportunityAllowed = !opportunityClosed || callBack?.opportunityId === opportunityId || (await fromCampaign({ opportunityId: opportunityId! }));
+    // A lead they can open may still be called: an application, task or activity also names its opportunity, which
+    // may be closed to them. The call is then the lead's alone.
+    if (!opportunityAllowed && leadRecord) opportunityId = null;
+    else if (!leadAllowed || !opportunityAllowed) throw new AccessDeniedError("You can't call this record, because you don't have access to it. Ask an admin if you need it.", "CALL_RECORD_DENIED");
+  }
+  return { callBack, leadId, opportunityId, opportunity, leadRecord, closedLead };
+}
+
 // Everything a call needs before anything is logged or sent: the people, numbers and the request
 // builder. The real call and the Test-tab preview share it, so the preview is the request.
 async function prepareCall(user: TenantUser, settingRow: { id?: string; webhookToken?: string | null }, config: Record<string, any>, input: Record<string, unknown>) {
   const phoneCountry = await getTenantPhoneCountry(user.tenantId);
   const typedNumber = String(input.phoneNumber ?? input.toNumber ?? "").trim();
-  // Hidden phone numbers (16 Dec 2026): without a typed number the call is placed by record -- a
-  // call to call back (callLogId), else the lead's stored phone. The browser never sees the number.
-  // Loaded lazily: call-log-access imports crm.ts, which imports this module.
-  const callBack = !typedNumber && input.callLogId ? await (await import("@/lib/server/call-log-access")).getCallDialTargetForUser(user as any, String(input.callLogId)) : null;
-  const leadId = input.leadId ? String(input.leadId) : callBack?.leadId ?? null;
-  const opportunityId = input.opportunityId ? String(input.opportunityId) : callBack?.opportunityId ?? null;
-  // Reuses the same record-access-scoped lookups every other surface uses (OWN-scoped reps
-  // only see their own records) -- a raw tenant-only query would let a rep click-to-call any
-  // lead in the tenant regardless of ownership.
-  const lead: any = leadId ? await getLeadForTenant(user, leadId) : null;
-  const opportunity: any = opportunityId ? await getOpportunityForTenant(user, opportunityId) : null;
-  const leadRecord: any = lead ?? opportunity?.lead ?? null;
-  // Calling from an opportunity still has a lead: its id belongs in the log and the request.
-  const effectiveLeadId: string | null = leadRecord?.id ?? leadId ?? null;
-  const storedNumber = !typedNumber && !callBack?.number && effectiveLeadId ? await getLeadDialNumberForTenant(user, effectiveLeadId) : null;
+  const { callBack, leadId, opportunityId, opportunity, leadRecord, closedLead } = await callTarget(user, input, typedNumber);
+  // Calling from an opportunity still has a lead: its id belongs in the log and the request, and its Do not Call counts.
+  const effectiveLeadId: string | null = leadRecord?.id ?? closedLead?.id ?? leadId ?? null;
+  const storedNumber = typedNumber || callBack?.number || !effectiveLeadId ? null : closedLead ? closedLead.number : await getLeadDialNumberForTenant(user, effectiveLeadId);
   const phoneNumber = formatPhone(typedNumber || callBack?.number || storedNumber || "", "E164", phoneCountry);
   if (!phoneNumber) throw new Error("PHONE_NUMBER_REQUIRED");
-  const numberHidden = isLeadPhoneHiddenFor(user as any);
+  // Never told: a number hidden from them, nor one the server found on a lead they can't open. An opportunity's
+  // number is its own field (owner decision, 27 Dec 2026).
+  const ofOpportunity = !!opportunity && opportunity.leadId === effectiveLeadId;
+  const numberHidden = isLeadPhoneHiddenFor(user as any) || (!typedNumber && !!effectiveLeadId && !ofOpportunity && (!leadRecord || !canUseModule(user as any, "leads", "read")));
   const kind = telephonyProviderKind(config.provider);
   const agent = await resolveAgentForUser(user.tenantId!, config, user.id);
   const customerFormat = isPhoneFormat(config.phoneFormat) ? config.phoneFormat : "DASHED";
@@ -77,7 +137,7 @@ async function prepareCall(user: TenantUser, settingRow: { id?: string; webhookT
   // The lead carries the DIALLED number, not its stored phone: a rep may dial another number from the lead page.
   const buildRequest = async (callLogId: string): Promise<BuiltProviderRequest> => {
     const tokens = await buildTelephonyTokens(
-      { tenantId: user.tenantId!, lead: leadRecord ? { ...leadRecord, phone: phoneNumber } : { phone: phoneNumber }, opportunity, agent, ownerName, callerId, callLogId, callbackUrl, connectorApiKey: apiKey },
+      { tenantId: user.tenantId!, lead: leadRecord ? { ...leadRecord, phone: phoneNumber } : { ...(closedLead ? { id: closedLead.id } : {}), phone: phoneNumber }, opportunity, agent, ownerName, callerId, callLogId, callbackUrl, connectorApiKey: apiKey },
       { customerFormat, agentFormat },
     );
     return buildProviderRequest(template, tokens);

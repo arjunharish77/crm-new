@@ -46,9 +46,9 @@ beforeEach(() => {
 
 describe("who may open them", () => {
   it("follows the audience of each report", () => {
-    expect(allowed(people.counsellor)).toEqual(["task_productivity", "admissions_funnel"]);
-    expect(allowed(people.counsellorWithoutApplications)).toEqual(["task_productivity"]);
-    expect(allowed(people.manager)).toEqual(["task_productivity", "form_results", "admissions_funnel", "campaign_influence", "gamification_activity"]);
+    expect(allowed(people.counsellor)).toEqual(["task_productivity", "admissions_funnel", "close_reasons", "targets"]);
+    expect(allowed(people.counsellorWithoutApplications)).toEqual(["task_productivity", "close_reasons", "targets"]);
+    expect(allowed(people.manager)).toEqual(["task_productivity", "form_results", "admissions_funnel", "close_reasons", "campaign_influence", "gamification_activity", "targets"]);
     expect(allowed(people.managerWithoutApplications)).not.toContain("admissions_funnel");
     expect(allowed(people.leader)).toContain("partner_performance");
     expect(allowed(people.leader)).not.toContain("payout_disputes");
@@ -59,12 +59,13 @@ describe("who may open them", () => {
 
   it("refuses partner logins everything", () => expect(allowed(people.partner)).toEqual([]));
 
-  it.each(MORE_REPORT_KEYS.filter((key) => key !== "task_productivity" && key !== "admissions_funnel"))("%s is refused before anything is read", async (key) => {
+  it.each(MORE_REPORT_KEYS.filter((key) => !["task_productivity", "admissions_funnel", "close_reasons", "targets"].includes(key)))("%s is refused before anything is read", async (key) => {
     await expect(getMoreReportForTenant(people.counsellor, key)).rejects.toThrow("REPORT_ACCESS_DENIED");
     expect(db.query).not.toHaveBeenCalled();
   });
 
-  it.each(MORE_REPORT_KEYS)("%s is refused when its module is off", async (key) => {
+  // Targets belong to no module.
+  it.each(MORE_REPORT_KEYS.filter((key) => key !== "targets"))("%s is refused when its module is off", async (key) => {
     modules.assertTenantModule.mockRejectedValue(new Error("MODULE_DISABLED"));
     await expect(getMoreReportForTenant(people.admin, key)).rejects.toThrow("MODULE_DISABLED");
     expect(db.query).not.toHaveBeenCalled();
@@ -117,6 +118,33 @@ describe("opportunity titles in Opportunities reached by campaigns", () => {
       expect(titleOf(sql)).toBe("deal.title");
       expect(values).not.toContain("[name hidden]");
     }
+  });
+});
+
+describe("Why opportunities are won or lost", () => {
+  it("leaves out the opportunity types whose stage or closing date the role hides, and the owners when it hides those", async () => {
+    const read = async (user: any) => {
+      db.query.mockClear();
+      db.query.mockImplementation(async (sql: string) => (String(sql).includes('from "OpportunityType"') ? [{ id: "type-1" }, { id: "type-2" }] : String(sql).includes("grouping(") ? [{ all: 1, won: 1, lost: 0 }, { all: 0, ownerId: "u9", won: 1, lost: 0 }] : []));
+      const report = await getMoreReportForTenant(user, "close_reasons");
+      db.query.mockImplementation(async () => []);
+      const calls = db.query.mock.calls.filter(([sql]) => String(sql).includes("with closed as materialized"));
+      expect(calls).toHaveLength(4);
+      return { report, calls: calls.map(([sql, values]) => ({ sql: String(sql), values: values as unknown[] })) };
+    };
+    const open = await read(people.counsellor);
+    expect(open.report.people).toHaveLength(1);
+    for (const { sql } of open.calls) expect(sql).not.toMatch(/not \(deal\."opportunityTypeId" = any/);
+
+    const everyType = { ...people.counsellor, role: { permissions: { ...people.counsellor.role.permissions, fieldPermissions: { opportunities: { stageId: "hidden", ownerId: "hidden" } } } } };
+    const closed = await read(everyType);
+    expect(closed.report.people).toEqual([]);
+    for (const { sql, values } of closed.calls) {
+      expect(sql).toMatch(/not \(deal\."opportunityTypeId" = any\(\$\d+::text\[\]\)\)\) and deal\."opportunityTypeId" is not null/);
+      expect(values).toContainEqual(["type-1", "type-2"]);
+    }
+    const oneType = { ...people.counsellor, permissionTemplates: [{ permissions: { fieldPermissions: { "opportunity:type-2": { closedAt: "hidden" } } } }] };
+    for (const { values } of (await read(oneType)).calls) expect(values).toContainEqual(["type-2"]);
   });
 });
 
@@ -174,6 +202,18 @@ describe("what they show", () => {
   it("says when a list is cut short", () => {
     expect(show("task_productivity").notes).toContain("The list shows 1 of 60 overdue tasks.");
     expect(show("campaign_influence").notes).toContain("The list shows 1 of 70 opportunities.");
+  });
+
+  it("names the reasons, and says how many have none", () => {
+    const parts = show("close_reasons");
+    expect(tableOf(parts, "lost").rows.map((row: any) => row.cells.reason)).toEqual(["Fees too high", "No reason chosen"]);
+    expect(parts.figures.find((item: any) => item.label === "Most common reason lost")).toMatchObject({ value: "Fees too high", hint: "60 opportunities" });
+    expect(parts.notes).toEqual([expect.stringMatching(/^10 opportunities have no reason/), "The list shows 1 of 70 opportunities."]);
+    // Somebody who may not see who owns an opportunity gets no people and no owner column.
+    const { people: _people, records, ...rest } = MORE_REPORT_SAMPLES.close_reasons;
+    const closed = show("close_reasons", { ...rest, people: [], records: records.map(({ person: _person, personId: _id, team: _team, ...row }: any) => row) });
+    expect(tableOf(closed, "people")).toBeUndefined();
+    expect(tableOf(closed, "records").columns.map((column: any) => column.key)).not.toContain("person");
   });
 
   it("says what isn't recorded instead of guessing", () => {

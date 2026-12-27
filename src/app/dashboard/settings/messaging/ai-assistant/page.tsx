@@ -335,7 +335,7 @@ export default function AiAssistantSettingsPage() {
             )}
             <div className="grid min-w-0 gap-x-8 gap-y-3 lg:grid-cols-2">
                 <div className="min-w-0">
-                    <h2 className="mb-1 text-sm font-semibold">By module</h2>
+                    <h2 className="mb-1 text-sm font-semibold">By feature</h2>
                     <div className="text-sm">
                         {(usage.byModule ?? []).length === 0 ? <p className="text-muted-foreground">Nothing yet.</p> : null}
                         {(usage.byModule ?? []).map((row: any) => (

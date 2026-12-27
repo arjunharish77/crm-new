@@ -25,7 +25,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       return badRequest("A reassignment reason and target user are required");
     }
     if (error instanceof Error && error.message === "CASE_ASSIGNMENT_TARGET_NOT_FOUND") return badRequest("Target user not found");
-    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Service Desk module is disabled for this tenant");
+    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Service desk is not enabled for this workspace");
     return serverError("Failed to reassign case", error);
   }
 }

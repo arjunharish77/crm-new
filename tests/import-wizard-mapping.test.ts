@@ -121,7 +121,7 @@ describe("file checks", () => {
         expect(checkCsvText("a.csv", "Name,,Email\nA,b,c\n")).toMatchObject({ ok: false, error: expect.stringMatching(/Column 2 has no name/) });
         expect(checkCsvText("a.csv", "Name,Name\nA,B\n")).toMatchObject({ ok: false, error: expect.stringMatching(/both named "Name"/) });
         const ok = checkCsvText("a.csv", "﻿Name,Email\r\nAsha,\"a@x.io\"\r\n\r\nRavi,r@x.io\r\n");
-        expect(ok).toEqual({ ok: true, file: { fileName: "a.csv", headers: ["Name", "Email"], rows: [{ Name: "Asha", Email: "a@x.io" }, { Name: "Ravi", Email: "r@x.io" }] } });
+        expect(ok).toEqual({ ok: true, file: { fileName: "a.csv", headers: ["Name", "Email"], rows: [{ Name: "Asha", Email: "a@x.io" }, { Name: "Ravi", Email: "r@x.io" }], lines: [2, 4] } });
     });
 });
 

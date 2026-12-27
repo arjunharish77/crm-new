@@ -774,35 +774,6 @@ describe("communications connectors", () => {
       const { isPhoneOptedOut } = await import("@/lib/server/communications");
       expect(await isPhoneOptedOut("tenant-1", "LEAD", "lead-1")).toBe(false);
     });
-
-    it("suppressPhoneNumberForTenant normalizes whitespace and defaults reason to MANUAL", async () => {
-      queryOneMock.mockResolvedValueOnce({ id: "suppression-1", tenantId: "tenant-1", channel: "PHONE", address: "+919999999999", reason: "MANUAL" });
-      const { suppressPhoneNumberForTenant } = await import("@/lib/server/communications");
-      const row = await suppressPhoneNumberForTenant({ id: "admin-1", tenantId: "tenant-1" }, "+91 99999 99999");
-      expect(row.address).toBe("+919999999999");
-      expect(queryOneMock.mock.calls[0][1][2]).toBe("+919999999999");
-      expect(queryOneMock.mock.calls[0][1][3]).toBe("MANUAL");
-    });
-
-    it("suppressPhoneNumberForTenant throws when the number is blank", async () => {
-      const { suppressPhoneNumberForTenant } = await import("@/lib/server/communications");
-      await expect(suppressPhoneNumberForTenant({ id: "admin-1", tenantId: "tenant-1" }, "   ")).rejects.toThrow("RECIPIENT_REQUIRED");
-    });
-
-    it("listPhoneSuppressionsForTenant scopes the query to the tenant", async () => {
-      queryMock.mockResolvedValueOnce([{ id: "suppression-1" }]);
-      const { listPhoneSuppressionsForTenant } = await import("@/lib/server/communications");
-      const rows = await listPhoneSuppressionsForTenant({ id: "admin-1", tenantId: "tenant-1" });
-      expect(rows).toHaveLength(1);
-      expect(queryMock.mock.calls[0][1]).toEqual(["tenant-1"]);
-    });
-
-    it("removePhoneSuppressionForTenant scopes the delete to the tenant and PHONE channel", async () => {
-      executeMock.mockResolvedValueOnce([{ id: "deferred" }]);
-      const { removePhoneSuppressionForTenant } = await import("@/lib/server/communications");
-      await removePhoneSuppressionForTenant({ id: "admin-1", tenantId: "tenant-1" }, "suppression-1");
-      expect(executeMock.mock.calls[0][1]).toEqual(["suppression-1", "tenant-1"]);
-    });
   });
 
   describe("consent lawful basis and history", () => {

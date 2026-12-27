@@ -19,24 +19,40 @@ import { createServer } from "http";
 import { rm } from "fs/promises";
 import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
+import { runInWorkspace } from "../src/lib/db/tenant-context";
 import { encryptSecretAtRest } from "../src/lib/server/secret-encryption";
 import { plivoV3SignedString } from "../src/lib/server/plivo";
-import { createVoiceBot, updateVoiceBot } from "../src/lib/server/voice-bots";
-import { createLeadForTenant } from "../src/lib/repositories/leads-postgres";
-import { createAutomationForTenant, executeAutomationWorkflow } from "../src/lib/repositories/automations-postgres";
-import { createCallCampaignForTenant, getNextCampaignCallForAgent, updateCallCampaignForTenant } from "../src/lib/server/call-campaigns";
-import { saveVoiceProviderSettings } from "../src/lib/server/voice-providers";
+import { createVoiceBot as createVoiceBotNow, updateVoiceBot as updateVoiceBotNow } from "../src/lib/server/voice-bots";
+import { createLeadForTenant as createLeadForTenantNow } from "../src/lib/repositories/leads-postgres";
+import { createAutomationForTenant as createAutomationForTenantNow, executeAutomationWorkflow as executeAutomationWorkflowNow } from "../src/lib/repositories/automations-postgres";
+import { createCallCampaignForTenant as createCallCampaignForTenantNow, getNextCampaignCallForAgent as getNextCampaignCallForAgentNow, updateCallCampaignForTenant as updateCallCampaignForTenantNow } from "../src/lib/server/call-campaigns";
+import { saveVoiceProviderSettings as saveVoiceProviderSettingsNow } from "../src/lib/server/voice-providers";
 import { claimVoiceBotSession, endVoiceBotSession } from "../src/lib/server/voice-bot-sessions";
 import { dispatchVoiceBotCalls, processVoiceBotCall } from "../src/lib/server/voice-bot-calls";
 import { resetVoiceBotHealthCache } from "../src/lib/server/voice-bot-service";
 import { resolveLocalStoragePath } from "../src/lib/storage/file-storage";
 import { POST as plivoRoute } from "../src/app/api/integrations/telephony/plivo/[tenantId]/[action]/route";
+import { withTemporaryTenantRole } from "./lib/temporary-tenant-role";
 
 const require = createRequire(import.meta.url);
 const d = require("./db-utils.js");
 const PUBLIC_URL = "https://crm.smoke.invalid";
 const AUTH_TOKEN = "smoke-plivo-token";
 const OUR_NUMBER = "+918000000000";
+
+// What a signed-in person does runs in their workspace, as the server does it for a request; Plivo's callbacks, the bot
+// service and the worker are left to name their workspace themselves. So the checks also hold with row security on.
+const tenantId = randomUUID();
+const asRequest = <A extends unknown[], T>(run: (...args: A) => Promise<T>) => (...args: A) => runInWorkspace(tenantId, () => run(...args));
+const createVoiceBot = asRequest(createVoiceBotNow);
+const updateVoiceBot = asRequest(updateVoiceBotNow);
+const createLeadForTenant = asRequest(createLeadForTenantNow);
+const createAutomationForTenant = asRequest(createAutomationForTenantNow);
+const executeAutomationWorkflow = asRequest(executeAutomationWorkflowNow);
+const createCallCampaignForTenant = asRequest(createCallCampaignForTenantNow);
+const getNextCampaignCallForAgent = asRequest(getNextCampaignCallForAgentNow);
+const updateCallCampaignForTenant = asRequest(updateCallCampaignForTenantNow);
+const saveVoiceProviderSettings = asRequest(saveVoiceProviderSettingsNow);
 
 async function main() {
     for (const url of [d.directDatabaseUrl(), d.appDatabaseUrl()]) assert.ok(["localhost", "127.0.0.1"].includes(new URL(url).hostname), "Local database required");
@@ -86,7 +102,6 @@ async function main() {
         return realFetch(input, init);
     }) as typeof fetch;
 
-    const tenantId = randomUUID();
     const send = (action: string, query: Record<string, string>, form: Record<string, string>) => {
         const url = new URL(`/api/integrations/telephony/plivo/${tenantId}/${action}`, PUBLIC_URL);
         for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
@@ -285,6 +300,6 @@ async function main() {
     console.log(`Voice bot triggers smoke: ${checks} checks passed`);
 }
 
-main()
+withTemporaryTenantRole(main)
     .catch((error) => { console.error(error); process.exitCode = 1; })
     .finally(() => process.exit(process.exitCode ?? 0));

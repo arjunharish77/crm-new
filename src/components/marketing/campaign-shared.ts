@@ -1,5 +1,5 @@
 import { Mail, MessageSquareText, Send } from "lucide-react";
-import type { CampaignResults } from "@/lib/whatsapp/campaigns";
+import type { CampaignRecords, CampaignResults } from "@/lib/whatsapp/campaigns";
 
 // Shared by the message campaign pages and the Journeys & costs page.
 export type Channel = "EMAIL" | "WHATSAPP" | "SMS";
@@ -33,6 +33,10 @@ export type Campaign = {
     /** That campaign's figures, read from its chat messages. */
     whatsapp?: CampaignResults;
 };
+
+/** What a campaign can go to in this view: its leads tab, its opportunities tab, or either. */
+export const viewRecords = (view: { tabs?: Array<{ module?: unknown }> } | null | undefined): CampaignRecords[] =>
+    (["LEADS", "OPPORTUNITIES"] as const).filter((records) => (view?.tabs ?? []).some((tab) => String(tab?.module ?? "").toUpperCase() === records));
 
 export const CHANNELS: { value: Channel; label: string; icon: typeof Mail }[] = [
     { value: "EMAIL", label: "Email", icon: Mail },

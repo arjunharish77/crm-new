@@ -57,7 +57,7 @@ export async function campaignInfluence(env: MoreEnv) {
              count(*) filter (where influenced.at <= influenced."createdAt")::int as "createdAfter", count(*) filter (where influenced.clicked)::int as clicked
       from influenced join "MarketingCampaign" campaign on campaign.id = influenced."campaignId" and campaign."tenantId" = ${tenant}
       group by campaign.id, campaign.name, campaign.channel, campaign.engine`),
-    top.run(`${topText} select id, title, "ownerId", amount::float8 as amount, won, lost, "createdAt", "closedAt", campaigns, clicked from once order by amount desc nulls last, id limit ${limit}`),
+    top.runTitled(`${topText} select id, title, "ownerId", amount::float8 as amount, won, lost, "createdAt", "closedAt", campaigns, clicked from once order by amount desc nulls last, id limit ${limit}`),
   ]);
   const people = await loadPeople(env, [...groups, ...records].map((row) => row.ownerId));
   const { all: _all, ownerId: _owner, ...total } = groups.find((row) => Number(row.all) === 1) ?? { opportunities: 0, allOpportunities: 0 };

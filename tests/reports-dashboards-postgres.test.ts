@@ -304,6 +304,7 @@ describe("direct Postgres reports and dashboards", () => {
       queryMock
         .mockResolvedValueOnce([{ id: "opp-1", title: "Big Deal", ownerId: "user-1", leadId: null, stageId: null }]) // opportunities
         .mockResolvedValueOnce([{ id: "call-1", status: "completed", leadId: null, opportunityId: "opp-1", agentId: "user-3" }]) // telephonyCalls
+        .mockResolvedValueOnce([{ id: "opp-1" }]) // the opportunities of those calls this person can open
         .mockResolvedValueOnce([{ id: "case-1", subject: "Billing issue", typeId: "type-1", statusId: "status-1", priorityId: "prio-1", ownerId: "user-4", leadId: null, opportunityId: "opp-1" }]) // cases
         .mockResolvedValueOnce([{ id: "type-1", name: "Billing" }]) // caseTypes
         .mockResolvedValueOnce([{ id: "status-1", name: "Open", category: "OPEN" }]) // caseStatuses
@@ -334,8 +335,8 @@ describe("direct Postgres reports and dashboards", () => {
         "casePriority.name": "High",
       }]);
       expect(queryMock.mock.calls[1][0]).toContain('from "TelephonyCallLog"');
-      expect(queryMock.mock.calls[2][0]).toContain('from "Case"');
-      expect(queryMock.mock.calls[2][0]).toContain('"relatedLeadId" as "leadId"');
+      expect(queryMock.mock.calls[3][0]).toContain('from "Case"');
+      expect(queryMock.mock.calls[3][0]).toContain('"relatedLeadId" as "leadId"');
     });
 
     // Owner decision Q1 (23 Dec 2026): a case is for its owner, its queue's members, people who can

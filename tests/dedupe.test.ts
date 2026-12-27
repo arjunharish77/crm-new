@@ -84,7 +84,7 @@ describe("dedupe match rules", () => {
 describe("runDedupeScanForTenant", () => {
   beforeEach(() => {
     dbMocks.query.mockReset();
-    dbMocks.queryOne.mockReset();
+    dbMocks.queryOne.mockReset().mockResolvedValue({ id: "new" });
     dbMocks.execute.mockReset().mockResolvedValue(undefined);
   });
 
@@ -104,7 +104,7 @@ describe("runDedupeScanForTenant", () => {
     const result = await runDedupeScanForTenant(user, "LEAD");
 
     expect(result.candidatesFound).toBe(2);
-    const upsertCalls = dbMocks.execute.mock.calls.filter((c) => String(c[0]).includes('insert into "DedupeMatch"'));
+    const upsertCalls = dbMocks.queryOne.mock.calls.filter((c) => String(c[0]).includes('insert into "DedupeMatch"'));
     expect(upsertCalls).toHaveLength(2);
     expect(upsertCalls[0][1]).toContain("EXACT_EMAIL");
     expect(upsertCalls[1][1]).toContain("EXACT_PHONE");
@@ -115,11 +115,11 @@ describe("runDedupeScanForTenant", () => {
       if (sql.includes('select "ruleType", threshold from "DedupeMatchRule"')) {
         return Promise.resolve([{ ruleType: "FUZZY_NAME", threshold: 0.8 }]);
       }
-      if (sql.includes('select id, name, company from "Lead"')) {
+      if (sql.includes('as "group" from (')) {
         return Promise.resolve([
-          { id: "lead-1", name: "Jonathan Smith", company: "Acme Inc" },
-          { id: "lead-2", name: "Jonathon Smith", company: "Acme Inc" }, // near-identical, same company
-          { id: "lead-3", name: "Totally Different Person", company: "Acme Inc" },
+          { id: "lead-1", name: "Jonathan Smith", group: "acme inc" },
+          { id: "lead-2", name: "Jonathon Smith", group: "acme inc" }, // near-identical, same company
+          { id: "lead-3", name: "Totally Different Person", group: "acme inc" },
         ]);
       }
       return Promise.resolve([]);
@@ -128,7 +128,7 @@ describe("runDedupeScanForTenant", () => {
     const result = await runDedupeScanForTenant(user, "LEAD");
 
     expect(result.candidatesFound).toBe(1);
-    const upsertCall = dbMocks.execute.mock.calls.find((c) => String(c[0]).includes('insert into "DedupeMatch"'));
+    const upsertCall = dbMocks.queryOne.mock.calls.find((c) => String(c[0]).includes('insert into "DedupeMatch"'));
     expect(upsertCall?.[1][3]).toEqual(expect.arrayContaining(["lead-1", "lead-2"]));
   });
 
@@ -137,11 +137,11 @@ describe("runDedupeScanForTenant", () => {
       if (sql.includes('select "ruleType", threshold from "DedupeMatchRule"')) {
         return Promise.resolve([{ ruleType: "FUZZY_NAME", threshold: 0.8 }]);
       }
-      if (sql.includes('select id, title, "leadId" from "Opportunity"')) {
+      if (sql.includes('as "group" from (')) {
         return Promise.resolve([
-          { id: "opp-1", title: "Enterprise Deal", leadId: "lead-1" },
-          { id: "opp-2", title: "Enterprise Deall", leadId: "lead-1" },
-          { id: "opp-3", title: "Enterprise Deal", leadId: "lead-2" }, // different lead -- not compared
+          { id: "opp-1", name: "Enterprise Deal", group: "lead-1" },
+          { id: "opp-2", name: "Enterprise Deall", group: "lead-1" },
+          { id: "opp-3", name: "Enterprise Deal", group: "lead-2" }, // different lead -- not compared
         ]);
       }
       return Promise.resolve([]);
@@ -150,6 +150,13 @@ describe("runDedupeScanForTenant", () => {
     const result = await runDedupeScanForTenant(user, "OPPORTUNITY");
 
     expect(result.candidatesFound).toBe(1);
+  });
+
+  it("counts only what is new, and says when there is more to find", async () => {
+    dbMocks.query.mockImplementation((sql: string) => Promise.resolve(sql.includes('from "DedupeMatchRule"') ? [{ ruleType: "EXACT_EMAIL", threshold: null }] : [{ ids: ["a", "b"] }, { ids: ["c", "d"] }, { ids: ["e", "f"] }]));
+    expect(await runDedupeScanForTenant(user, "LEAD", 2)).toEqual({ candidatesFound: 2, more: true });
+    dbMocks.queryOne.mockResolvedValue(null); // in the queue already
+    expect(await runDedupeScanForTenant(user, "LEAD", 5)).toEqual({ candidatesFound: 0, more: false });
   });
 });
 

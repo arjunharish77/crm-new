@@ -36,6 +36,10 @@ In this example, Demo Counsellor 1 sees the records of Demo Counsellor 2, becaus
 
 ## Common questions
 
+### What does "Off for this workspace" mean?
+
+The person's role allows it, but the part of the CRM it belongs to is switched off for everybody. For example: a right for reports while Reports is off.
+
 ### Can I change something here?
 
 No. The page only shows. Links take you to the right setting.

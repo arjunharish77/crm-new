@@ -9,6 +9,8 @@ export interface AutomationWorkflow {
         maxStepsPerRun?: number;
         exitConditionLogic?: "AND" | "OR";
         exitConditions?: Array<Record<string, any>>;
+        /** Conditions and messages read the lead and the opportunity as they are now ("Use up-to-date details"). */
+        currentValues?: boolean;
     };
 }
 

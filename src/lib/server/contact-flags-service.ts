@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { blockedReasonLabel } from "@/lib/blocked-numbers";
 import { query, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
 import { writeAuditRow } from "@/lib/server/audit-write";
@@ -9,7 +10,7 @@ import { normalizeRecipientForHash } from "@/lib/server/comm-suppression";
 import { resetRecipientOptOutsForAddress } from "@/lib/server/comm-preferences";
 import { flagHistoryForLead, recipientOptedOut, recordFlagChanges, type FlagChangeRow } from "@/lib/server/contact-flags";
 import {
-  BULK_CONTACT_FLAGS_BATCH_SIZE, BULK_CONTACT_FLAGS_MAX, CONTACT_FLAGS, contactFlagsOf, parseContactFlagChanges,
+  BULK_CONTACT_FLAGS_BATCH_SIZE, BULK_CONTACT_FLAGS_MAX, CONTACT_FLAGS, contactFlagsOf, FLAG_FOR_CHANNEL, parseContactFlagChanges,
   type BulkSkipReason, type ContactFlag, type ContactFlagChanges, type ContactFlags,
 } from "@/lib/contact-flags";
 
@@ -116,6 +117,8 @@ export type ContactFlagsCard = {
   access: Record<ContactFlag, FieldAccess>;
   /** Active suppressions of the lead's email (reasons only) and the person's own unsubscribe. */
   email: { suppressedReasons: string[]; unsubscribed: boolean } | null;
+  /** The switches whose list of blocked numbers holds the lead's phone number, whatever the switch says. */
+  blocked: Partial<Record<ContactFlag, string>>;
   history: Array<{ id: string; flag: ContactFlag; newValue: boolean; source: string; sourceKind: string | null; actorUserId: string | null; viaEntityType: string | null; createdAt: string | null }>;
 };
 
@@ -127,8 +130,8 @@ export async function getContactFlagsCard(user: FlagUser, entityType: FlagEntity
   if (!leadId) throw new ContactFlagError("NOT_FOUND");
   const access = flagAccessFor(user);
   return withTransaction({ id: user.id, tenantId }, async tx => {
-    const lead = (await tx.query<{ email: string | null } & Partial<ContactFlags>>(
-      `select email, "doNotEmail", "doNotCall", "doNotSms", "doNotWhatsapp" from "Lead" where "tenantId" = $1 and id = $2`, [tenantId, leadId])).rows[0];
+    const lead = (await tx.query<{ email: string | null; phone: string | null } & Partial<ContactFlags>>(
+      `select email, phone, "doNotEmail", "doNotCall", "doNotSms", "doNotWhatsapp" from "Lead" where "tenantId" = $1 and id = $2`, [tenantId, leadId])).rows[0];
     if (!lead) throw new ContactFlagError("NOT_FOUND");
     const all = contactFlagsOf(lead);
     const flags: Partial<ContactFlags> = {};
@@ -141,10 +144,18 @@ export async function getContactFlagsCard(user: FlagUser, entityType: FlagEntity
            and ("expiresAt" is null or "expiresAt" > now()) order by reason`, [tenantId, recipient.hash])).rows.map(row => row.reason);
       email = { suppressedReasons: reasons, unsubscribed: await recipientOptedOut(tx, tenantId, recipient) };
     }
+    // A lead added again after a STOP reply or a privacy deletion has its switches off and is blocked all the same.
+    const blocked: ContactFlagsCard["blocked"] = {};
+    const digits = String(lead.phone ?? "").replace(/\D/g, "");
+    if (digits) for (const row of (await tx.query<{ channel: string; reason: string | null }>(
+      `select channel, reason from "CommunicationSuppression" where "tenantId" = $1 and channel in ('PHONE', 'SMS', 'WHATSAPP') and regexp_replace(address, '[^0-9]', '', 'g') = $2 order by "createdAt"`, [tenantId, digits])).rows) {
+      const flag = FLAG_FOR_CHANNEL[row.channel as keyof typeof FLAG_FOR_CHANNEL];
+      if (access[flag] !== "hidden") blocked[flag] = blockedReasonLabel(row.reason);
+    }
     const history = (await flagHistoryForLead(tx, tenantId, leadId, 20))
       .filter(row => access[row.flag] !== "hidden")
       .map(row => ({ id: row.id, flag: row.flag, newValue: row.newValue, source: row.source, sourceKind: sourceKindOf(row.sourceRef), actorUserId: row.actorUserId, viaEntityType: row.viaEntityType, createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : null }));
-    return { leadId, viaEntityType: entityType, flags, access, email, history };
+    return { leadId, viaEntityType: entityType, flags, access, email, blocked, history };
   });
 }
 

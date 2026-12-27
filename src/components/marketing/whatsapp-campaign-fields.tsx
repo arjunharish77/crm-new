@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatCount } from "@/lib/display/format";
-import { CAMPAIGN_PACE, campaignPace, LEFT_OUT_NOTE, META_BILLING_NOTE, sendingTime, type AudienceCheck } from "@/lib/whatsapp/campaigns";
+import { CAMPAIGN_PACE, campaignPace, LEFT_OUT_NOTE, leftOutNote, META_BILLING_NOTE, recordWord, sendingTime, type AudienceCheck, type CampaignRecords } from "@/lib/whatsapp/campaigns";
 import { templateOnNumber } from "@/lib/whatsapp/blanks";
 import { templateTitle } from "@/lib/whatsapp/chat-types";
 import { HIDDEN_PART_NOTE } from "@/lib/whatsapp/hidden-merge";
@@ -25,8 +25,9 @@ export type WhatsAppCampaignOptions = {
 
 /** What POST /marketing/audience/preview adds for a campaign through the account. */
 export type WhatsAppCheck = {
+    records?: CampaignRecords;
     check: AudienceCheck;
-    preview: { leadName: string | null; text: PreviewText; wouldGet: boolean; hiddenPart?: boolean } | null;
+    preview: { leadName: string | null; title?: string; text: PreviewText; wouldGet: boolean; hiddenPart?: boolean } | null;
     problems: string[]; notes: string[];
     from: { phone: string; name: string | null } | null;
     template: { name: string; language: string; category: string } | null;
@@ -92,7 +93,7 @@ export function WhatsAppCampaignMessage({ options, route, onRouteChange, pace, o
                     <div className="min-w-0 space-y-1">
                         <p className="text-sm font-medium">The message</p>
                         <Bubble label="The template" text={renderTemplate(template.components, Object.fromEntries(template.fields.map((field) => [field.key, field.from ? `[${field.from}]` : ""])), template.category)} />
-                        <p className="text-xs text-muted-foreground">{template.category === "MARKETING" ? "A marketing template." : "A utility template."} The Preview step shows it with a real lead&apos;s values.</p>
+                        <p className="text-xs text-muted-foreground">{template.category === "MARKETING" ? "A marketing template." : "A utility template."} The Preview step shows it with real values.</p>
                     </div>
                     <div className="min-w-0 space-y-1">
                         <p className="text-sm font-medium">What fills each blank</p>
@@ -136,6 +137,7 @@ export function WhatsAppCampaignMessage({ options, route, onRouteChange, pace, o
 export function WhatsAppAudienceCheck({ check, compact }: { check: WhatsAppCheck; compact?: boolean }) {
     const { total, checked, willGet, leftOut } = check.check;
     const left = leftOut.reduce((sum, item) => sum + item.count, 0);
+    const records = check.records ?? "LEADS";
     const time = sendingTime(willGet, check.pace);
     return (
         <div className="min-w-0 space-y-2 text-sm">
@@ -144,7 +146,7 @@ export function WhatsAppAudienceCheck({ check, compact }: { check: WhatsAppCheck
                 {check.from ? <><dt className="text-muted-foreground">Sends from</dt><dd className="min-w-0 break-words">{check.from.phone}{check.from.name ? ` · ${check.from.name}` : ""}</dd></> : null}
                 {check.template ? <><dt className="text-muted-foreground">Template</dt><dd className="min-w-0 break-words">{templateTitle(check.template.name)}</dd></> : null}
                 <dt className="text-muted-foreground">Will get it</dt>
-                <dd className="font-medium tabular-nums">{formatCount(willGet)} of {formatCount(checked)} lead{checked === 1 ? "" : "s"}{time ? `, over ${time} at ${formatCount(campaignPace(check.pace))} a minute` : ""}</dd>
+                <dd className="font-medium tabular-nums">{formatCount(willGet)} of {formatCount(checked)} {recordWord(records, checked === 1)}{time ? `, over ${time} at ${formatCount(campaignPace(check.pace))} a minute` : ""}</dd>
                 <dt className="text-muted-foreground">Left out</dt>
                 <dd className="min-w-0">
                     {left ? (
@@ -154,22 +156,24 @@ export function WhatsAppAudienceCheck({ check, compact }: { check: WhatsAppCheck
                     ) : "Nobody"}
                 </dd>
             </dl>
-            {checked < total ? <p className="text-xs text-muted-foreground">{formatCount(checked)} of {formatCount(total)} leads were checked.</p> : null}
+            {checked < total ? <p className="text-xs text-muted-foreground">{formatCount(checked)} of {formatCount(total)} {recordWord(records, false)} were checked.</p> : null}
             {check.notes.map((note) => <p key={note} className="text-xs text-muted-foreground">{note}</p>)}
-            {compact ? null : <p className="text-xs text-muted-foreground">{LEFT_OUT_NOTE}</p>}
+            {compact ? null : <p className="text-xs text-muted-foreground">{leftOutNote(records)}</p>}
             <p className="text-xs text-muted-foreground">{META_BILLING_NOTE}</p>
         </div>
     );
 }
 
-/** The template as one lead of the audience gets it. */
+/** The template as one lead or opportunity of the audience gets it. */
 export function WhatsAppLeadPreview({ check }: { check: WhatsAppCheck }) {
     const preview = check.preview;
-    if (!preview) return <p className="text-sm text-muted-foreground">Choose an audience with leads in it to see the message filled in.</p>;
+    if (!preview) return <p className="text-sm text-muted-foreground">Choose an audience with somebody in it to see the message filled in.</p>;
+    const one = recordWord(check.records ?? "LEADS", true);
+    const who = [preview.leadName, preview.title].filter(Boolean).join(" · ");
     return (
         <div className="min-w-0 space-y-1">
-            <p className="text-xs text-muted-foreground">{preview.wouldGet ? `As ${preview.leadName ?? "one lead of this audience"} gets it` : `${preview.leadName ?? "The first lead"} is left out; this is how far the message could be filled`}</p>
-            <Bubble label="Preview with a lead's values" text={preview.text} />
+            <p className="text-xs text-muted-foreground">{preview.wouldGet ? `As ${who || `one ${one} of this audience`} gets it` : `${who || `The first ${one}`} is left out; this is how far the message could be filled`}</p>
+            <Bubble label="Preview with real values" text={preview.text} />
             {preview.hiddenPart ? <p className="text-xs text-muted-foreground">{HIDDEN_PART_NOTE} The customer gets the real value.</p> : null}
         </div>
     );

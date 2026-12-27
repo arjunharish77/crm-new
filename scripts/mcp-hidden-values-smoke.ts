@@ -50,6 +50,11 @@ async function main() {
     const herDeal = await make.opportunity(rep, hers, "Linked deal", { amount: 20 });
     await make.activity(rep, hers, "Linked note", herDeal);
     const linkedTask = await make.task(rep, "Linked task", hers, new Date());
+    // One they have work on, and no opportunity.
+    const far = await make.lead(admin, "Yolanda Farr", "+919822200009", "yolanda@smoke.invalid", { company: "Farrcorp" });
+    await make.activity(rep, far, "Linked far note");
+    await make.task(rep, "Linked far task", far, new Date());
+    const notTheirs = /Zorbcorp|Zorbdeal|zorbina@|Yolanda|Farrcorp/i, hersPage = `/leads/${hers}`;
     const adminDeal = await make.opportunity(admin, hers, "Zorbdeal", { amount: 30 });
     await q(`update "Task" set "opportunityId" = $2 where id = $1`, [linkedTask, adminDeal]);
     const fields: Array<[string, string, string, string]> = [["pan", "PAN", "TEXT", "ABCDE1234F"], ["field_7", "Bank account number", "TEXT", "55667788"], ["alt", "Alternate mobile", "TEXT", "9811100011"], ["reach", "Reach", "PHONE", "9811100022"], ["city", "City", "TEXT", "Pune"], ["roll", "StudentId", "TEXT", "S-9811100033"]];
@@ -115,9 +120,12 @@ async function main() {
     // --- A linked record that isn't theirs ---
     for (const [name, args] of [["list_activities", {}], ["list_tasks", { status: "ANY" }], ["get_task", { taskId: linkedTask }], ["fetch", { id: `task:${linkedTask}` }], ["my_day", {}], ["my_todo", { show: "all" }], ["search", { query: "Linked" }], ["list_opportunities", {}], ["get_opportunity", { opportunityId: herDeal }]] as Array<[string, Record<string, unknown>]>) {
       const answer = await ask(pass, name, args);
-      check(answer.ok && /Linked/.test(answer.raw) && !/Zorb/i.test(answer.raw), `${name}: the colleague's lead isn't named: ${answer.text.slice(0, 900)}`);
+      check(answer.ok && /Linked/.test(answer.raw) && !notTheirs.test(answer.raw) && !answer.raw.includes(hersPage), `${name}: only the name of a colleague's lead they have an opportunity of: ${answer.text.slice(0, 900)}`);
     }
-    for (const [name, args] of SEARCHES) for (const word of ["Zorbina", "Zorbcorp", "zorbina@"]) check((await total(name, args(word))) === 0, `${name}: "${word}" finds nothing`);
+    for (const [name, args] of SEARCHES) for (const word of ["Yolanda", "Farrcorp", "Zorbcorp", "zorbina@"]) check((await total(name, args(word))) === 0, `${name}: "${word}" finds nothing`);
+    check((await total("list_opportunities", { search: "Zorbina" })) === 1 && (await total("list_leads", { search: "Zorbina" })) === 0, "their own opportunity is found by its student's name, the lead isn't");
+    const herRow = (await ask(pass, "get_opportunity", { opportunityId: herDeal })).data;
+    check(/"lead":\{"name":"Zorbina Kapoor"\}/.test(JSON.stringify(herRow)), `the student's name without an id: ${JSON.stringify(herRow).slice(0, 400)}`);
     check((await ask(pass, "list_activities", { leadId: lead })).data.activities.find((row: any) => row.id === said)?.lead?.id === lead, "their own lead is named");
 
     // The views, and what a change answers with.
@@ -126,19 +134,19 @@ async function main() {
     const view = await as(rep, () => createSavedViewForTenant(user, { name: "Values", module: "ACTIVITIES", filters: [], tabs } as any)) as any;
     for (const tab of tabs) {
       const answer = await ask(pass, "open_view_tab", { view: view.id, tab: tab.id });
-      check(answer.ok && /Linked/.test(answer.raw) && !/Zorb/i.test(answer.raw), `open_view_tab ${tab.id}: the colleague's lead isn't named: ${answer.text.slice(0, 900)}`);
+      check(answer.ok && /Linked/.test(answer.raw) && !notTheirs.test(answer.raw) && !answer.raw.includes(hersPage), `open_view_tab ${tab.id}: only the name of a colleague's lead they have an opportunity of: ${answer.text.slice(0, 900)}`);
     }
     const adminTask = await make.task(admin, "A secret errand", hers);
     const ownBlocker = await make.task(rep, "My first step");
     for (const blocker of [adminTask, ownBlocker]) await q(`insert into "TaskDependency" (id, "tenantId", "taskId", "blockedByTaskId") values ($1, $2, $3, $4)`, [randomUUID(), tenantId, linkedTask, blocker]);
     for (const [name, args] of [["get_task", { taskId: linkedTask }], ["fetch", { id: `task:${linkedTask}` }]] as Array<[string, Record<string, unknown>]>) {
       const answer = await ask(pass, name, args);
-      check(answer.ok && /My first step/.test(answer.raw) && /can't open/.test(answer.raw) && !/Zorb|errand/i.test(answer.raw) && !answer.raw.includes(adminTask), `${name}: a task it waits for that isn't open: ${answer.text}`);
+      check(answer.ok && /My first step/.test(answer.raw) && /can't open/.test(answer.raw) && !notTheirs.test(answer.raw) && !/errand/i.test(answer.raw) && !answer.raw.includes(adminTask), `${name}: a task it waits for that isn't open: ${answer.text}`);
     }
     await q(`delete from "TaskDependency" where "tenantId" = $1`, [tenantId]);
     for (const [name, args] of [["update_task", { taskId: linkedTask, title: "Linked task again" }], ["complete_task", { taskId: linkedTask }], ["update_opportunity", { opportunityId: herDeal, amount: 21 }]] as Array<[string, Record<string, unknown>]>) {
       const answer = await ask(pass, name, args);
-      check(answer.ok && /Linked/.test(answer.raw) && !/Zorb/i.test(answer.raw), `${name}: the answer doesn't name the colleague's lead: ${answer.text}`);
+      check(answer.ok && /Linked/.test(answer.raw) && !notTheirs.test(answer.raw), `${name}: the answer tells nothing else of the colleague's lead: ${answer.text}`);
     }
     // An application on the colleague's lead.
     const [catalog, university, program, stage] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
@@ -146,20 +154,20 @@ async function main() {
     await q(`insert into "University" (id, "tenantId", "catalogId", name) values ($1, $2, $3, 'Smoke university')`, [university, tenantId, catalog]);
     await q(`insert into "Program" (id, "tenantId", "universityId", name) values ($1, $2, $3, 'Smoke program')`, [program, tenantId, university]);
     await q(`insert into "ApplicationStage" (id, "tenantId", "programId", name) values ($1, $2, $3, 'New')`, [stage, tenantId, program]);
-    for (const [number, about] of [["APP-2026-000123", hers], ["APP-2026-000124", lead]]) await q(`insert into "Application" (id, "tenantId", "applicationNumber", "programId", "stageId", "leadId", "ownerId") values ($1, $2, $3, $4, $5, $6, $7)`, [randomUUID(), tenantId, number, program, stage, about, rep.id]);
+    for (const [number, about] of [["APP-2026-000123", far], ["APP-2026-000124", lead]]) await q(`insert into "Application" (id, "tenantId", "applicationNumber", "programId", "stageId", "leadId", "ownerId") values ($1, $2, $3, $4, $5, $6, $7)`, [randomUUID(), tenantId, number, program, stage, about, rep.id]);
     const applications = (await ask(pass, "search", { query: "APP-2026" })).data.results;
     check(applications.length === 2 && applications.some((row: any) => row.title === "APP-2026-000123" && row.detail === "Smoke program") && applications.some((row: any) => row.title === "APP-2026-000124" && /^Gita Rao .*Smoke program$/.test(row.detail)), `applications by number, the applicant named only where the lead is open: ${JSON.stringify(applications)}`);
-    check((await total("search", { query: "Zorbina" })) === 0 && (await ask(pass, "search", { query: "Gita" })).data.results.some((row: any) => row.type === "application"), "and found by the applicant only there");
-    check((await as(rep, () => searchTenantData(user, "Zorbina"))).applications.length === 0, "nor by the CRM's own search (27 Dec 2026)");
+    check((await total("search", { query: "Yolanda" })) === 0 && (await ask(pass, "search", { query: "Gita" })).data.results.some((row: any) => row.type === "application"), "and found by the applicant only there");
+    check((await as(rep, () => searchTenantData(user, "Yolanda"))).applications.length === 0, "nor by the CRM's own search (27 Dec 2026)");
 
     // A role without the Leads module, whatever its record access.
     const closedPass = (await connect(noLeads)).pass;
     for (const [name, args] of [["get_opportunity", { opportunityId: herDeal }], ["list_opportunities", {}], ["search", { query: "Linked" }], ["fetch", { id: `opportunity:${herDeal}` }], ["list_activities", {}], ["list_tasks", { status: "ANY" }]] as Array<[string, Record<string, unknown>]>) {
       const answer = await ask(closedPass, name, args);
-      check(answer.ok && /Linked/.test(answer.raw) && !/Zorbina|Zorbcorp|Gita Rao/i.test(answer.raw), `${name} without Leads: no lead is named: ${answer.text.slice(0, 900)}`);
+      check(answer.ok && /Linked/.test(answer.raw) && !/Zorbcorp|zorbina@|Yolanda|"lead":\{"id"/i.test(answer.raw), `${name} without Leads: only the names of their opportunities' students, no lead is opened: ${answer.text.slice(0, 900)}`);
     }
     for (const [name, args] of SEARCHES.filter(([name]) => name !== "list_leads")) {
-      const answer = await ask(closedPass, name, args("Zorbina"));
+      const answer = await ask(closedPass, name, args("Yolanda"));
       check(answer.ok && (answer.data.results ?? []).length === 0 && !answer.data.total, `${name} without Leads: a lead's name finds nothing: ${answer.text.slice(0, 500)}`);
     }
     // A template that hides the lead's name, with a role that sees its own records.

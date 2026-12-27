@@ -85,7 +85,7 @@ function run(sql: string, p: any[] = []): { rows: Row[]; rowCount: number } {
     return out([row]);
   }
   if (s.startsWith('insert into "MarketingCampaignVariant"')) return out([]);
-  if (s.startsWith('select 1 from "LeadList"')) return out(db.lists.filter(r => r.tenantId === p[0] && r.id === p[1]));
+  if (s.startsWith('select id from "LeadList"')) return out(db.lists.filter(r => r.tenantId === p[0] && r.id === p[1]));
   if (s.startsWith('select 1 from "SenderIdentity"')) return out([{ ok: 1 }]);
   const approval = approvalStatement(db, s, p);
   if (approval) return approval;
@@ -104,7 +104,8 @@ vi.mock("@/lib/db/transaction", () => ({
   },
 }));
 // Legacy inbox sources read through @/lib/db/query: none pending in these tests.
-vi.mock("@/lib/db/query", () => ({ query: vi.fn(async () => []), queryOne: vi.fn(async () => null), execute: vi.fn(async () => 0) }));
+// Reads on a campaign's own transaction (who can open its list) go to the stand-in above.
+vi.mock("@/lib/db/query", () => ({ query: vi.fn(async (sql: string, p: any[], tx?: unknown) => (tx ? run(sql, p).rows : [])), queryOne: vi.fn(async (sql: string, p: any[], tx?: unknown) => (tx ? run(sql, p).rows[0] ?? null : null)), execute: vi.fn(async () => 0) }));
 vi.mock("@/lib/server/audit-write", () => ({ writeAuditRow: vi.fn(async (_user: unknown, row: Row) => { db.audit.push(row); return "audit-id"; }) }));
 vi.mock("@/lib/server/notifications", () => ({ createUserNotification: vi.fn(async (input: Row) => { db.notifications.push(input); }) }));
 vi.mock("@/lib/server/module-entitlements", () => ({ isModuleEnabledForTenant: vi.fn(async () => true) }));

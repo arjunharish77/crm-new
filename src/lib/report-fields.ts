@@ -8,7 +8,7 @@ export const OBJECT_LABELS: Record<string, string> = {
     activity: "Activity", activityType: "Activity type", activityCreator: "Logged by", assignmentLog: "Assignment", assignedTo: "Assigned to",
     task: "Task", taskOwner: "Task owner", telephonyCall: "Call", telephonyAgent: "Person on the call",
     case: "Case", caseType: "Case type", caseStatus: "Case status", casePriority: "Case priority", caseOwner: "Case owner",
-    commissionLedger: "Commission entry", partner: "Partner", payout: "Payout", communication: "Message", journeyEnrollment: "Journey", recordScore: "Score",
+    commissionLedger: "Commission entry", partner: "Partner", payout: "Payout", communication: "Message", journeyEnrollment: "Journey", recordScore: "Score", target: "Result of a target",
 };
 
 const FIELD_LABELS: Record<string, string> = {
@@ -18,6 +18,7 @@ const FIELD_LABELS: Record<string, string> = {
     firstResponseDueAt: "First response due", resolutionDueAt: "Resolution due", resolvedAt: "Resolved on", closedAt: "Closed on", entryType: "Kind of entry", baseAmount: "Amount it is based on", commissionAmount: "Commission",
     triggerEvent: "Earned when", totalCommissionAmount: "Total commission", approvedAt: "Approved on", paidAt: "Paid on", sentAt: "Sent on", enrolledAt: "Added on", exitedAt: "Left on", exitReason: "Reason for leaving",
     fitScore: "Fit score", conversionProbability: "Chance to convert", winProbability: "Chance to win", stallRisk: "Risk of stalling", scoreBand: "Score band", calculatedAt: "Scored on", entityType: "Record type", recipient: "Sent to", category: "Kind", level: "Level",
+    who: "Person or team", kind: "Person or team result", period: "Week or month", periodType: "Weekly or monthly", startDate: "Starts on", value: "Result", goal: "Number to reach", sharePercent: "Share reached, %", isReached: "Is reached", isFinal: "Is final",
 };
 
 export function formatFieldLabel(field: string) {

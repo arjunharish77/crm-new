@@ -12,6 +12,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { IMPORT_STATUS_CLASSNAMES } from "./integrations-shared";
 import type { IntegrationsSettings } from "./use-integrations-settings";
 import { downloadImportReport } from "@/components/imports/download-report";
+import { UndoImportButton } from "@/components/imports/undo-import";
+import { canUndoImport } from "@/lib/import-undo";
+import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { plainStatus } from "@/lib/display/labels";
 import { humanizeEnum } from "@/lib/display/status";
 
@@ -19,7 +22,7 @@ const FINISHED_IMPORT_STATUSES = new Set(['COMPLETED', 'COMPLETED_WITH_ERRORS', 
 
 // The "imports" section of Settings › Integrations.
 export function ImportsSection({ s }: { s: IntegrationsSettings }) {
-    const { imports, sectionState, setIsImportOpen, handleCancelImportJob, handleApproveImportJob, handleRejectImportJob } = s;
+    const { imports, fetchImports, sectionState, setIsImportOpen, handleCancelImportJob, handleApproveImportJob, handleRejectImportJob } = s;
     const [downloadingId, setDownloadingId] = useState<string | null>(null);
     const handleDownloadReport = async (jobId: string) => {
         setDownloadingId(jobId);
@@ -56,7 +59,7 @@ export function ImportsSection({ s }: { s: IntegrationsSettings }) {
 
                     {/* The list is read when this tab is first opened: until it answers, rows stand in (not "No imports yet"). */}
                     {imports.length === 0 && sectionState.imports === 'loading' ? (
-                        <TableSkeleton rows={4} columns={7} hasToolbar={false} />
+                        <TableSkeleton rows={4} columns={10} hasToolbar={false} />
                     ) : imports.length === 0 ? (
                         <div className="rounded-lg border bg-card"><EmptyState variant="inline" title="No imports yet" description="Imports you run show here with their results." /></div>
                     ) : (
@@ -64,7 +67,9 @@ export function ImportsSection({ s }: { s: IntegrationsSettings }) {
                             <Table exportName="Imports">
                                 <TableHeader>
                                     <TableRow>
+                                        <TableHead>File</TableHead>
                                         <TableHead>Records</TableHead>
+                                        <TableHead>Date</TableHead>
                                         <TableHead>Status</TableHead>
                                         <TableHead>Created</TableHead>
                                         <TableHead>Updated</TableHead>
@@ -77,9 +82,12 @@ export function ImportsSection({ s }: { s: IntegrationsSettings }) {
                                 <TableBody>
                                     {imports.map((job) => (
                                         <TableRow key={job.id}>
+                                            <TableCell><span className="block max-w-48 truncate" title={job.filePath ?? undefined}>{job.filePath || '—'}</span></TableCell>
                                             <TableCell>{humanizeEnum(job.module)}</TableCell>
+                                            <TableCell className="whitespace-nowrap">{formatWorkspaceDateTime(job.createdAt)}</TableCell>
                                             <TableCell>
                                                 <Badge variant="outline" className={IMPORT_STATUS_CLASSNAMES[job.status]}>{plainStatus(job.status)}</Badge>
+                                                {job.stats?.undone ? <div className="mt-0.5 whitespace-nowrap text-xs text-muted-foreground">{job.stats.undone.toLocaleString('en-IN')} undone</div> : null}
                                             </TableCell>
                                             <TableCell>{job.stats?.created ?? 0}</TableCell>
                                             <TableCell>{job.stats?.updated ?? 0}</TableCell>
@@ -104,6 +112,7 @@ export function ImportsSection({ s }: { s: IntegrationsSettings }) {
                                                         Report
                                                     </Button>
                                                 )}
+                                                {canUndoImport(job) && <UndoImportButton jobId={job.id} onDone={fetchImports} />}
                                             </TableCell>
                                         </TableRow>
                                     ))}

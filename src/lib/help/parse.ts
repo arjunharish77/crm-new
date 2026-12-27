@@ -17,6 +17,7 @@
 //   - A bullet
 //   > Tip: / Note: / Important:
 //   | A | table |
+//   ```                                  (an example to copy: a block of code, for developers' pages)
 //   **bold** for names on the screen, `code` for something to type, [text](section/slug)
 
 export type HelpInline = { kind: "text" | "bold" | "code"; text: string } | { kind: "link"; text: string; to: string };
@@ -25,6 +26,7 @@ export type HelpBlock =
   | { kind: "paragraph"; text: HelpInline[] }
   | { kind: "list"; ordered: boolean; items: HelpBlock[][] }
   | { kind: "callout"; tone: "tip" | "note" | "important"; text: HelpInline[] }
+  | { kind: "code"; text: string }
   | { kind: "table"; head: HelpInline[][]; rows: HelpInline[][][] }
   | { kind: "image"; id: string; alt: string; shot?: { src: string; width: number; height: number; marks?: number } };
 
@@ -62,7 +64,7 @@ const ITEM = /^(?:(\d+)\.|-)\s+(.*)$/;
 function parseBlocks(lines: string[], ids: Set<string>): HelpBlock[] {
   const blocks: HelpBlock[] = [];
   let at = 0;
-  const startsBlock = (line: string) => /^(#{1,6}\s|>|\||!\[)/.test(line) || ITEM.test(line);
+  const startsBlock = (line: string) => /^(#{1,6}\s|>|\||!\[|```)/.test(line) || ITEM.test(line);
   while (at < lines.length) {
     const line = lines[at];
     if (!line.trim()) { at += 1; continue; }
@@ -87,6 +89,13 @@ function parseBlocks(lines: string[], ids: Set<string>): HelpBlock[] {
       const tone = whole.match(/^(Tip|Note|Important):\s*/);
       if (!tone) throw new Error(`Start a box with Tip:, Note: or Important: "${whole.slice(0, 80)}"`);
       blocks.push({ kind: "callout", tone: tone[1].toLowerCase() as "tip" | "note" | "important", text: parseInline(whole.slice(tone[0].length)) });
+      continue;
+    }
+    if (line.startsWith("```")) {
+      const end = lines.indexOf("```", at + 1);
+      if (line !== "```" || end < 0) throw new Error("A block of code starts and ends with a line of three backticks only");
+      blocks.push({ kind: "code", text: lines.slice(at + 1, end).join("\n") });
+      at = end + 1;
       continue;
     }
     if (line.startsWith("|")) {

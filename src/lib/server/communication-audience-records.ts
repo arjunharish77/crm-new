@@ -183,8 +183,20 @@ export async function hydrateLeads(tx: Queryable, user: AudienceUser, ids: reado
 }
 
 /**
+ * The leads behind opportunities the owner can see. Their address is the opportunity's own (owner decision,
+ * 27 Dec 2026): read live, whether or not the owner could open the lead. Deleted and merged leads have none.
+ */
+async function leadsOfOpportunities(tx: Queryable, tenantId: string | null | undefined, ids: readonly string[]): Promise<Map<string, { email: string | null; activityAt: string | null }>> {
+  if (!ids.length || !tenantId) return new Map();
+  const rows = (await tx.query<{ id: string; email: string | null; updatedAt: unknown }>(
+    `select id::text as id, email, "updatedAt" from "Lead" where "tenantId" = $1 and "deletedAt" is null and "mergedIntoId" is null and id = any($2::text[])`, [tenantId, [...new Set(ids)]])).rows;
+  return new Map(rows.map(row => [row.id, { email: row.email ?? null, activityAt: iso(row.updatedAt) }]));
+}
+
+/**
  * Candidates for a page of record ids: visibility, address, activity and (opportunities) the per-type
- * field-permission check. A record that disappeared or left the owner's access is NOT_VISIBLE.
+ * field-permission check. A record that disappeared or left the owner's access is NOT_VISIBLE; for an
+ * opportunity that is the opportunity's own access, never its lead's.
  */
 export async function hydrateCandidates(tx: Queryable, user: AudienceUser, module: AudienceRecordModule, ids: readonly string[], refs: readonly AudienceFieldRef[], knownLeads?: Map<string, { email: string | null; updatedAt: unknown }>): Promise<AudienceCandidate[]> {
   if (!ids.length) return [];
@@ -203,7 +215,7 @@ export async function hydrateCandidates(tx: Queryable, user: AudienceUser, modul
   const opportunities = new Map((await tx.query<{ id: string; leadId: string; opportunityTypeId: string | null; updatedAt: unknown }>(
     `select id::text as id, "leadId"::text as "leadId", "opportunityTypeId", "updatedAt" from "Opportunity" ${where.sql}
        and "deletedAt" is null and id::text = any($${values.length}::text[])`, values)).rows.map(row => [row.id, row]));
-  const leads = await hydrateLeads(tx, user, [...opportunities.values()].map(row => row.leadId));
+  const leads = await leadsOfOpportunities(tx, user.tenantId, [...opportunities.values()].map(row => row.leadId));
   const typeAccess = new Map<string, Record<string, string>>();
   const accessFor = (typeId: string | null) => {
     const key = typeId ?? "";

@@ -22,6 +22,7 @@ import { formFieldType } from '@/lib/custom-field-types';
 import { useRecordAccess } from '@/hooks/use-record-access';
 import { statusDisplay } from '@/lib/display/status';
 import { storageGet } from '@/lib/storage';
+import { pickableTypes } from '@/lib/type-choices';
 
 interface OpportunityFormProps {
     initialData?: any;
@@ -39,9 +40,12 @@ const LAST_TYPE_KEY = 'unnatify.opportunities.selectedTypeId';
 export function newOpportunityDefaults(types: OpportunityType[], initialData: Record<string, any> | undefined, lastTypeId: string | null): Record<string, any> {
     const type = types.find((item) => item.id === initialData?.opportunityTypeId)
         ?? (initialData?.opportunityTypeId ? undefined : types.length === 1 ? types[0] : types.find((item) => item.id === lastTypeId));
+    // A type that isn't offered (closed, or not theirs to create) would be saved without being seen.
+    const unavailable = !type && !!initialData?.opportunityTypeId;
     return {
         priority: 'MEDIUM',
         ...initialData,
+        ...(unavailable ? { opportunityTypeId: '', stageId: '' } : {}),
         ...(type ? { opportunityTypeId: type.id, stageId: initialData?.stageId || type.stages?.[0]?.id || '' } : {}),
     };
 }
@@ -55,12 +59,13 @@ export function newOpportunityDefaults(types: OpportunityType[], initialData: Re
 export function OpportunityForm({ initialData, onSuccess, onCancel }: OpportunityFormProps) {
     const [allTypes, setTypes] = useState<OpportunityType[]>([]);
     const [selectedType, setSelectedType] = useState<OpportunityType | null>(null);
-    // Only the types the person may create (new) or edit (existing) are offered; an existing
-    // record's own type always stays in the list (21 Dec 2026).
+    // Only the types the person may create (new) or edit (existing) are offered, and no closed ones; an
+    // existing record's own type always stays in the list (21 and 27 Dec 2026).
     const { can } = useRecordAccess();
     const types = useMemo(() => {
         const action = initialData?.id ? 'edit' : 'create';
-        return allTypes.filter((type) => type.id === initialData?.opportunityTypeId || can('opportunities', action, type.id));
+        const own = initialData?.id ? initialData.opportunityTypeId : null;
+        return pickableTypes(allTypes, own).filter((type) => type.id === own || can('opportunities', action, type.id));
     }, [allTypes, can, initialData?.id, initialData?.opportunityTypeId]);
 
     // The form's fields: built-in and workspace custom fields, plus the chosen type's own fields.

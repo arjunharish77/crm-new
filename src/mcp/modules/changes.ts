@@ -178,14 +178,14 @@ export const changesModule: McpModule = {
         const row = await ownOpportunity(user, input.opportunityId);
         assertMayChangeFields(user, "OPPORTUNITY", Object.keys(changes), row.opportunityTypeId);
         await assertCustomFields(user, "OPPORTUNITY", input.customFields, row.opportunityTypeId);
-        if (!(await updateOpportunityForTenant(user, input.opportunityId, changes))) throw new Error("OPPORTUNITY_NOT_FOUND");
+        if (!(await updateOpportunityForTenant(user, input.opportunityId, changes, { stageRules: true }))) throw new Error("OPPORTUNITY_NOT_FOUND");
         return opportunityAnswer(context, input.opportunityId, "The opportunity was changed.");
       },
     }),
     defineTool({
       name: "move_opportunity_stage",
       title: "Move an opportunity to another stage",
-      description: "Moves one opportunity to another stage of its own type. A closed stage (won or lost) needs a reason, which is kept in its history; ask the person for it.",
+      description: "Moves one opportunity to another stage of its own type. A closed stage (won or lost) needs a reason, which is kept in its history; ask the person for it. Where list_opportunity_types gives reasons for the stage, use one of those words for word. If the answer says fields have to be filled in first, ask for them and use update_opportunity.",
       version: 1, level: "everyday", callers: EVERYONE, permission: { module: "opportunities", need: "write" },
       input: z.strictObject({ opportunityId: recordId("opportunity"), stageId: plainId("A stage's id from list_opportunity_types"), reason: text(1_000, "Why it was won or lost").optional() }),
       async run(context, input) {
@@ -196,7 +196,7 @@ export const changesModule: McpModule = {
         if (!stage) throw new ToolError("Nothing was changed: that stage doesn't belong to this opportunity's type.");
         if (row.stageId === stage.id) throw new ToolError("The opportunity is already in that stage.");
         if (stage.isClosed && !input.reason) throw new ToolError(`Nothing was changed: "${stage.name}" closes the opportunity, so a reason is needed.`);
-        if (!(await updateOpportunityForTenant(user, input.opportunityId, { stageId: stage.id, stageChangeNote: input.reason }))) throw new Error("OPPORTUNITY_NOT_FOUND");
+        if (!(await updateOpportunityForTenant(user, input.opportunityId, { stageId: stage.id, stageChangeNote: input.reason }, { stageRules: true }))) throw new Error("OPPORTUNITY_NOT_FOUND");
         return opportunityAnswer(context, input.opportunityId, `Moved to ${stage.name}.`);
       },
     }),

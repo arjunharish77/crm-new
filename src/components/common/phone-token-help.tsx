@@ -29,11 +29,13 @@ export const MARKETPLACE_PHONE_FIELD_LABELS: Record<string, string> = {
 
 export type PhoneTokenHelpRow = { token: string; description: string; example: string };
 
-export function PhoneTokenHelp({ context, customPhoneFields, extraRows, onInsert, defaultOpen = false, className }: {
+export function PhoneTokenHelp({ context, customPhoneFields, extraRows, title = "Phone tokens", onInsert, defaultOpen = false, className }: {
   context: PhoneTokenContext;
   customPhoneFields?: PhoneTokenHelpField[];
   /** Other merge fields (not phone numbers), listed above the phone rows. */
   extraRows?: PhoneTokenHelpRow[];
+  /** The heading, when the list holds more than phone numbers. */
+  title?: string;
   onInsert?: (token: string) => void;
   defaultOpen?: boolean;
   className?: string;
@@ -44,7 +46,8 @@ export function PhoneTokenHelp({ context, customPhoneFields, extraRows, onInsert
   const rows = phoneTokenHelp(context, customPhoneFields ?? []);
   const current = [...(extraRows ?? []), ...rows.filter(row => !row.alias)];
   const older = rows.filter(row => row.alias);
-  const note = ESCAPING_NOTE[context];
+  // In a message the values go in as they are.
+  const note = context === "automation" && extraRows ? undefined : ESCAPING_NOTE[context];
 
   async function copy(token: string) {
     try { await navigator.clipboard.writeText(token); setCopied(token); setTimeout(() => setCopied(value => value === token ? null : value), 1500); } catch { /* clipboard unavailable: nothing to do */ }
@@ -68,11 +71,11 @@ export function PhoneTokenHelp({ context, customPhoneFields, extraRows, onInsert
 
   return <div className={cn("min-w-0 rounded-xl border bg-card", className)}>
     <button type="button" className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl px-3 text-left text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(value => !value)}>
-      <span>Phone tokens</span><ChevronDown aria-hidden className={cn("size-4 shrink-0 transition-transform", open && "rotate-180")} />
+      <span>{title}</span><ChevronDown aria-hidden className={cn("size-4 shrink-0 transition-transform", open && "rotate-180")} />
     </button>
     {open && <div id={panelId} className="min-w-0 space-y-3 border-t px-3 py-3">
       {note && <p className="text-xs text-muted-foreground">{note}</p>}
-      {renderTable(current, "Phone tokens", true)}
+      {renderTable(current, title, true)}
       {older.length > 0 && <div className="space-y-1.5">
         <p className="text-xs font-medium">Older names (still work)</p>
         {renderTable(older, "Older names (still work)", false)}

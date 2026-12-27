@@ -165,6 +165,19 @@ export async function syncTimeline(client: Queryable, tenantId: string, conversa
         and (a.outcome is distinct from ${TIMELINE_STATUS_SQL} or a."createdAt" is distinct from m."occurredAt")`, [tenantId, conversationId, waiting ? null : touched ?? null]);
 }
 
+/**
+ * A message sent from an opportunity shows in that opportunity's Activity tab as well (owner, 27 Dec 2026: only
+ * what was sent from it; an answer doesn't say which one it is about). Its entry then has both records. Call
+ * syncTimeline first: it makes the entry.
+ */
+export async function showOnOpportunity(client: Queryable, conversation: Conversation, messageId: string, opportunityId: string | null | undefined) {
+  if (!opportunityId || !conversation.leadId) return;
+  await client.query(
+    `update "Activity" a set "opportunityId" = o.id from public."WhatsAppMessage" m, "Opportunity" o
+      where m."tenantId" = $1 and m.id = $2 and a."tenantId" = $1 and a.id = m."activityId" and a."opportunityId" is null
+        and o."tenantId" = $1 and o.id = $3 and o."leadId" = $4 and o."deletedAt" is null and o."mergedIntoId" is null`, [conversation.tenantId, messageId, opportunityId, conversation.leadId]);
+}
+
 /** Whose chat it is (W3): the lead's owner, or every workspace admin when there is no active owner. */
 export async function chatRecipients(client: Queryable, tenantId: string, leadId: string | null): Promise<string[]> {
   const active = `u."tenantId" = $1 and u."deletedAt" is null and coalesce(u.status, 'ACTIVE') = 'ACTIVE'`;
@@ -173,8 +186,11 @@ export async function chatRecipients(client: Queryable, tenantId: string, leadId
   return (await client.query<{ id: string }>(`select u.id from "User" u join "Role" r on r.id = u."roleId" where ${active} and ${TENANT_ADMIN_ROLE_SQL}`, [tenantId])).rows.map((row) => row.id);
 }
 
-/** One unread notification per chat and person: a run of messages rings once. No message text in it. */
-export async function notifyNewMessage(client: Queryable, conversation: Conversation, userIds: string[]) {
+/**
+ * One unread notification per chat and person: a run of messages rings once. No message text in it.
+ * `opportunityId`: for someone who has the chat through an opportunity, the record it points to.
+ */
+export async function notifyNewMessage(client: Queryable, conversation: Conversation, userIds: string[], opportunityId?: string | null) {
   const lead = conversation.leadId ? (await client.query<{ name: string | null }>(`select name from "Lead" where "tenantId" = $1 and id = $2`, [conversation.tenantId, conversation.leadId])).rows[0] : null;
   const from = lead?.name || conversation.contactName || "someone who isn't a lead yet";
   for (const userId of userIds) {
@@ -184,7 +200,7 @@ export async function notifyNewMessage(client: Queryable, conversation: Conversa
     if (waiting) continue;
     await createUserNotification({
       tenantId: conversation.tenantId, userId, category: "COMMUNICATIONS", title: "New WhatsApp message", message: `From ${from}`,
-      data: { type: "WHATSAPP_MESSAGE", conversationId: conversation.id, ...(conversation.leadId ? { entityType: "LEAD", entityId: conversation.leadId } : {}) },
+      data: { type: "WHATSAPP_MESSAGE", conversationId: conversation.id, ...(opportunityId ? { entityType: "OPPORTUNITY", entityId: opportunityId, leadId: conversation.leadId } : conversation.leadId ? { entityType: "LEAD", entityId: conversation.leadId } : {}) },
     }, client);
   }
 }
@@ -192,5 +208,11 @@ export async function notifyNewMessage(client: Queryable, conversation: Conversa
 /** Tells open screens that a chat changed (delivered when the transaction commits; carries no content). */
 export async function signalChat(client: Queryable, conversation: Pick<Conversation, "id" | "tenantId" | "leadId">, userIds: string[] = []) {
   for (const entityId of [conversation.id, "inbox", ...userIds.map((id) => `user:${id}`)]) await signalRecordChanged(client, { tenantId: conversation.tenantId, entityType: "WHATSAPP", entityId });
-  if (conversation.leadId) await signalRecordChanged(client, { tenantId: conversation.tenantId, entityType: "LEAD", entityId: conversation.leadId });
+  if (!conversation.leadId) return;
+  await signalRecordChanged(client, { tenantId: conversation.tenantId, entityType: "LEAD", entityId: conversation.leadId });
+  // The opportunities its latest messages were sent from show how far those got.
+  const shown = (await client.query<{ id: string }>(
+    `select distinct a."opportunityId" as id from (select "activityId" from public."WhatsAppMessage" where "conversationId" = $2 order by "occurredAt" desc, id desc limit 50) m
+       join "Activity" a on a.id = m."activityId" and a."tenantId" = $1 where a."opportunityId" is not null`, [conversation.tenantId, conversation.id])).rows;
+  for (const { id } of shown) await signalRecordChanged(client, { tenantId: conversation.tenantId, entityType: "OPPORTUNITY", entityId: id });
 }

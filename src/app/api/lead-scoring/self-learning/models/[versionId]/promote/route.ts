@@ -18,7 +18,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ ver
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden("Only admins can do this");
-    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Predictive Scoring module is disabled for this tenant");
+    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Predictive scoring is not enabled for this workspace");
     if (error instanceof Error && error.message === "SCORING_MODEL_VERSION_NOT_FOUND") return badRequest("Model version not found");
     if (error instanceof Error && error.message === "SCORING_MODEL_NOT_FOUND") return badRequest("Model not found");
     return serverError("Failed to promote scoring model version", error);

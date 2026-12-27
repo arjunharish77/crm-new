@@ -177,10 +177,11 @@ export class CallSql {
   get people() { return this.once("people", this.env.people, "text[]"); }
 
   has(name: string) { return this.names.has(name); }
-  add(name: string, sql: string) {
+  /** `whole`: worked out before anything is picked from it, so a list's condition can't undo its full joins. */
+  add(name: string, sql: string, options: { whole?: boolean } = {}) {
     if (this.names.has(name)) return;
     this.names.add(name);
-    this.sets.push(`${name} as (${sql})`);
+    this.sets.push(`${name} as ${options.whole ? "materialized " : ""}(${sql})`);
   }
   run<T extends Record<string, any>>(select: string) {
     return query<T>(this.sets.length ? `with ${this.sets.join(",\n")}\n${select}` : select, this.values);
@@ -310,13 +311,18 @@ export class CallSql {
 
   // Everyone's calls and dispositions, whoever is asking: whether a lead was called, or a promise
   // kept, is a fact about the lead. Only what is counted from them reaches the viewer.
+  // PostgreSQL knows nothing yet about the rows of a workspace that has just imported a lot. It then
+  // takes every set for one row and compares everything with everything: minutes for 50,000 leads. A full
+  // join can only be hashed or merged; the `coalesce` in each `where` drops the rows only the other
+  // side has, in a way PostgreSQL doesn't turn back into a left join (27 Dec 2026).
+  private get deals() { return `(select id, "leadId" from "Opportunity" where "tenantId" = ${this.tenant})`; }
   private addPersonCalls() {
     this.add("person_calls", `
       select c.id::text as id, coalesce(c."leadId"::text, o."leadId") as lead, c."startedAt" as at, ${CALL_SQL.incoming} as incoming, ${CALL_SQL.connected} as connected,
              case when ${CALL_SQL.incoming} then c."fromNumber" else c."toNumber" end as number
-      from "TelephonyCallLog" c
-      left join "Opportunity" o on o.id = c."opportunityId"::text and o."tenantId" = c."tenantId"
-      where c."tenantId" = ${this.tenant} and ${CALL_SQL.person}`);
+      from (select c.* from "TelephonyCallLog" c where c."tenantId" = ${this.tenant} and ${CALL_SQL.person}) c
+      full join ${this.deals} o on o.id = c."opportunityId"::text
+      where coalesce(c.id::text, '') <> ''`);
   }
   // Someone tried to reach the lead or spoke to them. A missed incoming call is neither.
   private addContacts() {
@@ -325,8 +331,8 @@ export class CallSql {
       select lead, at, false as noted from person_calls where lead is not null and (connected or not incoming)
       union all
       select coalesce(d."leadId", o."leadId"), d."createdAt", true
-      from "CallDisposition" d left join "Opportunity" o on o.id = d."opportunityId" and o."tenantId" = d."tenantId"
-      where d."tenantId" = ${this.tenant}`);
+      from (select * from "CallDisposition" where "tenantId" = ${this.tenant}) d full join ${this.deals} o on o.id = d."opportunityId"
+      where coalesce(d.id, '') <> ''`);
   }
 
   // A promised callback is kept by the first call to the lead on or after the promised day, by the
@@ -340,13 +346,14 @@ export class CallSql {
              case when done.at <= due."callbackAt" + ${grace} then 'ON_TIME' when done.at is not null then 'LATE'
                   when ${this.now} > due."callbackAt" + ${grace} then 'MISSED' else 'UPCOMING' end as state
       from ${source} due
-      left join (
-        select due.id, least(min(task."completedAt"), min(contacts.at)) as at
+      full join (
+        select due.id, least(min(task."completedAt"), min(contacts.at) filter (where contacts.at > due.at and (contacts.noted or contacts.at >= (${this.day(`due."callbackAt"`)}::timestamp at time zone ${this.zone})))) as at
         from ${source} due
-        left join "Task" task on task.id = due."taskId" and task."tenantId" = ${this.tenant}
-        left join contacts on contacts.lead = due.lead and contacts.at > due.at and (contacts.noted or contacts.at >= (${this.day(`due."callbackAt"`)}::timestamp at time zone ${this.zone}))
-        group by due.id
-      ) done on done.id = due.id`;
+        full join (select id, "completedAt" from "Task" where "tenantId" = ${this.tenant}) task on task.id = due."taskId"
+        full join contacts on contacts.lead = due.lead
+        where coalesce(due.id, '') <> '' group by due.id
+      ) done on done.id = due.id
+      where coalesce(due.id, '') <> ''`;
   }
 
   /** `callbacks`: promised for the period, with whether and when they were kept. */
@@ -378,10 +385,10 @@ export class CallSql {
   private addPromises() {
     this.add("promised", `
       select ${this.dispositionColumns(`coalesce(d."leadId", o."leadId")`)}
-      from "CallDisposition" d
-      left join "Opportunity" o on o.id = d."opportunityId" and o."tenantId" = d."tenantId"
+      from (select * from "CallDisposition" where "tenantId" = ${this.tenant} and "callbackAt" is not null) d
+      full join ${this.deals} o on o.id = d."opportunityId"
       left join "DispositionOutcome" x on x.id = d."dispositionOutcomeId"
-      where d."tenantId" = ${this.tenant} and d."callbackAt" is not null`);
+      where coalesce(d.id, '') <> ''`);
     // `later`: a callback still to come that is still open. One that a later disposition replaced, or
     // that was already made, no longer keeps the lead out of "not followed up".
     this.add("promises", `
@@ -407,13 +414,13 @@ export class CallSql {
       full join (select lead, count(*) filter (where not incoming)::int as attempts, count(*) filter (where connected)::int as connected from person_calls group by lead) tried on tried.lead = led.lead
       full join promises on promises.lead = led.lead
       full join (
-        select led.id, max(given.at) as at from led join (
+        select led.id, max(given.at) as at from led full join (
           select "entityId" as lead, "assignedToId" as person, "assignedAt" as at from "AssignmentLog" where "tenantId" = ${this.tenant} and upper("entityType") = 'LEAD'
           union all
           select "entityId", diff -> 'after' ->> 'ownerId', "createdAt" from "AuditLog" where "tenantId" = ${this.tenant} and action = 'ASSIGN' and "entityType" = 'LEAD'
-        ) given on given.lead = led.lead and given.person = led.person group by led.id
+        ) given on given.lead = led.lead and given.person = led.person where coalesce(led.id, '') <> '' group by led.id
       ) assigned on assigned.id = led.id
-      where coalesce(led.category, '') = 'OPEN'`);
+      where coalesce(led.category, '') = 'OPEN'`, { whole: true });
   }
 
   /** `attempts`: leads first called in the period, with the calls made before anyone was reached. */

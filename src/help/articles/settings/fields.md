@@ -4,7 +4,7 @@ summary: Keep the details you need, such as study mode or hostel, on leads and m
 for: Admins
 order: 300
 screens: /dashboard/settings/data/fields
-keywords: custom field, extra field, dropdown, column, form field, options, key, delete field, required
+keywords: custom field, extra field, dropdown, column, form field, options, key, delete field, where is a field used, required
 related: settings/field-rules, settings/record-details, settings/permission-templates, marketing/build-form
 ---
 Every business asks for different details. You can add your own fields to leads, opportunities and activities. For example, add "Study mode" with the choices Full time, Part time and Online.
@@ -48,7 +48,11 @@ Drag the row up or down. Forms and records use the same order.
 
 ### Can I delete a field?
 
-Yes, with the bin. It leaves forms, records, filters and imports, and you can't see the saved values any more. You can't bring it back, so [export the leads](sales/export-leads) first.
+Yes, with the bin. First the CRM tells you how many records have a value in it, and where it's still used: forms, automations, views, lists, reports, messages and more. Change those first. Nothing is deleted until you press **Delete field**.
+
+![The window before a field is deleted](settings-field-delete)
+
+The field then leaves forms, records, filters and imports, and you can't see the saved values any more. You can't bring it back, so [export the leads](sales/export-leads) first.
 
 ### Can I change the type later?
 

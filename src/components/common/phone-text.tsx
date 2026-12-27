@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useSyncExternalStore } from "react";
 import { getDefaultDisplaySettings, getDisplaySettingsSnapshot, subscribeDisplaySettings } from "@/lib/date-format";
 import { displayPhone, loadPhoneParser, splitE164 } from "@/lib/phone-client";
 import type { PhoneDisplayFormat } from "@/lib/phone-formats";
@@ -53,15 +53,16 @@ export function phoneGroups(value: unknown, lib: PhoneParser | null = null): { g
 // A phone number as the workspace wants it shown. Stored values are E.164; this is display only: the
 // gaps are spacing, not characters, so selecting and copying the number still gives "+917493800864".
 // A workspace that chose the E.164 or digits-only format keeps exactly that.
-export function PhoneText({ value, className }: { value: unknown; className?: string }) {
+// `wraps` lets a number too wide for a narrow card (large text) continue on the next line, between its groups.
+export function PhoneText({ value, className, wraps = false }: { value: unknown; className?: string; wraps?: boolean }) {
     const format = usePhoneDisplayFormat();
     const lib = useSyncExternalStore(subscribeParser, () => parser, () => null);
     const shown = format === "DASHED" ? phoneGroups(value, lib) : null;
     const needsParser = !!shown && !shown.final;
     useEffect(() => { if (needsParser) requestParser(); }, [needsParser]);
     return (
-        <span className={cn("whitespace-nowrap tabular-nums", className)} dir="ltr">
-            {shown ? shown.groups.map((group, index) => <span key={index} className={index ? "ml-1" : undefined}>{group}</span>) : displayPhone(value, format)}
+        <span className={cn(wraps ? "[overflow-wrap:anywhere]" : "whitespace-nowrap", "tabular-nums", className)} dir="ltr">
+            {shown ? shown.groups.map((group, index) => <Fragment key={index}>{wraps && index ? <wbr /> : null}<span className={index ? "ml-1" : undefined}>{group}</span></Fragment>) : displayPhone(value, format)}
         </span>
     );
 }

@@ -17,6 +17,7 @@ import { ErrorState } from "@/components/common/error-state";
 import { ReportTable } from "@/components/reports/report-table";
 import { SelectField } from "@/components/voice-bots/builder/select-field";
 import { useAuth } from "@/providers/auth-provider";
+import { personName } from "@/lib/person-name";
 
 // The server compares by name (inbuilt-reports.ts resolveLeadDimensionMap), and these are its names
 // for records that have no value.
@@ -41,7 +42,7 @@ export function comparisonOptions(dimension: string, lists: ComparisonLists): Va
     switch (dimension) {
         case "SOURCE": return unique((lists.segments ?? []).map((row) => row.source), { value: "Unknown", label: "No source" });
         case "CAMPAIGN": return unique((lists.segments ?? []).map((row) => row.campaign), { value: "Unknown", label: "No campaign" });
-        case "OWNER": return unique((lists.users ?? []).map((user) => user.name || user.email), { value: "Unassigned", label: "No owner" });
+        case "OWNER": return unique((lists.users ?? []).map((user) => personName(user, null)), { value: "Unassigned", label: "No owner" });
         case "OPPORTUNITY_TYPE": return unique((lists.opportunityTypes ?? []).map((type) => type.name));
         case "STAGE": return unique((lists.opportunityTypes ?? []).flatMap((type) => (type.stages ?? []).map((stage) => stage.name)));
         case "PARTNER": return unique((lists.partners ?? []).map((partner) => partner.legalBusinessName || partner.name || partner.user?.name || partner.email || partner.user?.email), { value: "No Partner", label: "No partner" });

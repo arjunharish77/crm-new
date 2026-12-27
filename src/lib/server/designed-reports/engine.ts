@@ -15,6 +15,7 @@ import { closedReason, fieldCatalog, OWNER_FIELD, RECORD, teamConditionClosed, V
 import { nameLists, type NameLists } from "@/lib/server/designed-reports/names";
 import { mayBeHiddenNumber, searchableText } from "@/lib/server/list-filters";
 import { HIDDEN_NUMBER, hideContactsInText, isFieldHidden } from "@/lib/server/record-privacy";
+import { contactLeadNames } from "@/lib/server/open-links";
 import { NO_REPORT_FILTERS, scopedRecordsSql, type ReportFilters, type ReportRecordKind } from "@/lib/server/report-scope";
 import { resolveTeamUserIds } from "@/lib/server/user-token-filters";
 
@@ -221,6 +222,28 @@ export class MissingFieldError extends Error {
 }
 
 const whereSql = (clauses: string[]) => (clauses.length ? ` where ${clauses.join(" and ")}` : "");
+
+/**
+ * The records a target counts, for the whole workspace: SQL giving id, at, owner_id and value. Nobody's view:
+ * it is read as the workspace itself, and what one person may see of the records behind it is decided where
+ * they are shown. `from` and `to` are workspace days, both included.
+ */
+export async function workspaceRecordsSql(tenantId: string, input: { records: DesignRecords; date: string; conditions: DesignConditions; field?: string }, from: string, to: string, timeZone: string, now = new Date()): Promise<{ sql: string; values: unknown[] }> {
+  const user = { id: "system", tenantId };
+  const filters: ReportFilters = { from, to, ownerIds: null, teamId: null };
+  const context: Context = {
+    user, filters, names: nameLists(user), timeZone, now, until: Number.POSITIVE_INFINITY,
+    catalogs: new Map([[input.records, await fieldCatalog(tenantId, input.records)]]), team: async () => [],
+  };
+  const read = new RecordQuery(context, { key: "target", label: "Target", records: input.records, date: input.date, conditions: input.conditions });
+  const at = read.column(read.field(input.date), "show");
+  const owner = read.column(read.field(OWNER_FIELD[input.records]), "show");
+  const value = input.field ? `coalesce(${read.column(read.field(input.field), "show")}, 0)` : "1";
+  const where = await read.setConditions();
+  const source = await read.source();
+  return { sql: `${source} select id::text as id, ${at} as at, ${owner}::text as owner_id, ${value}::numeric as value from report_rows${whereSql(where)}`, values: read.values };
+}
+
 const conditionFields = (list: DesignConditions | undefined): string[] => (list ?? []).flatMap((item) => ("anyOf" in item ? item.anyOf.map((part) => part.field) : [item.field]));
 
 /** Why this person can't be shown something that uses these fields, or null. */
@@ -283,7 +306,7 @@ async function shownValue(context: Context, field: Field, value: unknown, empty:
   if (field.names) return hideContactsInText(context.user, (await context.names(field.names)).label(String(value)));
   if (field.type === "yesno") return value === true || value === "true";
   if (field.type === "date") return value instanceof Date ? value.toISOString() : value;
-  if (typeof value === "string") return field.typed || field.type === "lead" || field.type === "opportunity" ? hideContactsInText(context.user, value) : value;
+  if (typeof value === "string") return field.typed || field.type === "lead" || field.type === "opportunity" || field.key === "company" ? hideContactsInText(context.user, value) : value;
   if (field.type !== "number" && field.type !== "money" && field.type !== "days" && field.type !== "minutes") return value;
   // A number field somebody keeps phone numbers in; `column` leaves the same ones out of conditions and totals.
   return field.typed && field.type === "number" && Math.abs(Number(value)) >= 1_000_000_000 && isFieldHidden(context.user, "leads", "phone") ? HIDDEN_NUMBER : Number(value);
@@ -429,10 +452,12 @@ async function listed(context: Context, set: DesignSet, keys: string[], options:
   const found = await query.run<Record<string, any>>(
     `select id, lead_id, opportunity_id${linked("lead")}${linked("opportunity")}${columns.map((column, index) => `, ${column} as v${index}`).join("")}, count(*) over () as total from report_rows${whereSql(where)} order by ${order}${created} desc nulls last, id limit ${options.limit} offset ${options.offset ?? 0}`);
   const rows: Listed["rows"] = [];
+  // A lead they can't open is named only where they have an opportunity of it, and never linked.
+  const names = open.some((field) => field.type === "lead") ? await contactLeadNames(context.user, found.filter((row) => row.lead_id && !row.open_lead_id).map((row) => row.lead_id)) : new Map<string, string>();
   for (const row of found) {
     const cells: Record<string, unknown> = {};
     for (const [index, field] of open.entries()) {
-      const closed = field.type === "lead" ? row.lead_id && !row.open_lead_id && CLOSED_LEAD : field.type === "opportunity" ? row.opportunity_id && !row.open_opportunity_id && CLOSED_OPPORTUNITY : null;
+      const closed = field.type === "lead" ? row.lead_id && !row.open_lead_id && (names.get(row.lead_id) ?? CLOSED_LEAD) : field.type === "opportunity" ? row.opportunity_id && !row.open_opportunity_id && CLOSED_OPPORTUNITY : null;
       cells[`v${index}`] = closed || await shownValue(context, field, row[`v${index}`]);
     }
     const id = encodeURIComponent(row.id);

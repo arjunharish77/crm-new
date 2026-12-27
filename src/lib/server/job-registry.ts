@@ -232,13 +232,17 @@ const operationalEntries = makeRegistry({
     isTenantScoped: false,
     description: "AI apps and agents: closes requests nobody confirmed, removes used-up codes, ended passes and year-old read entries, reminds people of agents about to end, and reads the server addresses ChatGPT publishes (mcp/daily.ts).",
   },
+  "targets.refresh": {
+    name: "targets.refresh", queueClass: "operational", isRecurring: true, repeatMs: 5 * 60_000, isTenantScoped: false,
+    description: "Counts the running weeks and months of every target, gives and takes back the points of its steps, and closes the ones that are over (lib/server/targets/refresh.ts).",
+  },
   "housekeeping.run": {
     name: "housekeeping.run",
     queueClass: "operational",
     isRecurring: true,
     repeatMs: 6 * 60 * 60 * 1000,
     isTenantScoped: false,
-    description: "Removes ended sessions, used reset links, old idempotency keys, old failed-job records, old webhook and app deliveries and month-old voice bot test calls, and closes voice bot conversations that were never reported (round-2 plan B14; rules in housekeeping.ts).",
+    description: "Removes ended sessions, used reset links, old idempotency keys, old failed-job records, old webhook and app deliveries and month-old voice bot test calls and record history older than 400 days, and closes voice bot conversations that were never reported (round-2 plan B14; rules in housekeeping.ts).",
   },
   "voiceBots.dispatchCalls": {
     name: "voiceBots.dispatchCalls",

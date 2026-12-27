@@ -4,7 +4,9 @@
  *   - saving an approved campaign unchanged, or only renaming it, keeps the approval;
  *   - changing what an approved (or pending, or scheduled) campaign sends puts it back in Draft and
  *     clears the approval, so it can't launch until approved again;
- *   - once a campaign has started, what it sends can't change.
+ *   - once a campaign has started, what it sends can't change;
+ *   - a campaign can't go to a saved view nobody behind it can open, or to a deleted list: refused on save and
+ *     on launch. One that already goes there can still be renamed, and a running one carries on.
  * Temporary tenant, removed afterwards.
  * Run: tsx scripts/campaign-drafts-smoke.ts
  */
@@ -67,6 +69,31 @@ async function main() {
     await updateMarketingCampaignStatusForTenant(approver, id, "APPROVED");
     await q(`update "MarketingCampaign" set status = 'RUNNING' where id = $1`, [id]);
     await rejects(() => upsertMarketingCampaignForTenant(user, { ...base, id, body: "Something else" }), "CAMPAIGN_LOCKED", "once it has started, what it sends can't change");
+
+    // --- What it goes to ---
+    const campaigns = async () => (await q(`select count(*)::int as n from "MarketingCampaign" where "tenantId" = $1`, [tenantId])).rows[0].n;
+    const viewId = randomUUID();
+    await q(`insert into "CustomReport" (id, "tenantId", name, module, config, "chartType", "createdBy", "updatedAt") values ($1, $2, 'My leads', 'LEADS', $3, 'SAVED_VIEW', $4, now())`,
+      [viewId, tenantId, { scope: "PRIVATE", tabs: [{ id: "t", module: "LEADS", filters: null }] }, userId]);
+    const toView = { ...base, name: "To a view", audienceType: "SAVED_VIEW", audienceConfig: { savedViewId: viewId } };
+    const before = await campaigns();
+    await rejects(() => upsertMarketingCampaignForTenant(approver, toView), "AUDIENCE_VIEW_NOT_OPEN", "somebody else's private view can't be chosen, by an admin either");
+    await rejects(() => upsertMarketingCampaignForTenant(user, { ...toView, audienceType: "LEAD_LIST", audienceConfig: { leadListId: randomUUID() } }), "AUDIENCE_LIST_NOT_FOUND", "nor a list that isn't there");
+    check((await campaigns()) === before, "and nothing was saved");
+
+    const mine: any = await upsertMarketingCampaignForTenant(user, toView);
+    await upsertMarketingCampaignForTenant(approver, { ...toView, id: mine.id, name: "To a view (renamed)" });
+    await updateMarketingCampaignStatusForTenant(approver, mine.id, "APPROVED");
+    check((await launchMarketingCampaignForTenant(approver, mine.id)).totalAudience === 0, "its owner may choose it, and a colleague may rename and launch that campaign");
+
+    // Older campaigns: one that goes to a view nobody behind it can open.
+    const older = randomUUID();
+    await q(`insert into "MarketingCampaign" (id, "tenantId", name, channel, status, "audienceType", "audienceConfig", body, "createdBy", "updatedBy") values ($1, $2, 'Older', 'EMAIL', 'APPROVED', 'SAVED_VIEW', $3, 'Hello', $4, $4)`,
+      [older, tenantId, { savedViewId: viewId }, approverId]);
+    await rejects(() => launchMarketingCampaignForTenant(approver, older), "AUDIENCE_VIEW_NOT_OPEN", "it isn't launched");
+    check((await status(older)).status === "APPROVED", "and stays as it was");
+    await q(`update "MarketingCampaign" set status = 'RUNNING', "launchState" = $2 where id = $1`, [older, { startedBy: approverId, startedAt: new Date().toISOString(), total: 0, queued: 0, afterId: null, done: false, leaseUntil: null }]);
+    check(!!(await launchMarketingCampaignForTenant(approver, older)), "one that already runs carries on");
 
     console.log(`campaign-drafts-smoke: ${checks} checks passed`);
   } finally {

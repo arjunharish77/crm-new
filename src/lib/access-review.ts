@@ -124,6 +124,30 @@ export function markWorkspaceOff(lines: ReviewLine[], offName: (workspaceModule:
     return { lines: marked, shown: [...shown] };
 }
 
+/** The workspace module a right on the Special rights tab can't be used without. Reports and exports filed under other parts aren't here. */
+export const RIGHT_NEEDS_MODULE: Record<string, string[]> = {
+    "delete-opportunities": ["OPPORTUNITIES"],
+    "owner-opportunity": ["OPPORTUNITIES"],
+    "message-campaigns": ["MARKETING"],
+    journeys: ["JOURNEY_ORCHESTRATION"],
+    "voice-bot-bulk": ["VOICE_BOT"],
+    cases: ["SERVICE_DESK"],
+    "reports-manager": ["REPORTS"],
+    "reports-workspace": ["REPORTS"],
+    "reports-payouts": ["REPORTS", "PAYOUTS"],
+    "reports-save": ["REPORTS"],
+};
+
+/** The same truth for a right: a "Yes" that nobody in the workspace can use says why. A "No" keeps its own reason. */
+export function markRightsOff(lines: ReviewLine[], offName: (workspaceModule: string) => string | null): ReviewLine[] {
+    return lines.map((line) => {
+        if (line.tone === "off") return line;
+        const names = (RIGHT_NEEDS_MODULE[line.key] ?? []).map(offName).filter((name): name is string => name !== null);
+        if (!names.length) return line;
+        return { ...line, value: OFF_FOR_WORKSPACE, detail: `Otherwise: ${line.value}`, tone: "off", from: `${names.join(" and ")} ${names.length > 1 ? "are" : "is"} switched off in Settings › Workspace › Modules` };
+    });
+}
+
 /** What to say under the table about a marked line where not everything stops. */
 export function partlyOffNotes(lines: ReviewLine[]): string[] {
     return lines.filter((line) => line.roleLevel !== undefined && Object.hasOwn(ROLE_MODULE_PARTLY_OFF, line.key)).map((line) => ROLE_MODULE_PARTLY_OFF[line.key].note);

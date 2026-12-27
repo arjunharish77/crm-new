@@ -15,7 +15,7 @@ You need the right **Email campaigns** in your [role](settings/roles): Manage to
    ![All campaigns](messages-campaigns)
 2. Press **New campaign** and choose **Email**.
 3. Give it a name and a subject. Choose the template and the sender.
-4. Under **Audience**, choose who receives it. Press **Preview audience** to see some of them.
+4. Under **Audience**, choose who receives it. To write about opportunities, choose **A saved view** and, under **Records**, **Opportunities**. Press **Preview audience** to see some of them.
 5. Under **Schedule**, choose if it goes once at a set time, repeats, or waits for you.
 6. Press **Check recipients and cost**.
 7. Press **Submit**. To finish later, press **Save draft** instead.
@@ -31,7 +31,7 @@ If an approval rule fits the campaign, or you asked for a review, another person
 
 ## Who doesn't get it
 
-The CRM leaves out people with [Do not Email](messages/do-not-contact) on, addresses on the suppression list, and the second copy of the same address.
+The CRM leaves out people with [Do not Email](messages/do-not-contact) on, addresses on the suppression list, and the second copy of the same address. A student with two opportunities gets one email.
 
 ## Common questions
 

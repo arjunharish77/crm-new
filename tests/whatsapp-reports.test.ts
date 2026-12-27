@@ -59,7 +59,7 @@ beforeEach(() => { answers(); session.user = null; session.whatsapp = false; pro
 
 const TENANT = "t1";
 const admin = { id: "u-admin", tenantId: TENANT, isTenantAdmin: true, role: { permissions: { recordAccess: "ALL", modules: { admin: "full" } } } };
-const agent = { id: "u-agent", tenantId: TENANT, isTenantAdmin: false, role: { permissions: { recordAccess: "OWN", modules: { leads: "write", reports: "read" } } } };
+const agent = { id: "u-agent", tenantId: TENANT, isTenantAdmin: false, role: { permissions: { recordAccess: "OWN", modules: { leads: "write", opportunities: "none", reports: "read" } } } };
 const manager = { id: "u-manager", tenantId: TENANT, teamId: "team-a", isTenantAdmin: false, role: { permissions: { recordAccess: "TEAM", modules: { leads: "write", reports: "read" } } } };
 const masked = { id: "u-masked", tenantId: TENANT, isTenantAdmin: false, role: { permissions: { recordAccess: "OWN", modules: { leads: "write" }, fieldPermissions: { leads: { phone: "hidden" } } } } };
 const partner = { id: "u-partner", tenantId: TENANT, isPartner: true, role: { permissions: { isPartnerRole: true, recordAccess: "OWN", modules: { leads: "write" } } } };
@@ -265,7 +265,7 @@ describe("the message log", () => {
   it("a hidden phone number can't be found by typing its digits, and a name search still works", async () => {
     answers(noRows, on);
     await listMessageLog(masked as never, new URLSearchParams({ search: "98765" }));
-    for (const statement of [...asked(PAGE), ...asked(/^select c\.id from public\."WhatsAppConversation" c/)]) expect(oneLine(statement.sql)).toMatch(/ and false and /);
+    for (const statement of [...asked(PAGE), ...asked(/^select c\.id from public\."WhatsAppConversation" c/)]) expect(oneLine(statement.sql)).toMatch(/ and false\b/);
     expect(asked(PAGE)).toHaveLength(1);
     answers(noRows, on);
     await listMessageLog(masked as never, new URLSearchParams({ search: "Harsh" }));
@@ -293,7 +293,8 @@ describe("the message log", () => {
     answers([/from public\."WhatsAppMessage" m join/, () => []], on);
     await expect(getMessageLogEntry(agent as never, "m-1")).rejects.toMatchObject({ code: "NOT_FOUND", status: 404 });
     const [read] = asked(/from public\."WhatsAppMessage" m join/);
-    expect(read.params).toEqual([TENANT, "u-agent", "m-1"]);
+    // The last one is the reader again, for whether they can open the chat's lead.
+    expect(read.params).toEqual([TENANT, "u-agent", "m-1", "u-agent"]);
     expect(oneLine(read.sql)).toMatch(/where m\."tenantId" = \$1 and m\.id = \$3 and exists \(select 1 from "Lead" l/);
     await expect(getMessageLogEntry(admin as never, "not an id")).rejects.toMatchObject({ code: "NOT_FOUND" });
   });

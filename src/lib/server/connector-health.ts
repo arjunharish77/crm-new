@@ -8,6 +8,7 @@ import { listCommunicationProvidersForTenant } from "@/lib/server/communications
 import { promises as fs } from "fs";
 import { redactForLog } from "@/lib/log-redaction";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
+import { CALL_FAILURES_SQL, FAILURE_WINDOW, callFailuresMessage, recentFailures } from "@/lib/server/recent-failures";
 
 type TenantUser = {
   id: string;
@@ -147,22 +148,42 @@ async function checkStorage(): Promise<ConnectorHealthCheck> {
 
 // Messaging/telephony/webhook connectors don't have cheap external liveness probes (most
 // transactional-message providers have no no-op healthcheck endpoint, and this dashboard
-// shouldn't burn provider API quota just to render a status page), so these report
-// "is a provider configured and active" rather than a live external round-trip.
+// shouldn't burn provider API quota just to render a status page), so these report whether a provider is set up and
+// switched on, and how the last 24 hours of real calls, messages and deliveries went.
+async function recentTrouble(tenantId: string | null, sql: string, args: unknown[] = []) {
+  if (!tenantId) return null;
+  try {
+    return recentFailures(await queryOne<Record<string, unknown>>(sql, [tenantId, ...args]));
+  } catch (error) {
+    // The page still says whether it is set up.
+    console.error("Connection health: recent failures could not be read", redactForLog(error));
+    return null;
+  }
+}
+
+const MESSAGE_FAILURES_SQL = `select count(*) filter (where status = 'FAILED')::int as failed, count(*) filter (where status = 'SENT')::int as succeeded
+  from "CommunicationOutbox" where "tenantId" = $1 and channel = $2 and status in ('FAILED', 'SENT') and "updatedAt" > now() - ${FAILURE_WINDOW}`;
+const WEBHOOK_FAILURES_SQL = `select count(*) filter (where status = 'FAILED')::int as failed, count(*) filter (where status = 'DELIVERED')::int as succeeded
+  from "WebhookOutbox" where "tenantId" = $1 and "subscriptionId" is not null and status in ('FAILED', 'DELIVERED') and "updatedAt" > now() - ${FAILURE_WINDOW}`;
+
 async function checkCommunicationChannels(user: TenantUser): Promise<ConnectorHealthCheck[]> {
   const providers = await listCommunicationProvidersForTenant(user);
-  return (["EMAIL", "WHATSAPP", "SMS"] as const).map((channel) => {
+  return Promise.all((["EMAIL", "WHATSAPP", "SMS"] as const).map(async (channel) => {
     const configured = providers.filter((provider: any) => provider.channel === channel);
     const active = configured.find((provider: any) => provider.isActive);
     const label = channel === "EMAIL" ? "Email" : channel === "WHATSAPP" ? "WhatsApp" : "SMS";
     if (!configured.length) return { key: `channel_${channel.toLowerCase()}`, label, status: "not_configured" as const };
+    const trouble = active ? await recentTrouble(user.tenantId, MESSAGE_FAILURES_SQL, [channel]) : null;
+    if (trouble) {
+      return { key: `channel_${channel.toLowerCase()}`, label, status: "degraded" as const, detail: `${trouble.failed} of ${trouble.total} messages failed in the last 24 hours.` };
+    }
     return {
       key: `channel_${channel.toLowerCase()}`,
       label,
       status: active ? ("ok" as const) : ("degraded" as const),
       detail: active ? `Sent with ${active.name || active.providerType}` : "Set up, but switched off",
     };
-  });
+  }));
 }
 
 async function checkTelephony(user: TenantUser): Promise<ConnectorHealthCheck> {
@@ -177,6 +198,8 @@ async function checkTelephony(user: TenantUser): Promise<ConnectorHealthCheck> {
     throw error;
   }
   if (!settings.config?.provider) return { key: "telephony", label: "Phone system", status: "not_configured" };
+  const trouble = settings.isActive ? await recentTrouble(user.tenantId, CALL_FAILURES_SQL) : null;
+  if (trouble) return { key: "telephony", label: "Phone system", status: "degraded", detail: callFailuresMessage(trouble) };
   return {
     key: "telephony",
     label: "Phone system",
@@ -197,6 +220,8 @@ async function checkWebhooks(user: TenantUser): Promise<ConnectorHealthCheck> {
   }
   if (!webhooks.length) return { key: "webhooks", label: "Webhooks", status: "not_configured" };
   const activeCount = webhooks.filter((wh) => wh.isActive).length;
+  const trouble = activeCount ? await recentTrouble(user.tenantId, WEBHOOK_FAILURES_SQL) : null;
+  if (trouble) return { key: "webhooks", label: "Webhooks", status: "degraded", detail: `${trouble.failed} of ${trouble.total} deliveries failed in the last 24 hours.` };
   return {
     key: "webhooks",
     label: "Webhooks",

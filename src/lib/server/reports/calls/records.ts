@@ -4,11 +4,14 @@ import { CLOSED_LEAD } from "@/lib/closed-links";
 import type { ReportColumn } from "@/lib/report-presentation";
 import type { ReportValueType } from "@/lib/report-format";
 import { fieldPermissionMap, isLeadPhoneHiddenFor, stripCallNumberLines } from "@/lib/server/field-permissions";
+import { contactLeadIds, contactLeadNames } from "@/lib/server/open-links";
 import { hideContactsInText, hideContactsInValue, isFieldHidden } from "@/lib/server/record-privacy";
 import { CALL_RESULT_LABELS, callResult } from "@/lib/server/reports/calls/definitions";
 import { LIST_SETS, listConditions } from "@/lib/server/reports/calls/facts";
 import { CallSql, type CallEnv } from "@/lib/server/reports/calls/query";
 import { outcomeNames } from "@/lib/server/reports/calls/reports";
+
+const OWNER: ReportColumn = { key: "person", label: "Owner", type: "text" };
 
 // The records behind a figure, a page at a time. The rows and the condition are the ones the figure
 // was counted with (facts.ts). A person always sees their own calls and dispositions; the lead's
@@ -57,17 +60,24 @@ async function context(env: CallEnv, rows: Row[]) {
       left join "LeadStatusDefinition" stage on stage."tenantId" = ${sql.tenant} and stage.key = crm_lead_status_key(lead.status)
       where lead.id = any(${sql.bind(leadIds, "text[]")})`);
   };
-  const [leads, users] = await Promise.all([
+  const [leads, reachable, names, users] = await Promise.all([
     openLeads(),
-    query<any>(`select id, coalesce(nullif(btrim(name), ''), email) as name from "User" where "tenantId" = $1 and id = any($2::text[])`, [env.tenantId, unique(rows.map((row) => row.person))]),
+    contactLeadIds(env.user as any, leadIds),
+    contactLeadNames(env.user as any, leadIds),
+    query<any>(`select id, coalesce(nullif(btrim(name), ''), 'No name') as name from "User" where "tenantId" = $1 and id = any($2::text[])`, [env.tenantId, unique(rows.map((row) => row.person))]),
   ]);
   const fields = fieldPermissionMap(env.user as any, "leads");
   return {
-    leads: new Map(leads.map((lead) => [lead.id, lead])),
+    leads: new Map(leads.map((lead) => [lead.id, { ...lead, name: hideContactsInText(env.user as any, lead.name) }])),
     users: new Map(users.map((user) => [user.id as string, user.name as string])),
+    // Whose number they may have: also through an opportunity of theirs, which has it as its own (27 Dec 2026).
+    reachable,
+    // The names of leads they can't open but have an opportunity of.
+    names,
     phoneHidden: isLeadPhoneHiddenFor(env.user as any),
     nameHidden: fields.name === "hidden",
     statusHidden: fields.status === "hidden",
+    ownerHidden: fields.ownerId === "hidden",
   };
 }
 
@@ -77,10 +87,10 @@ const leadHref = (ctx: Context, row: Row) => (opens(ctx, row) ? { href: `/dashbo
 function leadName(ctx: Context, row: Row): string | null {
   if (!row.lead) return null;
   const lead = ctx.leads.get(row.lead);
-  return lead ? (ctx.nameHidden ? "Lead" : lead.name || "Unnamed lead") : CLOSED_LEAD;
+  return lead ? (ctx.nameHidden ? "Lead" : lead.name || "Unnamed lead") : ctx.names.get(row.lead) ?? CLOSED_LEAD;
 }
-// The other side's number, unless a field rule hides numbers or the call is on a lead they can't open.
-const number = (ctx: Context, row: Row) => (ctx.phoneHidden || (row.lead && !opens(ctx, row)) ? null : (row.incoming ? row.fromNumber : row.toNumber) || null);
+// The other side's number, unless a field rule hides numbers or it is of a lead whose number they may not have.
+const number = (ctx: Context, row: Row) => (ctx.phoneHidden || (row.lead && !ctx.reachable.has(row.lead)) ? null : (row.incoming ? row.fromNumber : row.toNumber) || null);
 
 const TIME: ReportColumn = { key: "at", label: "Time", type: "datetime" };
 const PERSON: ReportColumn = { key: "person", label: "Person", type: "text" };
@@ -163,16 +173,16 @@ const describers: Record<CallListName, Describer> = {
   async coverage(env, _rows, ctx) {
     const age = (from: unknown) => (from ? Math.max(0, Math.floor((env.now.getTime() - new Date(String(from)).getTime()) / 86_400_000)) : null);
     return {
-      columns: [LEAD, { key: "person", label: "Owner", type: "text" }, ...(ctx.statusHidden ? [] : [{ key: "stage", label: "Stage", type: "text" } as ReportColumn]), { key: "age", label: "Since assigned", type: "days" }, { key: "attempts", label: "Calls made", type: "count" }, { key: "lastContact", label: "Last call or disposition", type: "datetime" }, { key: "callbackAt", label: "Latest callback", type: "datetime" }, { key: "limitDays", label: "Follow-up limit", type: "days" }],
-      describe: (row) => ({ id: row.id, ...leadHref(ctx, row), cells: { lead: leadName(ctx, row), person: person(ctx, row), stage: row.stage, age: age(row.assignedAt), attempts: row.attempts ?? 0, lastContact: row.lastContact, callbackAt: row.callbackAt, limitDays: row.limitDays } }),
+      columns: [LEAD, ...(ctx.ownerHidden ? [] : [OWNER]), ...(ctx.statusHidden ? [] : [{ key: "stage", label: "Stage", type: "text" } as ReportColumn]), { key: "age", label: "Since assigned", type: "days" }, { key: "attempts", label: "Calls made", type: "count" }, { key: "lastContact", label: "Last call or disposition", type: "datetime" }, { key: "callbackAt", label: "Latest callback", type: "datetime" }, { key: "limitDays", label: "Follow-up limit", type: "days" }],
+      describe: (row) => ({ id: row.id, ...leadHref(ctx, row), cells: { lead: leadName(ctx, row), ...(ctx.ownerHidden ? {} : { person: person(ctx, row) }), stage: row.stage, age: age(row.assignedAt), attempts: row.attempts ?? 0, lastContact: row.lastContact, callbackAt: row.callbackAt, limitDays: row.limitDays } }),
     };
   },
 
   async attempts(_env, _rows, ctx) {
     const states: Record<string, string> = { REACHED: "Reached", GIVEN_UP: "Given up", TRYING: "Still trying" };
     return {
-      columns: [LEAD, { key: "person", label: "Owner", type: "text" }, { key: "attempts", label: "Calls made", type: "count" }, { key: "state", label: "Result", type: "text" }, { key: "at", label: "First call", type: "datetime" }, { key: "reachedAt", label: "Reached at", type: "datetime" }, { key: "lastContact", label: "Last call or disposition", type: "datetime" }],
-      describe: (row) => ({ id: row.id, ...leadHref(ctx, row), cells: { lead: leadName(ctx, row), person: person(ctx, row), attempts: row.attempts, state: states[row.state], at: row.at, reachedAt: row.reachedAt, lastContact: row.lastContact } }),
+      columns: [LEAD, ...(ctx.ownerHidden ? [] : [OWNER]), { key: "attempts", label: "Calls made", type: "count" }, { key: "state", label: "Result", type: "text" }, { key: "at", label: "First call", type: "datetime" }, { key: "reachedAt", label: "Reached at", type: "datetime" }, { key: "lastContact", label: "Last call or disposition", type: "datetime" }],
+      describe: (row) => ({ id: row.id, ...leadHref(ctx, row), cells: { lead: leadName(ctx, row), ...(ctx.ownerHidden ? {} : { person: person(ctx, row) }), attempts: row.attempts, state: states[row.state], at: row.at, reachedAt: row.reachedAt, lastContact: row.lastContact } }),
     };
   },
 

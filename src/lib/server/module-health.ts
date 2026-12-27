@@ -6,6 +6,7 @@ import { getEffectiveModuleStates } from "@/lib/server/module-entitlements";
 import { platformModuleAvailability } from "@/lib/server/platform-modules";
 import { getTenantTimeZone, zonedWallClockParts } from "@/lib/server/date-format";
 import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
+import { CALL_FAILURES_SQL, FAILURE_WINDOW, callFailuresMessage, recentFailures, type RecentFailures } from "@/lib/server/recent-failures";
 
 // Module health badges (Module 21; decisions confirmed 2026-09-29). Each module gets a derived
 // state beyond its entitlement status. Platform admins see every tenant; tenant admins see their
@@ -45,16 +46,12 @@ export type ModuleHealth = {
 /** Due work must be this far past its due time before it counts as backed up (workers tick every minute). */
 export const BACKLOG_GRACE_MINUTES = 15;
 const GRACE = `interval '${BACKLOG_GRACE_MINUTES} minutes'`;
-/** Delivery failures: at least this many, and at least this share, in the last 24 hours. */
-export const FAILURE_MIN_COUNT = 3;
-export const FAILURE_MIN_RATE = 0.2;
-const FAILURE_WINDOW = `interval '24 hours'`;
 
 type Action = { label: string; href: string };
 type Check =
   | { kind: "SETUP_INCOMPLETE"; sql: string; message: string; action: Action }
   | { kind: "WORKER_BACKLOG"; sql: string; noun: [string, string]; job: string }
-  | { kind: "FAILURE_RATE"; sql: string; noun: string; action?: Action }
+  | { kind: "FAILURE_RATE"; sql: string; noun: string | ((failures: RecentFailures) => string); action?: Action }
   | { kind: "FAILING_COUNT"; sql: string; message: (count: number) => string; action?: Action }
   | { kind: "STALE_DATA"; sql: string; message: (count: number) => string; action?: Action };
 
@@ -161,6 +158,7 @@ export const MODULE_HEALTH_CHECKS: Record<string, Check[]> = {
   TELEPHONY: [
     { kind: "SETUP_INCOMPLETE", message: "No active telephony provider.", action: { label: "Connect telephony", href: "/dashboard/settings/integrations" },
       sql: exists(`select 1 from "IntegrationSetting" where "tenantId" = $1 and type = 'TELEPHONY' and "isActive" and coalesce(config ->> 'provider', '') <> ''`) },
+    { kind: "FAILURE_RATE", noun: callFailuresMessage, action: { label: "Check the phone system", href: "/dashboard/settings/integrations?section=phone-system" }, sql: CALL_FAILURES_SQL },
     { kind: "WORKER_BACKLOG", noun: ["expired call recording still stored", "expired call recordings still stored"], job: "telephony.expireRecordings",
       sql: `select count(*)::int as count from "TelephonyCallLog" where "tenantId" = $1 and "recordingUrl" is not null and "recordingExpiresAt" <= now() - ${GRACE}` },
   ],
@@ -224,10 +222,11 @@ async function runCheck(tenantId: string, check: Check): Promise<ModuleHealthIss
   const row = await queryOne<Record<string, unknown>>(check.sql, [tenantId]);
   if (check.kind === "SETUP_INCOMPLETE") return row?.ok === true ? null : { kind: "SETUP_INCOMPLETE", message: check.message, action: check.action };
   if (check.kind === "FAILURE_RATE") {
-    const failed = Number(row?.failed ?? 0);
-    const total = failed + Number(row?.succeeded ?? 0);
-    if (failed < FAILURE_MIN_COUNT || failed / total < FAILURE_MIN_RATE) return null;
-    return { kind: "CONNECTOR_FAILING", count: failed, message: `${failed} of ${total} ${check.noun} failed in the last 24 hours.`, action: check.action };
+    const failures = recentFailures(row);
+    if (!failures) return null;
+    const { failed, total } = failures;
+    const message = typeof check.noun === "string" ? `${failed} of ${total} ${check.noun} failed in the last 24 hours.` : check.noun(failures);
+    return { kind: "CONNECTOR_FAILING", count: failed, message, action: check.action };
   }
   const count = Number(row?.count ?? 0);
   if (count <= 0) return null;

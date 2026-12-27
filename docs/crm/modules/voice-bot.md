@@ -79,6 +79,7 @@ CRM ⇄ service: signed internal API (`x-voice-bot-signature`, HMAC-SHA256, 1-mi
 
 | Item | Status | Release |
 |---|---|---|
+| **Works with row security on (27 Dec 2026):** the Plivo callbacks and the bot's calls run inside their workspace (`runInWorkspace` in `src/lib/db/tenant-context.ts`); `voice-bot-calls`, `voice-bot-triggers`, `voice-bot-sessions` and `plivo` smokes pass both ways (`scripts/lib/temporary-tenant-role.ts`) | locally tested | not released |
 | Waves A–F and G part 1 (migrations 0141–0147), service, knowledge, queue, triggers, dashboard, report "Voice Bot Performance", CI job | deployed | 28 Oct 2026 (`2677b0d`…`d2310e2`); Caddy recreated; Claude tool_choice fix (Claude 5.5 refuses a forced tool: use auto + instruction) |
 | B20 knowledge indexing tenant-scoped and serialised | deployed | `c606f5e` |
 | Module off by default (A5-9), hidden on Modules page unless bots exist | deployed | `c606f5e` |
@@ -98,7 +99,7 @@ CRM ⇄ service: signed internal API (`x-voice-bot-signature`, HMAC-SHA256, 1-mi
 - Wave G part 2: the live test list on the owner's Plivo account (providers Connected; browser test call; Call my phone incl. barge-in, knowledge, silence, "don't call me" from a spare phone; answer times; hand-over to owner and team incl. ring-out; a lead call with mapping; unanswered and voicemail retries; inbound Bot and Owner-then-bot; Results and report) — needs the owner's provider keys entered in the CRM (VOICE_BOT_SETUP §10).
 - No screen yet to remove a number from a bot's stop list (VOICE_BOT_SETUP §10).
 - The owner made their own edits to `dashboard-panel.tsx`, `voice-bot-stats.ts`, `call-with-voice-bot.tsx` and the dashboard smoke test — read them before resuming (memory, 30 Nov).
-- VB-2 compliance: quiet hours computed in UTC, no NCPR/DND scrub, no required AI or recording notice, no minors gate (audit §6); DPDP notice expected from 13 May 2027.
+- VB-2 compliance: ~~quiet hours computed in UTC~~ (checked 27 Dec 2026: calling hours and quiet hours follow the workspace's time zone), no NCPR/DND scrub, no required AI or recording notice, no minors gate (audit §6); DPDP notice expected from 13 May 2027.
 - VB-3 no service-wide call cap (50 workspaces × 2 calls could overload one container); VB-5 knowledge processing runs in the same process as live calls (audit §4.1).
 - Real-provider timing measurements in Hindi/English/Hinglish (wave C note).
 - ~~Choices made without asking~~ reviewed 22 Dec (decisions 37–40); 37 and 38 built (deployed in `f99273c`: campaign form note; `enquirySourceConflict` in `voice-bots.ts`, triggers smoke +4 checks).

@@ -5,11 +5,12 @@ import {
 } from "@/lib/server/crm";
 import { requireCurrentUser, requireTenantAdmin } from "@/lib/server/auth";
 import { badRequest, serverError, unauthorized, forbidden } from "@/lib/server/http";
+import { nameableTypes } from "@/lib/template-actions";
 
 export async function GET(request: Request) {
   try {
     const user = await requireCurrentUser(request);
-    const types = await listActivityTypesForTenant(user);
+    const types = nameableTypes(user, "activities", await listActivityTypesForTenant(user));
     return NextResponse.json(types);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") {

@@ -26,6 +26,9 @@ vi.mock("@/lib/repositories/opportunities-postgres", () => opportunitiesRepoMock
 vi.mock("@/lib/server/telephony-webhook", () => telephonyWebhookMocks);
 const reportingLineMocks = vi.hoisted(() => ({ reportsTo: vi.fn().mockResolvedValue(false) }));
 vi.mock("@/lib/server/reporting-line", () => reportingLineMocks);
+// The rule itself: tests of the message campaigns and scripts/call-campaign-audience-smoke.ts.
+const audienceMocks = vi.hoisted(() => ({ assertAudienceOpen: vi.fn() }));
+vi.mock("@/lib/server/campaign-audience-access", () => audienceMocks);
 
 import {
   listCallCampaignsForTenant,
@@ -65,6 +68,7 @@ describe("call campaigns", () => {
     crmMocks.createAuditLog.mockReset().mockResolvedValue(undefined);
     journeyMocks.state.audienceBatches = [];
     journeyMocks.forEachJourneyAudienceBatch.mockClear();
+    audienceMocks.assertAudienceOpen.mockReset().mockResolvedValue(undefined);
     leadsRepoMocks.getLeadForTenant.mockReset();
     opportunitiesRepoMocks.getOpportunityForTenant.mockReset();
     telephonyWebhookMocks.checkTelephonyComplianceForCall.mockReset().mockResolvedValue({ allowed: true });
@@ -171,6 +175,28 @@ describe("call campaigns", () => {
       expect(left[0]).toContain("status = 'PENDING'"); // only people nobody has called yet
       expect(left[1]).toEqual(["tenant-a", "camp-1", ["lead-2", "lead-3"]]);
       expect(JSON.stringify(crmMocks.createAuditLog.mock.calls[0][5])).toContain('"joined":3');
+    });
+
+    it("refuses a view the person can't open when it is chosen, and only checks a start for the author too", async () => {
+      const view = { audienceType: "SAVED_VIEW", audienceConfig: { savedViewId: "view-1" } };
+      audienceMocks.assertAudienceOpen.mockRejectedValue(new Error("AUDIENCE_VIEW_NOT_OPEN"));
+      await expect(createCallCampaignForTenant(admin, { name: "Campaign", ...view })).rejects.toThrow("AUDIENCE_VIEW_NOT_OPEN");
+      dbMocks.queryOne.mockResolvedValueOnce(existing);
+      await expect(updateCallCampaignForTenant(admin, "camp-1", view)).rejects.toThrow("AUDIENCE_VIEW_NOT_OPEN");
+      expect(dbMocks.queryOne).toHaveBeenCalledTimes(1); // nothing was saved
+      expect(audienceMocks.assertAudienceOpen).toHaveBeenLastCalledWith(expect.objectContaining({ id: "admin-1" }), { type: "SAVED_VIEW", savedViewId: "view-1" });
+
+      // Another change to a campaign that already has the view isn't stopped.
+      const has = { ...existing, ...view, status: "DRAFT", createdBy: "author-1" };
+      dbMocks.queryOne.mockResolvedValueOnce(has).mockResolvedValueOnce(has);
+      await updateCallCampaignForTenant(admin, "camp-1", { name: "New" });
+
+      dbMocks.queryOne.mockResolvedValueOnce(has);
+      await expect(updateCallCampaignForTenant(admin, "camp-1", { status: "ACTIVE" })).rejects.toThrow("AUDIENCE_VIEW_NOT_OPEN");
+      expect(audienceMocks.assertAudienceOpen).toHaveBeenLastCalledWith(expect.anything(), { type: "SAVED_VIEW", savedViewId: "view-1" }, ["author-1"]);
+      dbMocks.queryOne.mockResolvedValueOnce(has);
+      await expect(addAudienceToCallCampaign(admin, "camp-1")).rejects.toThrow("AUDIENCE_VIEW_NOT_OPEN");
+      expect(journeyMocks.forEachJourneyAudienceBatch).not.toHaveBeenCalled();
     });
 
     it("leaves the people alone when the audience is the same", async () => {
@@ -294,8 +320,8 @@ describe("call campaigns", () => {
     it("throws FORBIDDEN when the caller isn't on the assigned team", async () => {
       dbMocks.queryOne
         .mockResolvedValueOnce({ id: "camp-1", status: "ACTIVE", assignedTeamId: "team-1", retryPolicy: {} })
-        .mockResolvedValueOnce({ id: "team-1", name: "Sales", leadId: null })
-        .mockResolvedValueOnce({ teamId: "other-team" });
+        .mockResolvedValueOnce({ id: "team-1", name: "Sales", leadId: null });
+      dbMocks.query.mockResolvedValueOnce([{ teamId: "other-team" }]);
 
       await expect(getNextCampaignCallForAgent(rep, "camp-1")).rejects.toThrow("FORBIDDEN");
     });
@@ -448,14 +474,14 @@ describe("call campaigns", () => {
       // A team on the campaign and the person isn't in it.
       dbMocks.queryOne
         .mockResolvedValueOnce({ id: "member-1", campaignId: "c-1", assignedTo: null, assignedTeamId: "team-1" })
-        .mockResolvedValueOnce({ id: "team-1", name: "Team", leadId: "someone" })
-        .mockResolvedValueOnce({ teamId: "team-2" });
+        .mockResolvedValueOnce({ id: "team-1", name: "Team", leadId: "someone" });
+      dbMocks.query.mockResolvedValueOnce([{ teamId: "team-2" }]);
       await expect(assertCanLogCampaignMemberOutcome(rep, "member-1")).rejects.toThrow("CALL_CAMPAIGN_MEMBER_FORBIDDEN");
-      // In the team.
+      // In the team, as an extra one beside another main team.
       dbMocks.queryOne
         .mockResolvedValueOnce({ id: "member-1", campaignId: "c-1", assignedTo: null, assignedTeamId: "team-1" })
-        .mockResolvedValueOnce({ id: "team-1", name: "Team", leadId: "someone" })
-        .mockResolvedValueOnce({ teamId: "team-1" });
+        .mockResolvedValueOnce({ id: "team-1", name: "Team", leadId: "someone" });
+      dbMocks.query.mockResolvedValueOnce([{ teamId: "main-team" }, { teamId: "team-1" }]);
       await expect(assertCanLogCampaignMemberOutcome(rep, "member-1")).resolves.toMatchObject({ id: "member-1" });
     });
 

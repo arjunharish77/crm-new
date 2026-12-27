@@ -124,7 +124,7 @@ export async function getMessageHistoryForUser(viewer: MessageHistoryViewer, mes
     }
   }
 
-  // Sent from an opportunity to a lead this person can't open: the address stays closed (closed-numbers.ts).
+  // Whether this person may have the address: with the lead, or with an opportunity of theirs (closed-numbers.ts).
   const [leadClosed] = !admin && entity ? await deps.aboutClosedLead(viewer as never, [entity.type === "LEAD" ? { leadId: entity.id } : { opportunityId: entity.id }]) : [false];
   let content: MessageHistoryContent;
   try {

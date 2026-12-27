@@ -52,10 +52,11 @@ vi.mock("@/lib/db/query", () => ({
       return state.enrollments.filter((e) => e.journeyId === params[1]).map((e) => ({ recordId: e.recordId }));
     }
     if (sql.includes('"MarketingJourneyEnrollment" e') && sql.includes('join "MarketingJourney" j')) {
-      const [tenantId, recordType, recordId, journeyId] = params;
+      const [tenantId, recordType, recordIds, journeyId] = params;
+      const asked = [recordIds].flat(); // one record, or a page of them (recordsInOtherJourneys)
       return state.enrollments
-        .filter((e) => e.tenantId === tenantId && e.recordType === recordType && e.recordId === recordId && e.status === "ACTIVE" && e.journeyId !== journeyId)
-        .map((e) => ({ id: e.id, priority: state.journeys.find((j) => j.id === e.journeyId)?.priority ?? 0, journeyStatus: state.journeys.find((j) => j.id === e.journeyId)?.status }))
+        .filter((e) => e.tenantId === tenantId && e.recordType === recordType && asked.includes(e.recordId) && e.status === "ACTIVE" && e.journeyId !== journeyId)
+        .map((e) => ({ id: e.id, recordId: e.recordId, priority: state.journeys.find((j) => j.id === e.journeyId)?.priority ?? 0, journeyStatus: state.journeys.find((j) => j.id === e.journeyId)?.status }))
         .filter((row) => row.journeyStatus === "ACTIVE");
     }
     if (sql.includes('select "journeyId" from "MarketingJourneyEnrollment"')) {
@@ -244,6 +245,13 @@ vi.mock("@/lib/repositories/opportunities-postgres", () => ({
     afterAndLimit(state.opportunitiesResult.data.map((row: any) => row.id), afterId, limit)),
 }));
 
+// Who may open the audience: scripts/journey-continuous-smoke.ts checks the rule on a real database.
+const audienceMocks = vi.hoisted(() => ({ assertAudienceOpen: vi.fn() }));
+vi.mock("@/lib/server/campaign-audience-access", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/server/campaign-audience-access")>()),
+  assertAudienceOpen: audienceMocks.assertAudienceOpen,
+}));
+
 vi.mock("@/lib/repositories/auth-admin-postgres", () => ({ getCurrentUserById: vi.fn(async () => null) }));
 
 const TENANT_USER = { id: "admin-1", tenantId: "tenant-1", isTenantAdmin: true };
@@ -252,6 +260,7 @@ describe("Marketing journey engine", () => {
   beforeEach(() => {
     resetState();
     vi.clearAllMocks();
+    audienceMocks.assertAudienceOpen.mockReset().mockResolvedValue(undefined);
     state.automations = new Map([["auto-1", { id: "auto-1", tenantId: "tenant-1", workflow: { nodes: [], edges: [] } }]]);
   });
 
@@ -312,6 +321,24 @@ describe("Marketing journey engine", () => {
     // Non-audience fields (e.g. description) must still be editable while ACTIVE.
     const updated = await updateJourneyForTenant(TENANT_USER, journey.id, { description: "updated copy" });
     expect(updated).toMatchObject({ description: "updated copy" });
+  });
+
+  it("refuses a view the person can't open when it is chosen or the journey is switched on, not on other changes", async () => {
+    const { createJourneyForTenant, transitionJourneyStatus, updateJourneyForTenant } = await import("@/lib/server/marketing-journeys");
+    const view = (savedViewId: string) => ({ audienceType: "SAVED_VIEW" as const, audienceConfig: { savedViewId } });
+    const journey = await createJourneyForTenant(TENANT_USER, { name: "J", targetModule: "LEAD", ...view("view-1") });
+    await transitionJourneyStatus(TENANT_USER, journey.id, "APPROVED");
+
+    const { createAutomationForTenant } = await import("@/lib/repositories/automations-postgres");
+    vi.mocked(createAutomationForTenant).mockClear();
+    audienceMocks.assertAudienceOpen.mockReset().mockRejectedValue(new Error("AUDIENCE_VIEW_NOT_OPEN"));
+    await expect(createJourneyForTenant(TENANT_USER, { name: "K", targetModule: "LEAD", ...view("view-2") })).rejects.toThrow("AUDIENCE_VIEW_NOT_OPEN");
+    expect(createAutomationForTenant).not.toHaveBeenCalled(); // nothing is left behind
+    await expect(updateJourneyForTenant(TENANT_USER, journey.id, view("view-2"))).rejects.toThrow("AUDIENCE_VIEW_NOT_OPEN");
+    await expect(updateJourneyForTenant(TENANT_USER, journey.id, { description: "new copy", ...view("view-1") })).resolves.toMatchObject({ description: "new copy" });
+
+    await expect(transitionJourneyStatus({ ...TENANT_USER, id: "admin-2" }, journey.id, "ACTIVE")).rejects.toThrow("AUDIENCE_VIEW_NOT_OPEN");
+    expect(audienceMocks.assertAudienceOpen.mock.calls.at(-1)?.[2]).toContain("admin-1"); // the author's own view would do
   });
 
   it("resolves a SAVED_VIEW audience to nothing, not everything, when the view has no tab for the target module", async () => {
@@ -544,6 +571,30 @@ describe("Marketing journey engine", () => {
       // Nothing simulated should touch enrollment state.
       const enrollmentsAfter = state.enrollments.filter((e) => e.journeyId === journeyB.id);
       expect(enrollmentsAfter).toHaveLength(0);
+    });
+
+    it("counts WhatsApp steps, and reads an opportunity's lead for its address and Do not contact choices", async () => {
+      const { createJourneyForTenant, simulateJourneyAudience } = await import("@/lib/server/marketing-journeys");
+      const automations = await import("@/lib/repositories/automations-postgres");
+      const db = await import("@/lib/db/query");
+      state.automations.get("auto-1").workflow = {
+        nodes: [{ id: "n1", data: { type: "send_email", channel: "EMAIL" } }, { id: "n2", data: { type: "send_whatsapp_template", templateId: "t1" } }],
+        edges: [],
+      };
+      state.opportunitiesResult = { data: [{ id: "opp-1" }], meta: { total: 1 } };
+      state.savedView = { config: { tabs: [{ module: "OPPORTUNITIES", filters: { logic: "AND", conditions: [] } }] } };
+      const journey = await createJourneyForTenant(TENANT_USER, { name: "O", targetModule: "OPPORTUNITY", audienceType: "SAVED_VIEW", audienceConfig: { savedViewId: "view-1" } });
+      vi.mocked(automations.loadAutomationTestRecord).mockResolvedValueOnce({ id: "opp-1", leadId: "lead-9" } as any);
+      const original = vi.mocked(db.queryOne).getMockImplementation()!;
+      vi.mocked(db.queryOne).mockImplementation(async (sql: string, params?: any) =>
+        sql.includes('"doNotWhatsapp" from "Lead"') ? { email: "lead-9@example.com", phone: "1234567890", doNotWhatsapp: true } : original(sql, params) as any);
+      try {
+        const result = await simulateJourneyAudience(TENANT_USER, journey.id, { sampleSize: 5 });
+        expect(result.channelsUsed).toEqual(["EMAIL", "WHATSAPP"]);
+        expect(result.results[0].blocked).toEqual([{ channel: "WHATSAPP", reason: "DO_NOT_CONTACT" }]);
+      } finally {
+        vi.mocked(db.queryOne).mockImplementation(original);
+      }
     });
   });
 

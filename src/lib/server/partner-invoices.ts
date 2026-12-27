@@ -8,7 +8,8 @@ import {
 } from "@/lib/server/payouts";
 import { getPayoutVisiblePartnerUserIds, resolvePartnerRollupTarget } from "@/lib/server/partner-access";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
-import { query, queryOne, jsonbParam } from "@/lib/db/query";
+import { query, queryOne, queryOneAsSystem, jsonbParam } from "@/lib/db/query";
+import { runInWorkspace } from "@/lib/db/tenant-context";
 import { readPrivateFile, writePrivateFile } from "@/lib/storage/file-storage";
 import { getFileObjectForEntity, upsertFileObjectForTenant } from "@/lib/repositories/files-postgres";
 import { generateSignedDownloadToken, verifySignedDownloadToken } from "@/lib/server/signed-urls";
@@ -387,6 +388,7 @@ export async function cancelAndReissuePartnerInvoice(user: TenantUser, invoiceId
 
 export async function listPartnerInvoiceHistoryForPayout(user: TenantUser, payoutId: string) {
   if (!user.tenantId) return [];
+  await assertFeatureEnabled(user.tenantId, "payoutsEnabled", { isPlatformAdmin: user.isPlatformAdmin });
   return query<any>(
     `select ${INVOICE_COLUMNS} from "PartnerInvoice" where "tenantId" = $1 and "payoutId" = $2 order by "createdAt" asc`,
     [user.tenantId, payoutId],
@@ -448,30 +450,33 @@ export async function getPartnerInvoiceDownloadByToken(invoiceId: string, token:
   const verification = verifySignedDownloadToken("partner-invoice", invoiceId, token);
   if (!verification.valid) throw new Error(`INVALID_TOKEN:${verification.reason}`);
 
-  const invoice = await queryOne<{ id: string; tenantId: string; partnerId: string | null; invoiceNumber: string; pdfStoragePath: string | null }>(
+  const invoice = await queryOneAsSystem<{ id: string; tenantId: string; partnerId: string | null; invoiceNumber: string; pdfStoragePath: string | null }>(
     `select id, "tenantId", "partnerId", "invoiceNumber", "pdfStoragePath" from "PartnerInvoice" where id = $1 limit 1`,
     [invoiceId],
   );
   if (!invoice?.pdfStoragePath) throw new Error("INVOICE_NOT_FOUND");
-  const fileObject = await getFileObjectForEntity({ tenantId: invoice.tenantId } as TenantUser, {
-    entityType: "PARTNER_INVOICE",
-    entityId: invoice.id,
-    bucket: "partner-invoices",
+  const { tenantId, partnerId, pdfStoragePath } = invoice;
+  return runInWorkspace(tenantId, async () => {
+    // Payouts may have been switched off after the link was made (27 Dec 2026).
+    await assertFeatureEnabled(tenantId, "payoutsEnabled");
+    const fileObject = await getFileObjectForEntity({ tenantId } as TenantUser, {
+      entityType: "PARTNER_INVOICE",
+      entityId: invoice.id,
+      bucket: "partner-invoices",
+    });
+    const file = await readPrivateFile(fileObject?.storageKey ?? pdfStoragePath);
+    // Nobody is signed in here, so the line is written for the partner the invoice belongs to and marked
+    // as a link download, the way an export's link is (owner decision 10, 25 Dec 2026). Shown in Export activity.
+    if (partnerId) {
+      const { recordDirectDownload } = await import("@/lib/server/download-audit");
+      await recordDirectDownload({ id: partnerId, tenantId }, "PARTNER_INVOICE", invoice.id, { viaSignedUrl: true });
+    }
+    return {
+      file,
+      contentType: fileObject?.contentType ?? "application/pdf",
+      filename: safeContentDispositionFilename(`Invoice-${invoice.invoiceNumber}.pdf`, `invoice-${invoiceId}.pdf`),
+    };
   });
-  const file = await readPrivateFile(fileObject?.storageKey ?? invoice.pdfStoragePath);
-  // Nobody is signed in here, so the line is written for the partner the invoice belongs to and marked
-  // as a link download, the way an export's link is (owner decision 10, 25 Dec 2026). Shown in Export activity.
-  if (invoice.partnerId) {
-    const { recordDirectDownload } = await import("@/lib/server/download-audit");
-    const { runWithTenantContext } = await import("@/lib/db/tenant-context");
-    await runWithTenantContext({ tenantId: invoice.tenantId, userId: invoice.partnerId, roleId: null, requestId: null }, () =>
-      recordDirectDownload({ id: invoice.partnerId!, tenantId: invoice.tenantId }, "PARTNER_INVOICE", invoice.id, { viaSignedUrl: true }));
-  }
-  return {
-    file,
-    contentType: fileObject?.contentType ?? "application/pdf",
-    filename: safeContentDispositionFilename(`Invoice-${invoice.invoiceNumber}.pdf`, `invoice-${invoiceId}.pdf`),
-  };
 }
 
 export async function listPartnerInvoicesForPartner(user: TenantUser, partnerId: string) {

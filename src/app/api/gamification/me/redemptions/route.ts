@@ -31,6 +31,9 @@ export async function POST(request: Request) {
     if (error instanceof Error && error.message === "INSUFFICIENT_POINTS") {
       return badRequest("You do not have enough points for this reward");
     }
+    if (error instanceof Error && error.message === "POINTS_WAITING_FOR_TARGET") {
+      return badRequest("Some of your points come from a target. They can be redeemed once its week or month has ended.");
+    }
     if (error instanceof Error && error.message === "INVALID_REDEMPTION_POINTS") {
       return badRequest("Reward points cost must be greater than zero");
     }

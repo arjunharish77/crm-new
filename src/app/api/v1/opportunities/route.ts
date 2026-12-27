@@ -2,7 +2,8 @@ import { apiOpportunityCreate, createApiRecords, validIdempotencyKey } from "@/l
 import { NextResponse } from "next/server";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { buildApiKeyWriteActor, ApiKeyAuthenticationError, runApiKeyRequest, hasApiKeyPermission } from "@/lib/server/api-keys";
-import { listOpportunitiesForTenant } from "@/lib/server/crm";
+import { opportunityListQuery } from "@/lib/server/api-list-query";
+import { listOpportunitiesForTenantByType } from "@/lib/server/crm";
 import { apiKeyAuthErrorResponse, badRequest, forbidden, serverError } from "@/lib/server/http";
 
 // Second endpoint in the developer-facing API surface, alongside /api/v1/leads -- same
@@ -17,8 +18,9 @@ export async function GET(request: Request) {
       if (!hasApiKeyPermission(apiKey.permissions, "opportunities", "read")) {
         return forbidden("This API key does not have permission to read opportunities");
       }
-      const limit = Number(url.searchParams.get("limit") ?? "25");
-      const result = await listOpportunitiesForTenant({ id: apiKey.id, tenantId }, limit);
+      const asked = opportunityListQuery(url.searchParams);
+      if ("refused" in asked) return badRequest(asked.refused);
+      const result = await listOpportunitiesForTenantByType({ id: apiKey.id, tenantId }, asked.limit, null, null, asked.page, asked.options);
       return NextResponse.json(result);
     });
   } catch (error) {

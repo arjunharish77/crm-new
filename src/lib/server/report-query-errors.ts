@@ -10,6 +10,7 @@ export function reportQueryErrorResponse(error: unknown, fallback: string): Next
   if (error.message === "UNAUTHORIZED") return unauthorized();
   if (error.message === "FORBIDDEN") return forbidden();
   if (error.message === "METRIC_NOT_FOUND" || error.message === "CALCULATED_METRIC_NOT_FOUND") return notFound("Metric not found");
+  if (error.message === "CUSTOM_REPORT_NOT_FOUND") return userMessage("Report not found. It may have been deleted, or its owner may have stopped sharing it.", 404);
   if (error.message === "REPORT_QUERY_TIMEOUT") return userMessage("This took too long to work out, so it was stopped. Try fewer related records or a filter that finds fewer of them.", 504);
   if (error.message === "WIDGET_TIMEOUT") return userMessage("This took too long, so it was stopped. Try a shorter date range.", 504);
   if (error.message === "REPORT_SOURCE_VIEW_NOT_FOUND") return userMessage("The view this report draws from was deleted or archived. Choose other records.");

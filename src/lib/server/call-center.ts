@@ -6,7 +6,7 @@ import { canUseModule } from "@/lib/module-access";
 import { listCallDispositionsForTenant } from "@/lib/server/dispositions";
 import { listAgentAvailabilityForTenant } from "@/lib/server/agent-availability";
 import { getCallQueueHealthForTenant } from "@/lib/server/call-queues";
-import { closeLinkedColumns } from "@/lib/server/open-links";
+import { closeDialledNumbers, closeLinkedColumns, contactLeadIds } from "@/lib/server/open-links";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { hidePhoneColumnsFor } from "@/lib/server/field-permissions";
 import { hideContactsInText, maskLinkedColumns, maskLinkedLead, maskLinkedOpportunity } from "@/lib/server/record-privacy";
@@ -138,7 +138,11 @@ export async function getCallCenterWorkspaceForTenant(user: TenantUser) {
   // may not see them (hidden phone numbers); call-backs then go by record or call id.
   // Names and titles follow the same field rules (23 Dec 2026).
   // A record this person can't open isn't named (27 Dec 2026).
-  const open = <T extends Record<string, any>>(rows: T[]) => closeLinkedColumns(user as any, rows, { lead: ["leadName", "leadPhone"], opportunity: ["opportunityTitle"] });
+  // The number to call back is also the opportunity's own, for someone who can open that.
+  const open = async <T extends Record<string, any>>(rows: T[]) => {
+    const [closed, contacts] = await Promise.all([closeLinkedColumns(user as any, rows, { lead: ["leadName"], opportunity: ["opportunityTitle"] }), contactLeadIds(user as any, rows.map((row) => row.leadId))]);
+    return closeDialledNumbers(user as any, closed.map((row) => ("leadPhone" in row && row.leadId && !contacts.has(String(row.leadId)) ? { ...row, leadPhone: null } : row)));
+  };
   const names = <T extends Record<string, any>>(rows: T[]) => maskLinkedColumns(user as any, rows, { lead: { leadName: "name" }, opportunity: { opportunityTitle: "title" }, opportunityType: "opportunityTypeId" });
   const calls = <T extends Record<string, any>>(rows: T[]) => names(hidePhoneColumnsFor(user as any, rows));
   const callbacks = <T extends Record<string, any>>(rows: T[]) => names(hidePhoneColumnsFor(user as any, rows, ["leadPhone"])).map((row) => ({ ...row, nextAction: hideContactsInText(user as any, row.nextAction) }));

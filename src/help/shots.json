@@ -7,7 +7,7 @@
  "account-profile": {
   "width": 2140,
   "height": 980,
-  "version": "ed2a08fc"
+  "version": "01aaab1c"
  },
  "calls-availability": {
   "width": 440,
@@ -27,7 +27,7 @@
  "calls-bot-new": {
   "width": 1256,
   "height": 806,
-  "version": "c0af49ea"
+  "version": "cd546465"
  },
  "calls-bot-overview": {
   "width": 2140,
@@ -37,7 +37,7 @@
  "calls-bot-start": {
   "width": 1256,
   "height": 544,
-  "version": "1e1603fd"
+  "version": "0f6eceed"
  },
  "calls-bots": {
   "width": 2140,
@@ -52,12 +52,12 @@
  "calls-center": {
   "width": 2560,
   "height": 1600,
-  "version": "3e953f25"
+  "version": "99d099b2"
  },
  "calls-confirm": {
   "width": 944,
   "height": 334,
-  "version": "83203b54"
+  "version": "e6e1b96e"
  },
  "calls-lead-call": {
   "width": 612,
@@ -67,7 +67,7 @@
  "calls-outcome-window": {
   "width": 1256,
   "height": 1356,
-  "version": "ebff6502"
+  "version": "798fe19d"
  },
  "calls-script": {
   "width": 580,
@@ -77,12 +77,12 @@
  "calls-team": {
   "width": 2088,
   "height": 2232,
-  "version": "0000d4ac"
+  "version": "2a5171f8"
  },
  "connect-agent-new": {
   "width": 1856,
   "height": 902,
-  "version": "9f7db101"
+  "version": "53279a17"
  },
  "connect-ai-people": {
   "width": 2560,
@@ -101,8 +101,8 @@
  },
  "connect-marketplace-new": {
   "width": 1856,
-  "height": 1748,
-  "version": "e673508a"
+  "height": 1742,
+  "version": "dc0c285e"
  },
  "connect-my-ai-apps": {
   "width": 1592,
@@ -111,53 +111,53 @@
  },
  "connect-webhook-new": {
   "width": 1256,
-  "height": 1410,
-  "version": "f7bd5ca8"
+  "height": 1404,
+  "version": "1171c7eb"
  },
  "help-panel": {
   "width": 2560,
   "height": 1600,
-  "version": "e71198da"
+  "version": "9b5c937a"
  },
  "marketing-automation-builder": {
   "width": 2140,
   "height": 1800,
-  "version": "3a521bb4"
+  "version": "cfd6eb3a"
  },
  "marketing-automation-steps": {
   "width": 1256,
   "height": 1792,
-  "version": "2893cf71"
+  "version": "e7f5ac92"
  },
  "marketing-automations": {
   "width": 2140,
   "height": 854,
-  "version": "bc6aa000"
+  "version": "990f31a6"
  },
  "marketing-cost-add": {
   "width": 1256,
-  "height": 900,
-  "version": "11958c2c"
+  "height": 894,
+  "version": "2fb0b4f7"
  },
  "marketing-form-analytics": {
   "width": 2140,
   "height": 1264,
-  "version": "7a213394"
+  "version": "d922bfbc"
  },
  "marketing-form-builder": {
   "width": 2140,
   "height": 1484,
-  "version": "9616e371"
+  "version": "9f2ecc58"
  },
  "marketing-form-placement": {
   "width": 2140,
   "height": 1326,
-  "version": "0ad6285d"
+  "version": "24f225dd"
  },
  "marketing-form-submissions": {
   "width": 2140,
   "height": 1600,
-  "version": "6349a770"
+  "version": "23ba27ee"
  },
  "marketing-forms": {
   "width": 2140,
@@ -166,33 +166,33 @@
  },
  "marketing-journey-new": {
   "width": 1256,
-  "height": 918,
-  "version": "a78bfd1a"
+  "height": 912,
+  "version": "334eff69"
  },
  "marketing-journeys": {
   "width": 2140,
   "height": 596,
-  "version": "7cb05f26"
+  "version": "248dd0dc"
  },
  "marketing-whatsapp-campaign-new": {
   "width": 2140,
   "height": 1348,
-  "version": "5a660f5f"
+  "version": "a8688c73"
  },
  "messages-campaigns": {
   "width": 2140,
   "height": 1050,
-  "version": "d9e4122b"
+  "version": "0f9f0127"
  },
  "messages-chat": {
   "width": 856,
   "height": 1336,
-  "version": "78b41ea5"
+  "version": "34db6484"
  },
  "messages-chat-button": {
   "width": 2560,
   "height": 1600,
-  "version": "16614738"
+  "version": "da310a03"
  },
  "messages-do-not-contact": {
   "width": 612,
@@ -202,37 +202,37 @@
  "messages-email-campaign": {
   "width": 2140,
   "height": 1542,
-  "version": "e0e5d534"
+  "version": "45ac8d6f"
  },
  "messages-email-campaign-new": {
   "width": 2140,
   "height": 2132,
-  "version": "3ec0664f"
+  "version": "820f6b2f"
  },
  "messages-email-reports": {
   "width": 2140,
   "height": 1800,
-  "version": "260190a1"
+  "version": "63a1526d"
  },
  "messages-email-templates": {
   "width": 2140,
   "height": 1272,
-  "version": "b7807af7"
+  "version": "5e395733"
  },
  "messages-inbox": {
   "width": 2140,
   "height": 1502,
-  "version": "a6d7a3e9"
+  "version": "b909cd21"
  },
  "messages-log": {
   "width": 2140,
   "height": 1398,
-  "version": "cc40ef31"
+  "version": "2005b847"
  },
  "messages-new-campaign": {
   "width": 944,
   "height": 708,
-  "version": "ced1302d"
+  "version": "8c7dceeb"
  },
  "messages-send-email": {
   "width": 1400,
@@ -242,245 +242,265 @@
  "messages-sms-campaign": {
   "width": 2140,
   "height": 928,
-  "version": "1744a729"
+  "version": "f6e54303"
  },
  "messages-template-builder": {
   "width": 2140,
   "height": 2000,
-  "version": "a56ceee3"
+  "version": "19f9b2f2"
  },
  "messages-whatsapp-template-new": {
   "width": 1856,
   "height": 1398,
-  "version": "24a04c20"
+  "version": "58602090"
  },
  "messages-whatsapp-template-setup": {
   "width": 1856,
   "height": 696,
-  "version": "f7374873"
+  "version": "ea771de2"
  },
  "messages-whatsapp-templates": {
   "width": 2460,
   "height": 1246,
-  "version": "e2af4414"
+  "version": "4e026662"
  },
  "my-work-activities": {
   "width": 2560,
   "height": 1600,
-  "version": "3d3dba3a"
+  "version": "7db27a24"
  },
  "my-work-activity-new": {
   "width": 1256,
   "height": 1250,
-  "version": "f96b84f3"
+  "version": "131e6fc1"
  },
  "my-work-ai-request": {
   "width": 1856,
   "height": 716,
-  "version": "6c631485"
+  "version": "9059e7a1"
  },
  "my-work-ai-requests": {
   "width": 2560,
   "height": 1040,
-  "version": "61b2531f"
+  "version": "90c19547"
  },
  "my-work-approvals": {
   "width": 2560,
   "height": 1040,
-  "version": "095e16f7"
+  "version": "46a31dd2"
  },
  "my-work-dashboards": {
   "width": 2560,
   "height": 1800,
-  "version": "4934f241"
+  "version": "27b8bfcc"
  },
  "my-work-my-day": {
   "width": 2560,
   "height": 1800,
-  "version": "a5646401"
+  "version": "df02d2d5"
  },
  "my-work-notification-choices": {
   "width": 2560,
   "height": 1120,
-  "version": "72df5218"
+  "version": "daff474e"
  },
  "my-work-notifications": {
   "width": 2560,
   "height": 1040,
-  "version": "11ca0b2b"
+  "version": "29c9d5f8"
  },
  "my-work-queues": {
   "width": 2560,
   "height": 1600,
-  "version": "b343907c",
+  "version": "f60755df",
   "marks": 2
  },
  "my-work-task-new": {
   "width": 1256,
   "height": 944,
-  "version": "bb2cfd64"
+  "version": "28a2c4a8"
  },
  "my-work-tasks": {
   "width": 2560,
   "height": 1600,
-  "version": "b8b9ddde",
+  "version": "d3ba06c7",
   "marks": 3
  },
  "my-work-widget-new": {
   "width": 1256,
-  "height": 1044,
-  "version": "7eabd6f9"
+  "height": 1038,
+  "version": "e0a6186b"
  },
  "preferences": {
   "width": 2140,
   "height": 1166,
-  "version": "a2763562"
+  "version": "1b63a784"
  },
  "reports-best-times": {
   "width": 2560,
   "height": 2200,
-  "version": "609e1ff3"
+  "version": "4bad5ff5"
  },
  "reports-call-results": {
   "width": 2560,
   "height": 1800,
-  "version": "4def48ec"
+  "version": "591e7d59"
  },
  "reports-cases": {
   "width": 2560,
   "height": 1800,
-  "version": "99c964f1"
+  "version": "62235665"
+ },
+ "reports-close-reasons": {
+  "width": 2560,
+  "height": 1800,
+  "version": "2e0604bd"
  },
  "reports-commission": {
   "width": 2560,
   "height": 1800,
-  "version": "fd9e5eed"
+  "version": "c0bd2ba7"
  },
  "reports-compare": {
   "width": 2560,
   "height": 1520,
-  "version": "807ea65f"
+  "version": "a33dfcac"
  },
  "reports-counsellor-day": {
   "width": 2560,
   "height": 1800,
-  "version": "97a5040e"
+  "version": "1af7c419"
  },
  "reports-data-quality": {
   "width": 2560,
   "height": 1800,
-  "version": "7838ee59"
+  "version": "6a04bf9a"
  },
  "reports-exports": {
   "width": 2560,
   "height": 1040,
-  "version": "9c68090b"
+  "version": "9c03d85b"
  },
  "reports-forms": {
   "width": 2560,
   "height": 1800,
-  "version": "443b1bc8"
+  "version": "0c8665cc"
  },
  "reports-list": {
   "width": 2560,
   "height": 1600,
-  "version": "fe8b2087",
+  "version": "7d8258a3",
   "marks": 2
  },
  "reports-metric-new": {
   "width": 1856,
-  "height": 1006,
-  "version": "15c24e00"
+  "height": 1000,
+  "version": "04c532d8"
  },
  "reports-metrics": {
   "width": 2560,
   "height": 1400,
-  "version": "c4acb552"
+  "version": "73532309"
  },
  "reports-missed-leads": {
   "width": 2560,
   "height": 1800,
-  "version": "5e6b6344"
+  "version": "313f6b26"
  },
  "reports-new": {
   "width": 2560,
   "height": 1400,
-  "version": "92957031"
+  "version": "fea855f6"
  },
  "reports-pipeline": {
   "width": 2560,
   "height": 1600,
-  "version": "e4bb9c76"
+  "version": "a6670318"
  },
  "reports-records": {
   "width": 2456,
   "height": 1272,
-  "version": "f19188be"
+  "version": "4779ce52"
  },
  "reports-saved": {
   "width": 2560,
   "height": 1040,
-  "version": "9b16d510"
+  "version": "7ad4604a"
  },
  "reports-schedule": {
   "width": 1256,
   "height": 874,
-  "version": "35cb82cf"
+  "version": "bbd8d08c"
  },
  "reports-sources": {
   "width": 2560,
   "height": 1800,
-  "version": "fd8532a8"
+  "version": "f74a52a6"
  },
  "reports-whatsapp": {
   "width": 2560,
   "height": 1800,
-  "version": "8be740e2"
+  "version": "1e895297"
  },
  "rewards-leaderboard": {
   "width": 2560,
   "height": 1120,
-  "version": "7f2b2704"
+  "version": "59300b4b"
  },
  "rewards-my-points": {
   "width": 2560,
   "height": 1520,
-  "version": "e7ec92b8"
+  "version": "b47ad55c"
  },
  "rewards-partner-payouts": {
   "width": 2560,
   "height": 1600,
-  "version": "c9165d36"
+  "version": "9e2c2422"
  },
  "rewards-payouts": {
   "width": 2560,
   "height": 1040,
-  "version": "50c4119f"
+  "version": "cf1f4064"
+ },
+ "rewards-target": {
+  "width": 2560,
+  "height": 1280,
+  "version": "a36210e1"
+ },
+ "rewards-targets-day": {
+  "width": 2560,
+  "height": 1280,
+  "version": "0ef1e9ac"
  },
  "sales-activity": {
   "width": 1256,
   "height": 1250,
-  "version": "52d84bc9"
+  "version": "abaef434"
  },
  "sales-application": {
   "width": 2560,
   "height": 1800,
-  "version": "7b8527a3"
+  "version": "9b512cff"
  },
  "sales-application-documents": {
   "width": 1224,
   "height": 786,
-  "version": "a3fdeec6"
+  "version": "fe9c7af1"
+ },
+ "sales-application-import": {
+  "width": 2456,
+  "height": 1008,
+  "version": "bbd270ca"
  },
  "sales-application-new": {
   "width": 1256,
   "height": 872,
-  "version": "d9d95eb7"
+  "version": "802e7407"
  },
  "sales-application-numbering": {
   "width": 2560,
   "height": 1800,
-  "version": "804fd450"
+  "version": "7bd24ed8"
  },
  "sales-application-stage": {
   "width": 888,
@@ -490,23 +510,28 @@
  "sales-applications": {
   "width": 2560,
   "height": 1600,
-  "version": "945074f7"
+  "version": "53f7514c"
+ },
+ "sales-applications-bulk": {
+  "width": 944,
+  "height": 714,
+  "version": "775beb74"
  },
  "sales-board": {
   "width": 2880,
   "height": 1600,
-  "version": "2eb8ce0d"
+  "version": "37074676"
  },
  "sales-bulk-bar": {
   "width": 2560,
   "height": 1600,
-  "version": "2385c7ce",
+  "version": "26ca8b06",
   "marks": 2
  },
  "sales-bulk-update": {
   "width": 1256,
   "height": 812,
-  "version": "cf94d891"
+  "version": "2739b067"
  },
  "sales-export": {
   "width": 736,
@@ -516,17 +541,17 @@
  "sales-import": {
   "width": 2560,
   "height": 1600,
-  "version": "a35b95f2"
+  "version": "b6b3b088"
  },
  "sales-import-map": {
   "width": 2560,
   "height": 1800,
-  "version": "8f15e7db"
+  "version": "9b4b1894"
  },
  "sales-lead-add": {
   "width": 440,
   "height": 478,
-  "version": "56400508"
+  "version": "1c28d004"
  },
  "sales-lead-contact-off": {
   "width": 612,
@@ -536,43 +561,43 @@
  "sales-lead-duplicate": {
   "width": 1256,
   "height": 1818,
-  "version": "46120ad6"
+  "version": "742285f6"
  },
  "sales-lead-more": {
   "width": 472,
   "height": 606,
-  "version": "20161e20"
+  "version": "1bf49a8d"
  },
  "sales-lead-new": {
   "width": 1256,
   "height": 1618,
-  "version": "4a28f1db"
+  "version": "abe588db"
  },
  "sales-lead-owner": {
   "width": 944,
-  "height": 606,
-  "version": "22533ca4"
+  "height": 602,
+  "version": "f66e02da"
  },
  "sales-lead-page": {
   "width": 2560,
   "height": 1600,
-  "version": "44e22255",
+  "version": "5c58bd54",
   "marks": 5
  },
  "sales-lead-share": {
   "width": 944,
   "height": 666,
-  "version": "2703965c"
+  "version": "bd8d0ce6"
  },
  "sales-lead-status": {
   "width": 448,
   "height": 588,
-  "version": "c2e1fd6e"
+  "version": "70bfe587"
  },
  "sales-leads": {
   "width": 2560,
   "height": 1600,
-  "version": "36d4ae99",
+  "version": "881d426b",
   "marks": 5
  },
  "sales-leads-columns": {
@@ -588,7 +613,7 @@
  "sales-list": {
   "width": 2560,
   "height": 1280,
-  "version": "b2353c9d",
+  "version": "0fa05a98",
   "marks": 2
  },
  "sales-list-new": {
@@ -599,70 +624,75 @@
  "sales-lists": {
   "width": 2560,
   "height": 960,
-  "version": "ddbb7a9b"
+  "version": "8d394745"
  },
  "sales-merge": {
   "width": 944,
   "height": 444,
-  "version": "7c81b2c3"
+  "version": "00e5c3e4"
  },
  "sales-note": {
   "width": 1256,
   "height": 524,
-  "version": "e2aa0269"
+  "version": "a887c958"
  },
  "sales-opportunities": {
   "width": 2560,
   "height": 1600,
-  "version": "a5ec332c"
+  "version": "45ba8716"
  },
  "sales-opportunity": {
   "width": 2560,
   "height": 1600,
-  "version": "61ad35f2",
+  "version": "be032225",
   "marks": 4
  },
  "sales-opportunity-lost": {
   "width": 944,
-  "height": 508,
-  "version": "9f49dd3d"
+  "height": 636,
+  "version": "a0fdb3e2"
  },
  "sales-opportunity-new": {
   "width": 1256,
   "height": 1086,
-  "version": "ae3c69e5"
+  "version": "e19580ed"
+ },
+ "sales-opportunity-stage-fields": {
+  "width": 944,
+  "height": 636,
+  "version": "f4122dfc"
  },
  "sales-view-new": {
   "width": 1856,
   "height": 1324,
-  "version": "58e4523a"
+  "version": "9b3342f4"
  },
  "sales-views": {
   "width": 2560,
   "height": 1600,
-  "version": "dd1b307b",
+  "version": "4657f7fb",
   "marks": 3
  },
  "screen-parts": {
   "width": 2560,
   "height": 1600,
-  "version": "771cfc38",
+  "version": "d3db9a55",
   "marks": 4
  },
  "search-results": {
   "width": 1080,
   "height": 958,
-  "version": "43c01087"
+  "version": "25c39b9f"
  },
  "service-articles-settings": {
   "width": 3300,
   "height": 1188,
-  "version": "166544c4"
+  "version": "0bf887a8"
  },
  "service-case": {
   "width": 2560,
   "height": 1800,
-  "version": "ba4266db"
+  "version": "66354159"
  },
  "service-case-articles": {
   "width": 696,
@@ -673,6 +703,11 @@
   "width": 1416,
   "height": 608,
   "version": "734d3f76"
+ },
+ "service-case-email": {
+  "width": 1400,
+  "height": 1356,
+  "version": "a96fbf6c"
  },
  "service-case-new": {
   "width": 1256,
@@ -687,7 +722,7 @@
  "service-cases": {
   "width": 2560,
   "height": 1600,
-  "version": "b2493ca7"
+  "version": "ee1572a0"
  },
  "settings-access-check": {
   "width": 1920,
@@ -707,17 +742,17 @@
  "settings-agent-capacity": {
   "width": 2460,
   "height": 1194,
-  "version": "dd6853ea"
+  "version": "443fe7af"
  },
  "settings-ai-assistant": {
   "width": 2460,
   "height": 2000,
-  "version": "10a657c1"
+  "version": "c1b4f0ad"
  },
  "settings-api-key-new": {
   "width": 1256,
-  "height": 986,
-  "version": "bb290496"
+  "height": 980,
+  "version": "4ea1682d"
  },
  "settings-assignment-rules": {
   "width": 1920,
@@ -732,7 +767,7 @@
  "settings-audit-log": {
   "width": 1920,
   "height": 1498,
-  "version": "79b00eb0"
+  "version": "a2805656"
  },
  "settings-branding": {
   "width": 1920,
@@ -741,33 +776,33 @@
  },
  "settings-call-campaign-new": {
   "width": 1856,
-  "height": 1134,
-  "version": "4803ac51"
+  "height": 1128,
+  "version": "54c3122a"
  },
  "settings-call-campaign-results": {
   "width": 2460,
   "height": 1194,
-  "version": "ead2b3d5"
+  "version": "a7eac56b"
  },
  "settings-call-campaigns": {
   "width": 2460,
   "height": 1194,
-  "version": "c007c722"
+  "version": "0b41b437"
  },
  "settings-call-outcome-edit": {
   "width": 1856,
-  "height": 1482,
-  "version": "509a76c4"
+  "height": 1476,
+  "version": "7c54566f"
  },
  "settings-call-outcomes": {
   "width": 2460,
   "height": 1194,
-  "version": "bd03077d"
+  "version": "c236b61a"
  },
  "settings-call-script-edit": {
   "width": 1856,
-  "height": 1542,
-  "version": "3c85cdf4"
+  "height": 1536,
+  "version": "5009f3a6"
  },
  "settings-catalog": {
   "width": 1920,
@@ -776,33 +811,38 @@
  },
  "settings-duplicate-rule": {
   "width": 944,
-  "height": 882,
-  "version": "91c0dabd"
+  "height": 876,
+  "version": "3778aad6"
  },
  "settings-email-preferences": {
   "width": 2460,
   "height": 1392,
-  "version": "f5af5185"
+  "version": "7d0f5531"
  },
  "settings-export-activity": {
   "width": 2240,
   "height": 1130,
-  "version": "d85895ad"
+  "version": "d71ade61"
  },
  "settings-export-rule": {
   "width": 944,
-  "height": 578,
-  "version": "0f0b9373"
+  "height": 572,
+  "version": "02a7528c"
+ },
+ "settings-field-delete": {
+  "width": 944,
+  "height": 602,
+  "version": "3c4ae494"
  },
  "settings-field-new": {
   "width": 1256,
-  "height": 1090,
-  "version": "fbc8efae"
+  "height": 1084,
+  "version": "fa8fdd82"
  },
  "settings-field-rules": {
   "width": 1256,
-  "height": 738,
-  "version": "58328dc5"
+  "height": 732,
+  "version": "141184d2"
  },
  "settings-fields": {
   "width": 1920,
@@ -812,42 +852,42 @@
  "settings-home": {
   "width": 2560,
   "height": 1600,
-  "version": "c9b0f8b0"
+  "version": "d97d8ffc"
  },
  "settings-insights-catalog": {
   "width": 2560,
   "height": 1520,
-  "version": "df659e2e"
+  "version": "caddab5d"
  },
  "settings-insights-commission": {
   "width": 2560,
   "height": 1280,
-  "version": "710cb54a"
+  "version": "ec8c50d8"
  },
  "settings-insights-commission-new": {
   "width": 1256,
-  "height": 1382,
-  "version": "43ae95a7"
+  "height": 1376,
+  "version": "6b18e86a"
  },
  "settings-insights-note": {
   "width": 944,
-  "height": 674,
-  "version": "c0c5c4d8"
+  "height": 668,
+  "version": "9f41c89e"
  },
  "settings-insights-payout-rules": {
   "width": 2560,
   "height": 1280,
-  "version": "940a80ac"
+  "version": "43694b28"
  },
  "settings-insights-points": {
   "width": 2560,
   "height": 1280,
-  "version": "cfcf41cd"
+  "version": "ac55ec66"
  },
  "settings-insights-points-new": {
   "width": 944,
-  "height": 1374,
-  "version": "d586ceb2"
+  "height": 1368,
+  "version": "de083a78"
  },
  "settings-lead-scoring": {
   "width": 1920,
@@ -882,7 +922,7 @@
  "settings-partner-new": {
   "width": 1256,
   "height": 1638,
-  "version": "b5bf38d4"
+  "version": "414efee9"
  },
  "settings-partners": {
   "width": 1920,
@@ -891,8 +931,8 @@
  },
  "settings-phone-compliance": {
   "width": 2460,
-  "height": 1736,
-  "version": "603f493b"
+  "height": 1716,
+  "version": "d7c02cdd"
  },
  "settings-phone-review": {
   "width": 1920,
@@ -902,27 +942,27 @@
  "settings-phone-system": {
   "width": 2460,
   "height": 1444,
-  "version": "699ca148"
+  "version": "2aed36a4"
  },
  "settings-playbook": {
   "width": 1856,
-  "height": 1290,
-  "version": "1459f90a"
+  "height": 1284,
+  "version": "6b60659a"
  },
  "settings-privacy-found": {
   "width": 1256,
   "height": 634,
-  "version": "9fe6a2bf"
+  "version": "cf2dc365"
  },
  "settings-privacy-request": {
   "width": 1256,
-  "height": 658,
-  "version": "94118e38"
+  "height": 652,
+  "version": "4f798e68"
  },
  "settings-recommended-rule": {
   "width": 1256,
-  "height": 1378,
-  "version": "ce737473"
+  "height": 1372,
+  "version": "58c29a58"
  },
  "settings-record-details": {
   "width": 1920,
@@ -932,7 +972,7 @@
  "settings-recycle-bin": {
   "width": 1920,
   "height": 596,
-  "version": "a05d647e"
+  "version": "cc7c0010"
  },
  "settings-report-limits": {
   "width": 1920,
@@ -942,12 +982,12 @@
  "settings-role-window": {
   "width": 1856,
   "height": 1716,
-  "version": "8db32c79"
+  "version": "21f2faa0"
  },
  "settings-sales-group-new": {
   "width": 1256,
   "height": 782,
-  "version": "724eb29f"
+  "version": "50315955"
  },
  "settings-scim": {
   "width": 1920,
@@ -956,13 +996,13 @@
  },
  "settings-score-rule": {
   "width": 1256,
-  "height": 1190,
-  "version": "9cfd1cb2"
+  "height": 1184,
+  "version": "f2d79083"
  },
  "settings-sending-limits": {
   "width": 2460,
   "height": 1290,
-  "version": "b4590245"
+  "version": "dcc461bb"
  },
  "settings-service-desk": {
   "width": 1920,
@@ -972,22 +1012,52 @@
  "settings-sign-ins": {
   "width": 1920,
   "height": 1702,
-  "version": "4342921a"
+  "version": "07b0f81d"
+ },
+ "settings-sms-blocked": {
+  "width": 2460,
+  "height": 1246,
+  "version": "968837b2"
  },
  "settings-sms-template": {
   "width": 1256,
   "height": 834,
-  "version": "1b78be4d"
+  "version": "e571ba7a"
  },
  "settings-snippet-new": {
   "width": 1256,
-  "height": 630,
-  "version": "52239edb"
+  "height": 624,
+  "version": "771bf4bb"
+ },
+ "settings-stage-rules": {
+  "width": 944,
+  "height": 1262,
+  "version": "d8fba289"
  },
  "settings-stages": {
   "width": 1856,
-  "height": 1036,
-  "version": "faff633f"
+  "height": 1030,
+  "version": "5e15c4a7"
+ },
+ "settings-target-import": {
+  "width": 1856,
+  "height": 948,
+  "version": "82ade805"
+ },
+ "settings-target-new": {
+  "width": 1856,
+  "height": 1160,
+  "version": "07c8ce57"
+ },
+ "settings-target-numbers": {
+  "width": 2560,
+  "height": 1520,
+  "version": "419f664d"
+ },
+ "settings-targets": {
+  "width": 2560,
+  "height": 1120,
+  "version": "99938d2c"
  },
  "settings-task-deadlines": {
   "width": 1920,
@@ -997,7 +1067,7 @@
  "settings-team-new": {
   "width": 1256,
   "height": 1462,
-  "version": "aebb5ad6"
+  "version": "a4137408"
  },
  "settings-team-page": {
   "width": 1920,
@@ -1012,12 +1082,12 @@
  "settings-template-window": {
   "width": 1856,
   "height": 1472,
-  "version": "d8afa406"
+  "version": "592983f2"
  },
  "settings-user-invite": {
   "width": 1256,
   "height": 1882,
-  "version": "4c71259b"
+  "version": "985b923c"
  },
  "settings-user-menu": {
   "width": 530,
@@ -1032,17 +1102,17 @@
  "settings-whatsapp-accounts": {
   "width": 2460,
   "height": 1246,
-  "version": "e90a0d6b"
+  "version": "ff02fd70"
  },
  "settings-whatsapp-connect": {
   "width": 1256,
   "height": 1382,
-  "version": "99aa5b4d"
+  "version": "7c34ed5d"
  },
  "shortcuts": {
   "width": 1256,
   "height": 714,
-  "version": "4ab846bf"
+  "version": "71757a05"
  },
  "sign-in": {
   "width": 1800,
@@ -1052,6 +1122,6 @@
  "two-factor": {
   "width": 2140,
   "height": 704,
-  "version": "929937b9"
+  "version": "fb30e853"
  }
 }

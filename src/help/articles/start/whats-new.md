@@ -12,15 +12,47 @@ You may not see everything here. Some parts are only for admins, and some depend
 
 ### For everyone
 
+- **Targets.** See how far you are this week and this month at the top of **My day**, and open the records behind the number. More in [See your targets](rewards/targets).
+- **Find who has no next step.** Filter leads and opportunities by **Next task**: no open task, planned or overdue. See [Views](sales/views).
+- **Find what nobody touched.** Filter leads and opportunities by **Last activity**, for example not in the last 7 days. See [Find leads](sales/find-leads).
+- **Choose why it was won or lost** from a list, if your admin made one. A stage can also ask for a detail first, or say when an opportunity is there too long. See [Move an opportunity](sales/move-opportunity).
+- **Reach the student from an opportunity.** Opportunities now show the student's name, phone number and email, also in the list and in files. Call, email and WhatsApp work from there, even if you can't open the lead. See [The Opportunities page](sales/opportunities).
+- **WhatsApp on the opportunity.** Messages you send from an opportunity now show on its **Activity** tab. See [Chat with a student on WhatsApp](messages/whatsapp-chat).
+- **Know when a student answers.** If you wrote to a student on WhatsApp last, you get a notification when they answer, also when the lead belongs to a colleague. See [Chat with a student on WhatsApp](messages/whatsapp-chat).
 - **Help beside your screen.** Press the question mark at the top of any screen. Help opens at the side, with the pages about that screen first. See [Find your way around the CRM](start/find-your-way).
 - **Your level.** **My points** shows your level and how many points you need for the next one. More in [See your points and badges](rewards/my-points).
 - **Voucher codes.** When your reward is ready, its code is on **My points**. See [Use your points for a reward](rewards/rewards-shop).
 - **Call campaigns show the script** that was chosen for the campaign while you call. See [Work through a call campaign](calls/my-call-campaigns).
 - **Rename or delete a list** that you made. See [Lists of leads](sales/lists).
-- **Cases say what happened to an answer:** “Saved, not sent”, or “Sent”. See [Work on a case](service/work-on-case).
+- **Answer a case by email** from the case itself. Each answer says what happened to it, such as “Email sent to the lead” or “Saved, not sent”. See [Work on a case](service/work-on-case).
 
 ### For managers and admins
 
+- **Send a campaign to opportunities.** Choose a view with opportunities, and the message can use the stage, the amount and more of that opportunity. It works for email, WhatsApp and SMS, and each student gets one message. See [Send a WhatsApp or SMS campaign](marketing/marketing-campaigns).
+- **Set targets** for people and teams, by week or month, with points and badges for reaching them. Numbers can come from a file. See [Set up targets](settings/targets).
+- **Decide what a stage asks for:** fields to fill in first, reasons to choose from, and how many days an opportunity should stay. See [Set up opportunity types and stages](settings/opportunity-types).
+- **See what still uses something before you delete it:** a field, a team, a permission template, a playbook, an app and more. The window names the forms, automations, views and people. See [Add your own fields](settings/fields).
+- **A view says who relies on it.** Before you change or delete a view that a campaign, a journey or a report reads, the CRM tells you. See [Views](sales/views).
+- **You are told when calls can't be started.** When the phone system refuses the CRM's calls, for example because a key is no longer valid, admins get a notification, and [Connection health](connect/integrations) says so. It also shows failing messages and webhooks.
+- **Find the applications that need you.** Filter by stage, program and owner, or see only those with documents to review. You can also give applications to somebody else, or move them to another stage, one by one or many at once. See [The Applications page](sales/applications).
+- **Reach the student from the application.** Email and WhatsApp are beside **Call**, and the tab **Applicant's activity** shows what was said before. See [Work on an application](sales/application-page).
+- **Import applications from a file.** Bring in the applications you kept in a spreadsheet, with their old numbers, stages and dates, and undo an import that went wrong. See [The Applications page](sales/applications).
+- **Automations for applications.** Start one when an application is made, changes stage, or gets a document uploaded or reviewed. A new step moves the application to its next stage. See [Build an automation](marketing/build-automation).
+- **Automations use up-to-date details.** New automations read the lead and the opportunity as they are now, with your own fields. In older ones an admin can turn on **Use up-to-date details**. See [Build an automation](marketing/build-automation).
+- **Times in automations are your workspace's time.** Before, a task due at 10:00 could be due hours later, because the time was read in another time zone. Look at the times in your automations if somebody made them earlier or later on purpose. Conditions with "before" or "after" a day also start that day at your own midnight.
+- **A condition with a date "on" a day works.** It never matched before. Look at points rules, commission rules and automations that use it: they may start to act now. See [Build an automation](marketing/build-automation).
+- **No wrong numbers from hidden fields.** A shared report or metric that filters by a field somebody can't see now says so, and no longer shows them wrong rows. See [Build your own report](reports/build-report).
+- **A rejected template is never sent.** It stays stopped until somebody corrects it and saves it again. See [Make an email template](messages/email-templates).
+- **A permission template can't be deleted while somebody has it.** The window names who has it, so nothing that it hides shows by accident. See [Permission templates](settings/permission-templates).
+- **A deleted path in an automation ends there.** Before, students who should have taken it went down the other path.
+- **See why an automation step did nothing.** The history of an automation now says so, for example because its playbook was deleted or the lead has no email address. See [Check what an automation did](marketing/automation-history).
+- **A new report: Why opportunities are won or lost.** See [Sales reports](reports/report-sales).
+- **The leaderboard can rank by a target,** and there is a **Targets** report with past weeks and months. See [Read the leaderboard](rewards/leaderboard).
+- **Blocked numbers for SMS and WhatsApp.** See who gets no messages and why, and lift a block with a reason. A lead whose number is blocked now says so. See [Stop messages to a student](messages/do-not-contact).
+- **Undo an import.** Take back the leads or opportunities that a wrong file created. What somebody has worked on since stays. See [Import leads from a file](sales/import-leads).
+- **Journeys start everybody who joins later.** If people joined earlier without getting a step, the journey says so and you can start them. See [Guide students over time with journeys](marketing/journeys).
+- **See which advert a form answer came from.** Forms on your website now read the advert tags of the page they are on. Copy the form's code again to have this on every browser. See [Collect enquiries with forms](marketing/forms).
+- **A reference for developers.** Every address of the API with examples. A program can now find a lead by email or phone, and read only what changed. See [API reference for developers](connect/api-reference).
 - **Points that need a yes.** Points above the review limit now wait in **Approvals** for a manager or an admin. See [Approve or reject a request](my-work/approvals).
 - **The leaderboard follows its settings:** who is ranked, the period it opens with, and whether partners are named. See [Set up points, badges and rewards](settings/gamification).
 - **Leads go to people who have room.** “Fewest open records” no longer counts closed leads, and the hours and limits you set for a person count when leads are given out. See [Decide who gets new leads](settings/assignment-rules).

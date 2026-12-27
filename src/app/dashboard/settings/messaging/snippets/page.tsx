@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
 import { EmptyState } from "@/components/common/empty-state";
 import { StandardDialog } from "@/components/common/standard-dialog";
-import { useConfirm } from "@/components/common/dialogs-provider";
+import { useConfirmDelete } from "@/components/common/used-by-note";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -28,7 +28,7 @@ function tokenFor(key: string) {
 // such as a signature or a legal footer. A template that contains {{snippet:key}} gets the
 // snippet's current text when the message is sent.
 export default function MessageSnippetsPage() {
-    const confirm = useConfirm();
+    const confirmDelete = useConfirmDelete();
     const [snippets, setSnippets] = useState<Snippet[] | null>(null);
     const [failed, setFailed] = useState(false);
     const [editing, setEditing] = useState<Snippet | "new" | null>(null);
@@ -96,7 +96,7 @@ export default function MessageSnippetsPage() {
     };
 
     const remove = async (snippet: Snippet) => {
-        const ok = await confirm({
+        const ok = await confirmDelete("snippet", snippet.id, {
             title: `Delete the snippet ${snippet.key}?`,
             description: `Templates that still contain ${tokenFor(snippet.key)} will send nothing in its place.`,
             confirmLabel: "Delete snippet",

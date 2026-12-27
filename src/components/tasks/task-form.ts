@@ -45,6 +45,8 @@ export type EditableTask = {
     metadata?: ({ comments?: TaskComment[] } & Record<string, unknown>) | null;
     activity?: { notes?: string | null; outcome?: string | null } | null;
     parentTaskId?: string | null;
+    /** `closed`: a task this person can't open; its title then says so. */
+    parentTask?: { title: string; closed?: boolean } | null;
     requireCompletionNote?: boolean;
     completionNote?: string | null;
     checklist?: Array<{ id: string; title: string; isDone: boolean }>;

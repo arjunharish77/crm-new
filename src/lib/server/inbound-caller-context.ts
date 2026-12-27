@@ -7,6 +7,7 @@ import { applyRecordScopeClause } from "@/lib/server/record-scope";
 import { canUseModule } from "@/lib/module-access";
 import { isLeadPhoneHiddenFor, maskFieldsForUser, stripCallNumberLines } from "@/lib/server/field-permissions";
 import { maskLinkedActivity } from "@/lib/server/record-privacy";
+import { contactLeadNames } from "@/lib/server/open-links";
 import { withReadableNotes } from "@/lib/server/merged-fields";
 import { LEAD_PHONE_DIGITS_SQL } from "@/lib/server/telephony-lead-match";
 
@@ -133,9 +134,10 @@ export async function scopeInboundCallerContext(viewer: PopupViewer, context: In
     const values: unknown[] = [tenantId, context.opportunityMatches.map((opportunity) => opportunity.id)];
     applyRecordScopeClause(clauses, values, viewer, "OPPORTUNITY", 1);
     const visibleIds = new Set((await query<{ id: string }>(`select id from "Opportunity" where ${clauses.join(" and ")}`, values)).map((row) => row.id));
-    opportunityMatches = context.opportunityMatches
-      .filter((opportunity) => visibleIds.has(opportunity.id))
-      .map((opportunity) => maskFieldsForUser(viewer as any, "opportunities", { ...opportunity }));
+    const visible = context.opportunityMatches.filter((opportunity) => visibleIds.has(opportunity.id));
+    // The caller's name is the opportunity's own, also for someone who can't open the lead.
+    const names = await contactLeadNames(viewer as any, visible.map((opportunity) => opportunity.leadId));
+    opportunityMatches = visible.map((opportunity) => ({ ...maskFieldsForUser(viewer as any, "opportunities", { ...opportunity }), ...(names.has(opportunity.leadId) ? { leadName: names.get(opportunity.leadId) } : {}) }));
   }
   const leadIds = new Set(leadMatches.map((lead) => lead.id));
   const opportunityIds = new Set(opportunityMatches.map((opportunity) => opportunity.id));

@@ -37,6 +37,14 @@ Open **Usage and cost**. It shows the requests, the failures and the estimated c
 
 The assistant refuses new requests until the next day or month. The rest of the CRM works as before.
 
+### The assistant gives no answer. What now?
+
+Read the message, it says why:
+
+- "Ran out of room": raise **Max tokens** in these settings, or choose another model.
+- "No credits left": add credits on the website of your AI service.
+- "Took too long" or "can't be reached": try again later. If it stays, press **Test connection**.
+
 ### Does student data go to the AI service?
 
 Yes. The assistant sends what it needs for the task, such as the history of that lead. Choose a service that your organisation trusts, or use your own server.

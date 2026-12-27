@@ -25,7 +25,8 @@ import {
     DropdownMenuContent,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { OPERATORS_BY_TYPE, type FilterField, type FilterFieldType, type FilterOperator } from '@/types/filters';
+import { DaysInput } from "@/components/filters/days-input";
+import { OPERATORS_BY_TYPE, isDaysOperator, type FilterField, type FilterFieldType, type FilterOperator } from '@/types/filters';
 import { formatWorkspaceDateInput, workspaceDateInputToIso } from '@/lib/date-format';
 import { RELATIVE_DATE_TOKENS } from '@/lib/query-filters';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
@@ -210,6 +211,10 @@ export function AdvancedFilterDrawer({ open, onClose, fields, onApply, initialGr
             );
         }
 
+        if (fieldType === 'date' && isDaysOperator(condition.operator)) {
+            return <DaysInput label={`${conditionLabel} number of days`} value={condition.value} onChange={(value) => handleUpdateCondition(groupId, condition.id, { value })} className="min-w-0 w-full flex-1" />;
+        }
+
         if (fieldType === 'date') {
             // "Relative dates" (gap checklist sub-item) -- a mode picker alongside the exact-date
             // input(s); picking a token stores it as the literal condition value (e.g. "@today"),
@@ -350,7 +355,7 @@ export function AdvancedFilterDrawer({ open, onClose, fields, onApply, initialGr
                                             </SelectContent>
                                         </Select>
 
-                                        <Select value={condition.operator} onValueChange={(value) => handleUpdateCondition(group.id, condition.id, { operator: value as FilterOperator, value: '' })}>
+                                        <Select value={condition.operator} onValueChange={(value) => handleUpdateCondition(group.id, condition.id, { operator: value as FilterOperator, value: isDaysOperator(value) ? (isDaysOperator(condition.operator) && condition.value) || 7 : '' })}>
                                             <SelectTrigger aria-label={`Group ${gIndex + 1} condition ${cIndex + 1} operator`} size="sm" className="min-w-0 max-w-full"><SelectValue placeholder="Operator" /></SelectTrigger>
                                             <SelectContent>
                                                 {operatorsFor(condition.field).map((operator) => <SelectItem key={operator.value} value={operator.value}>{operator.label}</SelectItem>)}

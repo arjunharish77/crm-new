@@ -3,6 +3,7 @@ import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { randomUUID } from "crypto";
 import { query, queryOne, execute, jsonbParam } from "@/lib/db/query";
 import { createAuditLog, automationConditionMatches } from "@/lib/server/crm";
+import { conditionTimeZone } from "@/lib/server/date-format";
 import { getLeadForTenant } from "@/lib/repositories/leads-postgres";
 import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
 import { listRecommendationsForRecord } from "@/lib/server/next-best-action";
@@ -171,8 +172,9 @@ export async function getBestCallScriptForRecord(user: TenantUser, recordType: "
 
   let best: any = null;
   let bestScore = -1;
+  const timeZone = await conditionTimeZone(tenantId, scripts.map((script) => script.matchConditions));
   for (const script of scripts) {
-    if (!automationConditionMatches(record as Record<string, unknown>, script.matchConditions ?? {})) continue;
+    if (!automationConditionMatches(record as Record<string, unknown>, script.matchConditions ?? {}, timeZone)) continue;
     const specificity = countMatchedConditions(script.matchConditions);
     if (specificity > bestScore) {
       best = script;

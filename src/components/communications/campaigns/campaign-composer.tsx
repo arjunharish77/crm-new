@@ -350,7 +350,7 @@ export function CampaignComposer({ campaign, onSaved }: { campaign: CampaignView
     // CA-16: an audience filter without conditions goes to everyone the person can see.
     if (audienceTargetsEveryone(draft.audience) && !(await confirm({
       title: "Send to everyone you can see?",
-      description: `The audience has no conditions, so this campaign goes to every ${draft.audience?.type === "OPPORTUNITY" ? "opportunity's lead" : "lead"} you can see (people who can't be emailed are still left out). Add a condition to narrow it, or submit anyway.`,
+      description: `The audience has no conditions, so this campaign goes to every ${draft.audience?.type === "OPPORTUNITY" ? "opportunity" : "lead"} you can see (people who can't be emailed are still left out). Add a condition to narrow it, or submit anyway.`,
       confirmLabel: "Submit anyway",
       cancelLabel: "Go back",
     }))) return;

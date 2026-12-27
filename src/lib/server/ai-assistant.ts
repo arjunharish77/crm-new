@@ -26,6 +26,7 @@ import {
   failedRequestCost, readAiSpend, reserveAiSpend, settleAiSpend, type AiFailureUsage,
 } from "@/lib/server/ai-spend";
 import { AI_CONNECTION_TEST } from "@/lib/ai-spend-words";
+import { personName } from "@/lib/person-name";
 
 type Channel = "EMAIL" | "WHATSAPP" | "SMS";
 
@@ -233,7 +234,7 @@ const providerIsSetUp = (settings: any) => Boolean(settings.enabled && settings.
 
 async function callChatCompletion(settings: any, messages: Array<{ role: string; content: string }>): Promise<ChatCompletionResult> {
   if (!providerIsSetUp(settings)) {
-    throw new AiProviderError("AI_NOT_CONFIGURED", "AI Assistant is not enabled/configured for this tenant.");
+    throw new AiProviderError("AI_NOT_CONFIGURED", "The AI assistant is off, or has no provider yet. An admin can set it up in Settings, AI assistant.");
   }
 
   const apiKey = settings.secretConfig?.apiKey ? String(settings.secretConfig.apiKey) : null;
@@ -268,9 +269,9 @@ async function callChatCompletion(settings: any, messages: Array<{ role: string;
       const body = response.text;
       const safeBody = apiKey ? body.split(apiKey).join("[REDACTED]") : body;
       if (response.status === 429 && /insufficient_quota|credit_balance_exhausted/.test(safeBody)) {
-        throw new AiProviderError("AI_PROVIDER_QUOTA_EXHAUSTED", "The AI provider has no API credits available. Add credits to that provider account or configure another provider, then test again.");
+        throw new AiProviderError("AI_PROVIDER_QUOTA_EXHAUSTED", "The account with the AI provider has no credits left. An admin can add credits there, or choose another provider in Settings, AI assistant.");
       }
-      throw new AiProviderError("AI_PROVIDER_ERROR", `AI provider returned ${response.status}: ${safeBody.slice(0, 300)}`);
+      throw new AiProviderError("AI_PROVIDER_ERROR", `The AI provider answered with an error (${response.status}): ${safeBody.slice(0, 300)}`);
     }
 
     answered = true;
@@ -285,9 +286,9 @@ async function callChatCompletion(settings: any, messages: Array<{ role: string;
         completionTokens: Math.max(0, Number(data?.usage?.completion_tokens) || 0),
       };
       if (data?.choices?.[0]?.finish_reason === "length") {
-        throw new AiProviderError("AI_PROVIDER_OUTPUT_LIMIT", "The AI provider reached the output token limit before producing an answer. Increase the output token limit or use a model with a smaller reasoning budget.", diagnostics, reportedUsage(data));
+        throw new AiProviderError("AI_PROVIDER_OUTPUT_LIMIT", "The AI ran out of room before it wrote an answer. An admin can raise Max tokens in Settings, AI assistant, or choose a model that thinks less.", diagnostics, reportedUsage(data));
       }
-      throw new AiProviderError("AI_PROVIDER_EMPTY_RESPONSE", "AI provider returned an empty response.", diagnostics, reportedUsage(data));
+      throw new AiProviderError("AI_PROVIDER_EMPTY_RESPONSE", "The AI provider sent an empty answer. Try again.", diagnostics, reportedUsage(data));
     }
 
     return {
@@ -301,13 +302,13 @@ async function callChatCompletion(settings: any, messages: Array<{ role: string;
     // A request that timed out, an answer too long to read, or one that can't be read as JSON: the
     // provider may well have done the work, and nobody can know how much.
     if (error instanceof OutboundTimeoutError) {
-      throw new AiProviderError("AI_PROVIDER_TIMEOUT", "AI provider request timed out.", undefined, "UNKNOWN");
+      throw new AiProviderError("AI_PROVIDER_TIMEOUT", "The AI provider took too long to answer. Try again.", undefined, "UNKNOWN");
     }
     // So may one whose connection broke after the request had gone out.
     const failure = error as { code?: string; cause?: { code?: string } } | null;
     const brokeOff = ["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"].includes(String(failure?.cause?.code ?? failure?.code ?? ""));
     const maybeBilled = answered || brokeOff || (error instanceof Error && error.message === "OUTBOUND_RESPONSE_TOO_LARGE");
-    throw new AiProviderError("AI_PROVIDER_UNREACHABLE", "Could not reach the configured AI provider.", undefined, maybeBilled ? "UNKNOWN" : "NONE");
+    throw new AiProviderError("AI_PROVIDER_UNREACHABLE", "The AI provider can't be reached.", undefined, maybeBilled ? "UNKNOWN" : "NONE");
   }
 }
 
@@ -677,6 +678,10 @@ export async function buildRecordContextPack(user: TenantUser, entityTypeInput: 
 
   const owner = record.ownerId ? await queryOne<{ name: string | null; email: string | null }>('select name, email from "User" where id = $1', [record.ownerId]) : null;
 
+  // An opportunity's own name, phone and email of the student: also without access to the lead (owner, 27 Dec 2026).
+  const contact = entityType === "OPPORTUNITY" && record.leadId
+    ? maskFieldsForUser(user, "leads", (await queryOne<{ name: string | null; phone: string | null; email: string | null }>('select name, phone, email from "Lead" where "tenantId" = $1 and id = $2 and "deletedAt" is null', [tenantId, record.leadId])) ?? { name: null, phone: null, email: null })
+    : null;
   let leadSummary: Record<string, unknown> | null = null;
   if (entityType === "OPPORTUNITY" && record.leadId && (await canOpenLinked(user as any, "LEAD", record.leadId))) {
     const lead = await queryOne<any>('select name, email, company, source, status from "Lead" where "tenantId" = $1 and id = $2', [tenantId, record.leadId]);
@@ -738,7 +743,10 @@ export async function buildRecordContextPack(user: TenantUser, entityTypeInput: 
           amount: record.amount,
           priority: record.priority,
           expectedCloseDate: record.expectedCloseDate,
-          owner: owner?.name ?? owner?.email ?? null,
+          studentName: contact?.name ?? null,
+          phone: contact?.phone ?? null,
+          email: contact?.email ?? null,
+          owner: personName(owner, null),
           lead: leadSummary,
           activities,
           tasks,
@@ -756,7 +764,7 @@ export async function buildRecordContextPack(user: TenantUser, entityTypeInput: 
           company: record.company,
           status: record.status,
           score: record.score,
-          owner: owner?.name ?? owner?.email ?? null,
+          owner: personName(owner, null),
           activities,
           tasks,
           notes,
@@ -788,12 +796,14 @@ export type BuiltInAiAction =
   | "prepare_manager_review"
   | AiRecordWorkflow;
 
+const AI_PLACE_WORDS: Record<string, string> = { LEAD: "leads", OPPORTUNITY: "opportunities", REPORTS: "reports" };
+
 async function enforceAiRequestPolicy(user: TenantUser, settings: any, module: string, normalizedEntityType: string, entityId?: string) {
   const tenantId = requireTenantId(user);
   const allowedModules: string[] = Array.isArray(settings.allowedModules) ? settings.allowedModules : [];
   if (!allowedModules.includes(normalizedEntityType)) {
     await logUsage({ tenantId, userId: user.id, module, entityType: normalizedEntityType, entityId, status: "BLOCKED_MODULE" });
-    throw new AiProviderError("AI_MODULE_NOT_ALLOWED", `AI actions are not allowed for ${normalizedEntityType} on this tenant.`);
+    throw new AiProviderError("AI_MODULE_NOT_ALLOWED", `The AI assistant isn't allowed for ${AI_PLACE_WORDS[normalizedEntityType] ?? "this kind of record"} in this workspace. An admin can allow it in Settings, AI assistant.`);
   }
 
   // A per-user ceiling (a rep scripting the endpoint could otherwise run up the workspace's
@@ -840,10 +850,10 @@ async function runBuiltInPrompt(
 
 export async function runRecordWorkflow(user: TenantUser, workflow: AiRecordWorkflow, entityType: string, entityId: string) {
   if (!AI_RECORD_WORKFLOWS.some((item) => item.key === workflow)) {
-    throw new AiProviderError("AI_INVALID_WORKFLOW", "Choose an available AI workflow.");
+    throw new AiProviderError("AI_INVALID_WORKFLOW", "Choose one of the AI actions.");
   }
   if (!["LEAD", "OPPORTUNITY"].includes(entityType)) {
-    throw new AiProviderError("AI_INVALID_ENTITY", "AI workflows support Leads and Opportunities.");
+    throw new AiProviderError("AI_INVALID_ENTITY", "AI actions work on leads and opportunities.");
   }
   return runBuiltInPrompt(user, workflow, entityType, entityId);
 }
@@ -977,7 +987,7 @@ export async function executeAiDraftSend(
 const aiReportField = z.object({ object: z.string(), field: z.string(), label: z.string().optional() }).strict();
 const aiReportOrder = z.object({ object: z.string(), field: z.string(), direction: z.enum(["asc", "desc"]).optional() }).strict();
 const aiReportSchema = z.object({
-  root: z.enum(["lead", "opportunity", "activity"]),
+  root: z.enum(["lead", "opportunity", "activity", "target"]),
   fields: z.array(aiReportField).min(1),
   filters: z.array(z.object({
     object: z.string(), field: z.string(),
@@ -1016,7 +1026,7 @@ export async function generateNlReportDefinition(user: TenantUser, prompt: strin
     const jsonText = result.text.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
     definition = JSON.parse(jsonText);
   } catch {
-    throw new AiProviderError("AI_INVALID_REPORT_JSON", "The AI provider did not return valid JSON for this report request.");
+    throw new AiProviderError("AI_INVALID_REPORT_JSON", "The AI's answer couldn't be turned into a report. Try again, or ask in other words.");
   }
 
   if (definition && typeof definition === "object" && "unsupported" in definition) {

@@ -44,6 +44,8 @@ It is older than 7 days. Open the report and export it again, or wait for the ne
 
 The file has a column your admin marked as sensitive. An admin approves it first. See [Export rules](settings/export-rules).
 
+If the report uses a view and somebody changes that view's filters, an admin is asked again.
+
 ### Does it stop when I leave the workspace?
 
 It needs an active owner. An admin can hand it over.

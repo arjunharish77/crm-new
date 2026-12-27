@@ -99,7 +99,7 @@ export async function updateTenantScopedUser(tenantId: string, userId: string, i
   return withUserManagementContext(tenantId, actor, async (context) => {
     const permissionRelevant = input.roleId !== undefined || input.permissionTemplateId !== undefined;
     const before = permissionRelevant ? await pgAdmin.getTenantScopedUserPermissionSummary(tenantId, userId, ...(unit ? [unit.tx] as const : [])) : null;
-    const updated: any = await pgAdmin.updateTenantScopedUser(tenantId, userId, input, context.id ? context : undefined, ...(unit ? [unit] as const : []));
+    const updated: any = await pgAdmin.updateTenantScopedUser(tenantId, userId, input, context.id ? { ...actor, ...context } : undefined, ...(unit ? [unit] as const : []));
     const permissionChanged = permissionRelevant && !!before && (
       (before.roleId ?? null) !== (updated.roleId ?? null) ||
       (before.permissionTemplateId ?? null) !== (updated.permissionTemplateId ?? null)

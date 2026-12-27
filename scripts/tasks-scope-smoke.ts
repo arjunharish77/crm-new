@@ -107,6 +107,24 @@ async function main() {
     await setTaskDependenciesForTenant(lead, tasks.lead, [tasks.mate]);
     check((await q(`select count(*)::int n from "TaskDependency" where "taskId" = $1 and "blockedByTaskId" = $2`, [tasks.lead, tasks.mate])).rows[0].n === 1, "a teammate's task can be a blocker");
 
+    // The tasks a task waits for, and its parent, are named only to someone who can open them (27 Dec 2026).
+    await setTaskDependenciesForTenant(admin, tasks.lead, [tasks.mate, tasks.outsider]);
+    await q(`update "Task" set "parentTaskId" = $1 where id = $2`, [tasks.outsider, tasks.lead]);
+    for (const [label, task] of [["one task", await getTaskForTenant(lead, tasks.lead)], ["the list", (await listTasksPageForTenant(lead, {}, 1, 200)).data.find((row: any) => row.id === tasks.lead)]] as const) {
+      check(!JSON.stringify(task).includes("Task of outsider"), `${label}: a task they can't open is never named`);
+      const waits = new Map(task.blockedBy.map((item: any) => [item.taskId, item]));
+      assert.deepEqual(waits.get(tasks.outsider), { taskId: tasks.outsider, title: "A task you can't open", status: "OPEN", closed: true }); checks++;
+      assert.deepEqual(waits.get(tasks.mate), { taskId: tasks.mate, title: "Task of mate", status: "OPEN" }); checks++;
+      check(task.parentTask.title === "A task you can't open" && task.parentTask.closed === true, `${label}: nor is the parent task`);
+      check(task.isBlocked === true, `${label}: it still says the task has to wait`);
+    }
+    const seenByAdmin = await getTaskForTenant(admin, tasks.lead);
+    check(seenByAdmin.parentTask.title === "Task of outsider" && seenByAdmin.blockedBy.every((item: any) => !item.closed && item.title.startsWith("Task of ")), "someone who can open them reads both names");
+    await setTaskDependenciesForTenant(lead, tasks.lead, [tasks.outsider, tasks.rep]);
+    check((await getTaskForTenant(admin, tasks.lead)).blockedBy.map((item: any) => item.title).sort().join() === "Task of outsider,Task of rep", "changing the others keeps the one they can't open");
+    await setTaskDependenciesForTenant(lead, tasks.lead, [tasks.rep]);
+    await rejects(() => setTaskDependenciesForTenant(lead, tasks.lead, [tasks.outsider]), "TASK_NOT_FOUND", "once taken off, it can't be put back");
+
     // The export's clause: aliased, with the tenant bound as text, as in exports.ts.
     const exportIds = async (user: any) => {
       const values: unknown[] = [String(user.tenantId)];

@@ -1,3 +1,4 @@
+import { GROUP_PASS_MS, inGroups } from "@/lib/server/in-groups";
 import { redactForLog } from "@/lib/log-redaction";
 import { formatPhone, phoneKey, isPhoneFormat, PhoneValidationError } from "@/lib/phone";
 import { PHONE_TOKEN_ALIASES, escapeToken, renderTokens, withAliases, type TokenEscape } from "@/lib/phone-token-names";
@@ -658,24 +659,34 @@ async function templateApprovalRequired(tenantId: string, client?: Queryable) {
   return !!row?.requireTemplateApproval;
 }
 
-// When the workspace requires template approval, every template version a send uses must be
-// Approved. Campaigns check this before launching so a launch never stops halfway.
+// Why a template version can't be sent, or null. A Rejected version never sends (owner, 27 Dec 2026);
+// Draft and Waiting for approval send unless the workspace requires approval.
+async function templateSendRefusal(tenantId: string, statuses: string[], client?: Queryable): Promise<"TEMPLATE_REJECTED" | "TEMPLATE_NOT_APPROVED" | null> {
+  if (statuses.includes("REJECTED")) return "TEMPLATE_REJECTED";
+  if (statuses.some((status) => status !== "APPROVED") && (await templateApprovalRequired(tenantId, client))) return "TEMPLATE_NOT_APPROVED";
+  return null;
+}
+
+// Every template version a send uses is checked. Campaigns check this before launching so a launch
+// never stops halfway.
 export async function assertTemplatesSendableForTenant(tenantId: string, templateIds: Array<string | null | undefined>, client?: Queryable) {
   const ids = [...new Set(templateIds.filter((id): id is string => !!id))];
-  if (!ids.length || !(await templateApprovalRequired(tenantId, client))) return;
+  if (!ids.length) return;
   const rows = await query<{ id: string; approvalStatus: string }>(
     `select id, "approvalStatus" from "CommunicationTemplate" where "tenantId" = $1 and id = any($2::text[])`,
     [tenantId, ids],
     client,
   );
-  if (rows.some((row) => row.approvalStatus !== "APPROVED")) throw new Error("TEMPLATE_NOT_APPROVED");
+  const refused = await templateSendRefusal(tenantId, rows.map((row) => row.approvalStatus), client);
+  if (refused) throw new Error(refused);
 }
 
-// Review order (decided 2026-10-03): Draft or Rejected -> Waiting for approval -> Approved or
-// Rejected. An Approved version stays Approved; editing creates a new Draft version. When the
-// workspace requires approval, the template's author can't approve it themselves.
+// Review order (decided 2026-10-03): Draft -> Waiting for approval -> Approved or Rejected. An Approved
+// version stays Approved, and a Rejected one stays Rejected (owner, 27 Dec 2026: it never sends until it
+// is corrected and saved again); saving creates a new Draft version. When the workspace requires
+// approval, the template's author can't approve it themselves.
 const TEMPLATE_APPROVAL_FROM: Record<"PENDING_APPROVAL" | "APPROVED" | "REJECTED", string[]> = {
-  PENDING_APPROVAL: ["DRAFT", "REJECTED"],
+  PENDING_APPROVAL: ["DRAFT"],
   APPROVED: ["PENDING_APPROVAL"],
   REJECTED: ["PENDING_APPROVAL"],
 };
@@ -844,8 +855,15 @@ async function checkFatigueCap(
   // each limit also counts the templates that campaigns and automations sent through the workspace's own
   // WhatsApp account: the limits over every channel always, WhatsApp's own daily limit when this message is a
   // WhatsApp one. The counting is the account route's own (leadMarketingCounts), so the two routes agree.
-  if (entityType === "LEAD") {
+  // A message about an opportunity goes to its lead's phone or email, so it counts, and is stopped, by that
+  // lead's limit (campaigns and journeys for opportunities, owner decision, 27 Dec 2026).
+  if (entityType === "LEAD" || entityType === "OPPORTUNITY") {
     if (!checks.some((check) => check.cap)) return null;
+    if (entityType === "OPPORTUNITY") {
+      const leadId = (await queryOne<{ leadId: string | null }>(`select "leadId" from "Opportunity" where "tenantId" = $1 and id = $2`, [tenantId, entityId], client))?.leadId;
+      if (!leadId) return null;
+      entityId = leadId;
+    }
     const have = (await leadMarketingCounts(tenantId, [entityId], channel, client)).get(entityId) ?? { day: 0, week: 0, month: 0, channelDay: 0 };
     const counted: Record<string, number> = { DAILY_CAP: have.day, WEEKLY_CAP: have.week, MONTHLY_CAP: have.month, CHANNEL_DAILY_CAP: have.channelDay };
     return checks.find((check) => check.cap && counted[check.label] >= check.cap)?.label ?? null;
@@ -951,37 +969,6 @@ export async function isPhoneOptedOut(tenantId: string, entityType?: string | nu
     client,
   );
   return row?.status === "OPTED_OUT";
-}
-
-export async function suppressPhoneNumberForTenant(user: TenantUser, phoneNumber: string, reason?: string | null) {
-  const tenantId = requireTenantId(user);
-  if (!String(phoneNumber ?? "").trim()) throw new Error("RECIPIENT_REQUIRED");
-  const address = formatPhone(phoneNumber, "E164", await getPhoneInputCountry(tenantId, phoneNumber));
-  if (!address) throw new Error("RECIPIENT_REQUIRED");
-  const now = new Date().toISOString();
-  const row = await queryOne<any>(
-    `insert into "CommunicationSuppression" (id, "tenantId", channel, address, reason, "createdAt")
-     values ($1, $2, 'PHONE', $3, $4, $5)
-     on conflict ("tenantId", channel, address) do update set reason = excluded.reason
-     returning id, "tenantId", channel, address, reason, "createdAt"`,
-    [randomUUID(), tenantId, address, reason || "MANUAL", now],
-  );
-  if (!row) throw new Error("COMMUNICATION_SUPPRESSION_UPSERT_FAILED");
-  await createAuditLog(user as any, "CREATE", "COMMUNICATION_SUPPRESSION", row.id, null, row, { channel: "PHONE" }).catch(() => undefined);
-  return row;
-}
-
-export async function listPhoneSuppressionsForTenant(user: TenantUser) {
-  const tenantId = requireTenantId(user);
-  return query<any>(
-    `select id, address, reason, "createdAt" from "CommunicationSuppression" where "tenantId" = $1 and channel = 'PHONE' order by "createdAt" desc limit 500`,
-    [tenantId],
-  );
-}
-
-export async function removePhoneSuppressionForTenant(user: TenantUser, suppressionId: string) {
-  const tenantId = requireTenantId(user);
-  await execute(`delete from "CommunicationSuppression" where id = $1 and "tenantId" = $2 and channel = 'PHONE'`, [suppressionId, tenantId]);
 }
 
 async function getTemplate(tenantId: string, templateId: string, client?: Queryable) {
@@ -1159,7 +1146,8 @@ async function legacyMessageContent(tenantId: string, channel: Channel, input: O
       if (allowNewModel) return { subject: null, body: "", mergedFields: undefined, newModelTemplateId: String(template.id) };
       throw new Error("TEMPLATE_REQUIRES_COMMUNICATIONS_PATH");
     }
-    if (template.approvalStatus !== "APPROVED" && (await templateApprovalRequired(tenantId, client))) throw new Error("TEMPLATE_NOT_APPROVED");
+    const refused = await templateSendRefusal(tenantId, [template.approvalStatus], client);
+    if (refused) throw new Error(refused);
     // Snippets expand in the template's own text before tokens are filled in (they used to expand
     // afterwards, so a token value such as a lead's name could pull in a snippet).
     const templateSubject = template.subject ? await substituteSnippets(tenantId, template.subject, client) : null;
@@ -1701,6 +1689,7 @@ type ClaimRefusal = { status: "FAILED" | "SUPPRESSED"; reason: string } | { stat
  *    LEGACY_EMAIL_CONNECTOR_BLOCKED, never sent through it (WhatsApp/SMS never checked);
  *  - P2 WP-H (WP-J list for WP-N, audit F05): a suppression recorded since enqueue in the new model, or
  *    the Do not Email flag (owner decision 14 Dec 2026): SUPPRESSED with SUPPRESSED / DO_NOT_EMAIL;
+ *  - a number blocked since enqueue (Blocked numbers): SUPPRESSED with SUPPRESSED (27 Dec 2026);
  *  - Do not SMS / Do not WhatsApp set since enqueue: SUPPRESSED with DO_NOT_SMS / DO_NOT_WHATSAPP;
  *  - P3 WP-3K: an ENFORCED RESTRICTED reputation state holds marketing email (back in the queue).
  */
@@ -1712,6 +1701,7 @@ async function legacyClaimRefusal(message: any, tx: Queryable): Promise<ClaimRef
     const block = await legacyPreferenceBlock(message.tenantId, "EMAIL", String(message.recipient ?? ""), message.sourceType, entity, tx);
     if (block) return { status: "SUPPRESSED", reason: block };
   } else if (message.channel === "SMS" || message.channel === "WHATSAPP") {
+    if (await isSuppressed(message.tenantId, message.channel, String(message.recipient ?? ""), tx)) return { status: "SUPPRESSED", reason: "SUPPRESSED" };
     const flag = message.channel === "SMS" ? "doNotSms" : "doNotWhatsapp";
     if (await phoneChannelBlockedByFlag(tx, message.tenantId, flag, { entity, phone: String(message.recipient ?? "") })) {
       return { status: "SUPPRESSED", reason: message.channel === "SMS" ? "DO_NOT_SMS" : "DO_NOT_WHATSAPP" };
@@ -1724,28 +1714,64 @@ async function legacyClaimRefusal(message: any, tx: Queryable): Promise<ClaimRef
 
 const REPUTATION_HOLD_RETRY_MS = 5 * 60 * 1000;
 
-export async function processCommunicationOutbox(limit = 50, now = new Date()) {
+// Campaigns and journeys that reached their own speed limit: left out for the rest of a drain, so
+// their thousands of waiting messages aren't each picked up only to be put back.
+export type OutboxHold = { campaigns: Set<string>; throttleKeys: Set<string> };
+type OutboxOutcome = { id: string; status: string; reason?: string; nextAttemptAt?: string; error?: string };
+const OUTBOX_WORKSPACES_AT_ONCE = 3;
+
+let drainingOutbox = false;
+/**
+ * The worker's tick: sends what is due until nothing is left or the time is up (it used to be 50 messages a
+ * minute for all workspaces together, BE-6). One drain at a time in a worker; a second worker is kept off a
+ * message by its lock.
+ */
+export async function drainCommunicationOutbox({ timeBudgetMs = 40_000, batch = 50 } = {}) {
+  if (drainingOutbox) return { processed: 0, busy: true };
+  drainingOutbox = true;
+  try {
+    const stopAt = Date.now() + timeBudgetMs;
+    const hold: OutboxHold = { campaigns: new Set(), throttleKeys: new Set() };
+    let processed = 0;
+    while (true) {
+      const pass = await processCommunicationOutbox(batch, new Date(), hold, GROUP_PASS_MS);
+      processed += pass.processed.length;
+      if ((pass.processed.length < batch && !pass.cut) || Date.now() >= stopAt) return { processed, busy: false };
+    }
+  } finally {
+    drainingOutbox = false;
+  }
+}
+
+export async function processCommunicationOutbox(limit = 50, now = new Date(), hold?: OutboxHold, groupMs?: number): Promise<{ processed: OutboxOutcome[]; cut?: true }> {
   if (!Number.isFinite(limit) || limit < 1 || !Number.isFinite(now.getTime())) throw new Error("INVALID_COMMUNICATION_BATCH");
   const batchSize = Math.min(100, Math.floor(limit));
   await queuePendingReportEmailDeliveries(now);
   const messages = await queryAsSystem<{ id: string; tenantId: string; channel: string }>(
-    `select o.id, o."tenantId", o.channel
-     from "CommunicationOutbox" o
-     join "Tenant" t on t.id = o."tenantId" and t.status = 'ACTIVE'
-     -- P1 (migration 0171): rows owned by the Communications service are never touched here.
-     where o.dispatcher = 'LEGACY'
-       -- P2 WP-A: nothing is claimed while the platform emergency stop is active (rows stay QUEUED).
-       and not ${EMERGENCY_STOP_ACTIVE_SQL}
-       -- P3 WP-3K: nor EMAIL rows of a workspace whose enforced reputation state is PAUSED (rows stay QUEUED).
-       and not (o.channel = 'EMAIL' and ${REPUTATION_PAUSED_SQL('o."tenantId"')})
-       and ((o.status = 'QUEUED' and o."nextAttemptAt" <= $1)
-         or (o.status = 'SENDING' and o."leaseExpiresAt" is not null and o."leaseExpiresAt" <= $1))
-     order by o."nextAttemptAt" asc, o.id asc
+    `select due.id, due."tenantId", due.channel from (
+       select o.id, o."tenantId", o.channel, o."nextAttemptAt",
+              -- Workspaces take turns, and in each one messages to one person (reminders, answers, notices)
+              -- go before campaigns and journeys: one big campaign never holds up anybody else's message.
+              row_number() over (partition by o."tenantId" order by (coalesce(o."sourceType", '') = 'MARKETING_CAMPAIGN' or coalesce(o.payload ? 'deliveryControls', false)), o."nextAttemptAt", o.id) as turn
+       from "CommunicationOutbox" o
+       join "Tenant" t on t.id = o."tenantId" and t.status = 'ACTIVE'
+       -- P1 (migration 0171): rows owned by the Communications service are never touched here.
+       where o.dispatcher = 'LEGACY'
+         -- P2 WP-A: nothing is claimed while the platform emergency stop is active (rows stay QUEUED).
+         and not ${EMERGENCY_STOP_ACTIVE_SQL}
+         -- P3 WP-3K: nor EMAIL rows of a workspace whose enforced reputation state is PAUSED (rows stay QUEUED).
+         and not (o.channel = 'EMAIL' and ${REPUTATION_PAUSED_SQL('o."tenantId"')})
+         and ((o.status = 'QUEUED' and o."nextAttemptAt" <= $1)
+           or (o.status = 'SENDING' and o."leaseExpiresAt" is not null and o."leaseExpiresAt" <= $1))
+         and not (o."sourceType" is not distinct from 'MARKETING_CAMPAIGN' and o."sourceId" is not null and o."sourceId" = any($3::text[]))
+         and (cardinality($4::text[]) = 0 or coalesce(o.payload->'deliveryControls'->>'throttleKey', '') <> all($4::text[]))
+     ) due
+     order by due.turn, due."nextAttemptAt", due.id
      limit $2`,
-    [now.toISOString(), batchSize],
+    [now.toISOString(), batchSize, [...(hold?.campaigns ?? [])], [...(hold?.throttleKeys ?? [])]],
   );
-  const processed: { id: string; status: string; reason?: string; nextAttemptAt?: string; error?: string }[] = [];
-  for (const candidate of messages) {
+  const processed: OutboxOutcome[] = [];
+  const send = async (candidate: (typeof messages)[number]) => {
     await runCommunicationWorkerScope(candidate.tenantId, async () => {
       // Tenant first, then message: suspension and competing ticks cannot lend a stale
       // discovery snapshot authority. Pass the same client to policy/timezone reads.
@@ -1810,6 +1836,10 @@ export async function processCommunicationOutbox(limit = 50, now = new Date()) {
       if (!prepared) return;
       const { message } = prepared;
       if (prepared.kind === "deferred") {
+        if (hold && prepared.deferral.reason === "THROTTLE") {
+          if (message.sourceType === "MARKETING_CAMPAIGN" && message.sourceId) hold.campaigns.add(String(message.sourceId));
+          else if (message.payload?.deliveryControls?.throttleKey) hold.throttleKeys.add(String(message.payload.deliveryControls.throttleKey));
+        }
         processed.push({ id: message.id, status: "DEFERRED", ...prepared.deferral });
         return;
       }
@@ -1891,8 +1921,9 @@ export async function processCommunicationOutbox(limit = 50, now = new Date()) {
         }).catch(() => undefined);
       }
     });
-  }
-  return { processed };
+  };
+  const cut = await inGroups(messages, (message) => message.tenantId, OUTBOX_WORKSPACES_AT_ONCE, send, groupMs);
+  return cut ? { processed, cut } : { processed };
 }
 
 async function marketingDeliveryDeferral(message: any, now: Date, client?: Queryable) {

@@ -29,6 +29,7 @@ const file: ParsedCsvFile = {
     fileName: "my leads.csv",
     headers: ["Full Name", "Phone Number", "City", "Notes"],
     rows: [{ "Full Name": "Asha", "Phone Number": "+91 98765 43210", City: "Pune", Notes: "" }, { "Full Name": "Ravi", "Phone Number": "", City: "Delhi", Notes: "" }],
+    lines: [2, 3],
 };
 const fields = [...builtInImportFields("LEAD"), ...customImportFields([{ key: "city", label: "City", type: "TEXT" }])];
 
@@ -193,7 +194,7 @@ describe("preview step", () => {
 
 describe("import step", () => {
     const job = (status: string, stats: Partial<ImportJob["stats"]> = {}): ImportJob => ({ id: "job-1", module: "LEAD", status, createdAt: "2026-12-16T10:00:00Z", stats: { total: 10, processed: 4, created: 3, updated: 0, skipped: 1, failed: 0, ...stats } });
-    const props = { module: "LEAD" as const, canApprove: true, busy: false, downloading: false, onApprove: noop, onReject: noop, onCancel: noop, onDownloadReport: noop, onStartOver: noop };
+    const props = { module: "LEAD" as const, canApprove: true, busy: false, downloading: false, onApprove: noop, onReject: noop, onCancel: noop, onDownloadReport: noop, onStartOver: noop, onUndone: noop };
     it("running: progress, counts and cancel; no report yet", () => {
         const html = render(createElement(ImportStep, { ...props, job: job("PROCESSING") }));
         expect(html).toContain('data-job-status="PROCESSING"');

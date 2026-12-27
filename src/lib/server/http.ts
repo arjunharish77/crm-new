@@ -52,6 +52,15 @@ export function userMessage(message: string, status = 400) {
   return NextResponse.json({ code: "USER_MESSAGE", message }, { status });
 }
 
+// The view or list a journey, call campaign or send goes to can't be used (campaign-audience-access.ts).
+const AUDIENCE_REFUSED: Record<string, string> = {
+  AUDIENCE_OPPORTUNITIES_NOT_OPEN: "Your role doesn't include opportunities, so you can't send to them. Choose another audience.",
+  AUDIENCE_VIEW_NOT_FOUND: "This audience's view was deleted or archived. Choose another audience.",
+  AUDIENCE_VIEW_NOT_OPEN: "You can't open the view chosen as the audience. Choose another audience.",
+  AUDIENCE_LIST_NOT_FOUND: "The list chosen as the audience was deleted. Choose another audience.",
+  AUDIENCE_LIST_NOT_OPEN: "You can't open the list chosen as the audience. Choose another audience.",
+};
+
 export function tooManyRequests(message = "Too many requests", retryAfterSeconds?: number) {
   const headers = retryAfterSeconds !== undefined ? { "Retry-After": String(retryAfterSeconds) } : undefined;
   return NextResponse.json({ message }, { status: 429, headers });
@@ -294,17 +303,17 @@ export function serverError(message = "Internal server error", error?: unknown) 
   if (error instanceof Error && error.message === "CUSTOM_REPORT_NO_COLUMNS") return NextResponse.json({ message: "Add at least one column before publishing." }, { status: 400 });
   if (error instanceof Error && error.message === "CUSTOM_REPORT_NOT_PUBLISHED") return NextResponse.json({ message: "This report hasn't been published yet. Publish it first." }, { status: 400 });
   // Archive model (archive-items.ts), shared by every archivable configuration item.
-  if (error instanceof Error && error.message === "ARCHIVE_ITEM_NOT_FOUND") return NextResponse.json({ message: "Not found -- it may already be archived or restored." }, { status: 404 });
+  if (error instanceof Error && error.message === "ARCHIVE_ITEM_NOT_FOUND") return NextResponse.json({ message: "Not found. It may already be archived or restored." }, { status: 404 });
   if (error instanceof Error && error.message === "ARCHIVE_ITEM_NOT_ARCHIVED") return NextResponse.json({ message: "Only an archived item can be deleted for good. Archive it first." }, { status: 400 });
   if (error instanceof Error && error.message === "ARCHIVE_ITEM_IN_USE") {
     return NextResponse.json({ message: "Past payouts or points refer to this rule, so it stays archived instead of being deleted for good." }, { status: 409 });
   }
   // A send or enrolment whose Smart View audience can't be worked out exactly.
-  if (error instanceof Error && error.message === "AUDIENCE_VIEW_NOT_FOUND") {
-    return NextResponse.json({ message: "This audience's view was deleted or archived. Choose another audience.", code: error.message }, { status: 400 });
+  if (error instanceof Error && Object.hasOwn(AUDIENCE_REFUSED, error.message)) {
+    return NextResponse.json({ code: "USER_MESSAGE", errorCode: error.message, message: AUDIENCE_REFUSED[error.message] }, { status: 400 });
   }
   if (error instanceof Error && error.message === "AUDIENCE_FILTER_UNSUPPORTED") {
-    return NextResponse.json({ message: `This audience's view uses a filter (${(error as any).field ?? "unknown"}) that can't be applied to a send. Edit the view or choose another audience.`, code: error.message }, { status: 400 });
+    return NextResponse.json({ message: `This audience's view uses a filter (${(error as any).field ?? "unknown"}) that can't be applied to a send. Edit the view or choose another audience.`, code: "USER_MESSAGE", errorCode: error.message }, { status: 400 });
   }
   // A strict filter (Smart Views) the server can't apply: say which, never widen the result.
   if (error instanceof UnsupportedFilterError) {
@@ -359,6 +368,13 @@ export function serverError(message = "Internal server error", error?: unknown) 
   if ((error as { code?: unknown } | null | undefined)?.code === "23503" && error instanceof Error && error.message.startsWith("insert or update on table")) {
     logEvent("warn", message, { error: error.message });
     return userMessage("Something this refers to no longer exists. Refresh the page and try again.", 400);
+  }
+
+  // And a delete the database refuses because other rows still point at it (23001: the same on PostgreSQL 18).
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  if ((code === "23503" || code === "23001") && error instanceof Error && error.message.startsWith("update or delete on table")) {
+    logEvent("warn", message, { error: error.message });
+    return userMessage("Other records in the CRM still use this, so it can't be deleted.", 409);
   }
 
   // Round-2 plan O5: a structured log line (with the request id the user can quote as the

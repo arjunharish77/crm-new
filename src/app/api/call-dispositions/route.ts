@@ -37,6 +37,7 @@ export async function POST(request: Request) {
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden("You can't log an outcome for this call");
     if (error instanceof Error && error.message === "CALL_CAMPAIGN_MEMBER_FORBIDDEN") return userMessage(CAMPAIGN_MEMBER_MESSAGES.CALL_CAMPAIGN_MEMBER_FORBIDDEN, 403);
     if (error instanceof Error && error.message === "CALL_CAMPAIGN_MEMBER_NOT_FOUND") return userMessage(CAMPAIGN_MEMBER_MESSAGES.CALL_CAMPAIGN_MEMBER_NOT_FOUND, 404);
+    if (error instanceof Error && error.message === "CALL_CAMPAIGN_MEMBER_OTHER_RECORD") return userMessage(CAMPAIGN_MEMBER_MESSAGES.CALL_CAMPAIGN_MEMBER_OTHER_RECORD, 400);
     if (error instanceof Error && error.message === "LEAD_NOT_FOUND") return badRequest("Lead not found or not accessible");
     if (error instanceof Error && error.message === "OPPORTUNITY_NOT_FOUND") return badRequest("Opportunity not found or not accessible");
     if (error instanceof Error && error.message === "DISPOSITION_ACTIVITY_NOT_FOUND") return badRequest("Activity not found on this lead or opportunity");

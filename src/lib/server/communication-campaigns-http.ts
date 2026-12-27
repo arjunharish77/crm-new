@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { forbidden, serverError, unauthorized } from "@/lib/server/http";
 import { CommGateError } from "@/lib/server/comm-gates";
-import { CAMPAIGN_ERROR_MESSAGES, CampaignServiceError } from "@/lib/server/communication-campaigns";
+import { campaignErrorMessage, CampaignServiceError } from "@/lib/server/communication-campaigns";
 
 // Communications P3 WP-3A: one error mapping for /api/communications/campaigns/**. Bodies carry the
 // stable code (`errorCode`) and a plain message (code USER_MESSAGE, src/lib/api.ts). Every answer is
@@ -21,7 +21,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
 export function campaignErrorResponse(error: unknown, fallback: string) {
   if (error instanceof CampaignServiceError) {
     return NextResponse.json(
-      { code: "USER_MESSAGE", errorCode: error.code, message: CAMPAIGN_ERROR_MESSAGES[error.code], ...(error.details?.errors ? { errors: error.details.errors } : {}), ...(error.details?.field ? { field: error.details.field } : {}), ...(error.details?.fields ? { fields: error.details.fields } : {}), ...(error.details?.earliestAt ? { earliestAt: error.details.earliestAt } : {}) },
+      { code: "USER_MESSAGE", errorCode: error.code, message: campaignErrorMessage(error), ...(error.details?.errors ? { errors: error.details.errors } : {}), ...(error.details?.field ? { field: error.details.field } : {}), ...(error.details?.fields ? { fields: error.details.fields } : {}), ...(error.details?.earliestAt ? { earliestAt: error.details.earliestAt } : {}) },
       { status: error.status, headers: NO_STORE },
     );
   }

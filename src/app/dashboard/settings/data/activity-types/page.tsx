@@ -41,7 +41,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { motion } from "framer-motion";
 import { fadeInUp } from "@/lib/motion";
-import { useConfirm } from "@/components/common/dialogs-provider";
+import { useConfirmDelete } from "@/components/common/used-by-note";
 
 interface ActivityType {
     id: string;
@@ -117,7 +117,7 @@ function SortableActivityTypeRow({ activityType, onEdit, onDelete, onManageField
 }
 
 export default function ActivityTypesPage() {
-    const confirm = useConfirm();
+    const confirmDelete = useConfirmDelete();
     const [activityTypes, setActivityTypes] = useState<ActivityType[]>([]);
     const [loading, setLoading] = useState(true);
     const [editingType, setEditingType] = useState<ActivityType | null>(null);
@@ -174,8 +174,8 @@ export default function ActivityTypesPage() {
         }
     };
 
-    const handleDelete = async (id: string) => {
-        if (!(await confirm({ title: "Delete this activity type?", confirmLabel: "Delete type", destructive: true }))) {
+    const handleDelete = async ({ id, name }: ActivityType) => {
+        if (!(await confirmDelete("activityType", id, { title: `Delete ${name}?`, confirmLabel: "Delete type", destructive: true }))) {
             return;
         }
 
@@ -239,7 +239,7 @@ export default function ActivityTypesPage() {
                                             key={type.id}
                                             activityType={type}
                                             onEdit={() => handleEdit(type)}
-                                            onDelete={() => handleDelete(type.id)}
+                                            onDelete={() => handleDelete(type)}
                                             onManageFields={() => handleManageFields(type)}
                                         />
                                     ))}

@@ -5,6 +5,7 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Opportunity } from "@/types/opportunities";
 import { Pencil } from "lucide-react";
+import { StageTimeNote } from "@/components/opportunities/stage-time-note";
 import { cn } from "@/lib/utils";
 import { formatMoney } from "@/lib/display/format";
 import { statusDisplay } from "@/lib/display/status";
@@ -78,7 +79,7 @@ export function KanbanCard({ opportunity, isDragging: isOverlay, onEdit, dragDis
                         </button>
                     )}
                 </div>
-                {opportunity.lead?.name ? <p className="truncate text-xs text-muted-foreground">{opportunity.lead.name}</p> : null}
+                {opportunity.leadName ? <p className="truncate text-xs text-muted-foreground">{opportunity.leadName}</p> : null}
                 <div className="mt-2 flex items-center justify-between gap-2 text-sm">
                     <span className="tabular-nums">{formatMoney(opportunity.amount || 0)}</span>
                     {opportunity.expectedCloseDate ? (
@@ -87,6 +88,7 @@ export function KanbanCard({ opportunity, isDragging: isOverlay, onEdit, dragDis
                         </span>
                     ) : null}
                 </div>
+                <StageTimeNote since={opportunity.stageSince} stage={opportunity.stage} onlyOver className="mt-1" />
                 <div className="mt-1 flex items-center justify-between gap-2 text-xs text-muted-foreground">
                     <span className="truncate">{opportunity.ownerName ?? "Unassigned"}</span>
                     {priority && opportunity.priority !== "LOW" ? <span className={cn(priority.tone === "danger" && "text-destructive")}>{priority.label}</span> : null}

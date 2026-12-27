@@ -29,6 +29,7 @@ import { TableDownload } from '@/components/ui/table';
 import { downloadCsv } from '@/lib/table-download';
 import { formatReportValue, plainLabel } from '@/lib/report-format';
 import type { ReportTable as TableData } from '@/lib/report-presentation';
+import { useAuth } from '@/providers/auth-provider';
 import { isChartWidget, isLeadStatusWidget, minWidgetHeight, pivotLabel, presentReportPart, presentWidget, trendRange, unfilteredNote, widgetFigure, widgetFilterSupport, widgetLimitNote, type LeadStatusName } from '@/lib/report-widget';
 import { requestQueue } from '@/lib/request-queue';
 import type { GridMove } from '@/lib/dashboard-layout';
@@ -197,17 +198,19 @@ export function DashboardWidget({ widget, onEdit, onDelete, onMove, canMove, cro
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [closed, setClosed] = useState(false);
     const [lastFetchedAt, setLastFetchedAt] = useState<Date | null>(null);
     const autoRefreshMinutes = Number(widget.config?.refreshPolicy?.autoRefreshMinutes) || null;
     const widgetModule = String(widget.config?.module ?? '').toUpperCase();
     const isReportBacked = Boolean(widget.config?.reportKey);
+    const { user } = useAuth();
     const drilldown = useDrilldown();
     const activeFilter = crossFilter && crossFilter.module === widgetModule ? crossFilter : null;
     const { display } = useLeadStatuses({ enabled: isLeadStatusWidget(widget) });
     const leadStatus = useCallback((value: string) => display(value).label, [display]);
 
     // Only what this widget follows, so changing another filter doesn't load it again.
-    const support = widgetFilterSupport(widget);
+    const support = widgetFilterSupport(widget, user);
     const query = new URLSearchParams({
         ...(support.dates ? { ...(filters.from ? { from: filters.from } : {}), ...(filters.to ? { to: filters.to } : {}) } : {}),
         ...(support.owner ? { ...(filters.owner ? { owner: filters.owner } : {}), ...(filters.team ? { team: filters.team } : {}) } : {}),
@@ -224,12 +227,14 @@ export function DashboardWidget({ widget, onEdit, onDelete, onMove, canMove, cro
             if (request !== latest.current) return;
             setData(result);
             setError(null);
+            setClosed(false);
             setLastFetchedAt(new Date());
         } catch (err: any) {
             if (request !== latest.current) return;
             // A refresh failure keeps whatever data is already on screen (a stale-but-real
             // value beats blanking the widget) -- the warning icon/message below surfaces it.
             setError(err.message || "This widget couldn't be loaded.");
+            setClosed(err.status === 403);
         } finally {
             if (request === latest.current) {
                 setLoading(false);
@@ -290,14 +295,15 @@ export function DashboardWidget({ widget, onEdit, onDelete, onMove, canMove, cro
     if (error && data === null) return (
         <Card className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center">
             <p className="text-sm font-medium">{widget.title}</p>
-            <p role="alert" className="text-sm text-destructive">{error}</p>
-            <Button size="sm" variant="outline" onClick={() => { setLoading(true); void fetchData(); }}><RefreshCw className="size-4" />Try again</Button>
+            {/* Closed to this person: nothing failed, and trying again wouldn't help. */}
+            <p role={closed ? "status" : "alert"} className={cn("text-sm", closed ? "text-muted-foreground" : "text-destructive")}>{error}</p>
+            {closed ? null : <Button size="sm" variant="outline" onClick={() => { setLoading(true); void fetchData(); }}><RefreshCw className="size-4" />Try again</Button>}
         </Card>
     );
 
     const trend = widget.type === 'TREND' && !isReportBacked && filters.from ? trendRange(filters, formatWorkspaceDateInput(new Date())).grain : 'day';
     const note = [
-        unfilteredNote(widget, { dates: !!(filters.from || filters.to), people: !!(filters.owner || filters.team) }),
+        unfilteredNote(widget, { dates: !!(filters.from || filters.to), people: !!(filters.owner || filters.team) }, user),
         trend === 'day' ? null : trend === 'week' ? 'One point a week' : 'One point a month',
         widgetLimitNote(widget.type, data),
     ].filter(Boolean).join(' · ');

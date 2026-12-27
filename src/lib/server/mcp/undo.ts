@@ -22,7 +22,7 @@ import { errorDetail, logEvent } from "@/lib/server/logger";
 import { personName } from "@/lib/server/mcp/change-checks";
 import { McpSettingsError } from "@/lib/server/mcp/settings";
 import { AccessDeniedError, ModuleAccessError } from "@/lib/server/module-access-error";
-import { openRecordIds } from "@/lib/server/open-links";
+import { contactLeadNames, openRecordIds } from "@/lib/server/open-links";
 import { assertCanOpen, linkedLeadName } from "@/lib/server/record-history";
 import { hideContactsInValue, isFieldHidden } from "@/lib/server/record-privacy";
 import { applyTaskScopeClause, recordAccessLevel } from "@/lib/server/record-scope";
@@ -90,7 +90,7 @@ async function readRows(user: Viewer, ids: string[]): Promise<Row[]> {
 /** What was undone already, per change. */
 async function readSettled(tenantId: string, ids: string[], client?: TransactionClient): Promise<Map<string, Settled>> {
   const rows = ids.length ? await query<{ id: string; userId: string; name: string | null; after: any }>(
-    `select a."entityId" as id, a."userId", coalesce(nullif(u.name, ''), u.email) as name, a.after from "AuditLog" a
+    `select a."entityId" as id, a."userId", coalesce(nullif(btrim(u.name), ''), case when u.id is not null then 'No name' end) as name, a.after from "AuditLog" a
        left join "User" u on u.id = a."userId" and u."tenantId" = a."tenantId"
       where a."tenantId" = $1 and a."entityType" = $2 and a.action = $3 and a."entityId" = any($4::text[]) order by a."createdAt"`,
     [tenantId, MARK.entityType, MARK.action, ids], client as never,
@@ -147,7 +147,7 @@ async function openRecords(user: Viewer, type: RecordType, ids: string[]): Promi
 }
 
 type Link = { type: "LEAD" | "OPPORTUNITY"; id: string };
-type Records = Record<RecordType, Map<string, OpenRecord>> & { links: Map<string, Link> };
+type Records = Record<RecordType, Map<string, OpenRecord>> & { links: Map<string, Link>; /** Closed leads they know from an opportunity of theirs. */ names: Map<string, string> };
 
 /** The lead or opportunity each note and activity belongs to, by history row. A note's own history doesn't say, so it is looked up. */
 async function linksOf(tenantId: string, rows: AuditRowLike[]): Promise<Map<string, Link>> {
@@ -174,7 +174,8 @@ async function recordsOf(user: Viewer, rows: AuditRowLike[]): Promise<Records> {
     return link?.type === type ? [link.id] : [];
   }))];
   const [LEAD, OPPORTUNITY, TASK] = await Promise.all([openRecords(user, "LEAD", ids("LEAD")), openRecords(user, "OPPORTUNITY", ids("OPPORTUNITY")), openRecords(user, "TASK", ids("TASK"))]);
-  return { LEAD, OPPORTUNITY, TASK, links };
+  const names = await contactLeadNames(user, ids("LEAD"));
+  return { LEAD, OPPORTUNITY, TASK, links, names };
 }
 
 function nameOf(user: Viewer, type: RecordType, record: OpenRecord): string {
@@ -213,7 +214,7 @@ function describe(user: Viewer, row: Row, records: Records, shared: HistoryConte
     return {
       ...base,
       record: link
-        ? { name: linked ? nameOf(user, link.type, linked) : closedName(user, link.type), href: linked ? auditHref({ action: "UPDATE", entityType: link.type, entityId: link.id }, { isAdmin: false }) : null }
+        ? { name: linked ? nameOf(user, link.type, linked) : records.names.get(link.id) ?? closedName(user, link.type), href: linked ? auditHref({ action: "UPDATE", entityType: link.type, entityId: link.id }, { isAdmin: false }) : null }
         // Their pages check for themselves who may open them.
         : { name: own, href: own ? auditHref({ action: row.action, entityType: row.entityType, entityId: row.entityId }, { isAdmin: false }) : null },
       changes: [],
@@ -222,7 +223,7 @@ function describe(user: Viewer, row: Row, records: Records, shared: HistoryConte
   }
 
   const record = records[type].get(row.entityId);
-  if (!record) return { ...base, record: { name: closedName(user, type), href: null }, changes: [], undo: none(null) };
+  if (!record) return { ...base, record: { name: records.names.get(row.entityId) ?? closedName(user, type), href: null }, changes: [], undo: none(null) };
   const entry = toChangeEntry(row, contextFor(user, shared, record.leadName), { type, typeId: record.typeId });
   // Nothing this person may see changed: the record's history leaves such a row out too.
   if (!entry) return null;

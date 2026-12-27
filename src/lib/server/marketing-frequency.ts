@@ -7,7 +7,8 @@ import type { FrequencyCounts } from "@/lib/whatsapp/campaigns";
 // and everything marketing that goes through the outbox, the older provider route included
 // (checkFatigueCap in communications.ts).
 //
-// Counted: every message the CRM queued for the lead in the outbox (any channel), and the templates that
+// Counted: every message the CRM queued for the lead, or for one of the lead's opportunities, in the outbox
+// (any channel; campaigns and journeys can go to opportunities, owner decision, 27 Dec 2026), and the templates that
 // campaigns and automations sent through the WhatsApp account. A person's own chat messages are answers,
 // not marketing, and are never counted; nor is a message that failed, or one the outbox suppressed.
 
@@ -27,9 +28,14 @@ export async function leadMarketingCounts(tenantId: string, leadIds: string[], c
     }
   };
   add(await query<{ id: string } & FrequencyCounts>(
-    `select "entityId" as id, count(*) filter (where "createdAt" >= now() - interval '1 day')::int as day, count(*) filter (where "createdAt" >= now() - interval '7 days')::int as week, count(*)::int as month,
+    `select id, count(*) filter (where "createdAt" >= now() - interval '1 day')::int as day, count(*) filter (where "createdAt" >= now() - interval '7 days')::int as week, count(*)::int as month,
             count(*) filter (where "createdAt" >= now() - interval '1 day' and channel = $3)::int as "channelDay"
-       from "CommunicationOutbox" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = any($2::text[]) and "createdAt" >= now() - interval '30 days' and status <> 'SUPPRESSED' group by 1`, [tenantId, leadIds, channel], client));
+       from (
+         select "entityId" as id, "createdAt", channel from "CommunicationOutbox" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = any($2::text[]) and "createdAt" >= now() - interval '30 days' and status <> 'SUPPRESSED'
+         union all
+         select o."leadId", m."createdAt", m.channel from "Opportunity" o join "CommunicationOutbox" m on m."tenantId" = o."tenantId" and m."entityType" = 'OPPORTUNITY' and m."entityId" = o.id
+          where o."tenantId" = $1 and o."leadId" = any($2::text[]) and m."createdAt" >= now() - interval '30 days' and m.status <> 'SUPPRESSED'
+       ) queued group by 1`, [tenantId, leadIds, channel], client));
   // Through the WhatsApp account: a message is in a chat, and the chat is its lead's. They count towards the
   // limits over every channel, and towards WhatsApp's own daily limit.
   add(await query<{ id: string } & FrequencyCounts>(

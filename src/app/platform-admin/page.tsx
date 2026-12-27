@@ -7,6 +7,7 @@ import { ErrorState } from "@/components/common/error-state";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { apiFetch } from "@/lib/api";
 import { formatCount } from "@/lib/display/format";
+import { AttentionCard } from "./attention-card";
 
 export default function PlatformAdminDashboard() {
     const [stats, setStats] = useState({
@@ -37,7 +38,8 @@ export default function PlatformAdminDashboard() {
 
     return (
         <div className="@container/platform min-w-0">
-            <PageHeader title="Overview" description="Workspaces, users and records across the platform." />
+            <PageHeader title="Overview" description="What needs a look, and the platform in numbers." />
+            <div className="mb-4"><AttentionCard /></div>
             {loading ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> : loadError ? (
                 <ErrorState description="Platform overview could not be loaded." onRetry={loadStats} />
             ) : (

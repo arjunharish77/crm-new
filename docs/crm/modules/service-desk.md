@@ -21,8 +21,9 @@ No service-desk-specific owner rulings recorded beyond the general ones: Communi
 
 | Item | Status | Release |
 |---|---|---|
-| **A case comment says what happened to it (27 Dec 2026):** "Saved, not sent", or "Sent", "Waiting to be sent", "Couldn't be sent" when a macro or an automation sent a message with it. The box says that the comment isn't sent; the buttons are "Save note" and "Save without sending". `src/lib/case-comment-delivery.ts`, `scripts/case-comment-delivery-smoke.ts`. The button and window on the Cases page are now "Create case", as everywhere else | implemented locally | not committed |
-| **A queue's turn follows Agent capacity (27 Dec 2026):** a new case in a queue goes to the next member who is free (`src/lib/server/agent-limits.ts`: working hours, most calls a day, most open tasks at once); nobody free, or Telephony off, the next member as before. Members now have one fixed order, so the turn is reliable. An owner chosen by hand is not touched. `scripts/case-queue-capacity-smoke.ts` (10 checks) | implemented locally | not committed |
+| **Answer a case by email (27 Dec 2026):** "Email this answer" beside the comment box opens the lead page's own email window with the typed text and "Re: <the case's subject>", so the student's reply joins the case again. Same checks as an email from the lead page (rights, Do not Email, sender, approval). What was sent is kept as a comment, "Email sent to the lead"; one that waits for approval is kept as an internal note; a blocked one is not kept. Not possible when the question came from another address than the lead's, or when the case has no lead the person can open. No migration. `src/lib/case-email-answer.ts`, `src/components/cases/case-email-answer.tsx`, `tests/case-email-answer.test.ts`. Built by choice while the owner was away; confirmed by the owner, 27 Dec 2026 ("A") | locally tested | not released |
+| **A case comment says what happened to it (27 Dec 2026):** "Saved, not sent", or "Sent", "Waiting to be sent", "Couldn't be sent" when a macro or an automation sent a message with it. The box says that the comment isn't sent; the buttons are "Save note" and "Save without sending". `src/lib/case-comment-delivery.ts`, `scripts/case-comment-delivery-smoke.ts`. The button and window on the Cases page are now "Create case", as everywhere else | committed 27 Dec 2026 (`964fea9`), not deployed | — |
+| **A queue's turn follows Agent capacity (27 Dec 2026):** a new case in a queue goes to the next member who is free (`src/lib/server/agent-limits.ts`: working hours, most calls a day, most open tasks at once); nobody free, or Telephony off, the next member as before. Members now have one fixed order, so the turn is reliable. An owner chosen by hand is not touched. `scripts/case-queue-capacity-smoke.ts` (10 checks) | committed 27 Dec 2026 (`964fea9`), not deployed | — |
 | Service desk cases (0038), macros, surveys, inbound capture, knowledge base | deployed | Sep 2026 |
 | Case lead visibility, Cases list for non-admins, SLA pause/resume fix | deployed | `c606f5e` |
 | B17 inbound case capture, survey marker atomic, worker fallback via system actor | deployed | `c606f5e` |
@@ -31,15 +32,15 @@ No service-desk-specific owner rulings recorded beyond the general ones: Communi
 
 ## Pending
 
-- Found 27 Dec 2026, not changed: a further message from the requester (inbound email or WhatsApp added as a comment) also counts as the first reply and stops the first-response clock.
-- Found 27 Dec 2026, not changed: opening a closed case again doesn't clear when it was solved (`resolvedAt`); a case's message history doesn't check that the reader may open the linked lead.
+- Fixed 27 Dec 2026 (locally tested): only a colleague's comment is the first reply, not the requester's next message; opening a closed case again clears when it was solved; the message history leaves out messages of a lead the reader can't open. First-reply times from before stay as they are (owner, 27 Dec 2026: "A"); reports about earlier months can look better than they were.
+- Answering a case whose requester isn't a lead by email: not possible (the CRM's one-to-one email goes to a lead).
 - **Who can read a case (review B1, Q1):** locally tested, browser checked, 23 Dec 2026; list, page, actions, search, reports and exports follow the rule in Owner decisions. Waits for the release.
 
 - UI-15: the case list now sorts, filters, keeps its state in the address, shows cards on phones and exports (locally tested, browser checked, 23 Dec 2026). The case page uses the shared record header and has the change history (UX-54, R2-U15; same day, same status).
 - B10 and B11, locally tested and browser checked, 23 Dec 2026: the case page and the Cases report show each customer rating with its comment; article authors see how many people found an article helpful.
 - H4 change history on cases, applications and tasks: locally tested, browser checked, 23 Dec 2026.
 - Case steps other than `escalate_case` run on their own connections outside the automation run's transaction; `escalate_case` followed by another case step can self-wait (FIX-A parked).
-- `caseRequesterPhone`'s bare catch swallows DB errors inside a transaction (messaging M-15, unverified).
+- ~~M-15~~ fixed 27 Dec 2026: only a number that can't be read is kept as typed; a database failure is no longer hidden.
 - The Cases list and the top search find a case by number and by subject, for cases the person can open (UX-13, UI-07; locally tested, 23 Dec 2026).
 - Help pages that a workspace's own customers can read (G11) — later. (The CRM's own [help centre](help-centre.md) is something else.)
 - Old checklist Module 19 Quality Management and Supervisor Coaching (19 items; verified 22 Dec 2026: module not built, needs an owner go-ahead) — see [../LEGACY_GAP_CHECKLIST_OPEN.md](../LEGACY_GAP_CHECKLIST_OPEN.md).

@@ -6,7 +6,7 @@ import { createAuditLog } from "@/lib/server/crm";
 import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { isTerminalCallStatus } from "@/lib/telephony-call-status";
 import { hidePhoneColumnsFor } from "@/lib/server/field-permissions";
-import { canOpenLinked } from "@/lib/server/open-links";
+import { canOpenLinked, closeDialledNumbers } from "@/lib/server/open-links";
 import { reportsTo } from "@/lib/server/reporting-line";
 
 type TenantUser = { id: string; tenantId: string | null; isTenantAdmin?: boolean; isPlatformAdmin?: boolean; role?: any };
@@ -19,9 +19,10 @@ function iso(value: unknown): string | null {
   return value instanceof Date ? value.toISOString() : String(value);
 }
 
-// What the browser gets: the numbers are left out for a user who may not see phone numbers.
-function viewFor(user: TenantUser, row: any): CallLogView {
-  return hidePhoneColumnsFor(user as any, [view(row)])[0];
+// What the browser gets: the numbers are left out for a user who may not see phone numbers, and the dialled
+// one also for a user who can open neither the lead that was called nor an opportunity of it.
+async function viewFor(user: TenantUser, row: any): Promise<CallLogView> {
+  return hidePhoneColumnsFor(user as any, await closeDialledNumbers(user, [view(row)]))[0];
 }
 
 function view(row: any): CallLogView {

@@ -28,6 +28,12 @@ export const OPPORTUNITY_STAGES: ReadonlyArray<{ name: string; kind: "OPEN" | "W
     { name: "Fee paid", kind: "WON", probability: 100 },
     { name: "Lost", kind: "LOST", probability: 0 },
 ];
+/** What the stages ask: reasons to choose from, a field to fill in first, and how long an opportunity should stay. */
+export const WON_REASONS = ["Good placements", "Scholarship offered", "Close to home"] as const;
+export const LOST_REASONS = ["Fees too high", "Chose another university", "Not eligible", "Postponed to a later intake"] as const;
+const STAGE_RULES: Record<string, { required?: string[]; reasons?: readonly string[]; days?: number }> = {
+    Enquiry: { days: 30 }, "Documents submitted": { days: 30 }, "Offer issued": { required: ["amount", "expectedCloseDate"], days: 21 }, "Fee paid": { reasons: WON_REASONS }, Lost: { reasons: LOST_REASONS },
+};
 export const APPLICATION_STAGES: ReadonlyArray<{ name: string; order: number; isClosed?: boolean; isWon?: boolean; requiresVerifiedDocuments?: boolean; requiresEligibility?: boolean }> = [
     { name: "Application started", order: 1 },
     { name: "Documents submitted", order: 2 },
@@ -124,6 +130,7 @@ async function configurePipelines(admin: any, universities: DemoSetup["universit
         for (const stage of OPPORTUNITY_STAGES.slice(1, 5)) await createStageForType(admin, type.id, { name: stage.name, kind: "OPEN", probability: stage.probability });
         await updateStage(admin, type.id, seeded.find((stage) => stage.name === "New")!.id, { probability: 10 });
         const stages = await sql<{ id: string; name: string }>(`select id, name from "StageDefinition" where "opportunityTypeId" = $1`, [type.id]);
+        for (const stage of stages) if (STAGE_RULES[stage.name]) await updateStage(admin, type.id, stage.id, { rules: STAGE_RULES[stage.name] });
         pipelines[spec.n] = { typeId: type.id, programName: spec.flagship, stageIds: OPPORTUNITY_STAGES.map((stage) => stages.find((row) => row.name === stage.name)!.id) };
     }
     for (const row of standard) await updateOpportunityTypeConfigForTenant(admin, row.id, { isActive: false });

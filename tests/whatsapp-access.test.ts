@@ -18,8 +18,8 @@ vi.mock("@/lib/db/query", async (original) => ({
 }));
 vi.mock("@/lib/server/rate-limit", async (original) => ({ ...(await original<typeof import("@/lib/server/rate-limit")>()), checkRateLimit: vi.fn(async () => ({ ...db.limit, remaining: 0, resetSeconds: 60 })) }));
 
-import { chatScopeSql, mayUseWhatsApp, requireWhatsApp, whatsAppStateOf } from "@/lib/server/whatsapp/access";
-import { chatButton, shownText } from "@/lib/server/whatsapp/conversations";
+import { chatScopeSql, closedLeads, leadOpenSql, mayUseWhatsApp, requireWhatsApp, whatsAppStateOf, writesThroughOpportunity, type ClosedLead, type WhatsAppUser } from "@/lib/server/whatsapp/access";
+import { addChatSearch, chatButton, chatView, nameInChat, shownText, type ChatListRow } from "@/lib/server/whatsapp/conversations";
 import { sendChatFile, sendChatMessage, sendDueMessages, SENDS_PER_MINUTE } from "@/lib/server/whatsapp/messages";
 import { chatRecipients, ensureConversation, type Conversation } from "@/lib/server/whatsapp/store";
 import { checkRateLimit } from "@/lib/server/rate-limit";
@@ -31,6 +31,7 @@ beforeEach(() => { answers(); db.limit = { allowed: true }; vi.mocked(checkRateL
 const TENANT = "t1";
 const admin = { id: "u-admin", tenantId: TENANT, isTenantAdmin: true, role: { permissions: { recordAccess: "ALL", modules: { admin: "full" } } } };
 const agent = { id: "u-agent", tenantId: TENANT, isTenantAdmin: false, role: { permissions: { recordAccess: "OWN", modules: { leads: "write" } } } };
+const leadsOnly = { ...agent, role: { permissions: { recordAccess: "OWN", modules: { leads: "write", opportunities: "none" } } } };
 const partner = { id: "u-partner", tenantId: TENANT, isPartner: true, role: { permissions: { isPartnerRole: true, recordAccess: "OWN", modules: { leads: "write" } } } };
 
 describe("when WhatsApp is on", () => {
@@ -96,6 +97,90 @@ describe("partner logins", () => {
   });
 });
 
+// Owner decision, 27 Dec 2026: an opportunity has the student's name, phone and email as its own, so it opens their chat.
+describe("chats through an opportunity", () => {
+  const role = (modules: Record<string, string>, recordAccess = "OWN", more: Record<string, unknown> = {}) => ({ ...agent, role: { permissions: { recordAccess, modules, ...more } } });
+  const seller = role({ leads: "none", opportunities: "write" });
+  const scopeOf = (user: WhatsAppUser, need?: "write") => { const values: unknown[] = [TENANT]; return { sql: chatScopeSql(user, values, need).replace(/\s+/g, " "), values }; };
+
+  it("Opportunities is enough to use WhatsApp, at its own level, and never the admin's", () => {
+    const viewer = role({ leads: "none", opportunities: "read" }), nobody = role({ leads: "none", opportunities: "none" });
+    expect((["read", "write", "admin"] as const).map((need) => mayUseWhatsApp(seller, need))).toEqual([true, true, false]);
+    expect((["read", "write"] as const).map((need) => mayUseWhatsApp(viewer, need))).toEqual([true, false]);
+    expect(mayUseWhatsApp(nobody, "read")).toBe(false);
+    // A partner login keeps to its leads: Opportunities opens nothing for it.
+    const partnerSeller = { ...partner, role: { permissions: { isPartnerRole: true, modules: { leads: "none", opportunities: "write" } } } };
+    expect(mayUseWhatsApp(partnerSeller, "read", true)).toBe(false);
+    expect(chatScopeSql(partnerSeller, [TENANT])).toBe("false");
+    expect(chatScopeSql(partner, [TENANT])).not.toContain("Opportunity");
+  });
+  it("the scope has the lead's rule, the opportunity's rule, or both, as the role says", () => {
+    const only = scopeOf(seller);
+    expect(only.sql).toMatch(/^exists \(select 1 from "Opportunity" op join "Lead" ol on ol\.id = op\."leadId" and ol\."tenantId" = \$1 and ol\."deletedAt" is null where op\."leadId" = c\."leadId" and op\."tenantId" = \$1 and op\."deletedAt" is null and op\."mergedIntoId" is null and \(op\."ownerId" = \$2/);
+    expect(only.sql).not.toContain('from "Lead" l where');
+    expect(only.values).toEqual([TENANT, agent.id]);
+    const both = scopeOf(role({ leads: "write", opportunities: "write" }));
+    expect(both.sql).toMatch(/^\(exists \(select 1 from "Lead" l where .* or exists \(select 1 from "Opportunity" op/);
+    expect(scopeOf(leadsOnly).sql).not.toContain("Opportunity");
+    expect(scopeOf(role({ leads: "none", opportunities: "none" })).sql).toBe("false");
+    // Every opportunity, but no Leads: chats that aren't a lead's stay closed.
+    expect(scopeOf(role({ leads: "none", opportunities: "read" }, "ALL")).sql).not.toContain("not exists");
+  });
+  it("sending asks for the module that may be edited: a lead someone may only look at doesn't open it", () => {
+    const mixed = role({ leads: "read", opportunities: "write" });
+    expect(scopeOf(mixed).sql).toContain('from "Lead" l where');
+    expect(scopeOf(mixed, "write").sql).not.toContain('from "Lead" l where');
+    expect(scopeOf(mixed, "write").sql).toContain('from "Opportunity" op');
+    expect(scopeOf(role({ leads: "read", opportunities: "read" }, "ALL"), "write").sql).toBe("false");
+  });
+  it("someone who sees every lead is never asked about opportunities", async () => {
+    expect([leadOpenSql(admin, [TENANT]), scopeOf(admin).values]).toEqual(["true", [TENANT]]);
+    answers();
+    expect((await closedLeads(tx as never, admin, [{ leadId: "l1", leadOpen: true }])).size + db.calls.length).toBe(0);
+    expect(leadOpenSql(seller, [TENANT])).toBe("false");
+  });
+
+  const closed: ClosedLead = { opportunityId: "o1", title: "MBA admission", typeId: null, opportunityIds: new Set(["o1"]) };
+  const row = { id: "c1", leadId: "l1", leadName: "Asha Rao", ownerName: "Nikhil Owner", contactName: "asha_r", contactUsername: null, contactPhone: "+911234567890", numberId: "n1", numberPhone: "+91 80311 49050", numberName: null, lastMessageAt: null, lastInboundAt: null, unread: false, preview: "hello", previewKind: "TEXT", previewDirection: "IN", previewStatus: "RECEIVED", previewSnapshot: null, previewSource: "USER", previewOpportunityTypeId: null, leadOpen: false } as unknown as ChatListRow;
+
+  it("the chat links to the opportunity changed last, and one of none they can open links nowhere", async () => {
+    answers([/from "Opportunity" op/, () => [{ id: "o2", leadId: "l1", title: "MBA", typeId: "t" }, { id: "o1", leadId: "l1", title: "BBA", typeId: null }]]);
+    const found = await closedLeads(tx as never, seller, [{ leadId: "l1", leadOpen: false }, { leadId: "l2", leadOpen: false }, { leadId: "l3", leadOpen: true }, { leadId: null, leadOpen: false }]);
+    expect([...found.keys()]).toEqual(["l1", "l2"]);
+    expect(found.get("l1")).toEqual({ opportunityId: "o2", title: "MBA", typeId: "t", opportunityIds: new Set(["o2", "o1"]) });
+    expect(found.get("l2")).toMatchObject({ opportunityId: null, title: null });
+    expect(db.calls[0].sql).toContain('order by op."updatedAt" desc');
+  });
+  it("shows the student's name and phone with the opportunity, never the owner; an open lead is shown as before", () => {
+    const view = chatView(seller, row, false, undefined, new Map([["l1", closed]]));
+    expect(view).toMatchObject({ name: "Asha Rao", ownerName: null, leadClosed: true, opportunityId: "o1", opportunityTitle: "MBA admission", leadId: "l1", phoneHidden: false });
+    expect(view.phone).toBeTruthy();
+    expect(JSON.stringify(view)).not.toMatch(/Nikhil/);
+    expect(chatView(agent, row, false, undefined, new Map())).toMatchObject({ name: "Asha Rao", ownerName: "Nikhil Owner" });
+    expect(chatView(agent, row, false, undefined, new Map())).not.toHaveProperty("leadClosed");
+    // A hidden number stays hidden, also when it was typed into the title.
+    const noPhone = role({ leads: "none", opportunities: "write" }, "OWN", { fieldPermissions: { leads: { phone: "hidden" } } });
+    expect(JSON.stringify(chatView(noPhone, row, true, undefined, new Map([["l1", { ...closed, title: "+91 12345 67890" }]])))).not.toMatch(/12345/);
+  });
+  it("a hidden name or title is left out, as on the opportunity itself", () => {
+    const seen = (fieldPermissions: Record<string, unknown>) => chatView(role({ leads: "none", opportunities: "write" }, "OWN", { fieldPermissions }), row, false, undefined, new Map([["l1", closed]]));
+    expect(seen({ opportunities: { title: "hidden" } })).toMatchObject({ name: "Asha Rao", opportunityTitle: null });
+    expect(JSON.stringify(seen({ leads: { name: "hidden" } }))).not.toMatch(/Asha|asha/);
+  });
+  it("a search finds the student by name, unless names are hidden", () => {
+    const search = (user: WhatsAppUser) => { const where: string[] = [], values: unknown[] = [TENANT]; addChatSearch(where, values, user, "Asha"); return where[0].replace(/\s+/g, " "); };
+    for (const user of [seller, agent, admin]) expect(search(user)).toMatch(/^\(ld\.name ilike \$2 or c\."contactName"/);
+    expect(search(role({ leads: "none", opportunities: "write" }, "OWN", { fieldPermissions: { leads: { name: "hidden" } } }))).toBe("false");
+  });
+  it("starting from an opportunity asks for that opportunity, of that lead, that they may edit", async () => {
+    answers([/from "Opportunity" op/, () => [{}]]);
+    expect(await writesThroughOpportunity(tx as never, seller, "l1", "o1")).toBe(true);
+    expect(db.calls[0].params).toEqual([TENANT, "l1", agent.id, "o1"]);
+    expect(await writesThroughOpportunity(tx as never, role({ leads: "read", opportunities: "read" }), "l1", "o1")).toBe(false);
+    expect(await writesThroughOpportunity(tx as never, partner as never, "l1", "o1")).toBe(false);
+  });
+});
+
 describe("a chat whose lead was deleted", () => {
   it("is shown to the people who look after unknown numbers, not hidden with its lead", () => {
     const forAdmin = chatScopeSql(admin, [TENANT]);
@@ -103,7 +188,7 @@ describe("a chat whose lead was deleted", () => {
     expect(forAdmin).toContain(`not exists (select 1 from "Lead" x where x.id = c."leadId" and x."tenantId" = $1 and x."deletedAt" is null)`);
     expect(forAdmin).not.toContain(`c."leadId" is null`);
     const values: unknown[] = [TENANT];
-    const forAgent = chatScopeSql(agent, values);
+    const forAgent = chatScopeSql(leadsOnly, values);
     expect(forAgent.startsWith("exists (") && forAgent.includes(`l."deletedAt" is null`) && !forAgent.includes("not exists (select 1 from \"Lead\" x")).toBe(true);
     expect(values).toEqual([TENANT, agent.id]);
   });
@@ -174,5 +259,14 @@ describe("sending", () => {
     // Once for the chat, however many of its messages were closed.
     expect(told.filter((item) => item.e === "WHATSAPP" && item.i === "c1")).toHaveLength(1);
     expect(told.some((item) => item.i === "inbox")).toBe(true);
+  });
+});
+
+describe("a chat's name", () => {
+  const reader = (fields: object) => ({ id: "u1", tenantId: "t1", permissionTemplates: [{ permissions: { fieldPermissions: { lead: fields } } }] }) as never;
+  it("doesn't show the number a nameless customer was saved under to somebody who may not see numbers", () => {
+    expect(nameInChat(reader({ phone: "hidden" }), "+91 98765 43210")).toBeNull();
+    expect(nameInChat(reader({ phone: "hidden" }), "Demo Student")).toBe("Demo Student");
+    expect(nameInChat(reader({}), "+91 98765 43210")).toBe("+91 98765 43210");
   });
 });

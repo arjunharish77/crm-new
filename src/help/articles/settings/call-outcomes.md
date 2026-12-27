@@ -39,7 +39,7 @@ The change happens when somebody saves that outcome. The history of the lead sho
 
 ### What happens if I delete an outcome?
 
-Nobody can pick it any more. Outcomes already saved keep their history. You can also open it and switch off **Active**.
+Nobody can pick it any more. Outcomes already saved keep their history. If an automation or a call campaign still uses it, the window says so first. You can also open it and switch off **Active**.
 
 ### Who can change this page?
 

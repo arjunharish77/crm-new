@@ -7,7 +7,7 @@ import { applySmartViewFilters } from "@/components/views/smart-view-filtering";
 import { toServerQuery } from "@/components/views/smart-view-server-query";
 import { cardPillColumn, filterSummary, viewCellKind } from "@/components/views/view-display";
 import { viewRecordHref, viewRecordLabel } from "@/components/views/view-row-actions";
-import { firstTabNoteFor, moveTabTo, tabSpokenParts } from "@/components/views/view-tabs";
+import { defaultViewId, firstTabNoteFor, moveTabTo, tabSpokenParts } from "@/components/views/view-tabs";
 import { chosenIds } from "@/lib/server/table-exports";
 
 // Owner, 23 Dec 2026: a view holds several tabs, each its own list of any record type with its count on top.
@@ -33,6 +33,19 @@ describe("views: tabs", () => {
     expect(moveTabTo(["a", "b", "c"], 2, 1)).toEqual(["a", "c", "b"]);
     expect(moveTabTo(["a", "b"], 0, -1)).toEqual(["a", "b"]);
     expect(moveTabTo(["a", "b"], 1, 2)).toEqual(["a", "b"]);
+  });
+
+  it("opens the person's own default first, then one set for them, then the first view", () => {
+    const rep = { id: "rep-1", role: { permissions: { recordAccess: "OWN" } } };
+    const mine = { id: "mine", ownerId: "rep-1", isDefault: true };
+    const everyone = { id: "everyone", ownerId: "admin-1", isDefault: true };
+    const reps = { id: "reps", ownerId: "admin-1", isDefault: true, defaultPersona: "REP" as const };
+    const plain = { id: "plain", ownerId: "rep-1" };
+    expect(defaultViewId([plain, everyone, reps, mine], rep)).toBe("mine");
+    expect(defaultViewId([plain, everyone, reps], rep)).toBe("reps");
+    expect(defaultViewId([plain, everyone, reps], { id: "admin-2", isTenantAdmin: true })).toBe("everyone");
+    expect(defaultViewId([plain], rep)).toBe("plain");
+    expect(defaultViewId([], rep)).toBeNull();
   });
 
   it("says which tab campaigns, journeys and reports use, only when there is a choice", () => {
@@ -74,6 +87,22 @@ describe("views: cases and applications", () => {
     const filters = { logic: "AND" as const, conditions: [{ id: "1", field: "statusId", operator: "equals" as const, value: "s1" }, { id: "2", field: "caseState", operator: "equals" as const, value: "OPEN" }] };
     expect(filterSummary("Cases", filters, fields)).toBe("Cases where Status is Waiting on student and Open or closed is Open");
     expect(applySmartViewFilters([{ id: "a", statusId: "s1", caseState: "OPEN" }, { id: "b", statusId: "s1", caseState: "CLOSED" }, { id: "c", statusId: "s2", caseState: "OPEN" }], filters).map((row) => row.id)).toEqual(["a"]);
+  });
+
+  it("offer the time in a stage for opportunities only, and the next task for both", () => {
+    const keys = (kind: "LEADS" | "OPPORTUNITIES") => getSmartViewFields(kind, {}).map((field) => field.key);
+    expect(keys("OPPORTUNITIES")).toEqual(expect.arrayContaining(["stageSince", "stageOverdue", "nextTaskState"]));
+    expect(keys("LEADS")).toContain("nextTaskState");
+    expect(keys("LEADS").filter((key) => key.startsWith("stage"))).toEqual([]);
+    for (const kind of ["LEADS", "OPPORTUNITIES"] as const) expect(toServerQuery(kind, { logic: "AND", conditions: [{ id: "1", field: "nextTaskState", operator: "equals", value: "NONE" }] }).ok).toBe(true);
+  });
+
+  it("find the open applications with a document to review", () => {
+    const fields = getSmartViewFields("APPLICATIONS", {});
+    const filters = { logic: "AND" as const, conditions: [{ id: "1", field: "stageState", operator: "equals" as const, value: "OPEN" }, { id: "2", field: "documentsToReview", operator: "greater_than" as const, value: 0 }] };
+    expect(filterSummary("Applications", filters, fields)).toBe("Applications where Open or closed is Open and Documents to review is more than 0");
+    expect(applySmartViewFilters([{ id: "a", stageState: "OPEN", documentsToReview: 2 }, { id: "b", stageState: "WON", documentsToReview: 1 }, { id: "c", stageState: "OPEN", documentsToReview: 0 }], filters).map((row) => row.id)).toEqual(["a"]);
+    expect(viewCellKind("APPLICATIONS", "stageState")).toBe("words");
   });
 
   it("open their record and show the status as a pill", () => {

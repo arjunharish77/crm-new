@@ -33,3 +33,16 @@ export function fieldPermissionMap(user: FieldPermissionUser, module: FieldPermi
   return next;
 }
 
+/**
+ * Whether a field is hidden from this person. Opportunity and activity fields are set per type: give
+ * the type when it is known. Without one (undefined), a field hidden for any type counts as hidden.
+ */
+export function isFieldHidden(user: FieldPermissionUser, module: FieldPermissionModule, field: string, typeId?: string | null): boolean {
+  if (fieldPermissionMap(user, module, typeId)[field] === "hidden") return true;
+  if (module === "leads" || typeId !== undefined) return false;
+  const prefix = `${MODULE_SCOPE[module]}:`;
+  const types = new Set((Array.isArray(user.permissionTemplates) ? user.permissionTemplates : [])
+    .flatMap((template) => Object.keys(template?.permissions?.fieldPermissions ?? {}))
+    .filter((scope) => scope.startsWith(prefix)));
+  return [...types].some((scope) => fieldPermissionMap(user, module, scope.slice(prefix.length))[field] === "hidden");
+}

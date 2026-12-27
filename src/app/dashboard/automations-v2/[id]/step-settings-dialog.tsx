@@ -1,5 +1,7 @@
 "use client";
 import { PhoneFormatSelect } from "@/components/common/phone-format-select";
+import { afterDayNote } from "@/lib/after-day-note";
+import { humanizeEnum } from "@/lib/display/status";
 import { PhoneTokenHelp } from "@/components/common/phone-token-help";
 
 import { Button } from "@/components/ui/button";
@@ -21,9 +23,10 @@ import { WEBHOOK_DELIVERY_MODE_OPTIONS, WEBHOOK_STEP_PROBLEM_TEXT, webhookDelive
 import { WHATSAPP_STEP } from "@/lib/whatsapp/automation-step";
 import { WhatsAppStepSettings } from "@/components/whatsapp/settings/automation-step";
 import { stepName } from "@/components/automations/trigger-types";
-import { MultiValueDropdown, STEP_EXPLANATIONS } from "./builder-shared";
+import { NODE_TYPES, MultiValueDropdown, STEP_EXPLANATIONS, messageTokens } from "./builder-shared";
 import type { AutomationBuilder } from "./use-automation-builder";
 import { OPEN_ESTIMATE_CAVEAT, SUSPECTED_AUTOMATED_NOTE } from "@/lib/automation-engagement-copy";
+import { pickableTypes } from "@/lib/type-choices";
 
 const CATEGORY_LABELS: Record<string, string> = { TRANSACTIONAL: "Transactional", BUSINESS_COMMUNICATION: "Business communication", MARKETING: "Marketing" };
 
@@ -57,7 +60,7 @@ function WebhookStepSample({ url, method, phoneFormat }: { url: string; method: 
 
 // The dialog that configures a step, moved here from page.tsx unchanged.
 export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
-    const { automationId, selectedNode, configDialogOpen, setConfigDialogOpen, description, triggerType, getAvailableTriggerTypes, activityTypes, opportunityTypes, users, teams, otherAutomations, taskPlaybooks, leadLists, availableAppActions, voiceBots, emailTemplates, nodes, nodeConfig, setNodeConfig, updateNodeConfig, closeStepDialog, updateMultiBranch, addMultiBranch, removeMultiBranch, updateCondition, addCondition, removeCondition, updateFieldUpdate, addFieldUpdate, removeFieldUpdate, updateSplitVariant, addSplitVariant, removeSplitVariant, stageOptions, allConditionFields, defaultConditionField, fieldOptionsForValue, fieldOptionsForNode } = s;
+    const { automationId, selectedNode, configDialogOpen, setConfigDialogOpen, description, triggerType, fieldMetaForValue, getAvailableTriggerTypes, activityTypes, opportunityTypes, users, teams, otherAutomations, taskPlaybooks, leadLists, availableAppActions, voiceBots, emailTemplates, nodes, nodeConfig, setNodeConfig, updateNodeConfig, closeStepDialog, updateMultiBranch, addMultiBranch, removeMultiBranch, updateCondition, addCondition, removeCondition, updateFieldUpdate, addFieldUpdate, removeFieldUpdate, updateSplitVariant, addSplitVariant, removeSplitVariant, stageOptions, allConditionFields, defaultConditionField, fieldOptionsForValue, fieldOptionsForNode, applicationStageNames, currentValues, triggerScope } = s;
     // P3 WP-3N: a send step that sends an approved template version (email only), and a wait step's events.
     const templateMode = selectedNode?.data?.type === 'send_email' && (nodeConfig.channel || 'EMAIL') === 'EMAIL' && (nodeConfig.contentMode === 'TEMPLATE' || (!nodeConfig.contentMode && !!nodeConfig.templateId));
     const waitEvents: string[] = Array.isArray(nodeConfig.events) && nodeConfig.events.length ? nodeConfig.events.map((value: unknown) => String(value)) : ['CLICKED'];
@@ -98,7 +101,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                             <div className="space-y-2">
                                 <Label>Step type</Label>
                                 <div className="flex h-8 items-center rounded-md border bg-muted/30 px-3 text-sm font-semibold">
-                                    {selectedNode.data?.type}
+                                    {NODE_TYPES.find((nodeType) => nodeType.type === selectedNode.data?.type)?.label ?? humanizeEnum(String(selectedNode.data?.type ?? ""))}
                                 </div>
                             </div>
                         </div>
@@ -139,6 +142,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                 {(Array.isArray(nodeConfig.conditions) && nodeConfig.conditions.length > 0 ? nodeConfig.conditions : [{ field: '', operator: 'equals', value: '' }]).map((condition: any, index: number) => {
                                     const valueOptions = fieldOptionsForValue(condition.field);
                                     const valueDisabled = ['contains_data', 'not_contains_data'].includes(condition.operator || 'equals');
+                                    const dayNote = afterDayNote(condition, fieldMetaForValue(condition.field)?.type);
                                     return (
                                         <div key={index} className="grid gap-2 rounded-lg border bg-muted/20 p-3 md:grid-cols-[minmax(220px,1.2fr)_150px_minmax(220px,1fr)_auto] md:items-center">
                                             <Select value={condition.field || ''} onValueChange={(value) => updateCondition(index, { field: value, value: "" })}>
@@ -183,6 +187,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                             <Button aria-label="Remove" variant="ghost" size="icon-sm" onClick={() => removeCondition(index)} disabled={(nodeConfig.conditions ?? []).length <= 1}>
                                                 <Trash2 className="size-4" />
                                             </Button>
+                                            {dayNote ? <p className="col-span-full text-xs text-muted-foreground">{dayNote}</p> : null}
                                         </div>
                                     );
                                 })}
@@ -222,6 +227,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                                     {(Array.isArray(branch.conditions) && branch.conditions.length > 0 ? branch.conditions : [{ field: branch.field || '', operator: branch.operator || 'equals', value: branch.value || '' }]).map((condition: any, conditionIndex: number) => {
                                                         const valueOptions = fieldOptionsForValue(condition.field);
                                                         const valueDisabled = ['contains_data', 'not_contains_data'].includes(condition.operator || 'equals');
+                                                        const dayNote = afterDayNote(condition, fieldMetaForValue(condition.field)?.type);
                                                         const branchConditions = Array.isArray(branch.conditions) ? [...branch.conditions] : [{ field: branch.field || '', operator: branch.operator || 'equals', value: branch.value || '' }];
                                                         const updateBranchCondition = (patch: Record<string, any>) => {
                                                             branchConditions[conditionIndex] = { ...(branchConditions[conditionIndex] ?? {}), ...patch };
@@ -290,6 +296,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                                                 >
                                                                     <Trash2 className="size-4" />
                                                                 </Button>
+                                                                {dayNote ? <p className="col-span-full text-xs text-muted-foreground">{dayNote}</p> : null}
                                                             </div>
                                                         );
                                                     })}
@@ -360,7 +367,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                     <Label>Activity type</Label>
                                     <Select value={nodeConfig.activityTypeId || ''} onValueChange={(value) => setNodeConfig({ ...nodeConfig, activityTypeId: value, typeId: value })}>
                                         <SelectTrigger aria-label="Activity type"><SelectValue placeholder="Select activity type" /></SelectTrigger>
-                                        <SelectContent>{activityTypes.filter((type: any) => !type.isSystem).map((type) => <SelectItem key={type.id} value={type.id}>{type.name}</SelectItem>)}</SelectContent>
+                                        <SelectContent>{pickableTypes<any>(activityTypes, nodeConfig.activityTypeId).filter((type) => !type.isSystem).map((type) => <SelectItem key={type.id} value={type.id}>{type.name}</SelectItem>)}</SelectContent>
                                     </Select>
                                     <p className="text-xs text-muted-foreground">Calls, sent messages and voice-bot calls are logged by the CRM itself, so they aren&apos;t listed.</p>
                                 </div>
@@ -381,7 +388,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                     <Label>Opportunity type</Label>
                                     <Select value={nodeConfig.opportunityTypeId || ''} onValueChange={(value) => setNodeConfig({ ...nodeConfig, opportunityTypeId: value })}>
                                         <SelectTrigger aria-label="Opportunity type"><SelectValue placeholder="Select type" /></SelectTrigger>
-                                        <SelectContent>{opportunityTypes.map((type) => <SelectItem key={type.id} value={type.id}>{type.name}</SelectItem>)}</SelectContent>
+                                        <SelectContent>{pickableTypes<any>(opportunityTypes, nodeConfig.opportunityTypeId).map((type) => <SelectItem key={type.id} value={type.id}>{type.name}</SelectItem>)}</SelectContent>
                                     </Select>
                                 </div>
                                 <div className="space-y-2">
@@ -511,7 +518,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                     <div className="grid gap-4 md:grid-cols-2">
                                         <div className="space-y-2">
                                             <Label>Resume at</Label>
-                                            <Input aria-label="Resume at" type="datetime-local" value={nodeConfig.runAt || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, runAt: e.target.value })} />
+                                            <Input aria-label="Resume at" type="datetime-local" value={nodeConfig.runAt || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, runAt: e.target.value, timezone: nodeConfig.timezone || getDisplaySettings().timezone || DEFAULT_WORKSPACE_TIME_ZONE })} />
                                         </div>
                                         <div className="space-y-2">
                                             <Label>Timezone</Label>
@@ -571,10 +578,10 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                             <div className="grid gap-4 rounded-xl border bg-card p-4 md:grid-cols-2">
                                 <div className="space-y-2">
                                     <Label>Record</Label>
-                                    <Select value={nodeConfig.target || 'current'} onValueChange={(value) => setNodeConfig({ ...nodeConfig, target: value })}>
+                                    <Select value={triggerScope === 'application' && (nodeConfig.target || 'current') === 'current' ? 'lead' : nodeConfig.target || 'current'} onValueChange={(value) => setNodeConfig({ ...nodeConfig, target: value })}>
                                         <SelectTrigger aria-label="Record"><SelectValue /></SelectTrigger>
                                         <SelectContent>
-                                            <SelectItem value="current">Current record</SelectItem>
+                                            {triggerScope !== 'application' ? <SelectItem value="current">Current record</SelectItem> : null}
                                             <SelectItem value="lead">Lead</SelectItem>
                                             <SelectItem value="opportunity">Opportunity</SelectItem>
                                         </SelectContent>
@@ -597,6 +604,20 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                     <SelectTrigger aria-label="Stage"><SelectValue placeholder="Select stage" /></SelectTrigger>
                                     <SelectContent>{stageOptions.map((stage) => <SelectItem key={stage.id} value={stage.id}>{stage.typeName}: {stage.name}</SelectItem>)}</SelectContent>
                                 </Select>
+                            </div>
+                        )}
+
+                        {selectedNode.data?.type === 'change_application_stage' && (
+                            <div className="space-y-2 rounded-xl border bg-card p-4">
+                                <Label>Stage</Label>
+                                <Select value={nodeConfig.stageName || ''} onValueChange={(value) => setNodeConfig({ ...nodeConfig, stageName: value })}>
+                                    <SelectTrigger aria-label="Stage"><SelectValue placeholder={applicationStageNames.length ? 'Select stage' : 'No application stages yet'} /></SelectTrigger>
+                                    <SelectContent>
+                                        {/* A stage renamed since: still shown, so the step doesn't look empty. */}
+                                        {[...new Set([...applicationStageNames, ...(nodeConfig.stageName ? [String(nodeConfig.stageName)] : [])])].map((stage) => <SelectItem key={stage} value={stage}>{stage}</SelectItem>)}
+                                    </SelectContent>
+                                </Select>
+                                <p className="text-xs text-muted-foreground">Moves the application to the stage of this name in its own program. The stage&apos;s rules still apply: if documents or eligibility are missing, the application stays where it is and History says why.</p>
                             </div>
                         )}
 
@@ -949,7 +970,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                     <>
                                         <div className="space-y-2">
                                             <Label>{selectedNode.data?.type === 'send_email' ? 'To' : 'Title'}</Label>
-                                            <Input aria-label={selectedNode.data?.type === 'send_email' ? 'To' : 'Title'} value={selectedNode.data?.type === 'send_email' ? nodeConfig.to || '' : nodeConfig.title || ''} onChange={(e) => setNodeConfig(selectedNode.data?.type === 'send_email' ? { ...nodeConfig, to: e.target.value } : { ...nodeConfig, title: e.target.value })} />
+                                            <Input aria-label={selectedNode.data?.type === 'send_email' ? 'To' : 'Title'} placeholder={selectedNode.data?.type === 'send_email' && (currentValues || triggerScope === 'application') ? 'Leave empty to send to the lead' : undefined} value={selectedNode.data?.type === 'send_email' ? nodeConfig.to || '' : nodeConfig.title || ''} onChange={(e) => setNodeConfig(selectedNode.data?.type === 'send_email' ? { ...nodeConfig, to: e.target.value } : { ...nodeConfig, title: e.target.value })} />
                                         </div>
                                         {!templateMode && (
                                             <div className="space-y-2">
@@ -963,7 +984,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                     <div className="space-y-2 md:col-span-2">
                                         <Label>Message</Label>
                                         <Textarea aria-label="Message" rows={3} value={nodeConfig.message || nodeConfig.body || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, message: e.target.value, body: e.target.value })} />
-                                        <div className="mt-2"><PhoneTokenHelp context="automation" /></div>
+                                        <div className="mt-2"><PhoneTokenHelp context="automation" title="Details you can fill in" extraRows={messageTokens(triggerScope)} /></div>
                                     </div>
                                 )}
                                 {selectedNode.data?.type === 'send_email' && (

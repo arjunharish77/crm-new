@@ -251,7 +251,7 @@ export function ImportWizard({ module }: { module: WizardModule }) {
                     {state.step === "import" && job ? (
                         <ImportStep module={module} job={job} canApprove={canApproveImport(user)} busy={busy} downloading={downloading}
                             onApprove={() => jobAction("approve")} onReject={() => jobAction("reject")} onCancel={() => jobAction("cancel")}
-                            onDownloadReport={handleDownloadReport} onStartOver={startOver} />
+                            onDownloadReport={handleDownloadReport} onStartOver={startOver} onUndone={() => refreshJob(job.id)} />
                     ) : null}
                 </div>
 

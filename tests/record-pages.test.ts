@@ -39,6 +39,7 @@ describe("Do not contact in one line", () => {
     expect(contactFlagsSummary({ doNotEmail: true, doNotCall: true }, CONTACT_FLAGS)).toBe("No email, no calls");
   });
   it("doesn't promise contact when a setting is hidden from the viewer", () => {
+    expect(contactFlagsSummary({}, CONTACT_FLAGS, { doNotSms: "They replied STOP" })).toBe("No SMS");
     expect(contactFlagsSummary({}, ["doNotEmail"])).toBe("No contact limits shown");
   });
 });
@@ -94,6 +95,8 @@ describe("opportunities", () => {
     expect(newOpportunityDefaults([types[0]], {}, null)).toMatchObject({ opportunityTypeId: "a", stageId: "a1" });
     expect(newOpportunityDefaults(types, {}, null)).toEqual({ priority: "MEDIUM" });
     expect(newOpportunityDefaults(types, { opportunityTypeId: "a", stageId: "x", priority: "HIGH" }, "b")).toMatchObject({ opportunityTypeId: "a", stageId: "x", priority: "HIGH" });
+    // A type that isn't offered (closed, or not theirs to create) isn't saved unseen.
+    expect(newOpportunityDefaults(types, { opportunityTypeId: "closed", stageId: "x" }, "b")).toEqual({ priority: "MEDIUM", opportunityTypeId: "", stageId: "" });
   });
 });
 

@@ -282,7 +282,7 @@ describe("AI Assistant module", () => {
       const { testAiProviderConnection } = await import("@/lib/server/ai-assistant");
       const result = await testAiProviderConnection(TENANT_USER);
       expect(result.ok).toBe(false);
-      expect(result.message).toContain("no API credits");
+      expect(result.message).toContain("no credits left");
     });
     it("generates a communication draft without sending it", async () => {
       enableProvider();
@@ -337,7 +337,7 @@ describe("AI Assistant module", () => {
       enableProvider();
       mockFetchOnce({ ok: true, json: { choices: [{ message: { content: " " } }] } });
       const { testAiProviderConnection } = await import("@/lib/server/ai-assistant");
-      expect(await testAiProviderConnection(TENANT_USER)).toMatchObject({ ok: false, message: "AI provider returned an empty response." });
+      expect(await testAiProviderConnection(TENANT_USER)).toMatchObject({ ok: false, message: "The AI provider sent an empty answer. Try again." });
     });
 
     it("explains an output budget exhausted before visible text", async () => {
@@ -346,7 +346,7 @@ describe("AI Assistant module", () => {
       const { testAiProviderConnection } = await import("@/lib/server/ai-assistant");
       const result = await testAiProviderConnection(TENANT_USER);
       expect(result.ok).toBe(false);
-      expect(result.message).toContain("output token limit");
+      expect(result.message).toContain("raise Max tokens");
     });
 
     it("logs empty-response metadata without exposing private reasoning", async () => {
@@ -354,7 +354,7 @@ describe("AI Assistant module", () => {
       state.leads.push({ tenantId: "tenant-1", id: "lead-1", ownerId: null, name: "Fixture lead" });
       mockFetchOnce({ ok: true, json: { choices: [{ finish_reason: "stop", message: { content: "", reasoning: "Private model reasoning must not appear" } }], usage: { completion_tokens: 100 } } });
       const { prepareCallNotes } = await import("@/lib/server/ai-assistant");
-      await expect(prepareCallNotes(TENANT_USER, "LEAD", "lead-1")).rejects.toThrow("AI provider returned an empty response.");
+      await expect(prepareCallNotes(TENANT_USER, "LEAD", "lead-1")).rejects.toThrow("The AI provider sent an empty answer. Try again.");
       const log = state.usageLogs.at(-1);
       expect(log.status).toBe("FAILED");
       expect(log.errorMessage).toContain('"finishReason":"stop"');
@@ -381,7 +381,7 @@ describe("AI Assistant module", () => {
       enableProvider();
       global.fetch = vi.fn().mockRejectedValue(Object.assign(new Error("Timed out"), { name: "AbortError" }));
       const { testAiProviderConnection } = await import("@/lib/server/ai-assistant");
-      expect(await testAiProviderConnection(TENANT_USER)).toMatchObject({ ok: false, message: "AI provider request timed out." });
+      expect(await testAiProviderConnection(TENANT_USER)).toMatchObject({ ok: false, message: "The AI provider took too long to answer. Try again." });
     });
 
     it("calls the configured endpoint and logs a SUCCESS usage row with token counts", async () => {
@@ -484,14 +484,14 @@ describe("AI Assistant module", () => {
       expect([wrongKey.ok, wrongKey.blocked, wrongKey.message.includes("401")]).toEqual([false, undefined, true]);
       expect(state.usageLogs[0]).toMatchObject({ module: "CONNECTION_TEST", status: "FAILED", estimatedCostUsd: null });
       global.fetch = vi.fn().mockRejectedValue(Object.assign(new Error("Timed out"), { name: "AbortError" }));
-      expect((await test()).message).toBe("AI provider request timed out.");
+      expect((await test()).message).toBe("The AI provider took too long to answer. Try again.");
       expect(state.usageLogs[1].status).toBe("FAILED");
       expect(state.usageLogs[1].estimatedCostUsd).toBeGreaterThan(0);
     });
     it("with no provider set up there is nothing to send and nothing to count", async () => {
       enableProvider({ enabled: false, providerMode: "DISABLED", dailySpendLimitUsd: 0 });
       global.fetch = vi.fn();
-      expect(await test()).toEqual({ ok: false, message: "AI Assistant is not enabled/configured for this tenant." });
+      expect(await test()).toEqual({ ok: false, message: "The AI assistant is off, or has no provider yet. An admin can set it up in Settings, AI assistant." });
       expect([state.usageLogs.length, (global.fetch as any).mock.calls.length]).toEqual([0, 0]);
     });
     it("the CRM's own database failing is an error of ours, never shown as the provider's answer", async () => {
@@ -511,7 +511,9 @@ describe("AI Assistant module", () => {
       global.fetch = vi.fn();
       const ai = await import("@/lib/server/ai-assistant");
       const request = kind === "draft" ? ai.draftCommunicationVariants(TENANT_USER, { entityType: "LEAD", entityId: "lead-1", channel: "EMAIL" }) : ai.generateNlReportDefinition(TENANT_USER, "Count leads");
-      await expect(request).rejects.toMatchObject({ code: "AI_MODULE_NOT_ALLOWED" });
+      await expect(request).rejects.toMatchObject({
+        code: "AI_MODULE_NOT_ALLOWED", message: `The AI assistant isn't allowed for ${kind === "draft" ? "leads" : "reports"} in this workspace. An admin can allow it in Settings, AI assistant.`,
+      });
       expect(global.fetch).not.toHaveBeenCalled();
     });
     it.each(["draft", "report"])("%s stops at the configured daily limit", async (kind) => {

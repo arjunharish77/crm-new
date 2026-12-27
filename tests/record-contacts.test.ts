@@ -28,18 +28,26 @@ describe("record contact addresses", () => {
     await expect(getRecordContactAddresses(user, "LEAD", "lead-9")).rejects.toThrow("RECORD_NOT_FOUND");
   });
 
-  it("uses the linked lead's addresses for an opportunity the user can open", async () => {
-    opportunities.getOpportunityForTenant.mockResolvedValueOnce({ id: "opp-1", leadId: "lead-1" });
-    leads.getLeadForTenant.mockResolvedValueOnce({ email: "parent@example.com", phone: "9876543210" });
-    await expect(getRecordContactAddresses(user, "OPPORTUNITY", "opp-1")).resolves.toEqual({ emails: ["parent@example.com"], phones: ["9876543210"], phoneCountry: "IN" });
-    expect(leads.getLeadForTenant).toHaveBeenCalledWith(user, "lead-1");
+  it("refuses a lead to a role without Leads, before anything is read", async () => {
+    const dealsOnly = { ...user, role: { permissions: { modules: { leads: "none", opportunities: "full" } } } };
+    await expect(getRecordContactAddresses(dealsOnly, "LEAD", "lead-1")).rejects.toThrow("RECORD_NOT_FOUND");
+    expect(leads.getLeadForTenant).not.toHaveBeenCalled();
   });
 
-  it("does not obtain contacts from an inaccessible linked lead or a hidden field", async () => {
-    opportunities.getOpportunityForTenant.mockResolvedValue({ id: "opp-1", leadId: "lead-1" });
-    leads.getLeadForTenant.mockResolvedValueOnce(null);
-    await expect(getRecordContactAddresses(user, "OPPORTUNITY", "opp-1")).resolves.toEqual({ emails: [], phones: [] });
-    leads.getLeadForTenant.mockResolvedValueOnce({ email: null, phone: null, emailHidden: true, phoneHidden: true });
+  it("uses the opportunity's own phone and email, without opening the lead", async () => {
+    opportunities.getOpportunityForTenant.mockResolvedValueOnce({ id: "opp-1", leadId: "lead-1", email: "parent@example.com", phone: "9876543210" });
+    await expect(getRecordContactAddresses(user, "OPPORTUNITY", "opp-1")).resolves.toEqual({ emails: ["parent@example.com"], phones: ["9876543210"], phoneCountry: "IN" });
+    expect(leads.getLeadForTenant).not.toHaveBeenCalled();
+  });
+
+  it("works for a role that has opportunities and no leads", async () => {
+    const dealsOnly = { ...user, role: { permissions: { modules: { leads: "none", opportunities: "full" } } } };
+    opportunities.getOpportunityForTenant.mockResolvedValueOnce({ id: "opp-1", leadId: "lead-1", email: "parent@example.com", phone: null });
+    await expect(getRecordContactAddresses(dealsOnly, "OPPORTUNITY", "opp-1")).resolves.toEqual({ emails: ["parent@example.com"], phones: [] });
+  });
+
+  it("does not obtain contacts from a hidden field", async () => {
+    opportunities.getOpportunityForTenant.mockResolvedValueOnce({ id: "opp-1", leadId: "lead-1", email: null, phone: null, emailHidden: true, phoneHidden: true });
     await expect(getRecordContactAddresses(user, "OPPORTUNITY", "opp-1")).resolves.toEqual({ emails: [], phones: [] });
     expect(settings.getTenantPhoneCountry).not.toHaveBeenCalled();
   });

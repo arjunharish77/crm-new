@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { execute, query, queryOne, jsonbParam } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/repositories/leads-postgres";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
+import { sharedWithTeamOfSql } from "@/lib/server/team-lists";
 import { assertMetricPermission, getMetricForTenant, getMetricValueForTenant } from "@/lib/server/metrics";
 
 type TenantUser = {
@@ -82,7 +83,7 @@ export async function listCalculatedMetricsForTenant(user: TenantUser) {
        and (
          "ownerId" = $1
          or visibility = 'TENANT'
-         or (visibility = 'TEAM' and "sharedWithTeamId" = (select "teamId" from "User" where id::text = $1))
+         or (visibility = 'TEAM' and ${sharedWithTeamOfSql('"sharedWithTeamId"', "$1")})
        )
      order by name asc`,
     values,
@@ -101,7 +102,7 @@ export async function getCalculatedMetricForTenant(user: TenantUser, id: string)
        and (
          "ownerId" = $2
          or visibility = 'TENANT'
-         or (visibility = 'TEAM' and "sharedWithTeamId" = (select "teamId" from "User" where id::text = $2))
+         or (visibility = 'TEAM' and ${sharedWithTeamOfSql('"sharedWithTeamId"', "$2")})
        )
      limit 1`,
     values,

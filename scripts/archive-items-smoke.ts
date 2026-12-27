@@ -63,6 +63,14 @@ async function main() {
     check(archivedView?.purgeAfter, "deleting a Smart View archives it, with a purge date");
     check((await archivedNames(rep, "saved-view")).includes("Hot leads"), "it's listed under Recently deleted for its owner");
     check(!(await archivedNames(other, "saved-view")).includes("Hot leads"), "but not for someone else");
+    // It is a private view, so it stays its owner's: an admin doesn't get it either.
+    check(!(await archivedNames(admin, "saved-view")).includes("Hot leads"), "nor for an admin, because it's private");
+    await rejects(() => restoreItemForTenant(admin, "saved-view", viewId), "ARCHIVE_ITEM_NOT_FOUND", "an admin can't restore someone's private view");
+    await rejects(() => deleteArchivedItemForTenant(admin, "saved-view", viewId), "ARCHIVE_ITEM_NOT_FOUND", "or delete it for good");
+    const sharedId = randomUUID();
+    await q(`insert into "CustomReport" (id, "tenantId", name, module, config, "chartType", "isPublic", "createdBy", "deletedAt", "updatedAt") values ($1, $2, 'Shared leads', 'LEADS', $3, 'SAVED_VIEW', true, $4, now(), now())`,
+      [sharedId, tenantId, { scope: "SHARED", tabs: [{ id: "t", name: "Leads", module: "LEADS", filters: { logic: "AND", conditions: [] } }] }, rep.id]);
+    check((await archivedNames(admin, "saved-view")).includes("Shared leads"), "a shared view that was deleted is listed for an admin");
     await q(`insert into "MarketingCampaign" (id, "tenantId", name, channel, "audienceType", "audienceConfig") values ($1, $2, 'Smoke', 'EMAIL', 'SAVED_VIEW', $3)`, [randomUUID(), tenantId, { savedViewId: viewId }]);
     await rejects(() => previewMarketingCampaignAudienceForTenant(admin, { channel: "EMAIL", audienceType: "SAVED_VIEW", audienceConfig: { savedViewId: viewId } } as any), "AUDIENCE_VIEW_NOT_FOUND", "an archived view can't be an audience (it used to mean every lead)");
     await rejects(() => restoreItemForTenant(other, "saved-view", viewId), "ARCHIVE_ITEM_NOT_FOUND", "someone else can't restore it");

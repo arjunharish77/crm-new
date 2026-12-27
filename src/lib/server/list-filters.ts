@@ -1,5 +1,6 @@
 import { canFilterByOwnerTeam, OWNER_TEAM_FIELD, type TeamFilterViewer } from "@/lib/owner-team-filter";
 import { normalizeFilterGroups, type FilterColumnEntry } from "@/lib/query-filters";
+import { canUseModule } from "@/lib/module-access";
 import { fieldPermissionMap, type FieldPermissionModule, type FieldPermissionUser } from "@/lib/field-permission-map";
 import { getTenantTimeZone } from "@/lib/server/date-format";
 import { isFieldHidden } from "@/lib/server/record-privacy";
@@ -13,10 +14,13 @@ export function listFilterColumns(user: TeamFilterViewer, table: '"Lead"' | '"Op
   const team: FilterColumnEntry = canFilterByOwnerTeam(user)
     ? { column: OWNER_TEAM_FIELD, kind: "select", expression: `(select owner."teamId"::text from "User" owner where owner.id = ${table}."ownerId")` }
     : { column: OWNER_TEAM_FIELD, kind: "select", subquery: { table, matchColumn: "id", recordType: "", enabled: () => false } };
+  // Whether a follow-up is planned is told by the record's tasks: not to somebody whose role has no Tasks.
+  const nextTask = columns.get("nextTaskState");
+  if (nextTask && !canUseModule(user as Parameters<typeof canUseModule>[0], "tasks", "read")) columns = new Map([...columns, ["nextTaskState", { ...nextTask, hidden: true }]]);
   return withoutHiddenContacts(user as FieldPermissionUser, hideFilterColumns(user as FieldPermissionUser, table === '"Lead"' ? "leads" : "opportunities", new Map([...columns, [OWNER_TEAM_FIELD, team] as const, ...(customColumns ?? [])])));
 }
 
-const NAME_FIELDS = new Set(["name", "company", "title"]);
+const NAME_FIELDS = new Set(["name", "leadName", "company", "title"]);
 
 /**
  * A phone number or email address typed into a name, a title or a custom field is shown as
@@ -46,6 +50,9 @@ export function searchableName(user: FieldPermissionUser, column: string) {
 // who don't see the field itself.
 const PICK_LIST_FIELDS = new Set(["source", "outcome"]);
 
+// Dates that tell something about another field are hidden with it.
+const SAYS_ABOUT: Record<string, string> = { stageSince: "stageId", closedAt: "stageId" };
+
 /**
  * Marks the columns whose value is hidden from this person. Text, numbers and dates only: with those, a
  * filter such as "phone contains 98" would give the value away piece by piece.
@@ -57,7 +64,7 @@ export function hideFilterColumns<T extends FilterColumnEntry>(user: FieldPermis
   const ruleKey = (field: string) => (field.startsWith(CUSTOM_FIELD_PREFIX) ? field.slice(CUSTOM_FIELD_PREFIX.length) : field);
   return new Map([...columns].map(([field, entry]) => [
     field,
-    ["text", "number", "date"].includes(entry.kind) && !PICK_LIST_FIELDS.has(field) && isFieldHidden(user, module, ruleKey(field)) ? { ...entry, hidden: true } : entry,
+    ["text", "number", "date"].includes(entry.kind) && !PICK_LIST_FIELDS.has(field) && [ruleKey(field), SAYS_ABOUT[field]].some((key) => key && isFieldHidden(user, module, key)) ? { ...entry, hidden: true } : entry,
   ]));
 }
 
@@ -131,9 +138,10 @@ const EMAIL_SQL = "[[:alnum:]_.+-]+(([@＠]|[[:space:]]{0,1}[[(]at[])][[:space:]
  */
 export function searchableText(user: FieldPermissionUser, column: string, leadId?: string) {
   let text = column;
+  // The name first: with a number in it, it wouldn't be found once that number is taken out.
+  if (leadId && isFieldHidden(user, "leads", "name")) text = `replace(${text}, coalesce((select btrim(named.name) from "Lead" named where named.id = ${leadId}), ''), ' ')`;
   if (isFieldHidden(user, "leads", "email")) text = `regexp_replace(${text}, '${EMAIL_SQL}', ' ', 'gi')`;
   if (isFieldHidden(user, "leads", "phone")) text = `regexp_replace(${text}, '${NUMBER_SQL}', ' ', 'g')`;
-  if (leadId && isFieldHidden(user, "leads", "name")) text = `replace(${text}, coalesce((select btrim(named.name) from "Lead" named where named.id = ${leadId}), ''), ' ')`;
   return text;
 }
 

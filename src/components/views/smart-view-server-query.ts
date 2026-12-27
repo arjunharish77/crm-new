@@ -20,12 +20,12 @@ export const SERVER_FILTERED_PATHS: Partial<Record<SmartViewModule, string>> = {
 // offer. A task tab using "Due segment" filters in the browser.
 const SERVER_FIELDS: Partial<Record<SmartViewModule, Set<string>>> = {
     LEADS: new Set([
-        "name", "email", "company", "status", "source", "score", "ownerId", "createdAt",
+        "name", "email", "company", "status", "source", "score", "ownerId", "createdAt", "lastActivityAt", "nextTaskState",
         "predictiveScoreBand", "predictiveConversionProbability", "predictiveConfidence", "predictiveStallRisk",
         "predictiveExpectedResponseLikelihood", "predictiveDuplicateRisk", "predictiveStaleRisk",
     ]),
     OPPORTUNITIES: new Set([
-        "title", "amount", "stageId", "priority", "ownerId", "expectedCloseDate", "createdAt",
+        "title", "leadName", "phone", "email", "amount", "stageId", "stageSince", "stageOverdue", "priority", "ownerId", "expectedCloseDate", "createdAt", "lastActivityAt", "nextTaskState",
         "predictiveScoreBand", "predictiveWinProbability", "predictiveConfidence", "predictiveStallRisk", "predictiveExpectedCloseRisk",
     ]),
     ACTIVITIES: new Set(["typeId", "outcome", "notes", "dueAt", "slaStatus", "createdBy"]),
@@ -36,7 +36,7 @@ const SERVER_FIELDS: Partial<Record<SmartViewModule, Set<string>>> = {
 const OWNER_FIELD: Partial<Record<SmartViewModule, string>> = { LEADS: "ownerId", OPPORTUNITIES: "ownerId", ACTIVITIES: "createdBy", TASKS: "ownerId" };
 
 // Older relative-date values, as the server's tokens.
-const DATE_TOKENS: Record<string, string> = {
+export const DATE_TOKENS: Record<string, string> = {
     __DATE_TODAY__: "@today",
     __DATE_TOMORROW__: "@tomorrow",
     __DATE_THIS_WEEK__: "@this_week",
@@ -46,7 +46,7 @@ const DATE_TOKENS: Record<string, string> = {
 
 // Column -> the list API's sort key.
 const SERVER_SORTS: Partial<Record<SmartViewModule, Record<string, string>>> = {
-    LEADS: { name: "name", status: "status", source: "source", score: "score", createdAt: "createdAt", ownerId: "owner" },
+    LEADS: { name: "name", status: "status", source: "source", score: "score", createdAt: "createdAt", lastActivityAt: "lastActivityAt", ownerId: "owner" },
     OPPORTUNITIES: { title: "title", amount: "amount", stageId: "stage", priority: "priority", expectedCloseDate: "expectedCloseDate", ownerId: "owner", createdAt: "createdAt" },
     ACTIVITIES: { typeId: "type", outcome: "outcome", dueAt: "dueAt", slaStatus: "slaStatus", createdAt: "createdAt" },
     TASKS: { title: "title", dueAt: "dueAt", priority: "priority", status: "status", ownerId: "owner", createdAt: "createdAt" },

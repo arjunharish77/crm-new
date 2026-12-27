@@ -45,6 +45,7 @@ async function main() {
     const rep = await make.person(tenantId, "rep", { recordAccess: "OWN" });
     const without = async (module: string) => make.person(tenantId, `no-${module}`, { recordAccess: "ALL", modules: { [module]: "none" } });
     const [noLeads, noDeals, noActivities, noReports] = [await without("leads"), await without("opportunities"), await without("activities"), await without("reports")];
+    const noRecords = await make.person(tenantId, "no-records", { recordAccess: "ALL", modules: { leads: "none", opportunities: "none" } });
     // Sees every lead, but not its budget; and no opportunity type.
     const limited = await make.person(tenantId, "limited", { recordAccess: "ALL" });
     const phoneless = await make.person(tenantId, "phoneless", { recordAccess: "ALL" });
@@ -163,11 +164,11 @@ async function main() {
     }
 
     // --- Callers ---
-    await make.open(admin, [admin, rep, noLeads, noDeals, noActivities, noReports, limited, phoneless, noNames]);
+    await make.open(admin, [admin, rep, noLeads, noDeals, noActivities, noReports, noRecords, limited, phoneless, noNames]);
     await make.open(otherAdmin, [otherAdmin]);
     await make.open(bareAdmin, [bareAdmin]);
     const passes = new Map<string, string>();
-    for (const person of [admin, rep, noLeads, noDeals, noActivities, noReports, limited, phoneless, noNames, otherAdmin, bareAdmin]) passes.set(person.id, (await connect(person)).pass);
+    for (const person of [admin, rep, noLeads, noDeals, noActivities, noReports, noRecords, limited, phoneless, noNames, otherAdmin, bareAdmin]) passes.set(person.id, (await connect(person)).pass);
     const caller = (person: Person) => resolveMcpPerson(passes.get(person.id)!, CLAUDE_IP);
     const everything: string[] = [];
     const ask = async (who: Person | McpCaller, name: string, args: Record<string, unknown> = {}) => {
@@ -268,7 +269,7 @@ async function main() {
     // --- Chats ---
     const chats = await asked(admin, "list_chats");
     check(chats.data.chats.length === 4 && chats.data.chats.find((row: any) => row.id === deviChat).lead.id === devi && chats.data.chats.every((row: any) => !row.phone && !row.username), "an admin's chats, without numbers");
-    check(chats.data.chats.find((row: any) => row.id === strangerChat).name === "[number hidden]" && chats.data.chats.find((row: any) => row.id === mailChat).name === "[email hidden]", "nor a number or an address used as a name");
+    check([strangerChat, mailChat].every((id) => chats.data.chats.find((row: any) => row.id === id).name === "Unknown customer"), `nor a number or an address used as a name (${[strangerChat, mailChat].map((id) => chats.data.chats.find((row: any) => row.id === id).name).join(", ")})`);
     check((await asked(rep, "list_chats")).data.chats.map((row: any) => row.id).join() === deviChat, "a person's own chats only");
     check((await asked(admin, "list_chats", { view: "UNKNOWN" })).data.chats.length === 2 && (await asked(admin, "list_chats", { search: "devi" })).data.chats.length === 1 && (await asked(admin, "list_chats", { owner: rep.id })).data.chats.length === 1, "by view, name and owner");
     for (const search of ["98", "9811177777", "+91 98", "a@gmail"]) await refuses(admin, "list_chats", { search }, /only be searched by name/, `chats can't be searched by ${search}`);
@@ -336,11 +337,18 @@ async function main() {
       [noLeads, "describe_fields", { recordType: "LEAD" }, NOT_ALLOWED], [noDeals, "describe_fields", { recordType: "OPPORTUNITY" }, NOT_ALLOWED], [noActivities, "describe_fields", { recordType: "ACTIVITY" }, NOT_ALLOWED],
       [noLeads, "list_messages", leadOf(devi), MISSING], [noDeals, "list_messages", dealOf(deal), MISSING], [noActivities, "list_messages", leadOf(devi), UNAVAILABLE],
       [noLeads, "get_message", { messageId: plain }, MISSING], [noDeals, "get_message", { messageId: herDealMessage }, MISSING], [noActivities, "get_message", { messageId: plain }, UNAVAILABLE],
-      [noLeads, "list_chats", {}, UNAVAILABLE], [noLeads, "read_chat", { chatId: deviChat }, UNAVAILABLE],
+      [noRecords, "list_chats", {}, UNAVAILABLE], [noRecords, "read_chat", { chatId: deviChat }, UNAVAILABLE],
       [noLeads, "get_timeline", leadOf(devi), MISSING], [noDeals, "get_timeline", dealOf(deal), MISSING],
       [noLeads, "list_calls", leadOf(devi), MISSING], [noDeals, "list_calls", dealOf(deal), MISSING], [noLeads, "get_call", { callId: herCall }, MISSING], [noDeals, "get_call", { callId: herDealCall }, MISSING],
       [noReports, "get_call_report", { report: "call_log" }, UNAVAILABLE],
     ] as const) await refuses(who, name, args, words, `${name} ${JSON.stringify(args)} with the module closed`);
+    // Leads or Opportunities is enough for the chats: an opportunity has the student's phone itself (27 Dec 2026).
+    const dealChats = (await asked(noLeads, "list_chats", {})).data.chats;
+    check(dealChats.some((row: any) => row.id === deviChat && row.opportunity?.id === deal && !row.lead && !row.owner), `without Leads a chat leads to the opportunity: ${JSON.stringify(dealChats).slice(0, 500)}`);
+    const dealChat = await asked(noLeads, "read_chat", { chatId: deviChat });
+    check(dealChat.data.opportunity?.id === deal && !dealChat.text.includes(devi) && dealChat.data.messages.length === 3, "and opens there, without the lead's id");
+    const onDeal = (await asked(noLeads, "list_messages", dealOf(deal))).data.messages;
+    check(onDeal.filter((row: any) => row.chatId === deviChat).length === 3 && (await asked(rep, "list_messages", { ...dealOf(deal), channel: "WHATSAPP" })).data.total === 3, "an opportunity's messages have its student's WhatsApp");
     check(!("opportunity" in (await asked(noDeals, "get_call", { callId: deviCall })).data), "a call names only the record that opens");
 
     // --- The workspace's own switches ---

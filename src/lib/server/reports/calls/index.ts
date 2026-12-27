@@ -10,6 +10,7 @@ import { loadCallEnv, NO_CALL_FILTERS, NO_SOURCE, parseCallReportFilters, type C
 import { listShow, readRecords, RECORDS_PAGE_SIZE } from "@/lib/server/reports/calls/records";
 import { CALL_REPORT_BUILDERS, typeNames } from "@/lib/server/reports/calls/reports";
 import { reportPeriod } from "@/lib/server/reports/period";
+import { usableReportFilters } from "@/lib/server/report-scope";
 
 // The way in to the reports CP1–CP12: routes, exports, schedules and emails all come through here,
 // so the same access checks and the same filters apply everywhere.
@@ -21,7 +22,7 @@ async function enter(user: ReportUser, key: CallReportKey, filters: CallReportFi
   assertReportAccess(user, key);
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin ?? undefined });
   await assertTenantModule(user as any, "TELEPHONY");
-  const env = await loadCallEnv(user, key, filters, now);
+  const env = await loadCallEnv(user, key, usableReportFilters(user, key, filters), now);
   // When do leads pick up is a question about calls made; incoming calls are a separate look.
   if (key === "calls_by_hour" && !env.filters.direction) env.filters.direction = "OUTBOUND";
   return env;

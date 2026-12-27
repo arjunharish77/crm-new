@@ -3,6 +3,7 @@
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
 import { AI_CONNECTION_TEST } from "@/lib/ai-spend-words";
+import { AI_RECORD_ACTIONS, AI_RECORD_WORKFLOWS } from "@/lib/ai-workflows";
 import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 
 // UI audit 2026-12-16 (AI-01, bug): the page used to return its load-error state from inside
@@ -38,7 +39,18 @@ export const AI_MODULES = [
     { key: "REPORTS", label: "Reports" },
 ] as const;
 
+// What a request is filed under in the usage log: the AI action somebody ran, or the page's own test.
+const AI_USAGE_NAMES: Record<string, string> = {
+    [AI_CONNECTION_TEST]: "Connection test",
+    DRAFT_COMMUNICATION: "Draft a message",
+    NL_REPORT: "Report from a question",
+    ...Object.fromEntries([...AI_MODULES, ...AI_RECORD_ACTIONS, ...AI_RECORD_WORKFLOWS].map((item) => [item.key, item.label])),
+};
+
+/** The plain name of a logged AI feature. A name we don't know (an old one) reads as words, never as code. */
 export function aiModuleLabel(key: string): string {
-    if (key === AI_CONNECTION_TEST) return "Connection test";
-    return AI_MODULES.find((item) => item.key === key)?.label ?? key;
+    const known = AI_USAGE_NAMES[key];
+    if (known) return known;
+    const words = String(key ?? "").replace(/[_\s]+/g, " ").trim().toLowerCase();
+    return words ? words[0].toUpperCase() + words.slice(1) : "Other";
 }

@@ -114,8 +114,10 @@ export function webhookEventLabel(event: string): string {
 export interface ImportJob {
     id: string;
     module: string;
+    filePath?: string | null;
     status: string;
-    stats: { total: number; processed: number; created: number; updated: number; skipped: number; failed: number };
+    /** `undone`: how many of the created records "Undo" has moved to the recycle bin. */
+    stats: { total: number; processed: number; created: number; updated: number; skipped: number; failed: number; undone?: number };
     errors?: { row: number; message: string }[];
     createdAt: string;
 }
@@ -329,6 +331,9 @@ export const CHANNELS: { value: CommunicationChannel; label: string; icon: typeo
 
 export function parseCsv(text: string) {
     const rows: string[][] = [];
+    // Where each row stands in the file, empty rows counted, as a spreadsheet numbers them.
+    const lines: number[] = [];
+    let line = 1;
     let current = '';
     let row: string[] = [];
     let quoted = false;
@@ -347,7 +352,8 @@ export function parseCsv(text: string) {
         } else if ((char === '\n' || char === '\r') && !quoted) {
             if (char === '\r' && next === '\n') i += 1;
             row.push(current.trim());
-            if (row.some(Boolean)) rows.push(row);
+            if (row.some(Boolean)) { rows.push(row); lines.push(line); }
+            line += 1;
             row = [];
             current = '';
         } else {
@@ -356,10 +362,11 @@ export function parseCsv(text: string) {
     }
 
     row.push(current.trim());
-    if (row.some(Boolean)) rows.push(row);
+    if (row.some(Boolean)) { rows.push(row); lines.push(line); }
     const headers = rows[0] ?? [];
     return {
         headers,
+        lines: lines.slice(1),
         rows: rows.slice(1).map((values) => Object.fromEntries(headers.map((header, index) => [header, values[index] ?? '']))),
     };
 }

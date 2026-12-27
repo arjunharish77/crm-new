@@ -1,5 +1,5 @@
 import type { FilterGroup } from "@/components/filters/advanced-filter-drawer";
-import type { FilterConfig } from "@/types/filters";
+import { daysWords, isDaysOperator, type FilterConfig } from "@/types/filters";
 import type { FilterChip } from "@/components/common/list-toolbar";
 import { RELATIVE_DATE_LABELS } from "@/lib/query-filters";
 import { formatReportDay } from "@/lib/report-format";
@@ -50,7 +50,7 @@ export function groupsToFilterConfig(groups: FilterGroup[]): FilterConfig {
 const OPERATOR_TEXT: Record<string, string> = {
     equals: "is", not_equals: "is not", contains: "contains", not_contains: "doesn't contain", starts_with: "starts with", ends_with: "ends with",
     greater_than: ">", less_than: "<", gte: "≥", lte: "≤", is_empty: "is empty", is_not_empty: "is set", in: "is any of", not_in: "is none of",
-    before: "before", after: "after", on: "on", between: "between", includes_any: "has any of", includes_all: "has all of",
+    before: "before", after: "after", on: "on", between: "between", in_last_days: "in the last", not_in_last_days: "not in the last", includes_any: "has any of", includes_all: "has all of",
 };
 
 // "@this_month" and "2026-12-01" as a person reads them; anything else unchanged.
@@ -74,7 +74,7 @@ export function chipsFromGroups(
                 const values = Array.isArray(condition.value) ? condition.value : [condition.value];
                 return {
                     id: `${groupIndex}-${conditionIndex}-${condition.field}`,
-                    label: `${labels.field(condition.field)} ${OPERATOR_TEXT[condition.operator] ?? condition.operator}${hasValue ? ` ${values.map((value) => labels.value(condition.field, readableValue(value))).join(condition.operator === "between" ? " and " : ", ")}` : ""}`,
+                    label: `${labels.field(condition.field)} ${OPERATOR_TEXT[condition.operator] ?? condition.operator}${hasValue ? ` ${values.map((value) => isDaysOperator(condition.operator) ? (value ? daysWords(value) : "… days") : labels.value(condition.field, readableValue(value))).join(condition.operator === "between" ? " and " : ", ")}` : ""}`,
                     onRemove: () => onChange(
                         groups
                             .map((item, index) => (index === groupIndex ? { ...item, conditions: item.conditions.filter((_, i) => i !== conditionIndex) } : item))

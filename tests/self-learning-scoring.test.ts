@@ -441,8 +441,8 @@ describe("Predictive scoring", () => {
         { id: "lead-1", tenantId: TENANT, email: "caller@example.com", phone: "999", company: "Acme", source: "Website", status: "NEW", score: 0, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" },
       ],
       TelephonyCallLog: [
-        { id: "call-1", tenantId: TENANT, leadId: "lead-1", opportunityId: null, status: "completed", duration: 200, startedAt: "2026-01-02T09:00:00.000" },
-        { id: "call-2", tenantId: TENANT, leadId: "lead-1", opportunityId: null, status: "completed", duration: 180, startedAt: "2026-01-03T09:00:00.000" },
+        { id: "call-1", tenantId: TENANT, leadId: "lead-1", opportunityId: null, status: "completed", duration: 200, startedAt: "2026-01-02T03:30:00.000Z" },
+        { id: "call-2", tenantId: TENANT, leadId: "lead-1", opportunityId: null, status: "completed", duration: 180, startedAt: "2026-01-03T03:30:00.000Z" },
       ],
       CallDisposition: [
         { id: "disp-1", tenantId: TENANT, leadId: "lead-1", opportunityId: null, interestLevel: "HOT", callbackAt: null, taskId: null, outcomeName: "Interested", createdAt: "2026-01-03T09:05:00.000Z" },

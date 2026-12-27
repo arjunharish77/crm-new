@@ -2,7 +2,7 @@ import { query } from "@/lib/db/query";
 import { getTenantTimeZone } from "@/lib/server/date-format";
 import { parseReportFilters, type ReportFilters } from "@/lib/server/report-scope";
 import { visiblePeople } from "@/lib/server/reports/people";
-import { inTenant, requireWhatsApp, type WhatsAppUser } from "@/lib/server/whatsapp/access";
+import { inTenant, requireWhatsApp, usesLeads, WhatsAppError, type WhatsAppUser } from "@/lib/server/whatsapp/access";
 import { isMessageSource, isStatusGroup, REPLIED_WITHIN_DAYS, STATUS_GROUPS, WENT_OUT, type Direction, type MessageSource, type StatusGroup } from "@/lib/whatsapp/reports";
 
 // Whose WhatsApp messages a report counts, and the filters the reports and the message log share
@@ -97,6 +97,8 @@ export type WaEnv = {
 /** Checks that WhatsApp is on and this person may read chats, then reads what every report needs. */
 export async function loadWaEnv(user: WhatsAppReportUser, filters: WhatsAppFilters, now: Date = new Date()): Promise<WaEnv> {
   const tenantId = await inTenant(user, (tx) => requireWhatsApp(tx, user, "read"));
+  // The figures are about leads and their owners: Opportunities alone opens chats, not these reports.
+  if (!usesLeads(user, "read")) throw new WhatsAppError("NOT_ALLOWED");
   const [timeZone, people] = await Promise.all([getTenantTimeZone(tenantId), visiblePeople(user as never)]);
   return { user, tenantId, filters, timeZone, now, people: people ? [...people] : null };
 }

@@ -2,6 +2,7 @@ import { query, queryOne } from "@/lib/db/query";
 import {
   addCommentToCase, assignCaseToUser, createCaseForTenant, getCaseForTenant, listCaseCreateOptions, listCasesForTenant, updateCaseForTenant, withCreatorAsOwnerIfUnreachable, type CaseFilters,
 } from "@/lib/repositories/cases-postgres";
+import { COMMENT_DELIVERY_LABELS, type CommentDelivery } from "@/lib/case-comment-delivery";
 import { assertCaseOpenable, canOpenCase } from "@/lib/server/case-access";
 import { getManualEmailContext } from "@/lib/server/manual-email";
 import type { McpCaller } from "@/lib/server/mcp/access";
@@ -70,22 +71,29 @@ async function caseOf(user: User, id: string): Promise<Row> {
   return record;
 }
 
+/** What a comment is, and for one that isn't an internal note what became of it. "Reply" only for what the CRM sent: a comment typed on a case is saved there and nobody receives it. */
+export function commentKind({ isInternal, authorId, delivery }: { isInternal: boolean; authorId: string | null; delivery?: CommentDelivery | null }) {
+  if (isInternal) return { kind: "internal note" };
+  if (delivery === "RECEIVED") return { kind: "from the customer" };
+  const sending = COMMENT_DELIVERY_LABELS[delivery ?? "NOT_SENT"];
+  if (sending !== COMMENT_DELIVERY_LABELS.NOT_SENT) return { kind: "reply to the customer", sending };
+  return { kind: authorId ? "comment" : "automatic", sending };
+}
+
 export async function readCase(user: User, id: string) {
   const record = await caseOf(user, id);
   const values = [user.tenantId, id];
-  const [names, opportunityOpen, received, sent, rating] = await Promise.all([
+  const [names, opportunityOpen, sent, rating] = await Promise.all([
     namesFor(user, [record.ownerId, ...record.comments.map((row: Row) => row.authorId), ...record.assignmentLog.flatMap((row: Row) => [row.assignedToId, row.assignedById])]),
     canOpenRecord(user, "OPPORTUNITY", record.relatedOpportunityId),
-    query<{ commentId: string }>(`select "commentId" from "CaseInboundMessage" where "tenantId" = $1 and "caseId" = $2 and "commentId" is not null`, values),
     // Never the text: a request for a rating has the customer's own link in it.
     query<Row>(`select o.channel, o.status, o.subject, o."sourceType", o."createdAt", ${heldMessageColumn(user as never)} from "CommunicationOutbox" o
                  where o."tenantId" = $1 and upper(o."entityType") = 'CASE' and o."entityId" = $2 order by o."createdAt" desc, o.id limit 20`, values),
     queryOne<Row>(`select score, comment, "respondedAt" from "CaseSurveyResponse" where "tenantId" = $1 and "caseId" = $2 and "respondedAt" is not null order by "respondedAt" desc limit 1`, values),
   ]);
-  const fromCustomer = new Set(received.map((row) => row.commentId));
   return {
     row: { ...withNames(record, names), leadId: record.openLeadId, opportunityId: opportunityOpen ? record.relatedOpportunityId : null } as Row,
-    comments: (record.comments as Row[]).map((row) => ({ at: row.createdAt, kind: fromCustomer.has(row.id) ? "from the customer" : row.isInternal ? "internal note" : row.authorId ? "reply" : "automatic", by: names.person(row.authorId)?.name, text: row.body as string })),
+    comments: (record.comments as Row[]).map((row) => ({ at: row.createdAt, ...commentKind(row as never), by: names.person(row.authorId)?.name, text: row.body as string })),
     assignments: (record.assignmentLog as Row[]).map((row) => ({ at: row.assignedAt, to: names.person(row.assignedToId)?.name, by: names.person(row.assignedById)?.name, reason: row.reason as string | null })),
     sent, rating,
   };

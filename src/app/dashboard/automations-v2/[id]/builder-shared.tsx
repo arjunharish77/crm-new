@@ -28,6 +28,7 @@ export const NODE_TYPES = [
     { type: 'distribute_opportunity', label: 'Distribute opportunity', icon: GitBranch },
     { type: 'assign_owner', label: 'Assign owner', icon: User },
     { type: 'change_stage', label: 'Change stage', icon: Database },
+    { type: 'change_application_stage', label: 'Change application stage', icon: Database },
     { type: 'share_opportunity', label: 'Share opportunity', icon: Users },
     { type: 'stop_share_opportunity', label: 'Stop sharing opportunity', icon: Users },
     { type: 'calculate_commission', label: 'Calculate partner commission', icon: Coins },
@@ -145,6 +146,43 @@ export const VOICE_BOT_CALL_FIELDS = [
     },
 ];
 
+// What an application's conditions can look at. Stages and programmes are filled in by the builder. A stage is matched
+// by its name, so one automation covers every programme that has a stage of that name.
+export const APPLICATION_FIELDS = [
+    { key: "stageName", label: "Stage", type: "SELECT" },
+    { key: "fromStageName", label: "Stage it came from", type: "SELECT" },
+    { key: "stageState", label: "Open, won or closed", type: "SELECT", options: [{ value: "OPEN", label: "Open" }, { value: "WON", label: "Won" }, { value: "CLOSED", label: "Closed" }] },
+    { key: "programId", label: "Program", type: "SELECT" },
+    { key: "universityName", label: "University" },
+    { key: "courseName", label: "Course" },
+    { key: "intakeName", label: "Intake" },
+    { key: "ownerId", label: "Owner", type: "SELECT" },
+    { key: "documentsLeft", label: "Required documents still to verify", type: "NUMBER" },
+    { key: "documentName", label: "Document (uploaded or reviewed)" },
+    { key: "documentStatus", label: "Document review", type: "SELECT", options: [{ value: "PENDING", label: "Waiting for review" }, { value: "VERIFIED", label: "Verified" }, { value: "REJECTED", label: "Rejected" }] },
+];
+
+// What a message can fill in besides phone numbers (mergeTokens in automations-postgres.ts).
+export function messageTokens(scope: string) {
+    const lead = [
+        { token: "{{lead.name}}", description: "Name of the lead", example: "Asha Verma" },
+        { token: "{{lead.email}}", description: "Email address of the lead", example: "asha@example.com" },
+        { token: "{{owner.name}}", description: "Name of the owner", example: "Ravi Kumar" },
+    ];
+    if (scope !== "application") return lead;
+    return [
+        { token: "{{application.number}}", description: "Application number", example: "APP-0042" },
+        { token: "{{application.stage}}", description: "The stage it is in now", example: "Documents received" },
+        { token: "{{application.program}}", description: "Program", example: "MBA" },
+        { token: "{{application.university}}", description: "University", example: "Example University" },
+        { token: "{{application.course}}", description: "Course", example: "Finance" },
+        { token: "{{application.intake}}", description: "Intake", example: "July 2027" },
+        { token: "{{application.document}}", description: "The document that was uploaded or reviewed", example: "Degree certificate" },
+        { token: "{{application.rejectionReason}}", description: "Why the document was rejected", example: "A page is missing" },
+        ...lead,
+    ];
+}
+
 export const APP_EVENT_FIELDS = [
     { key: "eventName", label: "Event name" },
 ];
@@ -232,11 +270,12 @@ export const CASE_NODE_TYPES = new Set([
 
 export function contextForTriggerScope(scope: string) {
     return {
-        lead: scope === "lead" || scope === "activity_lead" || scope === "task_lead" || scope === "opportunity" || scope === "activity_opportunity" || scope === "task_opportunity",
-        opportunity: scope === "opportunity" || scope === "activity_opportunity" || scope === "task_opportunity",
+        lead: scope === "lead" || scope === "activity_lead" || scope === "task_lead" || scope === "opportunity" || scope === "activity_opportunity" || scope === "task_opportunity" || scope === "application",
+        opportunity: scope === "opportunity" || scope === "application" || scope === "activity_opportunity" || scope === "task_opportunity",
         activity: scope === "activity_lead" || scope === "activity_opportunity" || scope === "activity_activity",
         task: scope === "task_lead" || scope === "task_opportunity",
         case: scope === "case",
+        application: scope === "application",
     };
 }
 
@@ -249,6 +288,7 @@ export function nodeAllowedForScope(nodeType: string, scope: string) {
     if (ACTIVITY_NODE_TYPES.has(nodeType)) return context.activity;
     if (TASK_NODE_TYPES.has(nodeType)) return nodeType === "create_task" || nodeType === "apply_task_playbook" ? context.lead || context.opportunity || context.activity || context.task : context.task;
     if (CASE_NODE_TYPES.has(nodeType)) return context.case;
+    if (nodeType === "change_application_stage") return context.application;
     return true;
 }
 
@@ -487,6 +527,8 @@ export function summarizeAutomationChanges(live: any, publishedVersion: number, 
     if (changed.length) items.push(`Changed ${changed.length === 1 ? "a step" : `${changed.length} steps`}: ${changed.join(", ")}`);
     const edgeKey = (definition: any) => (Array.isArray(definition?.workflow?.edges) ? definition.workflow.edges : []).map((edge: any) => `${edge.source}>${edge.target}:${edge.sourceHandle ?? ""}`).sort().join("|");
     if (edgeKey(live) !== edgeKey(draft)) items.push("Step connections changed");
-    if (canonicalJson(live.workflow?.config ?? {}) !== canonicalJson(draft.workflow?.config ?? {})) items.push("Safety guards or exit conditions changed");
+    if (canonicalJson(live.workflow?.config ?? {}) !== canonicalJson({ ...draft.workflow?.config, currentValues: live.workflow?.config?.currentValues })) items.push("Safety guards or exit conditions changed");
+    const upToDate = (definition: any) => definition?.workflow?.config?.currentValues === true;
+    if (upToDate(live) !== upToDate(draft)) items.push(`Use up-to-date details: ${upToDate(draft) ? "on" : "off"}`);
     return items.length ? items : ["No changes from what runs now"];
 }

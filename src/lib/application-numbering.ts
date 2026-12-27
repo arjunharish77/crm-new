@@ -11,6 +11,13 @@ export const applicationRuleSchema = z.object({
 });
 export type ApplicationNumberRule = z.infer<typeof applicationRuleSchema>;
 export const defaultApplicationRule = applicationRuleSchema.parse({});
+const LONGEST_COUNT = 999_999_999;
+/** The counter's part of a number that has this rule's form, whatever its year; 0 for any other number. */
+export function sequenceOf(rule: ApplicationNumberRule, number: string): number {
+    const form = (text: string) => text.replace(/[.*+?^$()|[\]\\-]/g, '\\$&').replaceAll('{YYYY}', '\\d{4}').replaceAll('{FY}', '\\d{4}-\\d{2}');
+    const count = Number(new RegExp(`^${form(rule.prefix)}(\\d{1,12})${form(rule.suffix)}$`, 'i').exec(number)?.[1] ?? 0);
+    return count <= LONGEST_COUNT ? count : 0;
+}
 export function formatApplicationNumber(rule: ApplicationNumberRule, sequence: string, now: Date) {
     if (!/^[1-9][0-9]*$/.test(sequence)) throw new Error('Invalid application sequence');
     const parts = new Intl.DateTimeFormat('en-US', { timeZone: rule.timezone, year: 'numeric', month: 'numeric' }).formatToParts(now);

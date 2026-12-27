@@ -8,6 +8,28 @@ export function moveTabTo<Tab>(tabs: Tab[], from: number, to: number): Tab[] {
     return next;
 }
 
+type Persona = "ADMIN" | "MANAGER" | "REP" | "PARTNER";
+type Viewer = { id?: string; isTenantAdmin?: boolean; isPlatformAdmin?: boolean; role?: string | { permissions?: any } | null } | null;
+
+function viewPersona(user: Viewer): Persona {
+    const permissions = user?.role && typeof user.role === "object" ? user.role.permissions : null;
+    if (permissions?.isPartnerRole) return "PARTNER";
+    if (user?.isTenantAdmin || user?.isPlatformAdmin) return "ADMIN";
+    if (permissions?.recordAccess === "TEAM") return "MANAGER";
+    return "REP";
+}
+
+/**
+ * The view that opens first (round-2 plan wave 3, C9): the person's own default, else one set by someone
+ * else on a view shared with them, else the first view. Among several, the default for this person's
+ * persona comes before the general one.
+ */
+export function defaultViewId(views: Array<{ id: string; ownerId?: string; isDefault?: boolean; defaultPersona?: Persona | null }>, user: Viewer): string | null {
+    const persona = viewPersona(user);
+    const opens = (list: typeof views) => list.find((view) => view.isDefault && view.defaultPersona === persona) ?? list.find((view) => view.isDefault && !view.defaultPersona);
+    return (opens(views.filter((view) => !!user?.id && view.ownerId === user.id)) ?? opens(views) ?? views[0])?.id ?? null;
+}
+
 const FIRST_TAB_USERS = [
     { module: "LEADS", label: "Leads", users: "Campaigns, journeys and reports" },
     { module: "OPPORTUNITIES", label: "Opportunities", users: "Campaigns, journeys and reports" },

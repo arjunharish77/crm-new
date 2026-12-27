@@ -27,7 +27,7 @@ No. The text that is there at the moment of sending goes out.
 
 ### What happens when I delete one?
 
-Templates that still use it send nothing in its place. Take the code out of them first.
+Templates that still use it send nothing in its place. The window names them, so you can take the code out first.
 
 ### Can counsellors make snippets?
 

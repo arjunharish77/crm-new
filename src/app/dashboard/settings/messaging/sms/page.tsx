@@ -1,6 +1,7 @@
 "use client";
 
 import { PageHeader } from "@/components/layout/page-header";
+import { BlockedNumbers } from "@/components/communications/blocked-numbers";
 import { SettingsSections } from "@/components/layout/settings-sections";
 import { ChannelProviders, ChannelTemplates, useChannelMessaging } from "../../integrations/section-messaging";
 
@@ -15,6 +16,7 @@ export default function SmsSettingsPage() {
             <SettingsSections label="SMS settings" sections={[
                 { id: "provider", label: "Provider", content: <ChannelProviders channel="SMS" m={m} description="Sends SMS campaigns, journey messages and automation messages through a provider you connect yourself." /> },
                 { id: "templates", label: "Templates", content: <ChannelTemplates channel="SMS" m={m} title="Templates" description="Plain-text messages for campaigns, journeys and automations." /> },
+                { id: "blocked", label: "Blocked numbers", content: <BlockedNumbers channel="SMS" /> },
             ]} />
         </div>
     );

@@ -4,7 +4,7 @@ summary: Connect the company that sends your SMS, and write the texts you will u
 for: Admins
 order: 520
 screens: /dashboard/settings/messaging/sms
-keywords: sms gateway, sms provider, dlt, sender id, api, template, text message, delivery webhook
+keywords: blocked numbers, stop, opt out, sms gateway, sms provider, dlt, sender id, api, template, text message, delivery webhook
 related: messages/sms, marketing/marketing-campaigns, settings/snippets, settings/sending-limits
 ---
 The CRM sends SMS through an SMS company that you choose. You need an account with one that has a web API. Only workspace admins can do this.
@@ -32,6 +32,17 @@ After you save, the CRM gives you a **Delivery webhook** address. Paste it into 
 
 Write a field in curly brackets, such as `{{leadName}}`, where the student's name should go.
 
+## Numbers that get no SMS
+
+**Blocked numbers** lists the numbers the CRM sends no SMS to, with the reason. A number gets there when the student replies STOP, after a [privacy request](settings/privacy-requests), or when an admin adds it.
+
+![Numbers that get no SMS](settings-sms-blocked)
+
+- To block a number, press **Add number**.
+- To allow SMS again, find the number, press **Lift…** and type why. Do this only when the student asked for it.
+
+A lead with **Do not SMS** switched on stays blocked. Turn that off on [their page](messages/do-not-contact) too.
+
 ## Common questions
 
 ### My provider asks for registered texts (DLT)
@@ -44,4 +55,4 @@ On **Provider**, press **Recent deliveries**.
 
 ### Must someone approve a template?
 
-Only if **Send only approved templates** is on. You find it in [Email setup](settings/email-setup), and it also holds for SMS.
+Only if **Send only approved templates** is on. You find it in [Email setup](settings/email-setup), and it also holds for SMS. A rejected template can never be sent, whatever this setting says. Correct it and save it again to use it.

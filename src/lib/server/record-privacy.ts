@@ -1,5 +1,6 @@
-import { fieldPermissionMap, type FieldPermissionModule, type FieldPermissionUser } from "@/lib/field-permission-map";
-import { maskFieldsForUser } from "@/lib/server/field-permissions";
+import { fieldPermissionMap, isFieldHidden, type FieldPermissionModule, type FieldPermissionUser } from "@/lib/field-permission-map";
+import { contactRules, HIDDEN_EMAIL, HIDDEN_NUMBER, replaceContacts } from "@/lib/server/contact-text";
+import { maskFieldsForUser, NAMED_FIELDS } from "@/lib/server/field-permissions";
 
 // Hidden fields wherever a record's details appear outside its own page: linked names in lists and
 // files, the numbers and addresses calls, messages and cases carry, and text people or providers wrote
@@ -10,18 +11,7 @@ type User = FieldPermissionUser;
 
 const SCOPE = { opportunities: "opportunity:", activities: "activity:" } as const;
 
-/**
- * Whether a field is hidden from this person. Opportunity and activity fields are set per type: give
- * the type when it is known. Without one (undefined), a field hidden for any type counts as hidden.
- */
-export function isFieldHidden(user: User, module: FieldPermissionModule, field: string, typeId?: string | null): boolean {
-  if (fieldPermissionMap(user, module, typeId)[field] === "hidden") return true;
-  if (module === "leads" || typeId !== undefined) return false;
-  const types = new Set((Array.isArray(user.permissionTemplates) ? user.permissionTemplates : [])
-    .flatMap((template) => Object.keys(template?.permissions?.fieldPermissions ?? {}))
-    .filter((scope) => scope.startsWith(SCOPE[module])));
-  return [...types].some((scope) => fieldPermissionMap(user, module, scope.slice(SCOPE[module].length))[field] === "hidden");
-}
+export { isFieldHidden };
 
 /** Columns of a flat row that show another record's field: { leadName: "name", leadPhone: "phone" }. */
 type LinkedColumns = {
@@ -42,9 +32,17 @@ export function maskLinkedColumns<T extends Record<string, any>>(user: User, row
   ].flatMap(([module, map, typeColumn]) => Object.entries(map ?? {})
     .filter(([, field]) => isFieldHidden(user, module, field))
     .map(([column, field]) => ({ module, column, field, typeColumn })));
-  if (!leadHidden.length && !typed.length) return rows;
+  // The names, companies and titles people write numbers into (maskFieldsForUser says why).
+  const names = [
+    ...Object.entries(columns.lead ?? {}).filter(([column, field]) => NAMED_FIELDS.leads.includes(field) && !leadHidden.includes(column)),
+    ...Object.entries(columns.opportunity ?? {}).filter(([, field]) => NAMED_FIELDS.opportunities.includes(field)),
+  ].map(([column]) => column);
+  const rules = contactRules(user);
+  const inNames = names.length > 0 && (rules.phone || rules.email);
+  if (!leadHidden.length && !typed.length && !inNames) return rows;
   return rows.map((row) => {
     const next: Record<string, any> = { ...row };
+    if (inNames) for (const column of names) if (typeof next[column] === "string") next[column] = replaceContacts(next[column], rules);
     const hide = (column: string) => {
       if (!(column in next)) return;
       next[column] = null;
@@ -74,33 +72,9 @@ export function maskLinkedActivity<T extends Record<string, any> | null | undefi
 
 // --- Numbers and addresses inside text ---
 
-export const HIDDEN_NUMBER = "[number hidden]";
-export const HIDDEN_EMAIL = "[email hidden]";
+export { HIDDEN_EMAIL, HIDDEN_NUMBER };
 /** The linked lead's name inside a task or a notification. */
 export const HIDDEN_NAME = "[name hidden]";
-
-// 10 to 15 digits with single separators, not part of a longer word, address or id. A number written
-// straight after a label ("ph-9876543210") or in a chat link (wa.me/…, phone=…) is one too. Nothing
-// looser than that: ids and codes in what providers send must stay whole.
-const NUMBER_LABELS = "ph|phone|mob|mobile|tel|cell|call|contact|no|num|number|whatsapp|wa|alt";
-const NUMBER_IN_TEXT = new RegExp(
-  String.raw`(?:(?<![\w=/&#%@.-])|(?<=(?<![\w-])(?:${NUMBER_LABELS})-)|(?<=wa\.me/)|(?<=(?<!\w)phone=))\+?\(?\d(?:[\s().-]{0,2}\d){9,14}(?![\w@-])`,
-  "gi",
-);
-const DATE_START = /^(?:\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[-./]\d{1,2}[-./]\d{4})\b/;
-const EMAIL_IN_TEXT = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
-
-function contactRules(user: User) {
-  const hidden = fieldPermissionMap(user, "leads");
-  return { phone: hidden.phone === "hidden", email: hidden.email === "hidden" };
-}
-
-function replaceContacts(text: string, rules: { phone: boolean; email: boolean }, onHidden?: (value: string) => void) {
-  const hide = (value: string, marker: string) => { onHidden?.(value); return marker; };
-  // One pass over both, so the values are met in the order they are written.
-  const pattern = new RegExp([rules.email ? EMAIL_IN_TEXT.source : null, rules.phone ? NUMBER_IN_TEXT.source : null].filter(Boolean).join("|"), "gi");
-  return text.replace(pattern, (value) => (value.includes("@") ? hide(value, HIDDEN_EMAIL) : DATE_START.test(value) ? value : hide(value, HIDDEN_NUMBER)));
-}
 
 /** Text someone or something wrote (notes, messages, call summaries, provider errors), without the numbers and addresses this person may not see. */
 export function hideContactsInText<T extends string | null | undefined>(user: User, text: T): T {
@@ -111,9 +85,10 @@ export function hideContactsInText<T extends string | null | undefined>(user: Us
 
 /** The same for text about one lead (a task's title), without that lead's own name where names are hidden. */
 export function hideLeadInText<T extends string | null | undefined>(user: User, text: T, leadName: string | null | undefined): T {
-  const shown = hideContactsInText(user, text);
   const name = leadName?.trim();
-  return shown && name && isFieldHidden(user, "leads", "name") ? shown.replaceAll(name, HIDDEN_NAME) as T : shown;
+  // The name first: with a number in it, it wouldn't be found once that number is taken out.
+  const unnamed = text && name && isFieldHidden(user, "leads", "name") ? text.replaceAll(name, HIDDEN_NAME) as T : text;
+  return hideContactsInText(user, unnamed);
 }
 
 /** The same for every piece of text inside a value (a provider's payload, a form's answers, a task's saved title). */
@@ -233,6 +208,8 @@ export function maskCaseForUser<T extends Record<string, any> | null | undefined
   const next: Record<string, any> = { ...maskLinkedColumns(user, [row], { lead: { requesterName: "name", requesterEmail: "email", requesterPhone: "phone" } })[0] };
   for (const key of ["subject", "description", "resolutionNotes", "body"]) if (typeof next[key] === "string") next[key] = hideContactsInText(user, next[key]);
   if (Array.isArray(next.comments)) next.comments = next.comments.map((comment: any) => ({ ...comment, body: hideContactsInText(user, comment.body) }));
+  // Why the case was given to somebody is typed by a person too.
+  if (Array.isArray(next.assignmentLog)) next.assignmentLog = next.assignmentLog.map((entry: any) => ({ ...entry, reason: hideContactsInText(user, entry.reason) }));
   return next as T;
 }
 

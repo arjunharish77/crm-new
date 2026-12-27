@@ -27,9 +27,11 @@ export function levelFor(levels: unknown, earned: number): LevelProgress | null 
   return { current, next, toNext: next.minPoints - earned, progress: Math.max(0, Math.floor(((earned - from) / (next.minPoints - from)) * 100)) };
 }
 
-/** What a level counts: every point earned. Spending points on a reward, or getting them back, doesn't change it. */
-export function pointsEarned(entries: ReadonlyArray<{ points: number; entryType: string }>): number {
-  return entries.reduce((sum, entry) => (entry.entryType === "EARNED" ? sum + Number(entry.points ?? 0) : sum), 0);
+/** The ledger's word for a target's points that went again because the number dropped before its week or month ended. */
+export const TARGET_TAKEN_BACK = "TARGET_TAKEN_BACK";
+/** What a level counts: every point earned. Spending points on a reward, or getting them back, doesn't change it; a target's points that were taken back do. */
+export function pointsEarned(entries: ReadonlyArray<{ points: number; entryType: string; triggerEvent?: string | null }>): number {
+  return entries.reduce((sum, entry) => (entry.entryType === "EARNED" || entry.triggerEvent === TARGET_TAKEN_BACK ? sum + Number(entry.points ?? 0) : sum), 0);
 }
 
 export type LeaderboardAudience = "INTERNAL" | "PARTNER" | "ALL";

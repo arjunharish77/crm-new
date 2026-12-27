@@ -1,5 +1,6 @@
 import { query } from "@/lib/db/query";
 import { canUseModule } from "@/lib/module-access";
+import { isOwnerFilterHidden } from "@/lib/report-filter-support";
 import { buildLeadWhere } from "@/lib/repositories/leads-postgres";
 import { buildWhere as buildOpportunityWhere, listOpportunityTypesForTenant } from "@/lib/repositories/opportunities-postgres";
 import { buildWhere as buildActivityWhere } from "@/lib/repositories/activities-postgres";
@@ -27,6 +28,8 @@ export type ReportFilters = {
   to: string | null; // YYYY-MM-DD, inclusive
   ownerIds: string[] | null;
   teamId: string | null;
+  /** Chosen, but not for this person to use (usableReportFilters). */
+  ignored?: Array<"owner" | "team">;
 };
 
 export const NO_REPORT_FILTERS: ReportFilters = { from: null, to: null, ownerIds: null, teamId: null };
@@ -65,6 +68,12 @@ export function parseReportFilters(params: URLSearchParams, userId: string): Rep
     : [];
   const team = params.get("team")?.trim() ?? "";
   return { from, to, ownerIds: ownerIds.length ? ownerIds : null, teamId: ID.test(team) ? team : null };
+}
+
+/** The filters without the person and team, for somebody who can't see who owns the records of this report. */
+export function usableReportFilters<T extends ReportFilters>(user: ReportUser, reportKey: string, filters: T): T {
+  if ((!filters.ownerIds && !filters.teamId) || !isOwnerFilterHidden(user, reportKey)) return filters;
+  return { ...filters, ownerIds: null, teamId: null, ignored: [...(filters.ownerIds ? ["owner" as const] : []), ...(filters.teamId ? ["team" as const] : [])] };
 }
 
 export function hasReportFilters(filters: ReportFilters) {

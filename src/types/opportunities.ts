@@ -1,3 +1,4 @@
+import type { StageRules } from '@/lib/stage-rules';
 import { Lead, PredictiveRecordScore } from './leads';
 
 /**
@@ -30,8 +31,19 @@ export interface Opportunity {
     updatedAt: string;
     deletedAt?: string | null;
 
+    // The student's name, phone and email: the opportunity's own fields, for whoever can open it.
+    leadName?: string | null;
+    leadNameHidden?: boolean;
+    phone?: string | null;
+    phoneHidden?: boolean;
+    phoneReviewReason?: string | null;
+    email?: string | null;
+    emailHidden?: boolean;
+
     // Relations (populated when included)
     lead?: Lead | null;
+    // One opportunity whose lead this person can't open: only whether it can be called.
+    closedLead?: { canBeCalled: boolean };
     opportunityType?: OpportunityType;
     stage?: StageDefinition;
     owner?: { id: string; name: string; email: string } | null;
@@ -41,6 +53,8 @@ export interface Opportunity {
     pendingNbaCount?: number;
     // List and board rows: the owner's display name.
     ownerName?: string | null;
+    // Since when it has been in its stage.
+    stageSince?: string | null;
 }
 
 /**
@@ -58,6 +72,8 @@ export interface StageDefinition {
     isClosed: boolean;
     isWon: boolean;
     color?: string;
+    /** What an admin set for this stage (lib/stage-rules.ts). */
+    rules?: StageRules;
 }
 
 /**
@@ -85,6 +101,8 @@ export interface OpportunityStageHistory {
     changedById: string;
     changedAt: string;
     notes?: string;
+    /** Chosen from the reasons an admin set on the stage. */
+    reason?: string | null;
     fromStage?: { name: string; label: string };
     toStage: { name: string; label: string };
     changedBy: { name: string; email: string };

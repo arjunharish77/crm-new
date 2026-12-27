@@ -10,6 +10,7 @@ import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { draftFromServer, draftToPayload, validateTelephonyDraft, type TelephonyDraft } from "./phone-system/telephony-draft";
 import { useConfirm } from "@/components/common/dialogs-provider";
+import { useConfirmDelete } from "@/components/common/used-by-note";
 import { secretBagChanges } from "@/lib/secret-bag";
 import { ACTIVE_IMPORT_STATUSES, CallLog, CommunicationChannel, CommunicationOutboxItem, CommunicationProvider, CommunicationTemplate, ConnectorHealthCheck, DEFAULT_EXTERNAL_INTEGRATION, ExternalIntegration, IMPORT_FIELDS, ImportJob, ImportPreview, ImportTemplate, InboundWebhookEvent, InboundWebhookSettings, Webhook, WebhookDelivery, parseCsv } from "./integrations-shared";
 
@@ -17,6 +18,7 @@ import { ACTIVE_IMPORT_STATUSES, CallLog, CommunicationChannel, CommunicationOut
 // page and its sections (section-*.tsx) can share them.
 export function useIntegrationsSettings() {
     const confirm = useConfirm();
+    const confirmDelete = useConfirmDelete();
     const [templateArchiveToken, setTemplateArchiveToken] = useState(0);
     const reloadImportTemplates = () => apiFetch<any[]>('/integrations/csv/templates').then((data) => setImportTemplates(Array.isArray(data) ? data : [])).catch(() => undefined);
     const { archive: archiveImportTemplate } = useArchiveActions({ basePath: '/integrations/csv/templates', archiveKind: 'import-template', noun: 'import template', onChange: () => { reloadImportTemplates(); setTemplateArchiveToken((token) => token + 1); } });
@@ -96,9 +98,7 @@ export function useIntegrationsSettings() {
     const [plivoCallbackUrls, setPlivoCallbackUrls] = useState<{ answer: string; hangup: string } | null>(null);
     const [plivoCallbackError, setPlivoCallbackError] = useState<string | null>(null);
     const [rotatingTelephonySecret, setRotatingTelephonySecret] = useState(false);
-    const [doNotCallList, setDoNotCallList] = useState<Array<{ id: string; address: string; reason: string | null; createdAt: string }>>([]);
     const [teams, setTeams] = useState<Array<{ id: string; name: string }>>([]);
-    const [newDoNotCallNumber, setNewDoNotCallNumber] = useState('');
     const [callLogs, setCallLogs] = useState<CallLog[]>([]);
     const [externalIntegrations, setExternalIntegrations] = useState<ExternalIntegration[]>([]);
     const [externalIntegrationDraft, setExternalIntegrationDraft] = useState<ExternalIntegration>(DEFAULT_EXTERNAL_INTEGRATION);
@@ -190,9 +190,6 @@ export function useIntegrationsSettings() {
         fetchTelephony();
         apiFetch('/integrations/telephony/call-logs')
             .then((data) => setCallLogs(Array.isArray(data) ? data : []))
-            .catch(() => undefined);
-        apiFetch('/integrations/telephony/suppress')
-            .then((data) => setDoNotCallList(Array.isArray(data) ? data : []))
             .catch(() => undefined);
         apiFetch('/teams')
             .then((data) => setTeams(Array.isArray(data) ? data : []))
@@ -429,8 +426,8 @@ export function useIntegrationsSettings() {
                 body: JSON.stringify({ module: importModule, duplicateMode, rows: csvRows, mappings: currentImportMappings() }),
             });
             setImportPreview(preview);
-        } catch {
-            toast.error('Failed to preview import');
+        } catch (error) {
+            toast.error(error instanceof Error && error.message ? error.message : 'Failed to preview import');
         } finally {
             setPreviewing(false);
         }
@@ -460,8 +457,8 @@ export function useIntegrationsSettings() {
             setSaveAsTemplateName('');
             setSelectedTemplateId('');
             fetchImports();
-        } catch {
-            toast.error('Failed to queue import');
+        } catch (error) {
+            toast.error(error instanceof Error && error.message ? error.message : 'Failed to queue import');
         } finally {
             setImporting(false);
         }
@@ -489,8 +486,8 @@ export function useIntegrationsSettings() {
             await apiFetch(`/integrations/csv/jobs/${jobId}/cancel`, { method: 'POST' });
             toast.success('Cancel requested');
             fetchImports();
-        } catch {
-            toast.error('Failed to cancel import');
+        } catch (error) {
+            toast.error(error instanceof Error && error.message ? error.message : 'Failed to cancel import');
         }
     };
 
@@ -499,8 +496,8 @@ export function useIntegrationsSettings() {
             await apiFetch(`/integrations/csv/jobs/${jobId}/approve`, { method: 'POST' });
             toast.success('Import approved and queued');
             fetchImports();
-        } catch {
-            toast.error('Failed to approve import');
+        } catch (error) {
+            toast.error(error instanceof Error && error.message ? error.message : 'Failed to approve import');
         }
     };
 
@@ -510,8 +507,8 @@ export function useIntegrationsSettings() {
             await apiFetch(`/integrations/csv/jobs/${jobId}/reject`, { method: 'POST' });
             toast.success('Import rejected');
             fetchImports();
-        } catch {
-            toast.error('Failed to reject import');
+        } catch (error) {
+            toast.error(error instanceof Error && error.message ? error.message : 'Failed to reject import');
         }
     };
 
@@ -623,36 +620,6 @@ export function useIntegrationsSettings() {
         } catch (error: any) {
             toast.error(error?.status === 429 ? 'Too many reveals. Wait a minute and try again.' : error?.message || 'Failed to reveal the call-update URL');
             return null;
-        }
-    };
-
-    // Answers true when the number is on the list, so the window that asked can close.
-    const handleAddDoNotCallNumber = async (): Promise<boolean> => {
-        if (!newDoNotCallNumber.trim()) {
-            toast.error('Enter a phone number');
-            return false;
-        }
-        try {
-            const created = await apiFetch<{ id: string; address: string; reason: string | null; createdAt: string }>('/integrations/telephony/suppress', {
-                method: 'POST',
-                body: JSON.stringify({ phoneNumber: newDoNotCallNumber.trim(), reason: 'MANUAL' }),
-            });
-            setDoNotCallList([created, ...doNotCallList.filter((entry) => entry.address !== created.address)]);
-            setNewDoNotCallNumber('');
-            toast.success('Number added to do-not-call list');
-            return true;
-        } catch {
-            toast.error('Failed to add number');
-            return false;
-        }
-    };
-
-    const handleRemoveDoNotCallNumber = async (id: string) => {
-        try {
-            await apiFetch(`/integrations/telephony/suppress/${id}`, { method: 'DELETE' });
-            setDoNotCallList(doNotCallList.filter((entry) => entry.id !== id));
-        } catch {
-            toast.error('Failed to remove number');
         }
     };
 
@@ -772,7 +739,7 @@ export function useIntegrationsSettings() {
     };
 
     const handleDeleteExternalIntegration = async (id: string) => {
-        if (!(await confirm({ title: "Delete this integration?", description: "Its push history is kept for auditing.", confirmLabel: "Delete integration", destructive: true }))) return;
+        if (!(await confirmDelete("integration", id, { title: "Delete this integration?", description: "Its push history is kept for auditing.", confirmLabel: "Delete integration", destructive: true }))) return;
         try {
             await apiFetch(`/settings/integrations/external/${id}`, { method: 'DELETE' });
             setExternalIntegrations((current) => current.filter((item) => item.id !== id));
@@ -887,12 +854,8 @@ export function useIntegrationsSettings() {
         plivoCallbackError,
         rotatingTelephonySecret,
         setRotatingTelephonySecret,
-        doNotCallList,
-        setDoNotCallList,
         teams,
         setTeams,
-        newDoNotCallNumber,
-        setNewDoNotCallNumber,
         callLogs,
         setCallLogs,
         externalIntegrations,
@@ -956,8 +919,6 @@ export function useIntegrationsSettings() {
         handleSaveTelephony,
         handleRotateTelephonySecret,
         handleRevealTelephonySecret,
-        handleAddDoNotCallNumber,
-        handleRemoveDoNotCallNumber,
         selectCommunicationChannel,
         updateCommunicationJson,
         handleSaveCommunicationProvider,

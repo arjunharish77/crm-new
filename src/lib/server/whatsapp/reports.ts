@@ -11,6 +11,7 @@ import { answerSql } from "@/lib/server/whatsapp/waiting";
 import {
   loadWaEnv, MESSAGES_FROM, NO_WHATSAPP_FILTERS, PERSON_SQL, REPLIED_SQL, SOURCE_SQL, WaSql, WENT_OUT_SQL, type WaEnv, type WhatsAppFilters, type WhatsAppReportUser,
 } from "@/lib/server/whatsapp/report-scope";
+import { usableReportFilters } from "@/lib/server/report-scope";
 import { templateTitle } from "@/lib/whatsapp/chat-types";
 import {
   billingCategoryName, billingOrder, outRates, REPLY_BANDS, SOURCE_KEYS, SOURCES, stepRates, STOP_PATTERN_SQL, waitFigures, WHATSAPP_REPORTS, type MessageSource, type WhatsAppReportKey,
@@ -318,6 +319,7 @@ export async function getWhatsAppReportForTenant(user: WhatsAppReportUser, key: 
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   assertReportAccess(user as never, key);
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin ?? undefined });
+  filters = usableReportFilters(user, key, filters);
   // Said the way the report engine says it, so the report page, files, schedules and the checks that walk
   // every report treat "WhatsApp is off" and "your role can't" as they do for any other report.
   const env = await loadWaEnv(user, filters, now).catch((error: unknown) => {

@@ -3,8 +3,17 @@ import type { MessageStatus } from "@/lib/whatsapp/rules";
 
 // What the chat API returns, as the browser sees it (src/lib/server/whatsapp/conversations.ts).
 export type ChatNumber = { id: string; phone: string; name: string | null; isDefault?: boolean };
-export type ChatButtonState = { enabled: false } | { enabled: true; unread: number; canSend: boolean; isAdmin: boolean; numbers: ChatNumber[]; ref: string };
-export type ChatSummary = {
+/** `canUseLeads`: may choose, link and add leads; someone with Opportunities only can't. */
+export type ChatButtonState = { enabled: false } | { enabled: true; unread: number; canSend: boolean; canUseLeads: boolean; isAdmin: boolean; numbers: ChatNumber[]; ref: string };
+/**
+ * On a chat this person has through an opportunity while its lead is closed to them (owner decision,
+ * 27 Dec 2026): the link goes to that opportunity instead of the lead. `opportunityTitle`: null when hidden.
+ */
+export type ClosedLeadView = { leadClosed?: true; opportunityId?: string | null; opportunityTitle?: string | null };
+/** Where a chat's name leads: its lead, the opportunity when the lead is closed to this person, or nowhere. */
+export const chatRecordHref = (chat: ClosedLeadView & { leadId: string | null }): string | null =>
+  chat.leadClosed ? (chat.opportunityId ? `/dashboard/opportunities/${encodeURIComponent(chat.opportunityId)}` : null) : chat.leadId ? `/dashboard/leads/${encodeURIComponent(chat.leadId)}` : null;
+export type ChatSummary = ClosedLeadView & {
   id: string; leadId: string | null; ownerName: string | null; name: string; phone: string | null; phoneHidden: boolean; username: string | null; number: ChatNumber;
   lastMessageAt: string | null; unread: boolean; window: { open: boolean; closesAt: string | null; msLeft: number };
   preview: { text: string | null; kind: string | null; direction: "IN" | "OUT" | null; status: MessageStatus | null };

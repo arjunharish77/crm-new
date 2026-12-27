@@ -6,12 +6,14 @@ import { formatPhone, type CountryCode, type PhoneDisplayFormat } from "@/lib/ph
 import { canUseModule } from "@/lib/module-access";
 import { fieldPermissionMap } from "@/lib/server/field-permissions";
 import { hideContactsInValue, isFieldHidden } from "@/lib/server/record-privacy";
+import { contactLeadNames } from "@/lib/server/open-links";
 import { applyRecordScopeClause } from "@/lib/server/record-scope";
 import { getTenantPhoneSettings } from "@/lib/server/phone";
 import { listLeadStatusesForTenant } from "@/lib/repositories/lead-statuses-postgres";
 import { listOpportunityTypesForTenant } from "@/lib/repositories/opportunities-postgres";
 import { listActivityTypesForTenant } from "@/lib/repositories/activities-postgres";
 import type { ChangeEntry, ChangeValueType, FieldChange } from "@/types/record-feed";
+import { personName } from "@/lib/person-name";
 
 // Audit rows → "Label: old → new" for the Activity and History tabs.
 // Only catalogued fields are shown (an allow-list), hidden fields never leave the server, names
@@ -211,7 +213,7 @@ function phone(value: unknown, ctx: HistoryContext) {
 function resolve(info: FieldInfo, value: unknown, ctx: HistoryContext): { type: ChangeValueType; value: unknown } {
   const text = (resolved: unknown) => ({ type: "TEXT" as const, value: isEmpty(value) ? null : resolved });
   switch (info.kind) {
-    case "USER": { const person = ctx.users.get(String(value)); return text(person?.name || person?.email || "Unknown user"); }
+    case "USER": { const person = ctx.users.get(String(value)); return text(personName(person, "Unknown user")); }
     case "LEAD_STATUS": return text(ctx.leadStatuses.get(String(value)) ?? statusDisplay("leadStatus", value).label);
     case "STAGE": return text(ctx.stages.get(String(value)) ?? "Deleted stage");
     case "OPPORTUNITY_TYPE": return text(ctx.opportunityTypes.get(String(value)) ?? "Deleted type");
@@ -468,6 +470,8 @@ export async function loadHistoryContext(user: HistoryUser, rows: AuditRowLike[]
       typeof option === "string" ? { value: option, label: option } : { value: String(option?.value ?? option?.label ?? ""), label: String(option?.label ?? option?.value ?? "") });
     customFields.set(key, { label: field.label, type: field.type, options });
   }
+  // A closed lead's name is known where this person has an opportunity of it; it stays without a link.
+  const contactNames = await contactLeadNames(user as any, leads.filter((item) => !item.canOpen).map((item) => item.id));
   return historyContextFrom({
     user,
     leadName: extra.leadName,
@@ -482,7 +486,7 @@ export async function loadHistoryContext(user: HistoryUser, rows: AuditRowLike[]
     records: new Map([
       ...leads.map((item) => ({ ...item, name: isFieldHidden(user as any, "leads", "name") ? "name hidden" : item.name })),
       ...opportunities.map((item) => ({ ...item, name: isFieldHidden(user as any, "opportunities", "title", item.typeId) ? "name hidden" : item.name })),
-    ].filter((item) => item.canOpen).map((item) => [item.id, item.name] as const)),
+    ].filter((item) => item.canOpen).map((item) => [item.id, item.name] as const).concat([...contactNames])),
     hiddenRecords: new Set([...leads, ...opportunities].filter((item) => !item.canOpen).map((item) => item.id)),
     customFields,
     sourceLabels: new Map(legacyRows.flat()),

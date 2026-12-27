@@ -1,3 +1,6 @@
+import { CLOSED_LEAD } from "@/lib/closed-links";
+import { contactLeadSql } from "@/lib/server/open-links";
+import { hideContactsInText } from "@/lib/server/record-privacy";
 import { applyTaskScopeClause } from "@/lib/server/record-scope";
 import { byMost, GROUP_LIMIT, isLeadFieldHidden, LIST_LIMIT, loadPeople, personCells, ReportSql, type MoreEnv, type Row } from "@/lib/server/reports/more/env";
 
@@ -111,6 +114,8 @@ async function longestWaiting(env: MoreEnv) {
   const { text, tenant } = applicationsSql(sql);
   const now = sql.bind(env.now.toISOString(), "timestamptz");
   const limit = sql.bind(LIST_LIMIT, "int");
+  // An applicant is named only for who may have the lead's name, as in the applications list.
+  const mayName = contactLeadSql(env.user as any, sql.values, "lead") ?? "true";
   return sql.run(`${text}, waiting as (
       select apps.*, coalesce(moved.at, apps."createdAt") as since
       from apps left join lateral (
@@ -118,7 +123,7 @@ async function longestWaiting(env: MoreEnv) {
         where history."tenantId" = ${tenant} and history."applicationId" = apps.id and history."toStageId" = apps."stageId") moved on true
       where apps.open
     ), timed as (select *, extract(epoch from ${now} - since) / 86400 as days from waiting)
-    select timed.id, timed."applicationNumber", timed."ownerId", timed.stage, timed."slaDays", timed.days::float8 as days, lead.name as applicant, program.name as program,
+    select timed.id, timed."applicationNumber", timed."ownerId", timed.stage, timed."slaDays", timed.days::float8 as days, lead.name as applicant, ${mayName} as "named", lead.id is not null as "hasLead", program.name as program,
            count(*) filter (where timed."slaDays" > 0 and timed.days > timed."slaDays") over ()::int as "overLimit", bool_or(timed."slaDays" > 0) over () as "hasLimits"
     from timed join "Program" program on program.id = timed."programId" and program."tenantId" = ${tenant}
     left join "Lead" lead on lead.id = timed."leadId" and lead."tenantId" = ${tenant}
@@ -159,11 +164,11 @@ export async function admissionsFunnel(env: MoreEnv) {
       overStageLimit: waiting[0]?.hasLimits ? waiting[0].overLimit : null,
     },
     stages: stageRows,
-    programs: programs.map((row): Row => ({ program: programNames.get(row.programId) ?? "Former programme", ...figures(row) })).sort(byMost("started", "program")).slice(0, GROUP_LIMIT),
-    intakes: intakes.map((row): Row => ({ program: programNames.get(row.programId) ?? "Former programme", intake: row.intakeId ? intakeNames.get(row.intakeId) ?? "Former intake" : "No intake chosen", ...figures(row) })).sort(byMost("started", "program")).slice(0, GROUP_LIMIT),
+    programs: programs.map((row): Row => ({ program: programNames.get(row.programId) ?? "Former program", ...figures(row) })).sort(byMost("started", "program")).slice(0, GROUP_LIMIT),
+    intakes: intakes.map((row): Row => ({ program: programNames.get(row.programId) ?? "Former program", intake: row.intakeId ? intakeNames.get(row.intakeId) ?? "Former intake" : "No intake chosen", ...figures(row) })).sort(byMost("started", "program")).slice(0, GROUP_LIMIT),
     people: owners.map((row): Row => ({ ...personCells(people, row.ownerId), ...figures(row) })).sort(byMost("started")),
     sources: sourceHidden ? null : rows.filter((row) => is(row, "noSource")).map((row): Row => ({ source: row.source || "No source", ...figures(row) })).sort(byMost("started", "source")).slice(0, GROUP_LIMIT),
     documents: documentRows.rows,
-    waiting: waiting.map((row): Row => ({ applicationId: row.id, number: row.applicationNumber, applicant: hideName ? null : row.applicant, program: row.program, stage: row.stage, ...personCells(people, row.ownerId), days: row.days, limitDays: row.slaDays > 0 ? row.slaDays : null })),
+    waiting: waiting.map((row): Row => ({ applicationId: row.id, number: row.applicationNumber, applicant: hideName ? null : row.hasLead && !row.named ? CLOSED_LEAD : hideContactsInText(env.user as any, row.applicant as string | null), program: row.program, stage: row.stage, ...personCells(people, row.ownerId), days: row.days, limitDays: row.slaDays > 0 ? row.slaDays : null })),
   };
 }

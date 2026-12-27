@@ -105,9 +105,11 @@ export function BulkFieldUpdateDialog({ open, onClose, module, count, selection,
     }, [open, module, typeId, attempt, nextSignal]);
 
     const field = useMemo(() => fields?.find((item) => item.key === fieldKey) ?? null, [fields, fieldKey]);
-    const closedStage = field?.input === "STAGE" && !clear && !!field.options?.find((option) => option.value === value)?.closed;
+    const stage = field?.input === "STAGE" && !clear ? field.options?.find((option) => option.value === value) : undefined;
+    const closedStage = !!stage?.closed;
+    const reasons = stage?.reasons ?? [];
     const sent = clear ? null : field?.input === "BOOLEAN" ? (value === "true" ? true : value === "false" ? false : null) : value;
-    const ready = !!field && (clear || !blank(sent)) && (!closedStage || !!note.trim());
+    const ready = !!field && (clear || !blank(sent)) && (!closedStage || (reasons.length ? reasons.includes(note) : !!note.trim()));
     const running = step === "running";
 
     const pickField = (key: string) => { setFieldKey(key); setValue(""); setClear(false); setNote(""); setError(null); };
@@ -234,7 +236,12 @@ export function BulkFieldUpdateDialog({ open, onClose, module, count, selection,
                         {closedStage ? (
                             <div className="space-y-1.5">
                                 <Label htmlFor="bulk-field-note">Reason <span aria-hidden className="text-destructive">*</span></Label>
-                                <Textarea id="bulk-field-note" aria-required rows={2} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Why are these opportunities closed?" />
+                                {reasons.length ? (
+                                    <Select value={reasons.includes(note) ? note : ""} onValueChange={setNote}>
+                                        <SelectTrigger id="bulk-field-note" aria-required className="w-full"><SelectValue placeholder="Choose a reason" /></SelectTrigger>
+                                        <SelectContent>{reasons.map((reason) => <SelectItem key={reason} value={reason}>{reason}</SelectItem>)}</SelectContent>
+                                    </Select>
+                                ) : <Textarea id="bulk-field-note" aria-required rows={2} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Why are these opportunities closed?" />}
                                 <p className="text-xs text-muted-foreground">Kept on the stage history of each opportunity.</p>
                             </div>
                         ) : null}

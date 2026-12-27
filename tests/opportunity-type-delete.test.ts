@@ -63,5 +63,11 @@ describe("opportunity type counts and delete", () => {
     auth.user = { id: "rep", tenantId: "t1" };
     const [plain] = await (await GET(new Request("http://localhost/api/opportunity-types"))).json();
     expect(plain).toEqual({ id: "type-1", name: "University 1" });
+    // Closed to this person, for seeing and for adding: not even its name is sent (27 Dec 2026).
+    const list = async () => (await GET(new Request("http://localhost/api/opportunity-types"))).json();
+    auth.user = { id: "rep", tenantId: "t1", permissionTemplates: [{ permissions: { actions: { "opportunity:type-1": { view: false, create: true } } } }] };
+    expect(await list()).toHaveLength(1);
+    auth.user.permissionTemplates[0].permissions.actions["opportunity:type-1"].create = false;
+    expect(await list()).toEqual([]);
   });
 });

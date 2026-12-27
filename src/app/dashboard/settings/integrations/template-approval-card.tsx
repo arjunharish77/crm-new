@@ -82,7 +82,7 @@ export function TemplateApprovalSetting() {
                 <p className="text-xs text-muted-foreground">
                     {requireApproval
                         ? 'On: a template version sends only once approved, and its author can\'t approve it.'
-                        : 'Off: approval is a review record; any template can be sent.'}
+                        : 'Off: a template can be sent before it is approved. A rejected one can\'t.'}
                 </p>
             </div>
             <Switch
@@ -129,7 +129,7 @@ export function PlainTemplateList({ templates, onUpdated, onEdit }: {
     const setApproval = async (template: CommunicationTemplate, status: Exclude<TemplateApprovalStatus, 'DRAFT'>) => {
         if (!template.id) return;
         const label = `${template.name}${template.version ? ` v${template.version}` : ''}`;
-        if (status === 'REJECTED' && !(await confirm({ title: `Reject ${label}?`, description: 'It stays in Rejected until someone edits and saves it as a new version, then requests approval again.', confirmLabel: 'Reject template', destructive: true }))) return;
+        if (status === 'REJECTED' && !(await confirm({ title: `Reject ${label}?`, description: 'It can\'t be sent any more, also from campaigns and automations that use it. To use it again, someone corrects it and saves it as a new version.', confirmLabel: 'Reject template', destructive: true }))) return;
         if (status === 'APPROVED' && !(await confirm({ title: `Approve ${label}?`, description: 'Editing it later creates a new version that needs approval again.', confirmLabel: 'Approve template' }))) return;
         setBusyId(template.id);
         try {
@@ -149,7 +149,7 @@ export function PlainTemplateList({ templates, onUpdated, onEdit }: {
     const approvalActions = (template: CommunicationTemplate) => {
         const status = template.approvalStatus ?? 'DRAFT';
         const busy = busyId === template.id;
-        if (status === 'DRAFT' || status === 'REJECTED') {
+        if (status === 'DRAFT') {
             return <Button size="xs" variant="outline" disabled={busy} onClick={() => setApproval(template, 'PENDING_APPROVAL')}>Request approval</Button>;
         }
         if (status === 'PENDING_APPROVAL') {
@@ -199,7 +199,7 @@ export function PlainTemplateList({ templates, onUpdated, onEdit }: {
                 </ul>
             )}
             <p className="text-xs text-muted-foreground">
-                Saving a template adds a new version in Draft. {requireApproval ? 'Only approved templates send.' : 'Templates send without approval.'} Set in <Link className="underline underline-offset-2" href={TEMPLATE_APPROVAL_SETTING_HREF}>Email › Approvals</Link>.
+                Saving a template adds a new version in Draft. {requireApproval ? 'Only approved templates send.' : 'Drafts can be sent too.'} A rejected version never sends until it is corrected and saved again. Set in <Link className="underline underline-offset-2" href={TEMPLATE_APPROVAL_SETTING_HREF}>Email › Approvals</Link>.
             </p>
 
             <StandardDialog

@@ -71,7 +71,7 @@ export function StandardDialog({
                 }}
                 className={cn(MAX_WIDTH_CLASS[maxWidth], fullWidth ? "w-[calc(100dvw-2rem)]" : "w-fit", "min-w-0 grid-cols-[minmax(0,1fr)] max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] p-0 gap-0 overflow-hidden rounded-xl")}
             >
-                <div className="flex min-w-0 items-center justify-between gap-3 p-[18px] pb-2.5">
+                <div className="flex min-w-0 items-start justify-between gap-3 p-[18px] pb-2.5">
                     <div className="flex items-center gap-3 min-w-0">
                         {icon && (
                             <div className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-xl bg-primary/8 text-primary">
@@ -91,7 +91,8 @@ export function StandardDialog({
                         type="button"
                         onClick={requestClose}
                         aria-label="Close"
-                        className="shrink-0 rounded-xl p-1.5 text-muted-foreground transition-colors hover:bg-foreground/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        // Beside the first line of the title, however long the title or subtitle is.
+                        className={cn(icon ? "mt-[3px]" : "-mt-[3px]", "shrink-0 rounded-xl p-1.5 text-muted-foreground transition-colors hover:bg-foreground/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring")}
                     >
                         <CloseIcon className="size-4" />
                     </button>

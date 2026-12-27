@@ -296,13 +296,14 @@ export function templateStepProblem(
 // ---------------------------------------------------------------------------------------------
 // Durable cursor
 // ---------------------------------------------------------------------------------------------
-export type Cursor = { cursorAt: Date; cursorId: string };
+/** `exactAt`: the time as the database writes it. A Date drops the microseconds, and rows would be read again. */
+export type Cursor = { cursorAt: Date; exactAt?: string; cursorId: string };
 
 /** Where the cursor goes after a read: the last row when the batch was full, else the read's upper bound. */
-export function nextCursor(rows: Array<{ at: Date; id: string }>, batchSize: number, upper: Date, current: Cursor): Cursor {
+export function nextCursor(rows: Array<{ at: Date; exactAt?: string; id: string }>, batchSize: number, upper: Date, current: Cursor): Cursor {
   if (rows.length >= batchSize) {
     const last = rows[rows.length - 1];
-    return { cursorAt: new Date(last.at), cursorId: last.id };
+    return { cursorAt: new Date(last.at), exactAt: last.exactAt, cursorId: last.id };
   }
   return upper.getTime() > current.cursorAt.getTime() ? { cursorAt: upper, cursorId: "" } : current;
 }

@@ -4,11 +4,13 @@ import { fieldPermissionMap, type FieldPermissionModule } from "@/lib/field-perm
 import { canUseModule } from "@/lib/module-access";
 import { canFilterByOwnerTeam } from "@/lib/owner-team-filter";
 import { listActivityTypesForTenant, listOpportunityTypesForTenant } from "@/lib/server/crm";
+import { customKeyOf } from "@/lib/stage-rules";
 import { listDispositionFieldsForTenant, listDispositionGroupsForTenant } from "@/lib/server/dispositions";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { hideForCaller, isContactKey } from "@/lib/server/mcp/hide";
 import { readColleagues, readCustomFields, readLeadStatuses, readProgramDetails, readPrograms, readTeams, type Colleague } from "@/lib/server/mcp/reference";
 import { isFieldHidden } from "@/lib/server/record-privacy";
+import { NEXT_TASK_STATES } from "@/lib/next-task";
 import { templateAllows } from "@/lib/template-actions";
 import { compact, cut, pageInput, pageOf, plainId } from "@/mcp/inputs";
 import { defineTool, type McpModule, type ToolContext } from "@/mcp/types";
@@ -36,12 +38,14 @@ type Kind = "LEAD" | "OPPORTUNITY" | "ACTIVITY";
 /**
  * `field`: the name filters and answers use. `set`: the account can give it a value (when its role allows).
  * `filter: false`: the lists can't filter by it. `under`: the field whose rule decides it, where it only says
- * that field in another way. scripts/mcp-messages-smoke.ts checks these against the lists themselves.
+ * that field in another way. `lead`: the lead's field an opportunity shows as its own, whose rule decides it. scripts/mcp-messages-smoke.ts checks these against the lists themselves.
  */
-type Standard = { field: string; label: string; type: string; required?: true; set?: true; under?: string; choices?: string[]; help?: string };
+type Standard = { field: string; label: string; type: string; required?: true; set?: true; under?: string; lead?: "name" | "phone" | "email"; choices?: string[]; help?: string };
 
 const PRIORITIES = ["LOW", "MEDIUM", "HIGH", "URGENT"];
 const DATES: Standard[] = [{ field: "createdAt", label: "Created", type: "DATETIME" }, { field: "updatedAt", label: "Last changed", type: "DATETIME" }];
+const LAST_ACTIVITY: Standard = { field: "lastActivityAt", label: "Last activity", type: "DATETIME", help: "The newest activity on the record" };
+const NEXT_TASK: Standard = { field: "nextTaskState", label: "Next task", type: "DROPDOWN", choices: [...NEXT_TASK_STATES], help: "Whether a follow-up is planned: NONE no open task, PLANNED, OVERDUE an open task is late" };
 const OWNER: Standard[] = [
   { field: "ownerId", label: "Owner", type: "PERSON", help: "A user's id from list_users, or @me" },
   { field: "ownerTeamId", label: "Owner's team", type: "TEAM", under: "ownerId", help: "A team's id from list_teams" },
@@ -57,11 +61,14 @@ const STANDARD: Record<Kind, Standard[]> = {
     { field: "statusCategory", label: "Status group", type: "DROPDOWN", under: "status", choices: ["OPEN", "CONVERTED", "LOST"] },
     { field: "score", label: "Score", type: "NUMBER" },
     { field: "tags", label: "Tags", type: "TAGS" },
-    ...OWNER, { field: "createdBy", label: "Added by", type: "PERSON" }, ...DATES,
+    ...OWNER, { field: "createdBy", label: "Added by", type: "PERSON" }, ...DATES, LAST_ACTIVITY, NEXT_TASK,
   ],
   OPPORTUNITY: [
     { field: "title", label: "Title", type: "TEXT", required: true, set: true },
     { field: "leadId", label: "Lead", type: "LEAD", required: true },
+    { field: "leadName", label: "Lead name", type: "TEXT", lead: "name", help: "The name of its lead. Changed on the lead" },
+    { field: "phone", label: "Phone", type: "PHONE", lead: "phone", help: "The phone of its lead. Changed on the lead" },
+    { field: "email", label: "Email", type: "EMAIL", lead: "email", help: "The email of its lead. Changed on the lead" },
     { field: "opportunityTypeId", label: "Opportunity type", type: "OPPORTUNITY_TYPE", required: true, help: "An id from list_opportunity_types" },
     { field: "stageId", label: "Stage", type: "STAGE", required: true, set: true, help: "A stage's id from list_opportunity_types" },
     { field: "stageCategory", label: "Open, won or lost", type: "DROPDOWN", under: "stageId", choices: ["OPEN", "WON", "LOST"] },
@@ -69,8 +76,10 @@ const STANDARD: Record<Kind, Standard[]> = {
     { field: "priority", label: "Priority", type: "DROPDOWN", set: true, choices: PRIORITIES },
     { field: "expectedCloseDate", label: "Expected close date", type: "DATE", set: true },
     { field: "closedAt", label: "Closed", type: "DATETIME", under: "stageId" },
+    { field: "stageSince", label: "In its stage since", type: "DATETIME", under: "stageId" },
+    { field: "stageOverdue", label: "Longer in its stage than allowed", type: "DROPDOWN", under: "stageId", choices: ["YES", "NO"], help: "Only for stages with a number of days set by an admin" },
     { field: "tags", label: "Tags", type: "TAGS" },
-    ...OWNER, ...DATES,
+    ...OWNER, ...DATES, LAST_ACTIVITY, NEXT_TASK,
   ],
   ACTIVITY: [
     { field: "typeId", label: "Activity type", type: "ACTIVITY_TYPE", required: true, set: true, help: "An id from list_activity_types" },
@@ -124,12 +133,13 @@ async function describeFields({ caller, reader }: ToolContext, kind: Kind, typeI
   const filterable = (key: string, label: string, contact: boolean) => readable(key, label) && !(contact && !caller.showContacts) && !isFieldHidden(user, permissions, key);
 
   const standard = STANDARD[kind]
+    .filter((entry) => !(entry.lead && isFieldHidden(caller.user, "leads", entry.lead)))
     .filter((entry) => !hiddenByRole(entry.field) && !(entry.under && hiddenByRole(entry.under)))
     .filter((entry) => entry.field !== "ownerTeamId" || canFilterByOwnerTeam(user))
     .map((entry) => compact({
       field: entry.field, label: entry.label, type: entry.type, choices: entry.choices, help: entry.help, required: entry.required ?? null,
-      canRead: readable(entry.field, entry.label), canChange: !!entry.set && mayWrite && own[entry.field] !== "readonly",
-      canFilter: filterable(entry.field, entry.label, entry.type === "PHONE" || entry.type === "EMAIL") && !(entry.under && isFieldHidden(user, permissions, entry.under)),
+      canRead: readable(entry.field, entry.label) && !(entry.lead && isFieldHidden(user, "leads", entry.lead)), canChange: !!entry.set && mayWrite && own[entry.field] !== "readonly",
+      canFilter: filterable(entry.field, entry.label, entry.type === "PHONE" || entry.type === "EMAIL") && !(entry.under && isFieldHidden(user, permissions, entry.under)) && !(entry.lead && isFieldHidden(user, "leads", entry.lead)),
     }));
   const custom = (await readCustomFields(reader, kind, type?.id ?? null))
     .filter((field) => !hiddenByRole(field.key))
@@ -165,7 +175,7 @@ export const referenceModule: McpModule = {
     defineTool({
       name: "list_opportunity_types",
       title: "List opportunity types and stages",
-      description: "The kinds of opportunities this workspace has, each with its stages in order. Stages that close an opportunity say whether it was won.",
+      description: "The kinds of opportunities this workspace has, each with its stages in order. Stages that close an opportunity say whether it was won. A stage may name the fields to fill in before an opportunity moves there (needsFirst), the reasons to choose from (reasons) and how many days one should stay (daysAllowed).",
       version: 1, level: "read", callers: EVERYONE, permission: { module: "opportunities", need: "read" },
       input: z.strictObject({}),
       async run({ reader }) {
@@ -176,7 +186,9 @@ export const referenceModule: McpModule = {
           data: {
             types: types.map((type: any) => compact({
               id: type.id, name: type.name, description: cut(type.description, 500), canCreate: canUseModule(user, "opportunities", "write") && templateAllows(user, "opportunities", "create", type.id),
-              stages: isFieldHidden(user, "opportunities", "stageId", type.id) ? null : type.stages.map((stage: any) => compact({ id: stage.id, name: stage.name, chance: stage.probability, closed: !!stage.isClosed, won: stage.isClosed ? !!stage.isWon : null })),
+              stages: isFieldHidden(user, "opportunities", "stageId", type.id) ? null : type.stages.map((stage: any) => compact({ id: stage.id, name: stage.name, chance: stage.probability, closed: !!stage.isClosed, won: stage.isClosed ? !!stage.isWon : null,
+                needsFirst: stage.rules.required.length ? stage.rules.required.map((field: string) => { const key = customKeyOf(field); return key ? `customFields.${key}` : field; }) : null,
+                reasons: stage.rules.reasons.length ? stage.rules.reasons : null, daysAllowed: stage.rules.days })),
             })),
           },
           count: 0,

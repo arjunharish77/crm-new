@@ -12,4 +12,10 @@ describe("applicationLinks", () => {
     expect(applicationLinks({ leadId: "l1", applicantName: null, opportunityId: null })).toEqual([{ label: "Lead", text: "Applicant", href: "/dashboard/leads/l1" }]);
     expect(applicationLinks({})).toEqual([]);
   });
+  it("a lead or opportunity this person can't open is said so, without a link", () => {
+    expect(applicationLinks({ leadId: "l1", applicantName: null, leadClosed: true, opportunityId: "o1", opportunityTitle: null, opportunityClosed: true })).toEqual([
+      { label: "Lead", text: "A lead you can't open", href: null },
+      { label: "Opportunity", text: "An opportunity you can't open", href: null },
+    ]);
+  });
 });

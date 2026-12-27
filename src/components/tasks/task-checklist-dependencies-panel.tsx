@@ -112,7 +112,7 @@ export function TaskParentAndBlockers({ task, candidates, loading, parentTaskId,
                     <SelectContent>
                         <SelectItem value={NO_PARENT}>No parent task</SelectItem>
                         {others.map((other) => <SelectItem key={other.id} value={other.id}>{other.title}</SelectItem>)}
-                        {!parentListed ? <SelectItem value={parentTaskId}>Current parent task</SelectItem> : null}
+                        {!parentListed ? <SelectItem value={parentTaskId}>{task.parentTask?.closed ? task.parentTask.title : "Current parent task"}</SelectItem> : null}
                     </SelectContent>
                 </Select>
             </div>

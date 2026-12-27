@@ -24,6 +24,19 @@ describe("audit entries in words", () => {
     expect(auditSentenceText("Ananya", row({ action: "COMMUNICATION_TEMPLATE_RENAMED", entityType: "COMMUNICATION_TEMPLATE", recordName: "Welcome" }))).toBe("Ananya renamed message template Welcome");
   });
 
+  it("says who joined or left a team, and opens Teams", () => {
+    const member = row({ action: "TEAM_MEMBER_ADDED", entityType: "TEAM_MEMBER", entityId: "u1", recordName: "Rahul Verma" });
+    expect(auditSentenceText("Ananya", member)).toBe("Ananya added team member Rahul Verma");
+    expect(auditSentenceText("Ananya", { ...member, action: "TEAM_MEMBER_REMOVED" })).toBe("Ananya removed team member Rahul Verma");
+    expect(auditHref(member, { isAdmin: true })).toBe("/dashboard/settings/access/teams");
+  });
+
+  it("says whose main team was changed, and opens Users", () => {
+    const moved = row({ action: "MAIN_TEAM_CHANGED", entityType: "USER", entityId: "u1", recordName: "Rahul Verma" });
+    expect(auditSentenceText("Ananya", moved)).toBe("Ananya changed the main team for Rahul Verma");
+    expect(auditHref(moved, { isAdmin: true })).toBe("/dashboard/settings/access/users");
+  });
+
   it("uses whole phrases for events, and never shows a raw value for an unknown one", () => {
     expect(auditSentenceText("Ananya", row({ action: "USER_INVITATION_CREATED", entityType: "USER", recordName: "Dev" }))).toBe("Ananya sent an invitation for Dev");
     expect(auditSentenceText("Ananya", row({ action: "SOME_NEW_THING", entityType: "ODD_RECORD", recordName: null }))).toBe("Ananya did “Some new thing” on odd record");

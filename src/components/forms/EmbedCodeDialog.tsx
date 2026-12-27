@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { cn } from '@/lib/utils';
+import { PASS_TAGS_CODE } from '@/lib/form-utm';
 
 interface EmbedCodeDialogProps {
     open: boolean;
@@ -51,9 +52,10 @@ export function EmbedCodeDialog({ open, onOpenChange, formId, formName }: EmbedC
     const javascriptCode = `<div id="crm-form-${formId}"></div>
 <script>
   (function() {
+    ${PASS_TAGS_CODE}
     var iframe = document.createElement('iframe');
     iframe.referrerPolicy = 'no-referrer-when-downgrade';
-    iframe.src = '${publicPath}';
+    iframe.src = '${publicPath}' + query;
     iframe.width = '100%';
     iframe.height = '600';
     iframe.frameBorder = '0';
@@ -70,7 +72,23 @@ export function EmbedCodeDialog({ open, onOpenChange, formId, formName }: EmbedC
 <?php
 function crm_form_shortcode($atts) {
     $atts = shortcode_atts(array('id' => ''), $atts);
-    return '<iframe src="${baseUrl}/f/' . $atts['id'] . '" width="100%" height="600" frameborder="0" referrerpolicy="no-referrer-when-downgrade" style="border: 1px solid #e5e7eb; border-radius: 8px;"></iframe>';
+    ob_start(); ?>
+    <div id="crm-form-<?php echo esc_attr($atts['id']); ?>"></div>
+    <script>
+      (function() {
+        ${PASS_TAGS_CODE}
+        var iframe = document.createElement('iframe');
+        iframe.referrerPolicy = 'no-referrer-when-downgrade';
+        iframe.src = '${baseUrl}/f/<?php echo rawurlencode($atts['id']); ?>' + query;
+        iframe.width = '100%';
+        iframe.height = '600';
+        iframe.frameBorder = '0';
+        iframe.style.border = '1px solid #e5e7eb';
+        iframe.style.borderRadius = '8px';
+        document.getElementById('crm-form-<?php echo esc_attr($atts['id']); ?>').appendChild(iframe);
+      })();
+    </script>
+    <?php return ob_get_clean();
 }
 add_shortcode('crm_form', 'crm_form_shortcode');
 ?>`;
@@ -112,7 +130,7 @@ add_shortcode('crm_form', 'crm_form_shortcode');
 
                 <TabsContent value="iframe">
                     <p className="text-sm text-muted-foreground">
-                        Simple iframe embed - works on any HTML page.
+                        Works on any web page. Some browsers, such as Safari, hide the page&apos;s advert tags from a form added this way: use the JavaScript or WordPress code when you run adverts.
                     </p>
                     <CodeBlock code={iframeCode} />
                     <Button onClick={() => copyToClipboard(iframeCode, 'iframe')}>
@@ -123,7 +141,7 @@ add_shortcode('crm_form', 'crm_form_shortcode');
 
                 <TabsContent value="javascript">
                     <p className="text-sm text-muted-foreground">
-                        JavaScript version - dynamically creates the iframe for better control.
+                        Adds the form with a small script, which also passes on the advert tags of the page, so you see which advert each lead came from.
                     </p>
                     <CodeBlock code={javascriptCode} />
                     <Button onClick={() => copyToClipboard(javascriptCode, 'javascript')}>
@@ -134,7 +152,7 @@ add_shortcode('crm_form', 'crm_form_shortcode');
 
                 <TabsContent value="wordpress">
                     <p className="text-sm text-muted-foreground">
-                        WordPress shortcode setup. Add the PHP code to your theme&apos;s functions.php first.
+                        Add the PHP code to your theme&apos;s functions.php first, then the shortcode to a page. It passes on the page&apos;s advert tags too.
                     </p>
                     <CodeBlock code={wordpressCode} />
                     <Button onClick={() => copyToClipboard(wordpressCode, 'wordpress')}>
@@ -169,7 +187,7 @@ add_shortcode('crm_form', 'crm_form_shortcode');
                 <AlertDescription>
                     <ul className={cn('list-disc pl-4')}>
                         <li>Adjust width and height values to fit your container</li>
-                        <li>Add UTM parameters to the URL for better tracking</li>
+                        <li>Advert tags (utm_source, utm_medium, utm_campaign) on your page or on the form&apos;s link are saved with each submission. Google, Facebook, Bing, LinkedIn and TikTok adverts are recognised without them.</li>
                         <li>Submissions will appear instantly in your dashboard</li>
                     </ul>
                 </AlertDescription>

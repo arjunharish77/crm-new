@@ -70,9 +70,10 @@ async function main() {
     const bounds = await dialog.boundingBox();
     assert.ok(bounds && bounds.x >= 15 && bounds.x + bounds.width <= 376 && bounds.y >= 15 && bounds.y + bounds.height <= 653);
     await page.screenshot({ path: path.join(output, 'permission-template-dialog.png') });
-    await page.keyboard.press('Escape'); // this window closes without asking, unlike the others
+    await page.keyboard.press('Escape');
+    await discardChanges(page); // asks like the other windows (since 27 Dec 2026)
     await dialog.waitFor({ state: 'detached' });
-    results.push({ scenario: 'Permission scope switch preserves draft; dialog fits; Escape closes', result: 'passed', fixture: false });
+    results.push({ scenario: 'Permission scope switch preserves draft; dialog fits; Escape asks before the draft is discarded', result: 'passed', fixture: false });
     await page.close();
     // Unavailable policy data must never turn into editable default policies.
     const failed = await context.newPage();

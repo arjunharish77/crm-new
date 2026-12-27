@@ -10,7 +10,7 @@ import { readDesign } from "@/lib/server/designed-reports/read";
 import type { McpCaller } from "@/lib/server/mcp/access";
 import { closedFieldsOf } from "@/lib/server/mcp/designed-reports";
 import { answerTable, columnRule, customFieldNames, tableRoom } from "@/lib/server/mcp/table-answer";
-import { isReportOfHiddenField, LEFT_OUT_REPORTS, reportRefusal } from "@/lib/server/mcp/reports";
+import { LEFT_OUT_REPORTS, reportRefusal } from "@/lib/server/mcp/reports";
 import { getMetricForTenant } from "@/lib/server/metrics";
 import { AccessDeniedError, ModuleAccessError } from "@/lib/server/module-access-error";
 import type { ReportFilters } from "@/lib/server/report-scope";
@@ -46,7 +46,7 @@ async function widgetCheck(caller: McpCaller, user: User, widget: Row): Promise<
     const key = String(config.reportKey);
     if (Object.hasOwn(LEFT_OUT_REPORTS, key)) return { ...open, closed: NOT_FOR_AI };
     if (key === "predictive_scoring") return { ...open, closed: ["recordScore", "lead", "opportunity"].every((object) => datasetStatus(user, object) === "open") ? null : DENIED };
-    if (reportStatus(user, key) !== "open" || isReportOfHiddenField(user, key)) return { ...open, closed: DENIED };
+    if (reportStatus(user, key) !== "open") return { ...open, closed: DENIED };
     if (/partner|payout|commission/i.test(JSON.stringify([config.metric, config.segment, config.dimension, config.groupBy]))) return { ...open, closed: NOT_FOR_AI };
     return open;
   }
@@ -92,7 +92,7 @@ async function widgetAnswer(caller: McpCaller, user: User, widget: Row, filters:
   // Suggestions are about one lead or opportunity each: only those this account can open.
   if (widget.type === "NBA" && Array.isArray(data)) data = data.filter((item) => item.recordName !== "Unknown record" && datasetStatus(user, item.recordType === "OPPORTUNITY" ? "opportunity" : "lead") === "open");
   const printed = printedWidget({ title: widget.title, type: widget.type, config: widget.config, data }, timeZone, statusName && isLeadStatusWidget(widget as any) ? statusName : undefined);
-  const notes = [unfilteredNote(widget as any, { dates: !!(filters.from || filters.to), people: !!(filters.ownerIds || filters.teamId) }), widgetLimitNote(widget.type, data)].filter((note): note is string => !!note);
+  const notes = [unfilteredNote(widget as any, { dates: !!(filters.from || filters.to), people: !!(filters.ownerIds || filters.teamId) }, user), widgetLimitNote(widget.type, data)].filter((note): note is string => !!note);
   if ("text" in printed) return { ...base, value: printed.text, ...(notes.length ? { note: `${notes.join(". ")}.` } : {}), records: 0 };
   // Lists can hold a contact under its column; the other kinds hold counts.
   const table = answerTable(caller, printed.columns.map((label, index) => ({ label, isFigure: !record && widget.type !== "TABLE" && index > 0 })), printed.rows, tableRoom(12_000), 50);

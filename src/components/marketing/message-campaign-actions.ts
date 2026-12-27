@@ -36,7 +36,7 @@ const OPTIONS: Record<string, MessageCampaignActionOption[]> = {
     ],
 };
 
-export type MessageCampaignState = { status: string; createdBy?: string | null; submittedBy?: string | null };
+export type MessageCampaignState = { status: string; createdBy?: string | null; submittedBy?: string | null; launchState?: { hold?: { reason?: string | null } | null } | null };
 
 /** The author and the person who asked for approval can't decide it (no self-approval). */
 export function isOwnReview(campaign: MessageCampaignState, userId: string | null | undefined): boolean {
@@ -45,7 +45,10 @@ export function isOwnReview(campaign: MessageCampaignState, userId: string | nul
 
 export function messageCampaignActions(campaign: MessageCampaignState, userId: string | null | undefined): MessageCampaignActionOption[] {
     const options = OPTIONS[campaign.status] ?? [];
-    return isOwnReview(campaign, userId) ? options.filter((option) => option.action === "withdraw") : options;
+    if (isOwnReview(campaign, userId)) return options.filter((option) => option.action === "withdraw");
+    // A rejected template never sends and a started campaign can't change it, so there is nothing to resume.
+    if (campaign.launchState?.hold?.reason === "TEMPLATE_REJECTED") return options.filter((option) => option.action !== "resume");
+    return options;
 }
 
 /** Once a campaign has started, what it sends can't change. */

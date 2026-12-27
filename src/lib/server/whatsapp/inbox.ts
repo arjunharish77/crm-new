@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { Queryable } from "@/lib/db/query";
 import { FieldRuleError } from "@/lib/field-rules";
-import { canUseModule } from "@/lib/module-access";
 import { isPartnerUser } from "@/lib/navigation-access";
 import { templateAllows } from "@/lib/template-actions";
 import { INBOX_VIEWS, defaultInboxView, inboxViewsFor, type AssignResult, type ChatAssignment, type InboxChat, type InboxCounts, type InboxOptions, type InboxPage, type InboxPerson, type InboxView } from "@/lib/whatsapp/inbox";
@@ -14,18 +13,20 @@ import { recordRealtimeRef } from "@/lib/server/realtime-record-refs";
 import { isFieldHidden } from "@/lib/server/record-privacy";
 import { recordAccessLevel, reportingLineSql, usesHierarchy } from "@/lib/server/record-scope";
 import { assertCanChangeOwner, assertLeadAction } from "@/lib/server/template-access";
-import { chatScopeSql, inTenant, LIVE_LEAD_SQL, requireWhatsApp, WhatsAppError, type WhatsAppUser } from "@/lib/server/whatsapp/access";
+import { chatScopeSql, closedLeads, inTenant, leadOpenSql, LIVE_LEAD_SQL, mayUseWhatsApp, opensEveryLead, requireWhatsApp, usesLeads, WhatsAppError, type WhatsAppUser } from "@/lib/server/whatsapp/access";
 import { numbersForPerson } from "@/lib/server/whatsapp/numbers";
 import { parseInput } from "@/lib/server/whatsapp/connections";
-import { addChatSearch, CHAT_COLUMNS, chatView, mineSql, PREVIEW_COLUMNS, PREVIEW_JOIN, requireChat, unreadSql, type ChatListRow } from "@/lib/server/whatsapp/conversations";
+import { addChatSearch, CHAT_COLUMNS, chatView, closedLeadFields, mineSql, PREVIEW_COLUMNS, PREVIEW_JOIN, requireChat, unreadSql, type ChatListRow } from "@/lib/server/whatsapp/conversations";
 import { chatRecipients, leadsWithPhone, linkLead, signalChat } from "@/lib/server/whatsapp/store";
 import { WAITING_SINCE_SQL, WAITING_SQL } from "@/lib/server/whatsapp/waiting";
 
 // The WhatsApp inbox page (owner decision W10, 25 Dec 2026). A chat is always its lead's owner's: there
 // is no second kind of assignee. Who may open a chat is decided where it always was (chatScopeSql: as
-// visible as its lead), and "mine" and "unread" are the corner window's own rules (mineSql, unreadSql).
+// visible as its lead or an opportunity of it), and "mine" and "unread" are the corner window's own rules (mineSql, unreadSql).
 // This file adds the lists a team needs, their counts, and assigning a chat, which changes the lead's
-// owner through the normal owner change.
+// owner through the normal owner change. For a chat whose lead is closed to the person (they have it through
+// an opportunity; owner decision, 27 Dec 2026) no list, filter or answer here says who owns the lead, and
+// assigning it is refused.
 
 const PAGE = 30;
 const MAX_PAGE = 200;
@@ -42,7 +43,7 @@ const NO_REASON = "No reason given";
 
 const adminOf = (user: WhatsAppUser) => user.isTenantAdmin === true || user.isPlatformAdmin === true;
 /** Sees every lead, and so also the chats that aren't leads yet (the rule chatScopeSql applies). */
-const seesEverything = (user: WhatsAppUser) => adminOf(user) || recordAccessLevel(user as never) === "ALL";
+const seesEverything = (user: WhatsAppUser) => usesLeads(user, "read") && (adminOf(user) || recordAccessLevel(user as never) === "ALL");
 
 // Waiting for a reply, and since when: the chat's own "waitingSince", kept by syncWaiting. Only a person's
 // reply that didn't fail is an answer; the rule is stated once, in src/lib/server/whatsapp/waiting.ts
@@ -81,7 +82,7 @@ function teamOwnerSql(user: WhatsAppUser, values: unknown[], alias: string): str
  * two together).
  */
 export function inboxScopeSql(user: WhatsAppUser, values: unknown[]): string | null {
-  return recordAccessLevel(user as never) === "ALL" ? null : chatScopeSql(user, values);
+  return opensEveryLead(user) ? null : chatScopeSql(user, values);
 }
 
 function viewSql(user: WhatsAppUser, values: unknown[], view: InboxView): string[] {
@@ -99,6 +100,8 @@ function baseWhere(user: WhatsAppUser, values: unknown[], filter: { owner?: stri
   const where = [`c."tenantId" = $1`, ...(scope ? [scope] : []), `c."lastMessageAt" is not null`];
   // Someone who may not see who owns a lead can't narrow by owner or team either.
   const ownerHidden = isFieldHidden(user as never, "leads", "ownerId");
+  // Nor can they find out who owns a lead that is closed to them.
+  if ((filter.owner || filter.team) && !ownerHidden && !opensEveryLead(user)) where.push(leadOpenSql(user, values));
   if (filter.owner && !ownerHidden) {
     values.push(filter.owner);
     where.push(`exists (select 1 from "Lead" f where f.id = c."leadId" and f."tenantId" = $1 and f."deletedAt" is null and f."ownerId" = $${values.length})`);
@@ -138,7 +141,7 @@ export async function listInbox(user: WhatsAppUser, input: unknown): Promise<Inb
     const hidePhone = isLeadPhoneHiddenFor(user as never);
     const values: unknown[] = [tenantId, user.id];
     const where = [...baseWhere(user, values, filter), ...viewSql(user, values, filter.view)];
-    addChatSearch(where, values, filter.search, hidePhone, isFieldHidden(user as never, "leads", "name"));
+    addChatSearch(where, values, user, filter.search);
     const from = `public."WhatsAppConversation" c ${filter.search ? LEAD_JOIN : ""} where ${where.join(" and ")}`;
     const waiting = filter.view === "WAITING";
     let after = "";
@@ -153,7 +156,7 @@ export async function listInbox(user: WhatsAppUser, input: unknown): Promise<Inb
       : `select c.id, c."lastMessageAt" as k from ${from} ${after} order by c."lastMessageAt" desc nulls last, c.id desc limit ${filter.limit + 1}`;
     const rows = (await tx.query<InboxRow>(
       `with page as materialized (${page})
-       select ${CHAT_COLUMNS}, ld.name as "leadName", ow.name as "ownerName", ld."ownerId" as "ownerId", n."displayPhone" as "numberPhone", n."verifiedName" as "numberName",
+       select ${CHAT_COLUMNS}, ${leadOpenSql(user, values)} as "leadOpen", ld.name as "leadName", ow.name as "ownerName", ld."ownerId" as "ownerId", n."displayPhone" as "numberPhone", n."verifiedName" as "numberName",
               (${unreadSql(user, 2)} and ${mineSql(user, 2)}) as unread, ${mineSql(user, 2)} as mine, ${OWNER_SEEN_SQL} as "ownerSeen",
               ${WAITING_SINCE_SQL} as "waitingSince", to_char(p.k at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "cursorAt",
               ${PREVIEW_COLUMNS}
@@ -164,11 +167,12 @@ export async function listInbox(user: WhatsAppUser, input: unknown): Promise<Inb
     const shown = rows.slice(0, filter.limit);
     const last = shown.at(-1);
     const ownerHidden = isFieldHidden(user as never, "leads", "ownerId");
+    const closed = await closedLeads(tx, user, shown);
     return {
       view: filter.view,
       chats: shown.map((row): InboxChat => ({
-        ...(chatView(user, row, hidePhone, settings.phoneDisplayFormat) as unknown as InboxChat),
-        ownerId: ownerHidden ? null : row.ownerId, mine: row.mine, ownerSeen: row.ownerSeen, waitingSince: row.waitingSince ? row.waitingSince.toISOString() : null,
+        ...(chatView(user, row, hidePhone, settings.phoneDisplayFormat, closed) as unknown as InboxChat),
+        ownerId: ownerHidden || closed.has(row.leadId ?? "") ? null : row.ownerId, mine: row.mine, ownerSeen: closed.has(row.leadId ?? "") ? null : row.ownerSeen, waitingSince: row.waitingSince ? row.waitingSince.toISOString() : null,
       })),
       hasMore: rows.length > filter.limit, next: rows.length > filter.limit && last ? JSON.stringify([last.cursorAt, last.id]) : null,
       refs: { inbox: recordRealtimeRef(tenantId, "WHATSAPP", "inbox"), mine: recordRealtimeRef(tenantId, "WHATSAPP", `user:${user.id}`) },
@@ -218,7 +222,7 @@ async function inboxPerson(tx: Queryable, user: WhatsAppUser, tenantId: string):
 
 /** May change a lead's owner: the rule of the lead page's own owner change. Partner logins never assign. */
 async function mayAssign(user: WhatsAppUser): Promise<boolean> {
-  if (isPartnerUser(user as never) || !canUseModule(user as never, "leads", "write")) return false;
+  if (isPartnerUser(user as never) || !usesLeads(user, "write")) return false;
   return assertCanChangeOwner(user as never, "LEAD", []).then(() => true, () => false);
 }
 
@@ -227,9 +231,10 @@ export async function inboxOptions(user: WhatsAppUser): Promise<InboxOptions> {
   return inTenant(user, async (tx) => {
     const tenantId = await requireWhatsApp(tx, user, "read");
     const person = await inboxPerson(tx, user, tenantId);
-    const canSend = canUseModule(user as never, "leads", "write");
+    const canUseLeads = usesLeads(user, "write");
     const values: unknown[] = [tenantId];
-    const scope = inboxScopeSql(user, values) ?? "true";
+    // Only of the leads they can open themselves; a chat they have through an opportunity names no owner.
+    const scope = leadOpenSql(user, values);
     // Owners of the chats this person may open: the filter never offers a name they couldn't see on a chat.
     const ownersHidden = isFieldHidden(user as never, "leads", "ownerId");
     const owners = ownersHidden ? [] : (await tx.query<{ id: string; name: string | null; teamId: string | null }>(
@@ -248,8 +253,8 @@ export async function inboxOptions(user: WhatsAppUser): Promise<InboxOptions> {
     return {
       me: user.id, views: inboxViewsFor(person), defaultView: defaultInboxView(person),
       owners: owners.map((owner) => ({ id: owner.id, name: owner.name ?? "Someone", teamId: owner.teamId })), teams, ownersHidden, numbers, sendFrom,
-      canSend, canAssign: await mayAssign(user),
-      canAddLead: canSend && !isPartnerUser(user as never) && templateAllows(user as never, "leads", "create"),
+      canSend: mayUseWhatsApp(user, "write", true), canUseLeads, canAssign: await mayAssign(user),
+      canAddLead: canUseLeads && !isPartnerUser(user as never) && templateAllows(user as never, "leads", "create"),
     };
   });
 }
@@ -268,6 +273,8 @@ export async function chatAssignment(user: WhatsAppUser, chatId: string): Promis
     const conversation = await requireChat(tx, user, chatId);
     const ref = recordRealtimeRef(tenantId, "WHATSAPP", chatId);
     if (!conversation.leadId) return { ref, leadId: null, owner: null, pending: null };
+    const closed = (await closedLeads(tx, user, [conversation])).get(conversation.leadId);
+    if (closed) return { ref, leadId: conversation.leadId, ...closedLeadFields(user, closed), owner: null, pending: null };
     const ownerHidden = isFieldHidden(user as never, "leads", "ownerId");
     const owner = (await tx.query<{ id: string | null; name: string | null }>(
       `select l."ownerId" as id, u.name from "Lead" l left join "User" u on u.id = l."ownerId" and u."tenantId" = $1 where l."tenantId" = $1 and l.id = $2`, [tenantId, conversation.leadId])).rows[0];
@@ -295,6 +302,7 @@ export async function assignChat(user: WhatsAppUser, chatId: string, input: unkn
     if (isPartnerUser(user as never)) throw new WhatsAppError("NOT_ALLOWED");
     const conversation = await requireChat(tx, user, chatId);
     if (!conversation.leadId) throw new WhatsAppError("CHAT_NOT_A_LEAD");
+    if (conversation.leadOpen === false) throw new WhatsAppError("LEAD_CLOSED");
     // Edit rights on the lead and an Owner field that isn't read-only or hidden, as on the lead itself.
     await assertCanChangeOwner(user as never, "LEAD", [conversation.leadId]);
     const target = (await tx.query<{ id: string; name: string | null }>(
@@ -358,7 +366,7 @@ export async function addLeadFromChat(user: WhatsAppUser, chatId: string, input:
   const afterCommit: Array<() => Promise<unknown>> = [];
   const created = await inTenant(user, async (tx) => {
     const tenantId = await requireWhatsApp(tx, user, "write");
-    if (isPartnerUser(user as never)) throw new WhatsAppError("NOT_ALLOWED");
+    if (isPartnerUser(user as never) || !usesLeads(user, "write")) throw new WhatsAppError("NOT_ALLOWED");
     assertLeadAction(user as never, "create");
     // Locked, so two clicks make one lead.
     const conversation = await requireChat(tx, user, chatId, true);

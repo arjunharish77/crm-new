@@ -31,12 +31,14 @@ import { buildLeadWhere, listLeadIdsForTenant } from "@/lib/repositories/leads-p
 import { buildWhere as buildOpportunityWhere, listOpportunityIdsForTenant, listOpportunityTypesForTenant } from "@/lib/repositories/opportunities-postgres";
 import { writeAuditRow } from "@/lib/server/audit-write";
 import { updateLeadForTenant, updateOpportunityForTenant } from "@/lib/server/crm";
-import { getTenantTimeZone } from "@/lib/server/date-format";
+import { getTenantTimeZone, isWallClockText } from "@/lib/server/date-format";
 import { fieldRuleModeFor } from "@/lib/server/field-rules";
 import { errorDetail, logEvent } from "@/lib/server/logger";
 import { AccessDeniedError } from "@/lib/server/module-access-error";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { isFieldHidden } from "@/lib/server/record-privacy";
+import { customFieldsForRules, missingStageFields, needsFirst } from "@/lib/server/stage-rules";
+import { matchStageReason, readStageRules, type StageRules } from "@/lib/stage-rules";
 import { templateAllows } from "@/lib/template-actions";
 
 // The signed-in person, as the routes pass it on (the same object the record updates take).
@@ -187,7 +189,7 @@ type Change = {
   valueLabel: string;
   /** What the update is sent (a custom value goes as it was entered, like the edit form's). */
   send: unknown;
-  stage: { typeId: string; isClosed: boolean } | null;
+  stage: { typeId: string; name: string; isClosed: boolean; rules: StageRules; custom: Awaited<ReturnType<typeof customFieldsForRules>> } | null;
 };
 
 /** The new value, checked once for the whole request. */
@@ -208,7 +210,7 @@ async function prepareChange(user: BulkUser, ref: FieldRef, raw: unknown): Promi
     if (options.length && chosen.some((item) => matchOptionValue(options, item) === null)) throw new BulkFieldError(400, `Choose one of the choices of ${ref.label}.`);
     let value: unknown;
     try {
-      value = customValueAsStored(definition, raw, { phoneCountry: ref.input === "PHONE" ? await getTenantPhoneCountry(tenantId) : undefined });
+      value = customValueAsStored(definition, raw, { phoneCountry: ref.input === "PHONE" ? await getTenantPhoneCountry(tenantId) : undefined, timeZone: isWallClockText(raw) ? await getTenantTimeZone(tenantId) : undefined });
     } catch (error) {
       if (error instanceof PhoneValidationError) throw new BulkFieldError(400, error.message);
       throw new BulkFieldError(400, `That isn't a value ${ref.label} can hold.`);
@@ -230,12 +232,14 @@ async function prepareChange(user: BulkUser, ref: FieldRef, raw: unknown): Promi
     return { ref, value: match.key, valueLabel: match.label, send: match.key, stage: null };
   }
   if (ref.input === "STAGE") {
-    const stage = await queryOne<{ id: string; name: string; typeId: string; isClosed: boolean }>(
-      `select id, name, "opportunityTypeId" as "typeId", "isClosed" from "StageDefinition" where "tenantId" = $1 and id = $2 and "archivedAt" is null limit 1`,
+    const stage = await queryOne<{ id: string; name: string; typeId: string; isClosed: boolean; rules: unknown }>(
+      `select id, name, "opportunityTypeId" as "typeId", "isClosed", rules from "StageDefinition" where "tenantId" = $1 and id = $2 and "archivedAt" is null limit 1`,
       [tenantId, String(raw)],
     );
     if (!stage) throw new BulkFieldError(400, "Choose a stage from the list.");
-    return { ref, value: stage.id, valueLabel: stage.name, send: stage.id, stage: { typeId: stage.typeId, isClosed: stage.isClosed } };
+    const rules = readStageRules(stage.rules);
+    const custom = await customFieldsForRules(tenantId, rules, stage.typeId);
+    return { ref, value: stage.id, valueLabel: stage.name, send: stage.id, stage: { typeId: stage.typeId, name: stage.name, isClosed: stage.isClosed, rules, custom } };
   }
   if (ref.input === "PRIORITY") {
     const priority = String(raw).trim().toUpperCase();
@@ -352,7 +356,7 @@ class TypeCache {
     const context = { now: this.now, timeZone: this.timeZone };
     const message = blank(value) ? undefined : checkRecordValues({ fields: type.fields, next: { [name]: value }, current: stored ?? {}, raw: { [name]: sent }, hiddenKeys: type.mode.hiddenKeys, ...context })[name];
     if (message) {
-      const ownRule = fieldValueProblem(field, fieldRuleKind(field.type) === "date" ? sent : value, context);
+      const ownRule = fieldValueProblem(field, String(field.type).toUpperCase() === "DATE" ? sent : value, context);
       return { kind: ownRule ? "rule" : "parent", message };
     }
     // Changing this dropdown alone would leave a dropdown that depends on it with a choice that
@@ -374,6 +378,12 @@ type Judged = { id: string; name: string | null; facts: BulkRecordFacts };
 async function judge(user: BulkUser, ref: FieldRef, ids: string[], change: Change | null, types = new TypeCache(user, ref)): Promise<Judged[]> {
   const loaded = await loadRecords(user, ref, ids);
   const judged: Judged[] = [];
+  const stage = change?.stage?.rules.required.length ? change.stage : null;
+  const dealValues = stage?.custom.length && loaded.rows.size ? await loadCustomFieldValues(requireTenant(user), "OPPORTUNITY", [...loaded.rows.keys()]) : null;
+  const stageProblem = (row: RecordRow) => {
+    const missing = stage && stage.typeId === row.typeId ? missingStageFields(user, stage.rules, stage.custom, { ...row, opportunityTypeId: stage.typeId, customFields: dealValues?.get(row.id) ?? {} }) : [];
+    return stage && missing.length ? { kind: "stage" as const, message: needsFirst(stage.name, missing) } : null;
+  };
   for (const id of ids) {
     const row = loaded.rows.get(id);
     if (!row) {
@@ -394,7 +404,7 @@ async function judge(user: BulkUser, ref: FieldRef, ids: string[], change: Chang
         onType: type.onType,
         stageFits: !change?.stage || change.stage.typeId === row.typeId,
         current,
-        ruleProblem: change && open ? await types.ruleProblem(type, change.value, change.send, loaded.custom?.get(id)) : null,
+        ruleProblem: change && open ? stageProblem(row) ?? await types.ruleProblem(type, change.value, change.send, loaded.custom?.get(id)) : null,
       },
     });
   }
@@ -447,7 +457,7 @@ export async function listBulkFieldChoices(user: BulkUser, module: BulkFieldModu
       // A stage belongs to one type: offered once the list shows one type.
       if (!typeId) continue;
       const type = (await listOpportunityTypesForTenant(user as never)).find((item: { id: string }) => item.id === typeId);
-      choice.options = (type?.stages ?? []).map((stage: { id: string; name: string; isClosed: boolean }) => ({ value: stage.id, label: stage.name, closed: !!stage.isClosed }));
+      choice.options = (type?.stages ?? []).map((stage: { id: string; name: string; isClosed: boolean; rules?: unknown }) => ({ value: stage.id, label: stage.name, closed: !!stage.isClosed, reasons: readStageRules(stage.rules).reasons }));
       if (!choice.options?.length) continue;
     }
     choices.push(choice);
@@ -523,17 +533,17 @@ async function stageInUse(tenantId: string, stageId: unknown): Promise<boolean> 
  * A parent dropdown changed alone is held to answer 32 (`holdPairs`): refused when the record's dependent
  * choice wouldn't belong any more. `quiet`: without automations, webhooks and connected-app events.
  */
-async function writeOne(user: BulkUser, ref: FieldRef, id: string, value: unknown, note: string | null, quiet: boolean): Promise<{ reason: BulkRefusal; detail?: string } | null> {
+async function writeOne(user: BulkUser, ref: FieldRef, id: string, value: unknown, note: string | null, quiet: boolean, undo = false): Promise<{ reason: BulkRefusal; detail?: string } | null> {
   try {
     const payload: Record<string, unknown> = ref.definition ? { customFields: { [ref.name]: value } } : { [ref.name]: value, ...(note ? { stageChangeNote: note } : {}) };
-    const options = { holdPairs: true, ...(quiet ? { quiet: true } : {}) };
+    const options = { holdPairs: true, ...(quiet ? { quiet: true } : {}), ...(undo || ref.input !== "STAGE" ? {} : { stageRules: true }) };
     const saved = ref.module === "LEAD" ? await updateLeadForTenant(user as never, id, payload, options) : await updateOpportunityForTenant(user as never, id, payload, options);
     return saved ? null : { reason: "GONE" };
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     // The module was switched off meanwhile: the whole request stops.
     if (message.startsWith("FEATURE_DISABLED")) throw error;
-    if (error instanceof FieldRuleError) return { reason: error.leftBehind.length ? "CHILD_LEFT_BEHIND" : "FIELD_RULE", detail: error.message };
+    if (error instanceof FieldRuleError) return { reason: error.leftBehind.length ? "CHILD_LEFT_BEHIND" : ref.input === "STAGE" ? "STAGE_FIELDS" : "FIELD_RULE", detail: error.message };
     if (error instanceof AccessDeniedError) return { reason: "NOT_YOURS" };
     if (message === "LEAD_STATUS_UNKNOWN") return { reason: "STATUS_GONE" };
     if (message.startsWith("DUPLICATE_RULE_BLOCK")) return { reason: "DUPLICATE" };
@@ -576,6 +586,9 @@ export async function applyBulkFieldUpdate(
   const ids = cleanIds(input.ids, BULK_FIELD_REQUEST_MAX, BULK_NOUNS[input.module]);
   const entityType = BULK_RUN_ENTITY[input.module];
   const note = typeof input.note === "string" && input.note.trim() ? input.note.trim().slice(0, 1000) : null;
+
+  const reasons = change.stage?.rules.reasons ?? [];
+  if (reasons.length && !matchStageReason(reasons, note)) throw new BulkFieldError(400, `Choose why they move to ${change.valueLabel}: ${reasons.join(", ")}.`);
 
   let runId: string = randomUUID();
   if (input.runId !== undefined && input.runId !== null) {
@@ -665,7 +678,7 @@ export async function listBulkChanges(user: BulkUser, module: BulkFieldModule): 
         order by min(a."createdAt") desc
         limit 50
      )
-     select a.id, a."entityId" as "runId", a.action, a."userId", coalesce(nullif(u.name, ''), u.email) as "userName", a."createdAt", a.after - 'records' - 'again' as after
+     select a.id, a."entityId" as "runId", a.action, a."userId", coalesce(nullif(btrim(u.name), ''), case when u.id is not null then 'No name' end) as "userName", a."createdAt", a.after - 'records' - 'again' as after
        from "AuditLog" a
        join runs r on r.id = a."entityId"
        left join "User" u on u.id = a."userId" and u."tenantId" = a."tenantId"
@@ -789,7 +802,7 @@ export async function undoBulkChange(user: BulkUser, module: BulkFieldModule, ru
       // The normal update takes any stage id: one removed since must not come back.
       else if (ref.input === "STAGE" && !(await stageInUse(tenantId, decision.to))) refused.push({ reason: "STAGE_GONE", name });
       else {
-        const failure = await writeOne(user, ref, record.id, decision.to, ref.input === "STAGE" ? "Bulk change undone" : null, quiet);
+        const failure = await writeOne(user, ref, record.id, decision.to, ref.input === "STAGE" ? "Bulk change undone" : null, quiet, true);
         if (!failure) result.restored += 1;
         else if (failure.reason === "GONE") result.gone += 1;
         else refused.push({ ...failure, name });

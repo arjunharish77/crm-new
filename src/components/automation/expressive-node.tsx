@@ -41,6 +41,7 @@ const ICONS: Record<string, any> = {
     distribute_opportunity: GitBranch,
     assign_owner: User,
     change_stage: Database,
+    change_application_stage: Database,
     notify_user: Bell,
     remove_tag: MinusCircle,
     increment_score: Database,
@@ -52,7 +53,7 @@ const ICONS: Record<string, any> = {
 
 function fieldText(value: unknown) {
     return String(value || "")
-        .replace(/^(lead|opportunity|activity)\./, "")
+        .replace(/^(lead|opportunity|activity|application)\./, "")
         .replace(/([A-Z])/g, " $1")
         .replace(/_/g, " ")
         .replace(/^./, (letter) => letter.toUpperCase());
@@ -88,6 +89,7 @@ function summarizeNode(data: Record<string, any>) {
 
     if (data.type === "assign_owner") return data.ownerName ? `Assign to ${data.ownerName}` : "Select owner";
     if (data.type === "change_stage") return data.stageName ? `Move to ${data.stageName}` : "Select stage";
+    if (data.type === "change_application_stage") return data.stageName ? `Move to ${data.stageName}` : "Select stage";
     if (data.type === "wait") return data.duration ? `Wait ${data.duration} ${data.unit || "minutes"}` : "Configure wait time";
     if (data.type === "notify_user") return data.title || "Configure notification";
     if (data.type === "webhook") return data.url || "Configure webhook";

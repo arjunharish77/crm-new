@@ -8,6 +8,7 @@ import { EmptyState } from "@/components/common/empty-state";
 import { ErrorState } from "@/components/common/error-state";
 import { Section } from "@/components/common/section";
 import { StatusBadge } from "@/components/common/status-badge";
+import { BlockedNumbers } from "@/components/communications/blocked-numbers";
 import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 import { RowActionsMenu, type RowAction } from "@/components/communications/shared/row-actions-menu";
 import { PageHeader } from "@/components/layout/page-header";
@@ -196,6 +197,7 @@ export default function WhatsAppSettingsPage() {
                 { id: "templates", label: "Templates", content: chatOn ? templateList : <PartOff title="Message templates for chats" description="Write WhatsApp templates here, send them to Meta for approval, and choose what fills their blanks." /> },
                 { id: "unknown-numbers", label: "Chat rules", content: chatOn ? <div className="space-y-4">{unknownNumbers}{partnerLogins}</div> : <PartOff title="Rules for chats" description="Choose what happens when an unknown number writes to you, and whether partner logins can chat with their own leads." /> },
                 { id: "connection-log", label: "Connection log", content: chatOn ? <WhatsAppConnectionLog /> : <PartOff title="What Meta sent, and the connection's health" description="See the events Meta sends to your WhatsApp account, whether each was processed, and when the connection stopped or started working." /> },
+                { id: "blocked", label: "Blocked numbers", content: <BlockedNumbers channel="WHATSAPP" /> },
                 { id: "campaigns", label: "Campaign provider", content: campaignProvider },
             ]} />
             {editing ? <ConnectDialog connection={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={(next) => { setEditing(null); setWebhook(next); toast.success(next ? "Account connected" : "Account saved"); void load(); }} /> : null}

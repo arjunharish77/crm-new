@@ -23,7 +23,7 @@ const day = (value: unknown) => (value instanceof Date ? [value.getFullYear(), v
 
 function applicationShape(row: Row) {
   return compact({
-    id: row.id, number: row.applicationNumber, applicant: row.leadClosed ? null : named(row.leadId, row.applicantName), opportunity: row.opportunityClosed ? null : named(row.opportunityId, row.opportunityTitle),
+    id: row.id, number: row.applicationNumber, applicant: row.leadClosed ? (row.applicantName ? { name: row.applicantName } : null) : named(row.leadId, row.applicantName), opportunity: row.opportunityClosed ? null : named(row.opportunityId, row.opportunityTitle),
     program: named(row.programId, row.programName), university: row.universityName, course: row.courseName, intake: row.intakeName, stage: named(row.stageId, row.stageName),
     owner: person(row.ownerId, row.ownerName), createdAt: row.createdAt, url: recordLink("application", row.id),
   });

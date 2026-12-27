@@ -226,3 +226,27 @@ describe("the rules by themselves", () => {
     expect(HIDDEN_PART_NOTE).toBe("Part of this message is hidden from you.");
   });
 });
+
+// Owner decision, 27 Dec 2026: someone who has the chat through an opportunity and can't open its lead.
+describe("a message for someone who can't open the chat's lead", () => {
+  const closed = (ids: string[]) => ({ opportunityId: ids[0] ?? null, title: "MBA", typeId: null, opportunityIds: new Set(ids) });
+  const about = (opportunityId: string | null) => feeMessage({ snapshot: { opportunityId } });
+  const M = MASKED_VALUE;
+  it("hides the lead's other fields and its owner's; the student's name and phone, their opportunity and the sender are read", () => {
+    const shown = shownMessage(everyone, about("o1"), "Asha Rao", closed(["o1"]));
+    expect(shown.body).toBe(`Fees for MBA 2027\n\nHi Asha, your Gold plan fee of ${M} is due. Call +91 98765 43210 or ${M}. Plan: Gold. From Sara Sender of Bright School. Bring your ID.\n\nReply STOP to opt out`);
+    expect(shown.hiddenPart).toBe(true);
+  });
+  it("hides another opportunity's fields, and those of a campaign's message that doesn't say whose they are", () => {
+    expect(shownMessage(everyone, about("o2"), "Asha Rao", closed(["o1"])).body).toContain(`Fees for ${M}`);
+    const fromCampaign = shownMessage(everyone, { ...about(null), source: "AUTOMATION" }, "Asha Rao", closed(["o1"])).body;
+    expect(fromCampaign).toContain(`Plan: ${M}. From ${M} of`);
+  });
+  it("a name or phone hidden by a permission template stays hidden too", () => {
+    expect(shownMessage(person({ leads: { name: "hidden" } }), about("o1"), "Asha Rao", closed(["o1"])).body).toContain(`Hi ${M}, your`);
+    expect(shownMessage(person({ leads: { phone: "hidden" } }), about("o1"), "Asha Rao", closed(["o1"])).body).toContain(`Call ${M} or ${M}`);
+  });
+  it("reads as before for someone who can open the lead", () => {
+    expect(shownMessage(everyone, about("o1"), "Asha Rao").body).toBe(FEE_TEXT);
+  });
+});

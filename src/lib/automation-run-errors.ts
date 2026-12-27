@@ -1,4 +1,5 @@
 import { AUTOMATION_WEBHOOK_MAX_ATTEMPTS } from "@/lib/automation-webhook-step";
+import { humanizeEnum } from "@/lib/display/status";
 
 // Plain-language text for an automation run's error code, for run history (client-safe).
 export function describeAutomationRunError(error: string | null | undefined): string | null {
@@ -51,4 +52,37 @@ export function automationRunStatusLabel(status: string | null | undefined): str
     case "SKIPPED": return "Skipped";
     default: return String(status ?? "");
   }
+}
+
+// What one step of a run did, as run history shows it under the step. Null when there is nothing to
+// add to "done".
+/** A step's name for people: its own, or its kind in words where the stored name is a code ("LEAD_CREATED"). */
+export function automationStepName(step: { type: string; action?: string | null }): string {
+  const name = step.action?.trim() || step.type;
+  return /^([A-Z0-9]+(_[A-Z0-9]+)+|[a-z0-9]+(_[a-z0-9]+)+)$/.test(name) || name === step.type ? humanizeEnum(name) : name;
+}
+
+const BRANCH_STEPS = ["condition", "if_else", "compare", "multi_if_else", "split_test"];
+
+export function describeAutomationStep(step: { type: string; status: string; result?: unknown; error?: string | null; reason?: unknown }): string | null {
+  if (step.status === "FAILED") return describeAutomationRunError(step.error) ?? "This step failed.";
+  if (step.status === "SKIPPED") return `Did nothing: ${String(step.result ?? "there was nothing to do")}.`;
+  if (step.status === "TEST_WAIT_SKIPPED") return "Not waited for in a test.";
+  if (step.type === "guard") return "Stopped here: the run reached the most steps it may take.";
+  if (step.type === "stop") return typeof step.reason === "string" && step.reason.trim() ? `Stopped here: ${step.reason.trim()}` : "Stopped here.";
+  if (BRANCH_STEPS.includes(step.type)) {
+    // The answer is kept as the branch's name ("yes", "else if 1"); older runs kept true or false.
+    if (step.result === null || step.result === undefined || step.result === "") return null;
+    const byPlace = String(step.result).match(/^__index:(\d+)$/);
+    const branch = byPlace ? String(Number(byPlace[1]) + 1) : step.result === true ? "yes" : step.result === false ? "no" : String(step.result);
+    return `Went on with branch “${branch}”.`;
+  }
+  if (typeof step.result !== "string" || !step.result) return null;
+  if (/^Assigned to /.test(step.result)) return "Assigned to a person.";
+  const answered = step.result.match(/^HTTP (\d{3})$/);
+  if (answered) return `The address answered (HTTP ${answered[1]}).`;
+  if (/^Queued for background delivery/.test(step.result)) return "Sent in the background.";
+  // Reasons kept as codes ("Not called (NO_PHONE)") are read as words.
+  const text = step.result.replace(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g, (code) => humanizeEnum(code).toLowerCase());
+  return /[.!?]$/.test(text) ? text : `${text}.`;
 }

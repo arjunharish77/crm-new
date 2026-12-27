@@ -27,7 +27,7 @@ function SettingsShell({ children }: { children: React.ReactNode }) {
     const page = settingsPageFor(pathname, searchParams.toString());
     const onHome = pathname === SETTINGS_HOME;
     return (
-        <div className={cn("mx-auto grid min-w-0 grid-cols-1 gap-x-5 gap-y-2 xl:grid-cols-[224px_minmax(0,1fr)]", PAGE_WIDE)}>
+        <div className={cn("mx-auto grid min-w-0 grid-cols-1 gap-x-5 gap-y-2 xl:grid-cols-[clamp(224px,14rem,26vw)_minmax(0,1fr)]", PAGE_WIDE)}>
             {/* The menu starts at the top of the page, beside the breadcrumb, so it has the whole height. */}
             <SettingsSidebar />
             <div className="min-w-0" data-slot="settings-content">

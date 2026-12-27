@@ -153,13 +153,13 @@ function admissionsFunnel(report: Row): Parts {
         charts: funnel,
         tables: [
             table("stages", "Stages", stages.map((row): Row => ({ ...row, reachedShare: ratio(n(row.reached), n(totals.started)) })), [["stage", "Stage"], ["reached", "Reached", "count"], ["reachedShare", "Share of all", "rate"], ["now", "There now", "count", "sum"]]),
-            group("programs", "Programmes", list(report.programs), [["program", "Programme"]]),
-            ...(intakes.some((row) => row.intake !== "No intake chosen") ? [group("intakes", "Intakes", intakes, [["program", "Programme"], ["intake", "Intake"]])] : []),
+            group("programs", "Programs", list(report.programs), [["program", "Program"]]),
+            ...(intakes.some((row) => row.intake !== "No intake chosen") ? [group("intakes", "Intakes", intakes, [["program", "Program"], ["intake", "Intake"]])] : []),
             table("people", "People", people.map(withShare), withTeam(people, columns), { totals: rates }),
             ...(Array.isArray(report.sources) ? [group("sources", "Lead sources", list(report.sources), [["source", "Source"]])] : []),
             table("documents", "Required documents", list(report.documents), [["document", "Document"], ["applications", "Open applications", "count"], ["waiting", "Not verified", "count"], ["missing", "Not uploaded", "count", "sum"], ["toCheck", "To check", "count", "sum"], ["rejected", "Rejected", "count", "sum"], ["expired", "Expired", "count", "sum"], ["verified", "Verified", "count", "sum"]]),
             table("waiting", "Longest in the same stage", waiting, [
-                ["number", "Application"], ...(has(waiting, "applicant") ? [["applicant", "Applicant"] as ColumnSpec] : []), ["program", "Programme"], ["stage", "Stage"], ["person", "Owner"], ["days", "In this stage", "days"],
+                ["number", "Application"], ...(has(waiting, "applicant") ? [["applicant", "Applicant"] as ColumnSpec] : []), ["program", "Program"], ["stage", "Stage"], ["person", "Owner"], ["days", "In this stage", "days"],
                 ...(has(waiting, "limitDays") ? [["limitDays", "Stage limit", "days"] as ColumnSpec] : []),
             ], { link: (row) => (row.applicationId ? `/dashboard/applications/${encodeURIComponent(row.applicationId)}` : undefined), linkLabel: (row) => `Open application ${row.number}` }),
         ],
@@ -304,6 +304,88 @@ function gamificationActivity(report: Row): Parts {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Targets
+// ---------------------------------------------------------------------------------------------
+function targets(report: Row): Parts {
+    const totals: Row = report.totals ?? {};
+    const people = list(report.people);
+    const link = {
+        link: (row: Row) => (row.targetId ? `/dashboard/targets/${encodeURIComponent(row.targetId)}?${new URLSearchParams({ period: row.periodType, start: row.periodStart })}` : undefined),
+        linkLabel: (row: Row) => `Open ${row.target}, ${row.period}`,
+    };
+    const result: ColumnSpec[] = [["period", "Week or month"], ["value", "Result", "decimal"], ["goal", "Number to reach", "decimal"], ["share", "Share reached", "rate"], ["state", "State"]];
+    return {
+        figures: [
+            figure("Targets", totals.targets),
+            figure("Results of people", totals.results, "count", `${plural(totals.people, "person", "people")} with a number`),
+            figure("Reached", totals.reached),
+            figure("Share reached", ratio(totals.reached, totals.results), "rate"),
+            ...(n(totals.teams) ? [figure("Team results reached", totals.teamsReached, "count", `Of ${count(totals.teams)}`)] : []),
+        ],
+        charts: bars("Targets reached by person", list(report.byPerson), "person", [{ key: "reached", label: "Reached" }]),
+        tables: [
+            table("targets", "Targets", list(report.targets), [["target", "Target"], ["period", "Week or month"], ["reached", "People who reached it", "count"], ["people", "People with a number", "count"], ["reachedShare", "Share of people", "rate"], ["state", "State"]], link),
+            table("people", "People", people, withTeam(people, [["target", "Target"], ...result]), link),
+            table("teams", "Teams", list(report.teams), [["team", "Team"], ["target", "Target"], ...result], link),
+        ],
+        empty: !people.length && !list(report.teams).length,
+        method: "Every week and month that shares a day with the dates, counted whole. A running one is counted every few minutes; a closed one keeps the result it had when it closed.",
+        notes: report.cut ? ["There are more results than this report can show. Choose shorter dates, a person or a team."] : [],
+        definitions: [{ label: "Share reached", text: "The result as a share of the number to reach, rounded down: 99.6% is not yet 100%." }],
+    };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Why opportunities are won or lost
+// ---------------------------------------------------------------------------------------------
+const NO_REASON = "No reason chosen";
+
+function closeReasons(report: Row): Parts {
+    const totals: Row = report.totals ?? {};
+    const named = (value: unknown) => list(value).map((row): Row => ({ ...row, reason: row.reason ?? NO_REASON }));
+    const [lost, won, records] = [named(report.lost), named(report.won), named(report.records)];
+    const people = list(report.people).map((row): Row => ({ ...row, winRate: ratio(n(row.won), n(row.won) + n(row.lost)) }));
+    const closed = n(totals.won) + n(totals.lost);
+    const without = n(totals.wonWithout) + n(totals.lostWithout);
+    const reasons: ColumnSpec[] = [["reason", "Reason"], ["opportunities", "Opportunities", "count", "sum"], ["share", "Share", "rate"], ["value", "Value", "money", "sum"]];
+    const top = lost.find((row) => row.reason !== NO_REASON);
+    const winRate = ratio(n(totals.won), closed);
+    return {
+        figures: [
+            figure("Lost", totals.lost, "count", totals.lostValue ? formatReportValue(totals.lostValue, "money") : undefined),
+            figure("Most common reason lost", top?.reason, "text", top ? plural(top.opportunities, "opportunity", "opportunities") : undefined),
+            figure("Won", totals.won, "count", totals.wonValue ? formatReportValue(totals.wonValue, "money") : undefined),
+            figure("Win rate", winRate, "rate", "Of the opportunities that closed"),
+            figure("Closed without a reason", ratio(without, closed), "rate", without ? plural(without, "opportunity", "opportunities") : undefined),
+        ],
+        charts: [
+            ...bars("Reasons lost", lost, "reason", [{ key: "opportunities", label: "Opportunities" }]),
+            ...bars("Reasons won", won, "reason", [{ key: "opportunities", label: "Opportunities" }]),
+        ],
+        tables: [
+            table("lost", "Reasons lost", lost, reasons, { totals: { share: null } }),
+            table("won", "Reasons won", won, reasons, { totals: { share: null } }),
+            ...(people.length ? [table("people", "Opportunity owners", people, withTeam(people, [
+                ["lost", "Lost", "count", "sum"], ["won", "Won", "count", "sum"], ["winRate", "Win rate", "rate"], ["usualLoss", "Most common reason lost"], ["lostWithout", "Lost without a reason", "count", "sum"],
+            ]), { totals: { winRate } })] : []),
+            table("records", "Closed most recently", records, [
+                ["title", "Opportunity"], ...(has(records, "person") ? [["person", "Owner"] as ColumnSpec] : []), ["type", "Type"], ["stage", "Stage"], ["result", "Result"], ["reason", "Reason"], ["amount", "Value", "money"], ["closedAt", "Closed", "date"],
+            ], {
+                link: (row) => (row.opportunityId ? `/dashboard/opportunities/${encodeURIComponent(row.opportunityId)}` : undefined),
+                linkLabel: (row) => `Open ${row.title}`,
+            }),
+        ],
+        empty: !closed,
+        method: "Opportunities closed in the dates, by the reason chosen when they moved to the stage they are in now.",
+        notes: [
+            ...(without ? [`${plural(without, "opportunity has", "opportunities have")} no reason from the list. Admins add the reasons to choose from in the opportunity type's stages.`] : []),
+            ...cut(records, closed, "opportunities"),
+        ],
+        definitions: [{ label: "Win rate", text: "Won opportunities out of all that closed in the dates." }],
+    };
+}
+
+// ---------------------------------------------------------------------------------------------
 // Payout disputes
 // ---------------------------------------------------------------------------------------------
 function payoutDisputes(report: Row): Parts {
@@ -347,5 +429,7 @@ export const MORE_PRESENTATIONS: Record<MoreReportKey, (report: Row, context: Re
     partner_performance: partnerPerformance,
     campaign_influence: campaignInfluence,
     gamification_activity: gamificationActivity,
+    targets,
+    close_reasons: closeReasons,
     payout_disputes: payoutDisputes,
 };

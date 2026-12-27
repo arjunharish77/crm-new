@@ -20,9 +20,9 @@ export async function updateDedupeMatchRuleForTenant(user: TenantUser, id: strin
   return pgDedupe.updateDedupeMatchRuleForTenant(user, id, input);
 }
 
-export async function runDedupeScanForTenant(user: TenantUser, entityType: EntityType, limit?: number) {
+export async function runDedupeScanForTenant(user: TenantUser, entityType: EntityType, limit?: number, options?: { from?: number }) {
   await assertTenantModule(user, "DATA_PLATFORM");
-  return pgDedupe.runDedupeScanForTenant(user, entityType, limit);
+  return pgDedupe.runDedupeScanForTenant(user, entityType, limit, options);
 }
 
 export async function listDedupeMatchesForTenant(user: TenantUser, entityType: EntityType, status?: "PENDING" | "MERGED" | "DISMISSED") {

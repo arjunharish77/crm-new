@@ -39,7 +39,7 @@ function AutomationBuilderContent() {
     // Only workspace admins publish or switch on; everyone with access still builds drafts.
     const { user: currentUser } = useAuth();
     const canPublish = Boolean((currentUser as any)?.isTenantAdmin || (currentUser as any)?.isPlatformAdmin);
-    const { activePanel, setActivePanel, automationId, isNew, nodes, onNodesChange, edges, onEdgesChange, loading, setLoading, saving, showTestDialog, setShowTestDialog, showEnrollDialog, setShowEnrollDialog, setReactFlowInstance, name, setName, description, isActive, archivedAt, publishedVersion, hasDraft, loadError, setLoadError, fetchAutomation, onConnect, onNodeClick, onNodesChangeWithoutKeyboardDelete, snapshot, savedSnapshot, nameError, setNameError, restoreArchived, saveState, publishOpen, setPublishOpen, publishNotes, setPublishNotes, publishing, openPublish, publish, changeSummary, discardChanges, versionsOpen, setVersionsOpen, versions, versionsError, openVersions, restoreVersion, toggleActive, historyCounts, undo, redo, flowNodes, isOpportunityScopedTrigger } = s;
+    const { activePanel, setActivePanel, automationId, isNew, nodes, onNodesChange, edges, onEdgesChange, loading, setLoading, saving, showTestDialog, setShowTestDialog, showEnrollDialog, setShowEnrollDialog, setReactFlowInstance, name, setName, description, isActive, archivedAt, publishedVersion, hasDraft, loadError, setLoadError, fetchAutomation, onConnect, onNodeClick, onNodesChangeWithoutKeyboardDelete, snapshot, savedSnapshot, nameError, setNameError, restoreArchived, saveState, publishOpen, setPublishOpen, publishNotes, setPublishNotes, publishing, openPublish, publish, changeSummary, discardChanges, versionsOpen, setVersionsOpen, versions, versionsError, openVersions, restoreVersion, toggleActive, historyCounts, undo, redo, flowNodes, isOpportunityScopedTrigger, triggerScope } = s;
     if (loadError) {
         return (
             <div className="p-4">
@@ -119,7 +119,8 @@ function AutomationBuilderContent() {
                             Test
                         </Button>
                     )}
-                    {!isNew && publishedVersion > 0 && (
+                    {/* Enrolling picks leads or opportunities; an application's steps need an application. */}
+                    {!isNew && publishedVersion > 0 && triggerScope !== "application" && (
                         <Button variant="outline" size="sm" onClick={() => setShowEnrollDialog(true)} title={`Runs version ${publishedVersion} for the records you choose`}>
                             <Users className="size-4" />
                             Enroll
@@ -252,6 +253,7 @@ function AutomationBuilderContent() {
                     onClose={() => setShowTestDialog(false)}
                     automationId={automationId}
                     automationName={name}
+                    startsFrom={triggerScope === "application" ? "APPLICATION" : isOpportunityScopedTrigger ? "OPPORTUNITY" : "LEAD"}
                 />
             )}
             {!isNew && (

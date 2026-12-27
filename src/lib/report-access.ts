@@ -3,6 +3,7 @@ import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { CALL_REPORT_KEYS } from "@/lib/call-report-keys";
 import { MORE_REPORT_KEYS, MORE_REPORTS } from "@/lib/more-report-keys";
 import { canUseApplications } from "@/lib/application-access";
+import { isFieldHidden } from "@/lib/field-permission-map";
 import { WHATSAPP_REPORT_KEYS, WHATSAPP_REPORTS } from "@/lib/whatsapp/reports";
 
 // Who sees which inbuilt report (owner decision Q4, 23 Dec 2026: one fixed split). Pure, so the
@@ -52,8 +53,16 @@ export function reportAudience(reportKey: string): ReportAudience {
   return REPORT_AUDIENCE[reportKey] ?? "MANAGER";
 }
 
+// Reports made of one field. They are closed to somebody from whom that field is hidden: narrowed to one
+// person and day, the totals would say it (owner, 27 Dec 2026; AI apps already worked this way).
+const MADE_OF: Record<string, ["leads" | "opportunities", string]> = {
+  funnel_conversion_by_stage: ["opportunities", "stageId"], funnel_explorer: ["opportunities", "stageId"], cohort_funnel_progression: ["opportunities", "stageId"],
+  lead_coverage: ["leads", "status"],
+};
+export const isReportOfHiddenField = (viewer: Pick<Viewer, "role" | "permissionTemplates">, reportKey: string) => Object.hasOwn(MADE_OF, reportKey) && isFieldHidden(viewer, ...MADE_OF[reportKey]);
+
 export function canSeeReport(viewer: Viewer | null | undefined, reportKey: string): boolean {
-  if (!viewer) return false;
+  if (!viewer || isReportOfHiddenField(viewer, reportKey)) return false;
   const permissions = viewer.role && typeof viewer.role === "object" ? viewer.role.permissions : null;
   if (viewer.isPlatformAdmin || viewer.isTenantAdmin || isTenantAdminPermissions(permissions)) return true;
   if (permissions?.isPartnerRole) return false;

@@ -14,7 +14,7 @@ import {
     Copy,
     Loader2,
 } from "lucide-react";
-import { AI_RECORD_WORKFLOWS, type AiRecordWorkflow } from "@/lib/ai-workflows";
+import { AI_RECORD_ACTIONS, AI_RECORD_WORKFLOWS, type AiRecordWorkflow } from "@/lib/ai-workflows";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
@@ -30,14 +30,15 @@ import { useModuleEnabled } from "@/components/auth/feature-gate";
 
 type EntityType = "LEAD" | "OPPORTUNITY";
 
-const ACTIONS: Array<{ key: string; label: string; icon: any }> = [
-    { key: "summarize_record", label: "Summarize", icon: FileText },
-    { key: "explain_timeline", label: "Explain timeline", icon: Clock },
-    { key: "prepare_call_notes", label: "Prepare call notes", icon: PhoneCall },
-    { key: "suggest_next_task", label: "Suggest next task", icon: ListTodo },
-    { key: "explain_predictive_score", label: "Explain predictive score", icon: TrendingUp },
-    { key: "prepare_manager_review", label: "Prepare manager review", icon: Users },
-];
+const ACTION_ICONS: Record<(typeof AI_RECORD_ACTIONS)[number]["key"], any> = {
+    summarize_record: FileText,
+    explain_timeline: Clock,
+    prepare_call_notes: PhoneCall,
+    suggest_next_task: ListTodo,
+    explain_predictive_score: TrendingUp,
+    prepare_manager_review: Users,
+};
+const ACTIONS: Array<{ key: string; label: string; icon: any }> = AI_RECORD_ACTIONS.map((action) => ({ ...action, icon: ACTION_ICONS[action.key] }));
 
 // Gap checklist Module 7, item 4: "AI assistant command palette" -- built as a record-scoped
 // side panel rather than an extension of the existing global GlobalSearch cmd-K component.

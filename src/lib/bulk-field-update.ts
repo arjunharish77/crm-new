@@ -38,7 +38,7 @@ export type BulkFieldChoice = {
   custom: boolean;
   /** Whether the field may be emptied (the edit form allows it). */
   clearable: boolean;
-  options?: Array<{ value: string; label: string; closed?: boolean }>;
+  options?: Array<{ value: string; label: string; closed?: boolean; reasons?: string[] }>;
   /** The dropdown this one's choices depend on, when it has one the person may see. */
   dependsOnLabel?: string | null;
   /** The dropdowns whose choices depend on this one (those the person may see): a record whose choice there wouldn't belong to the new value is refused. */
@@ -46,7 +46,7 @@ export type BulkFieldChoice = {
 };
 
 export type BulkRefusal =
-  | "NOT_YOURS" | "GONE" | "FIELD_LOCKED" | "NOT_ON_TYPE" | "STAGE_OF_OTHER_TYPE" | "FIELD_RULE" | "PARENT_CHOICE" | "CHILD_LEFT_BEHIND"
+  | "NOT_YOURS" | "GONE" | "FIELD_LOCKED" | "NOT_ON_TYPE" | "STAGE_OF_OTHER_TYPE" | "FIELD_RULE" | "STAGE_FIELDS" | "PARENT_CHOICE" | "CHILD_LEFT_BEHIND"
   | "STATUS_GONE" | "STAGE_GONE" | "DUPLICATE" | "OLD_VALUE_UNKNOWN" | "FAILED";
 
 export const BULK_REFUSAL_LABELS: Record<BulkRefusal, string> = {
@@ -56,6 +56,7 @@ export const BULK_REFUSAL_LABELS: Record<BulkRefusal, string> = {
   NOT_ON_TYPE: "This type of opportunity doesn't have this field",
   STAGE_OF_OTHER_TYPE: "The stage belongs to another type of opportunity",
   FIELD_RULE: "The value breaks a rule set for this field in Settings",
+  STAGE_FIELDS: "The stage needs fields that are still empty",
   PARENT_CHOICE: "The choice doesn't belong to the value of the dropdown it depends on",
   CHILD_LEFT_BEHIND: "A dropdown that depends on this field holds a choice that wouldn't belong to the new value",
   STATUS_GONE: "The status is no longer in use",
@@ -100,9 +101,10 @@ export type BulkRecordFacts = {
   /**
    * The workspace's field rule or dependent dropdown that the new value breaks on this record: the field's
    * own rule, a choice that doesn't belong to its parent's value, or ("child", owner's answer 32) a
-   * dropdown depending on this field whose stored choice wouldn't belong to the new value.
+   * dropdown depending on this field whose stored choice wouldn't belong to the new value. ("stage"): a
+   * field the new stage asks for is empty (lib/stage-rules.ts).
    */
-  ruleProblem: { kind: "rule" | "parent" | "child"; message: string } | null;
+  ruleProblem: { kind: "rule" | "parent" | "child" | "stage"; message: string } | null;
 };
 
 export type BulkDecision =
@@ -119,7 +121,7 @@ export function decideChange(kind: BulkFieldKind, value: unknown, facts: BulkRec
   if (!facts.stageFits) return { outcome: "refused", reason: "STAGE_OF_OTHER_TYPE" };
   if (sameFieldValue(kind, facts.current, value)) return { outcome: "same" };
   if (facts.ruleProblem) {
-    const reason: BulkRefusal = facts.ruleProblem.kind === "rule" ? "FIELD_RULE" : facts.ruleProblem.kind === "child" ? "CHILD_LEFT_BEHIND" : "PARENT_CHOICE";
+    const reason: BulkRefusal = facts.ruleProblem.kind === "rule" ? "FIELD_RULE" : facts.ruleProblem.kind === "child" ? "CHILD_LEFT_BEHIND" : facts.ruleProblem.kind === "stage" ? "STAGE_FIELDS" : "PARENT_CHOICE";
     return { outcome: "refused", reason, detail: facts.ruleProblem.message };
   }
   return { outcome: "change" };

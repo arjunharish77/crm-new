@@ -45,7 +45,7 @@ export async function PATCH(
     await assertOpportunityRecordsAction(user, "edit", [id]);
     if (payload?.opportunityTypeId) await assertTypedAction(user, "opportunities", "create", [payload.opportunityTypeId]);
 
-    const opportunity = await updateOpportunityForTenant(user, id, payload ?? {});
+    const opportunity = await updateOpportunityForTenant(user, id, payload ?? {}, { stageRules: true });
     if (!opportunity) return NextResponse.json(null, { status: 404 });
     return NextResponse.json(opportunity);
   } catch (error) {

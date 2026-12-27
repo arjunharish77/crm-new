@@ -7,7 +7,7 @@ import { isLeadPhoneHiddenFor } from "@/lib/server/field-permissions";
 import { getTenantPhoneSettings } from "@/lib/server/phone";
 import { isFieldHidden } from "@/lib/server/record-privacy";
 import { applyRecordScopeClause } from "@/lib/server/record-scope";
-import { WhatsAppError, type WhatsAppUser } from "@/lib/server/whatsapp/access";
+import { leadOpenSql, WhatsAppError, type WhatsAppUser } from "@/lib/server/whatsapp/access";
 import {
   blankRules, isMergeSource, isStandardSource, pickOpportunity, sourcePermission, sourcesOfDefaults, STANDARD_MERGE_FIELDS, usesOpportunity, valuesFromDefaults, valuesFromPerson,
   type BlankRule, type BlankTemplate, type MergeField, type MergeValues,
@@ -155,6 +155,15 @@ export function hiddenSources(user: WhatsAppUser, sources: Iterable<string>, opp
   return hidden;
 }
 
+/** The lead's fields an opportunity has as its own (owner decision, 27 Dec 2026): the student's name, phone and email. */
+const ALSO_THE_OPPORTUNITYS = new Set(["lead.name", "lead.firstName", "lead.phone", "lead.email"]);
+/**
+ * Of these sources, the ones closed to someone who can't open the lead: its other fields and its owner's.
+ * `opportunityOpen`: the opportunity the values are read from is one they can open.
+ */
+export const closedLeadSources = (sources: Iterable<string>, opportunityOpen: boolean): string[] =>
+  [...sources].filter((source) => (source.startsWith("lead.") && !ALSO_THE_OPPORTUNITYS.has(source)) || source.startsWith("owner.") || (!opportunityOpen && source.startsWith("opportunity.")));
+
 export type ChatBlankContext = {
   values: MergeValues; hidden: Set<string>;
   /** The lead's open opportunities this person may open, newest change first, and the one the values were read from. */
@@ -165,12 +174,14 @@ export type ChatBlankContext = {
 
 /**
  * Everything a person's template form needs for one lead: the values, which of them are hidden from this
- * person, and the opportunity (W13). The caller has already checked that the person may open the lead.
+ * person, and the opportunity (W13). The caller has already checked that the person may write to the lead;
+ * who does so from an opportunity, with the lead itself closed, gets its fields (not the student's name, phone and email) as hidden ones.
  * `opportunityId`: the opportunity the chat was opened from, or the one the sender chose.
  */
 export async function chatBlankContext(tx: Queryable, user: WhatsAppUser, tenantId: string, input: { leadId: string | null; opportunityId?: string | null; sources: Iterable<string> }): Promise<ChatBlankContext> {
   const sources = [...new Set([...input.sources].filter(isMergeSource))];
-  const lead = input.leadId ? (await tx.query<LeadLike>(`select l.* from "Lead" l where l."tenantId" = $1 and l.id = $2 and l."deletedAt" is null`, [tenantId, input.leadId])).rows[0] ?? null : null;
+  const asked: unknown[] = [tenantId, input.leadId];
+  const lead = input.leadId ? (await tx.query<LeadLike & { leadOpen?: boolean }>(`select ld.*, ${leadOpenSql(user, asked, "ld.id")} as "leadOpen" from "Lead" ld where ld."tenantId" = $1 and ld.id = $2 and ld."deletedAt" is null`, asked)).rows[0] ?? null : null;
   // Someone whose role doesn't reach opportunities has none to send about: their opportunity blanks take the fallback.
   const reaches = canUseModule(user as never, "opportunities", "read");
   const open = reaches && lead && input.leadId ? await openOpportunities(tx, tenantId, [input.leadId], user) : [];
@@ -186,8 +197,10 @@ export async function chatBlankContext(tx: Queryable, user: WhatsAppUser, tenant
   // The list to choose from: the open ones, and the one the chat was opened from when that one is closed.
   const listed = given && !open.some((row) => row.id === given!.id) ? [given, ...open] : open;
   const hides = (row: OpenOpportunity, field: string) => isFieldHidden(user as never, "opportunities", field, row.typeId ?? undefined);
+  const hidden = hiddenSources(user, sources, chosen?.typeId ?? null);
+  if (lead?.leadOpen === false) for (const source of closedLeadSources(sources, true)) hidden.add(source);
   return {
-    values, hidden: hiddenSources(user, sources, chosen?.typeId ?? null),
+    values, hidden,
     opportunities: listed.map((row) => ({ id: row.id, name: (hides(row, "title") ? "" : row.title?.trim()) || [hides(row, "opportunityTypeId") ? null : row.type, hides(row, "stageId") ? null : row.stage].filter(Boolean).join(" · ") || "Opportunity" })),
     opportunityId: chosen?.id ?? null, mustChoose: picked.mustChoose,
   };

@@ -120,6 +120,16 @@ async function main() {
       // Saving a closed deal stamps it with now; put the random closing dates back.
       await q(`update "Opportunity" o set "closedAt" = x.at::timestamptz from unnest($1::text[], $2::text[]) x(id, at) where x.id = o.id`, [deals.map((deal) => deal.id), deals.map((deal) => deal.closedAt?.toISOString() ?? null)]);
 
+      // Closed twice now and then: only the newest move into the stage it is in counts.
+      const moves = deals.flatMap((deal) => {
+        const stage = dealStages.find((item) => item.id === deal.stageId)!;
+        const list = stage.isWon ? ["Good placements", "Scholarship"] : ["Fees too high", "Chose another", "Not eligible"];
+        if (!stage.isClosed || chance(0.2)) return [];
+        const move = (days: number, reason: string | null) => ({ id: randomUUID(), tenantId: tenant, opportunityId: deal.id, toStageId: deal.stageId, changedById: admin, changedAt: ago(days), reason });
+        return [...(chance(0.3) ? [move(9, pick(list))] : []), move(3, chance(0.2) ? null : pick(list))];
+      });
+      await add("OpportunityStageHistory", moves);
+
       await add("Task", Array.from({ length: size * 2 }, () => {
         const status = pick(["OPEN", "IN_PROGRESS", "COMPLETED", "COMPLETED", "CANCELLED"]);
         const createdAt = ago(random() * 100);
@@ -338,6 +348,21 @@ async function main() {
       near(influence.totals.clicked, (await one(`select count(*)::int as n from "Opportunity" o where ${dealWhere} and exists (select 1 from "MarketingAttributionTouch" t, "MarketingCampaignRecipient" r, "CommunicationOutbox" b where t."recordId" = o."leadId" and t."occurredAt" >= o."createdAt" - interval '90 days' and (o."closedAt" is null or t."occurredAt" < o."closedAt")
         and r."campaignId" = t."campaignId" and r."entityId" in (o.id, o."leadId") and b.id = r."outboxId" and b."sentAt" >= o."createdAt" - interval '90 days' and (o."closedAt" is null or b."sentAt" < o."closedAt"))`)).n, label("clicked"));
 
+      // Why opportunities are won or lost: by the date they closed, and the newest reason of the stage they are in.
+      const reasons = await report(user, "close_reasons", filters);
+      const closedWhere = `o."tenantId" = $1 and ${mine(`o."ownerId"`)} and s."isClosed" and o."closedAt" is not null and ${during(`o."closedAt"`)}`;
+      const chosenReason = `(array(select h.reason from "OpportunityStageHistory" h where h."opportunityId" = o.id and h."toStageId" = o."stageId" order by h."changedAt" desc))[1]`;
+      const closedFrom = `from "Opportunity" o join "StageDefinition" s on s.id = o."stageId" where ${closedWhere}`;
+      const closedColumns = ["won", "lost", "wonWithout", "lostWithout", "wonValue", "lostValue"];
+      same("why won or lost", reasons.totals, await one(`select count(*) filter (where s."isWon")::int as won, count(*) filter (where not s."isWon")::int as lost, count(*) filter (where s."isWon" and ${chosenReason} is null)::int as "wonWithout",
+        count(*) filter (where not s."isWon" and ${chosenReason} is null)::int as "lostWithout", sum(o.amount) filter (where s."isWon")::float8 as "wonValue", sum(o.amount) filter (where not s."isWon")::float8 as "lostValue" ${closedFrom}`), closedColumns);
+      for (const [part, flag] of [["lost", "not"], ["won", ""]] as const) {
+        const expected = await q(`select ${chosenReason} as reason, count(*)::int as opportunities, sum(o.amount)::float8 as value ${closedFrom} and ${flag} s."isWon" group by 1`, args);
+        near(reasons[part].length, expected.length, label(`reasons ${part}`));
+        for (const row of expected) same(`reason ${row.reason}`, reasons[part].find((item: Row) => item.reason === row.reason), row, ["opportunities", "value"]);
+      }
+      sums(label("reasons by owner"), reasons.people, reasons.totals, closedColumns);
+
       // Points and rewards
       const points = await report(user, "gamification_activity", filters);
       const pointFigures = `coalesce(sum(points) filter (where "entryType" = 'EARNED' and ${during(`"createdAt"`)}), 0)::int as earned, coalesce(sum(points) filter (where "entryType" = 'MANUAL_ADJUSTMENT' and "triggerEvent" is null and ${during(`"createdAt"`)}), 0)::int as adjusted,
@@ -418,7 +443,7 @@ async function main() {
     near(ownFunnel.totals.started, ownApplications.n, "a counsellor's funnel counts their own applications");
     check([...ownFunnel.people, ...ownFunnel.waiting].every((row: Row) => row.personId === here.junior), "a counsellor sees only their own applications");
     near((await report(users.junior, "admissions_funnel", { from: null, to: null, ownerIds: [here.rep], teamId: null })).totals.started, 0, "asking for a colleague's applications gives none");
-    for (const key of MORE_REPORT_KEYS.filter((item) => item !== "task_productivity" && item !== "admissions_funnel")) await denied(users.junior, key, `a counsellor can't open ${key}`);
+    for (const key of MORE_REPORT_KEYS.filter((item) => !["task_productivity", "admissions_funnel", "close_reasons", "targets"].includes(item))) await denied(users.junior, key, `a counsellor can't open ${key}`);
     for (const key of MORE_REPORT_KEYS) await denied(users.partner, key, `a partner login can't open ${key}`);
     check((await report(users.finance, "payout_disputes")).totals.raised > 0, "a Payouts role opens disputes");
     check((await report(users.finance, "payout_disputes")).admin === false, "without the links to the admin queues");
@@ -449,12 +474,13 @@ async function main() {
       const { sheets } = await inContext(users.admin, () => reportExportSheets(users.admin as any, key, { from, to }, ZONE, "data"));
       const view = presentReport(key, await report(users.admin, key, { from, to, ownerIds: null, teamId: null }));
       assert.deepEqual(sheets.map((sheet) => [sheet.title, sheet.rows.length]), view.tables.map((table) => [table.title, table.rows.length]), `${key}: the file has the screen's tables`);
-      check(sheets.length > 0, `${key}: the file isn't empty`);
+      // This workspace has no targets, so theirs has no table (targets-smoke checks a filled one).
+      check(key === "targets" ? sheets.length === 0 : sheets.length > 0, `${key}: the file isn't empty`);
       await assert.rejects(inContext(users.partner, () => reportExportSheets(users.partner as any, key, { from, to }, ZONE, "data")), /REPORT_ACCESS_DENIED/).then(() => { checks++; });
     }
 
     // A module switched off means no report, and it comes back when it is switched on.
-    const switches: Array<[MoreReportKey, string]> = [["task_productivity", "TASKS"], ["form_results", "FORMS"], ["admissions_funnel", "PRODUCT_CATALOG"], ["partner_performance", "PARTNERS"], ["campaign_influence", "MARKETING"], ["campaign_influence", "OPPORTUNITIES"], ["gamification_activity", "GAMIFICATION"], ["payout_disputes", "PAYOUTS"], ["task_productivity", "REPORTS"]];
+    const switches: Array<[MoreReportKey, string]> = [["task_productivity", "TASKS"], ["form_results", "FORMS"], ["admissions_funnel", "PRODUCT_CATALOG"], ["partner_performance", "PARTNERS"], ["campaign_influence", "MARKETING"], ["close_reasons", "OPPORTUNITIES"], ["campaign_influence", "OPPORTUNITIES"], ["gamification_activity", "GAMIFICATION"], ["payout_disputes", "PAYOUTS"], ["task_productivity", "REPORTS"]];
     for (const [key, moduleKey] of switches) {
       await add("TenantModuleEntitlement", [{ id: randomUUID(), tenantId, moduleKey, status: "DISABLED" }]);
       await assert.rejects(report(users.admin, key), /DISABLED|NOT_ENABLED|ENTITLEMENT/, `${moduleKey} off closes ${key}`).then(() => { checks++; });

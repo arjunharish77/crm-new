@@ -181,7 +181,7 @@ Owner's requirement (26 Dec 2026): properly secure, no data leakage. Each line n
 | Guessing a hidden number through search or filters | Hidden fields can't be filtered, sorted or searched; numbers and addresses are taken out of the text before it is searched, so no piece of one finds it; `%` and `_` mean themselves |
 | A number or address written in an odd way (98111/22233, Mob.98…, other scripts, name(at)…) | A stricter rule for AI answers than the CRM's own: any ten digits with gaps count, also next to a date or an amount (`hide-text.ts`). It can hide a long order number too |
 | Identity and account numbers in custom fields | Never in an answer, never in a filter, an export's conditions or a bulk change |
-| The name of a linked lead or opportunity the person can't open | Left out of activities, tasks, opportunities, applications, views, search and the answers to changes; a search by its name finds nothing. The same for the title of a task another task waits for |
+| The name of a linked lead or opportunity the person can't open | Left out of activities, tasks, opportunities, applications, views, search and the answers to changes; a search by its name finds nothing. Exception (owner, 27 Dec 2026): a lead with an opportunity they can open gives its name, phone and email, and its WhatsApp messages, but no id, link or other field. The same for the title of a task another task waits for |
 | Reports and history made of a hidden field (stage, status) | Not offered and refused |
 | Finding out a record exists | "Not found" for both missing and not allowed |
 | A tool listing more than the person may use | Tool list built per caller; the same check again when a tool is called |

@@ -206,7 +206,7 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | 113 | Add app event bus integration | Done | App events use the webhook event vocabulary (`marketplace-events.ts`, `api/v1/apps/automation-events`) |
 | 114 | Add app usage and limits | Partly done | Per-app usage (`api/marketplace/apps/[id]/usage`) and diagnostics; no tenant quotas |
 | 115 | Add marketplace security controls | Partly done | Trust level, suspected outages, pending-version review in Platform admin › Marketplace; no permission diff on upgrade |
-| 116 | Add app uninstall safeguards | Partly done | Uninstall exists; no dependency scan of views/reports/automations |
+| 116 | Add app uninstall safeguards | Done | 27 Dec 2026 (locally tested): the uninstall window names the automations and other setups that use the app |
 | 117 | Add app-managed fields and objects | Declined | Explicitly declined earlier (old checklist note) |
 | 118 | Add tests for app install permissions, secret redaction, webhook signing, event delivery retries, uninstall… | Partly done | Marketplace install/secret/webhook tests exist; uninstall safeguards untested (not built) |
 
@@ -332,7 +332,7 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | 209 | Add missing indexes for common dashboard/report/filter paths | Partly done | Index review = BE-20 (phase F) |
 | 210 | Add schema drift protection between migrations, `SCHEMA.md`, local Postgres, VPS Postgres, and production snapshots | Partly done | `check-migrations-applied.js` + Schema status page; no SCHEMA.md/snapshot comparison |
 | 211 | Add data migration/backfill checklist for every schema change | Rubric | Process rule for schema changes; apply in review |
-| 212 | Add custom-field lifecycle governance | Missing | No custom-field lifecycle (deprecate/archive/usage-blocked delete) |
+| 212 | Add custom-field lifecycle governance | Partly done | 27 Dec 2026 (locally tested): before a delete, an admin sees how many records have a value and what is set up with the field. It warns and doesn't block; there is no retired state |
 | 213 | Build an automated RBAC matrix test generator that checks every route/action against Admin, Manager, Rep, Partner… | Done (25 Dec 2026, locally tested) | `scripts/access-matrix-smoke.ts`: every route, signed out, counsellor, partner, admin |
 | 214 | Add tenant-isolation regression tests for every route family, including list counts, detail fetches, exports,… | Done (25 Dec 2026, locally tested) | Same script: another workspace's admin reads and writes with this workspace's ids; all tables compared before and after |
 | 215 | Add sensitive-field masking policy for phone, email, parent details, education data, tax/bank details, payout… | Partly done | Phone masking/hidden numbers, sensitive export fields; education/parent fields n/a yet |
@@ -352,7 +352,7 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | 229 | Remove generic pipeline dependency where redundant and standardize on Opportunity Types with type-specific stages,… | Partly done | Opportunity types with stages; `api/pipelines` still exists |
 | 230 | Upgrade opportunity list/kanban/table with reliable drag/drop stage changes, pagination, filters, bulk actions,… | Partly done | Kanban, filters, bulk, export; touch/keyboard Kanban = UI-12 |
 | 231 | Add opportunity detail enterprise shell | Partly done | Detail shell exists; application/score panels partial |
-| 232 | Add stage governance | Missing | No required-before-stage rules, lost reasons or stage SLA |
+| 232 | Add stage governance | Built 27 Dec 2026, locally tested | Fields to fill in first, reasons won or lost, days a stage should take; see core-records |
 | 233 | Add opportunity tests for type/stage transitions, drag/drop API behavior, permission-scoped stage updates, reporting… | Partly done | Opportunity tests exist; drag/drop and stage-rule tests depend on #232 |
 | 234 | Upgrade activities workspace with pagination, calendar/timeline modes, dynamic activity type filters, outcome… | Declined | Activities list with filters; calendar/timeline modes missing Owner, 25 Dec 2026: not needed. |
 | 235 | Add activity detail drawer/page with edit history, related lead/opportunity/task/application/case,… | Declined | Activity detail in feed; no edit history drawer Owner, 25 Dec 2026: not needed. |
@@ -383,13 +383,13 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | 260 | Add admin health panels for modules, connectors, workers, migrations, seed/demo state, storage, Redis, Postgres, ML… | Partly done | Module health, Jobs, Schema status, Integrations health; not one admin panel |
 | 261 | Add platform-admin tenant lifecycle improvements | Partly done | Wizard + modules, suspend, impersonation review, usage; off-boarding missing (BE-26/PA-2) |
 | 262 | Add settings change management | Missing | No draft/approve/schedule for settings changes |
-| 263 | Add settings search and dependency map so admins can find which setting controls a field/action/report/automation… | Partly done | Settings search done; dependency map missing |
+| 263 | Add settings search and dependency map so admins can find which setting controls a field/action/report/automation… | Partly done | Settings search done; since 27 Dec 2026 (locally tested) the delete window of a setting names what uses it. No page with the whole map |
 | 264 | Add tenant readiness scoring | Partly done | Onboarding readiness check; no scored readiness |
 | 265 | Add full API action verification for GET/POST/PATCH/DELETE across every route family, including negative… | Partly done | Many route tests; not every family |
 | 266 | Move all expensive actions to workers | Done | Exports, report rollups, campaign sends, automation due/wait, imports run in workers |
 | 267 | Add performance audits for N+1 queries, missing pagination, missing indexes, overfetching, client-side heavy joins,… | Partly done | UI-22 / phase F |
 | 268 | Add reliability safeguards | Partly done | Idempotency keys, leases, dead letters in key paths; not uniform |
-| 269 | Add API contract documentation generated from route metadata | Missing | No API reference (G7/MH-20) |
+| 269 | Add API contract documentation generated from route metadata | Built 27 Dec 2026 (local) | Help page and `/api/v1/openapi.json` from the schemas ([integrations-api](modules/integrations-api.md)) |
 | 270 | Add worker request-history model for long-running user-visible actions | Partly done | Export jobs, import jobs, transfer recovery; no unified request history |
 | 271 | Add production performance budgets | Missing | No performance budgets (UI-22) |
 | 272 | Add resilience tests for Postgres unavailable, Redis unavailable, ML service unavailable, provider connector… | Partly done | Communications service has DB/certificate outage holds (22 Dec); CRM-wide resilience tests missing |
@@ -432,7 +432,7 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 |---|---|---|---|
 | 295 | Do a full UI pass for clutter, long-scroll pages, nested cards, inconsistent borders, mobile overflow, button/icon… | Partly done | *Local, 23 Dec 2026.* Review of 23 Dec built; the rest is listed per package in ui-design-system.md |
 | 296 | Ensure every visible lookup value renders a friendly name instead of a raw id across tables, cards, exports,… | Partly done | *Local, 23 Dec 2026.* Names instead of ids and codes on all pages checked, except one template purpose (UI-21) |
-| 297 | Standardize date/time and currency display from tenant settings across UI and exports, including tenant timezone… | Partly done | *Local, 23 Dec 2026.* Currency done everywhere; a few places still use the browser's time zone (FE-16) |
+| 297 | Standardize date/time and currency display from tenant settings across UI and exports, including tenant timezone… | Partly done | *Local, 27 Dec 2026.* Currency and time zone done. Left: automation and assignment conditions "before"/"after" a day compare with midnight UTC, not the workspace's midnight |
 | 298 | Add no-polling realtime UX where required | Partly done | Notifications over SSE; job/export status still polls |
 | 299 | Add cross-app design QA checklist | Partly done | UI-24 acceptance |
 | 300 | Add mobile-first acceptance for every module page | Partly done | *Local, 23 Dec 2026.* All workspace pages checked at 390 px; leftovers in UI-06 and UI-12 |

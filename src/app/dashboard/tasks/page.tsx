@@ -64,6 +64,7 @@ type Task = {
     lead?: { name?: string | null; email?: string | null; company?: string | null } | null;
     opportunity?: { title?: string | null } | null;
     leadClosed?: boolean;
+    leadName?: string | null;
     opportunityClosed?: boolean;
     activity?: { notes?: string | null; outcome?: string | null } | null;
     parentTaskId?: string | null;

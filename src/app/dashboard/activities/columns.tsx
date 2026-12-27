@@ -8,6 +8,7 @@ import { formatWorkspaceDateTime, formatWorkspaceRelativeTime } from "@/lib/date
 import { closedLink } from "@/lib/closed-links";
 import { statusDisplay } from "@/lib/display/status";
 import { cn } from "@/lib/utils";
+import { personName } from "@/lib/person-name";
 
 // When the activity happened (or is due): completed, else due, else logged.
 export function activityWhen(activity: Activity) {
@@ -32,7 +33,7 @@ export function ActivityRelated({ activity }: { activity: Activity }) {
         return (
             <Link href={`/dashboard/opportunities/${activity.opportunity.id}?tab=activity`} onClick={(event) => event.stopPropagation()} className="block min-w-0 max-w-48 hover:underline">
                 <span className="block truncate">{activity.opportunity.title}</span>
-                <span className="block truncate text-xs text-muted-foreground">{activity.lead?.name ? `Opportunity · ${activity.lead.name}` : "Opportunity"}</span>
+                <span className="block truncate text-xs text-muted-foreground">{["Opportunity", activity.lead?.name || activity.leadName].filter(Boolean).join(" · ")}</span>
             </Link>
         );
     }
@@ -98,7 +99,7 @@ export function buildActivityColumns(): ColumnDef<Activity, any>[] {
             id: "by",
             header: "By",
             size: 140,
-            cell: ({ row }) => <span className="block max-w-32 truncate">{(row.original as any).user?.name || (row.original as any).user?.email || "—"}</span>,
+            cell: ({ row }) => <span className="block max-w-32 truncate">{personName((row.original as any).user, "—")}</span>,
         },
         {
             id: "date",

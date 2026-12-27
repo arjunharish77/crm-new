@@ -11,17 +11,18 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useChatOpportunity } from "@/components/whatsapp/chat-about";
 import { ChatComposer, type PendingMessage } from "@/components/whatsapp/chat-composer";
 import { MessageBubble, messageText } from "@/components/whatsapp/message-bubble";
 import { useChatSignal } from "@/components/whatsapp/use-chat-signal";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDate, formatWorkspaceDateParts, formatWorkspaceTime, isWorkspaceToday } from "@/lib/date-format";
 import { cn } from "@/lib/utils";
-import { timeLeft, type ChatMessage, type ChatNumber, type ChatPage, type ChatSummary } from "@/lib/whatsapp/chat-types";
+import { chatRecordHref, timeLeft, type ChatMessage, type ChatNumber, type ChatPage, type ChatSummary } from "@/lib/whatsapp/chat-types";
 import { mergeLatest } from "@/lib/whatsapp/merge-messages";
 
-export function ChatThread({ chatId, onBack, onChat, onClose, numbers, canSend, onRead, beside = false, actions, notice }: {
-    chatId: string; onBack: () => void; onChat: (id: string) => void; numbers: ChatNumber[]; canSend: boolean; onRead: () => void;
+export function ChatThread({ chatId, onBack, onChat, onClose, numbers, canSend, canUseLeads, onRead, beside = false, actions, notice }: {
+    chatId: string; onBack: () => void; onChat: (id: string) => void; numbers: ChatNumber[]; canSend: boolean; canUseLeads: boolean; onRead: () => void;
     /** Closes the window the chat is in. Left out on the inbox page, where the chat is part of the page. */
     onClose?: () => void;
     /** The list of chats is beside this one on a wide screen (the inbox page): "All chats" shows on a phone only. */
@@ -108,10 +109,12 @@ export function ChatThread({ chatId, onBack, onChat, onClose, numbers, canSend, 
             toast.error("Older messages couldn't be loaded");
         }
     };
+    const openedFrom = useChatOpportunity(page?.chat.leadId ?? null);
     const changeNumber = async (numberId: string) => {
         if (!page?.chat.leadId || numberId === page.chat.number.id) return;
+        const opportunityId = openedFrom ?? page.chat.opportunityId;
         try {
-            onChat((await apiFetch<{ conversationId: string }>("/communications/whatsapp/chats", { method: "POST", body: JSON.stringify({ leadId: page.chat.leadId, numberId }) })).conversationId);
+            onChat((await apiFetch<{ conversationId: string }>("/communications/whatsapp/chats", { method: "POST", body: JSON.stringify({ leadId: page.chat.leadId, numberId, ...(opportunityId ? { opportunityId } : {}) }) })).conversationId);
         } catch (error) {
             toast.error((error as Error)?.message || "The number couldn't be changed");
         }
@@ -128,16 +131,17 @@ export function ChatThread({ chatId, onBack, onChat, onClose, numbers, canSend, 
     };
 
     const chat = page?.chat;
-    const about = chat ? [chat.phoneHidden ? "Number hidden" : chat.phone, chat.username ? `@${chat.username}` : null, chat.leadId ? chat.ownerName ?? "No owner" : null].filter(Boolean).join(" · ") : "";
+    const about = chat ? [chat.phoneHidden ? "Number hidden" : chat.phone, chat.username ? `@${chat.username}` : null, chat.leadClosed ? chat.opportunityTitle ?? "Opportunity" : chat.leadId ? chat.ownerName ?? "No owner" : null].filter(Boolean).join(" · ") : "";
+    const record = chat ? chatRecordHref(chat) : null;
     const choices = chat && !numbers.some((number) => number.id === chat.number.id) ? [chat.number, ...numbers] : numbers;
     return (
         <>
             <header className="flex items-center gap-1 border-b px-2 py-2">
                 <IconButton label="All chats" onClick={onBack} className={beside ? "md:hidden" : undefined}><ArrowLeft className="size-4" /></IconButton>
                 <div className="min-w-0 flex-1 px-1">
-                    {!chat ? <Skeleton className="h-5 w-32" /> : chat.leadId ? (
+                    {!chat ? <Skeleton className="h-5 w-32" /> : record ? (
                         <Link
-                            href={`/dashboard/leads/${chat.leadId}`} className="block truncate text-base font-semibold hover:underline"
+                            href={record} className="block truncate text-base font-semibold hover:underline"
                             // On a phone the window covers the page the link opens.
                             onClick={() => { if (window.matchMedia("(max-width: 767px)").matches) onClose?.(); }}
                         >{chat.name}</Link>
@@ -159,7 +163,7 @@ export function ChatThread({ chatId, onBack, onChat, onClose, numbers, canSend, 
                     <span className={cn("shrink-0 tabular-nums", left ? "font-medium" : "text-muted-foreground")}>{left ? `${left} left to reply` : closesAt ? "Reply time over" : null}</span>
                 </div>
             ) : null}
-            {chat && !chat.leadId && canSend ? (
+            {chat && !chat.leadId && canSend && canUseLeads ? (
                 <div className="space-y-1.5 border-b px-4 py-3">
                     <Label htmlFor="whatsapp-link-lead">This person isn&apos;t a lead yet. Whose chat is it?</Label>
                     <RecordPicker id="whatsapp-link-lead" entity="lead" value={null} keepSelection={false} placeholder="Find a lead" onChange={(id) => void link(id)} />

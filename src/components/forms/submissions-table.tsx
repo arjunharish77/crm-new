@@ -41,6 +41,9 @@ interface Submission {
         status: string;
     };
     data: any;
+    /** The campaign tags of the link ("google · cpc · mba"), and the page the form was on or opened from. */
+    cameFrom?: string | null;
+    page?: string | null;
 }
 
 interface SubmissionsTableProps {
@@ -151,6 +154,21 @@ export function SubmissionsTable({ formId }: SubmissionsTableProps) {
             ),
         },
         {
+            id: "cameFrom",
+            header: "Came from",
+            size: 220,
+            cell: ({ row }) => {
+                const { cameFrom, page } = row.original;
+                if (!cameFrom && !page) return <span className="text-sm text-muted-foreground">—</span>;
+                return (
+                    <div className="min-w-0 text-sm">
+                        {cameFrom ? <p className="break-words">{cameFrom}</p> : null}
+                        {page ? <p className="break-all text-xs text-muted-foreground">{page}</p> : null}
+                    </div>
+                );
+            },
+        },
+        {
             id: "spamScore",
             header: "Spam score",
             size: 120,
@@ -251,6 +269,7 @@ export function SubmissionsTable({ formId }: SubmissionsTableProps) {
                             <Badge variant="outline" className={cn("text-xs font-semibold", STATUS_BADGE_CLASSNAMES[submission.status])}>{STATUS_LABELS[submission.status] ?? "Unknown"}</Badge>
                         </div>
                         {submission.lead?.email ? <p className="break-all text-sm text-muted-foreground">{submission.lead.email}</p> : null}
+                        {submission.cameFrom || submission.page ? <p className="break-words text-sm text-muted-foreground">Came from {submission.cameFrom || submission.page}</p> : null}
                         <p className="text-xs text-muted-foreground">{formatWorkspaceDateTime(submission.createdAt)} · spam score {(submission.spamScore * 100).toFixed(0)}%</p>
                     </div>
                 )}

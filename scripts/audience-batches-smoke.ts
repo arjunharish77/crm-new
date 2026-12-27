@@ -96,13 +96,27 @@ async function main() {
     await transitionJourneyStatus(admin, journey.id, "ACTIVE");
     const partial = await enrollAudienceIntoJourney(admin, journey.id, { timeBudgetMs: 1 });
     const pending = (await q(`select "enrollmentPending" from "MarketingJourney" where id = $1`, [journey.id])).rows[0].enrollmentPending;
-    check(partial.complete === false && partial.enrolled === 200 && pending?.by === adminId, "a run that runs out of time stops after its batch and is marked pending for the worker");
+    check(partial.complete === false && partial.enrolled > 0 && partial.enrolled < 650 && partial.enrolled % 10 === 0 && pending?.by === adminId, "a run that runs out of time stops after its group of ten and is marked pending for the worker");
     const rest = await enrollAudienceIntoJourney(admin, journey.id);
     const enrolledRows = (await q(`select count(*)::int n from "MarketingJourneyEnrollment" where "journeyId" = $1`, [journey.id])).rows[0].n;
     const automationRuns = (await q(`select coalesce(sum("totalRecords"), 0)::int n from "AutomationEnrollmentJob" where "automationId" = $1`, [journey.automationId])).rows[0].n;
-    check(rest.complete && rest.enrolled === 450 && rest.skipped === 200 && enrolledRows === 650, `the next run finishes: all 650 enrolled (${enrolledRows})`);
+    check(rest.complete && rest.enrolled === 650 - partial.enrolled && rest.skipped === partial.enrolled && enrolledRows === 650, `the next run finishes: all 650 enrolled (${enrolledRows})`);
     check(automationRuns === 650, `and the automation ran for all 650, not the first 500 (${automationRuns})`);
     check((await q(`select "enrollmentPending" from "MarketingJourney" where id = $1`, [journey.id])).rows[0].enrollmentPending === null, "nothing is left pending");
+
+    // A very large audience: the worker carries on after the last record instead of reading from the first again (BE-14).
+    const large: any = await createJourneyForTenant(admin, { name: "Large journey", priority: 5, targetModule: "LEAD", audienceType: "LEAD_LIST", audienceConfig: { leadListId: staticList } });
+    await transitionJourneyStatus(admin, large.id, "APPROVED");
+    await transitionJourneyStatus(admin, large.id, "ACTIVE");
+    const steps = [await enrollAudienceIntoJourney(admin, large.id, { timeBudgetMs: -1 })];
+    while (!steps[steps.length - 1].complete && steps.length < 100) steps.push(await enrollAudienceIntoJourney(admin, large.id, { timeBudgetMs: -1, resume: true }));
+    check(steps.length === 65 && steps.every((step, index) => step.enrolled === 10 && step.skipped === 0 && step.complete === (index === 64)), `the worker carries on where it stopped and finishes: ${JSON.stringify(steps.slice(-3))} in ${steps.length} runs`);
+    // Changed in between: it may have another audience, so the next run starts from the first record.
+    await q(`delete from "MarketingJourneyEnrollment" where "journeyId" = $1`, [large.id]);
+    await enrollAudienceIntoJourney(admin, large.id, { timeBudgetMs: -1 });
+    await q(`update "MarketingJourney" set "updatedAt" = now() + interval '1 second' where id = $1`, [large.id]);
+    const again = await enrollAudienceIntoJourney(admin, large.id, { resume: true });
+    check(again.complete && again.skipped === 10 && again.enrolled === 640, `a journey changed in between is read from the start (${JSON.stringify(again)})`);
 
     // 4. A call campaign on the smart list.
     const callCampaign = randomUUID();

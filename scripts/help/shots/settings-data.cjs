@@ -24,6 +24,13 @@ module.exports = [
       await box.getByLabel('Largest value').fill('100');
     }, clip: dialog,
   },
+  {
+    id: 'settings-field-delete', path: `${data}/fields`, ready: (page) => page.getByText('Course of interest').first(), size: [1280, 1000],
+    steps: async (page) => {
+      await page.getByRole('button', { name: 'Delete Course of interest' }).click();
+      await dialog(page).getByText('Still used in:').waitFor();
+    }, clip: dialog,
+  },
   { id: 'settings-record-details', path: `${data}/record-details`, ready: (page) => page.getByText('Shown, in this order').first(), clip: content },
   { id: 'settings-lead-statuses', path: `${data}/lead-statuses`, ready: (page) => page.getByText('Counts as').first(), clip: content },
   {
@@ -34,6 +41,13 @@ module.exports = [
   {
     id: 'settings-stages', path: `${data}/opportunity-types`, ready: (page) => page.getByRole('button', { name: /Stages/ }).first(), size: [1280, 1000],
     steps: async (page) => { await page.getByRole('row', { name: /University 1/ }).getByRole('button', { name: /Stages/ }).click(); await dialog(page).getByRole('button', { name: 'Add stage' }).waitFor(); }, clip: dialog,
+  },
+  {
+    id: 'settings-stage-rules', path: `${data}/opportunity-types`, ready: (page) => page.getByRole('button', { name: /Stages/ }).first(), size: [1280, 1000],
+    steps: async (page) => {
+      await page.getByRole('row', { name: /University 1/ }).getByRole('button', { name: /Stages/ }).click();
+      await dialog(page).getByRole('button', { name: 'Edit Offer issued' }).click(); await page.getByLabel('Should move on within (days)').waitFor(); await page.waitForTimeout(600);
+    }, clip: (page) => page.getByRole('dialog').last(),
   },
   { id: 'settings-activity-types', path: `${data}/activity-types`, size: [1280, 1000], ready: (page) => page.getByText('Logged').first(), clip: content },
   { id: 'settings-catalog', path: `${data}/catalog`, ready: (page) => page.getByRole('button', { name: 'Add university' }), clip: content },

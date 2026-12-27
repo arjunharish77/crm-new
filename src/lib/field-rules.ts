@@ -327,7 +327,7 @@ export function checkRecordValues(input: {
     if (blank(value)) continue;
     const changed = !same(value, current[field.key]);
     if (changed && field.rules) {
-      const sent = input.raw && Object.prototype.hasOwnProperty.call(input.raw, field.key) && fieldRuleKind(field.type) === "date" ? input.raw[field.key] : value;
+      const sent = input.raw && Object.prototype.hasOwnProperty.call(input.raw, field.key) && String(field.type).toUpperCase() === "DATE" ? input.raw[field.key] : value; // a date-time is judged as it is stored
       const problem = fieldValueProblem(field, sent, { now: input.now, timeZone: input.timeZone });
       if (problem) { errors[field.key] = problem; continue; }
     }

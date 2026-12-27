@@ -32,7 +32,8 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/providers/auth-provider";
 import { canUseModule } from "@/lib/module-access";
 import { DailySummaryDialog } from "./daily-summary-dialog";
-import { REPORT_FILTER_SUPPORT, ReportFilterBar, reportFilterDates, reportFilterParams, useReportFilters } from "./report-filter-bar";
+import { reportFilterSupport } from "@/lib/report-filter-support";
+import { ReportFilterBar, reportFilterDates, reportFilterParams, useReportFilters } from "./report-filter-bar";
 
 // One page for every inbuilt report (UI review 23 Dec 2026, R13–R19). It loads the report for the
 // chosen dates and people, and src/lib/report-presentation.ts decides what to show from it.
@@ -64,7 +65,7 @@ export function StandardReport({ option, address }: { option: InbuiltReportOptio
     const { user } = useAuth();
     const { can } = useRecordAccess();
     const key = option.value;
-    const support = REPORT_FILTER_SUPPORT[key];
+    const support = useMemo(() => reportFilterSupport(key, user), [key, user]);
     const [filters, setFilters] = useReportFilters(key, address);
     const [choice, setChoice] = useState(REPORT_CHOICES[key]?.initial ?? "");
     const [opportunityType, setOpportunityType] = useState(ALL);
@@ -163,7 +164,7 @@ export function StandardReport({ option, address }: { option: InbuiltReportOptio
                     ) : null}
                     {problem ? <ErrorState variant={view ? "inline" : "page"} title="This report couldn't be loaded" description={problem.message} onRetry={reload} /> : null}
                     {view ? <div aria-busy={loading} className={cn("transition-opacity", loading && "opacity-60")}>
-                        <ReportView view={view} emptyHint={support?.dates ? `Try other dates or another ${support.more || support.whatsapp ? "person" : "owner"}.` : "Figures appear here once there is something to count."}>
+                        <ReportView view={view} emptyHint={support?.dates ? (support.owner ? `Try other dates or another ${support.more || support.whatsapp ? "person" : "owner"}.` : "Try other dates.") : "Figures appear here once there is something to count."}>
                             {isCallReportKey(key) ? (
                                 <section aria-label="Records" className="flex flex-wrap items-center gap-2">
                                     <span className="text-sm text-muted-foreground">See the records:</span>

@@ -52,7 +52,7 @@ export async function POST(request: Request) {
     if (error instanceof Error && error.message === "CASE_CONFIG_MISSING") return badRequest("Case type, status, or priority configuration is missing");
     if (error instanceof Error && error.message === "CASE_CONFIG_INVALID") return badRequest("Choose a case type and priority from this workspace.");
     if (error instanceof Error && error.message === "CASE_LINK_NOT_ACCESSIBLE") return forbidden("You can't link a case to a lead or opportunity you can't open.");
-    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Service Desk module is disabled for this tenant");
+    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Service desk is not enabled for this workspace");
     return serverError("Failed to create case", error);
   }
 }

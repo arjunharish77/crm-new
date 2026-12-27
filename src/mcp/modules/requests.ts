@@ -436,7 +436,7 @@ export const requestsModule: McpModule = {
         async preview({ viewer }, payload) {
           await assertMayChangeRecords(viewer, payload.recordType, "read");
           const row = await oneRecord(viewer, payload.recordType, payload.recordId);
-          const phone = payload.recordType === "lead" ? row.phone : row.lead?.phone;
+          const phone = row.phone;
           return {
             summary: "Start a call", facts: [{ label: "Number", value: phone ? String(phone) : "Hidden from you; the CRM dials it" }],
             records: [{ id: payload.recordId, name: recordName(payload.recordType, row), href: recordLink(payload.recordType, payload.recordId) }],

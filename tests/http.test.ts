@@ -50,10 +50,12 @@ describe("serverError", () => {
     expect(serverError("Failed", new Error("relation X_NOT_FOUND")).status).toBe(500);
   });
 
-  it("answers a row that points at a missing record with 400, but a blocked delete stays a fault", () => {
+  it("answers a row that points at a missing record with 400, and a delete the database refuses with a plain 409", async () => {
     const refused = (message: string) => Object.assign(new Error(message), { code: "23503" });
     expect(serverError("Failed", refused('insert or update on table "SalesGroupMember" violates foreign key constraint "x"')).status).toBe(400);
-    expect(serverError("Failed", refused('update or delete on table "Lead" violates foreign key constraint "x"')).status).toBe(500);
+    const blocked = serverError("Failed", refused('update or delete on table "Lead" violates foreign key constraint "x"'));
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ code: "USER_MESSAGE", message: "Other records in the CRM still use this, so it can't be deleted." });
   });
 
   it("still returns 500 with no error at all (e.g. a bare catch {})", async () => {

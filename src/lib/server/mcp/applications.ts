@@ -7,12 +7,11 @@ import {
 } from "@/lib/repositories/applications-postgres";
 import type { McpCaller } from "@/lib/server/mcp/access";
 import { proveRecord } from "@/lib/server/mcp/messages";
-import { closeLinkedColumns } from "@/lib/server/open-links";
 import { ToolError } from "@/mcp/types";
 
 // Applications for AI apps, through the CRM's own functions: they check the role's application rights, whose
-// applications a person sees, and every rule of a stage. What is added here is what the CRM's screens leave
-// open: the applicant and the opportunity are named only where the reader can open that record.
+// applications a person sees, every rule of a stage, and that the applicant and the opportunity are named only
+// where the reader can open that record (`leadClosed` / `opportunityClosed`).
 
 type User = McpCaller["user"];
 type Row = Record<string, any>;
@@ -27,21 +26,17 @@ async function inWords<T>(work: Promise<T>): Promise<T> {
   }
 }
 
-const withOpenNames = (user: User, rows: readonly Row[]) => closeLinkedColumns(user as never, rows, { lead: ["applicantName"], opportunity: ["opportunityTitle"] });
-
-export async function readApplications(user: User, input: Omit<ApplicationListOptions, "onlyOpenLeads"> & { search?: string; page: number; limit: number }) {
+export async function readApplications(user: User, input: ApplicationListOptions & { search?: string; page: number; limit: number }) {
   const { search, page, ...options } = input;
-  const found = await inWords(listApplications(user, search ?? "", page, { ...options, onlyOpenLeads: true }));
+  const found = await inWords(listApplications(user, search ?? "", page, options));
   const documents = await outstandingApplicationDocuments(user, found.data.map((row) => row.id));
-  const rows = await withOpenNames(user, found.data);
-  return { total: found.total, rows: rows.map((row): Row => ({ ...row, documents: documents.filter((item) => item.applicationId === row.id) })) };
+  return { total: found.total, rows: found.data.map((row): Row => ({ ...row, documents: documents.filter((item) => item.applicationId === row.id) })) };
 }
 
 export async function readApplication(user: User, id: string) {
   const record = await inWords(getApplication(user, id));
   if (!record) throw new Error("APPLICATION_NOT_FOUND");
-  const [[row], workflow, eligibility, history] = await Promise.all([
-    withOpenNames(user, [record]),
+  const [workflow, eligibility, history] = await Promise.all([
     inWords(getApplicationWorkflow(user, id)),
     inWords(getApplicationEligibility(user, id)),
     query<Row>(
@@ -50,7 +45,7 @@ export async function readApplication(user: User, id: string) {
         where h."tenantId" = $1 and h."applicationId" = $2 order by h."changedAt" desc, h.id limit 20`, [user.tenantId, id]),
   ]);
   return {
-    row: row as Row, documents: workflow.checklist as Row[], stages: workflow.stages as Row[], eligibility: eligibility.evaluation, history,
+    row: record as Row, documents: workflow.checklist as Row[], stages: workflow.stages as Row[], eligibility: eligibility.evaluation, history,
     // Closing, marking as won and reopening need the CRM's "manage" right.
     mayClose: canUseApplications(user as never, "manage"),
   };

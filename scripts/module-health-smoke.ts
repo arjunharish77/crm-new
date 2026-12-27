@@ -82,6 +82,28 @@ async function main() {
     const failing = h.MARKETING.issues.find((issue) => issue.kind === "CONNECTOR_FAILING");
     check(h.MARKETING.state === "CONNECTOR_FAILING" && failing?.message === "3 of 5 campaign messages failed in the last 24 hours.", `3 of 5 failed -> connector failing (${failing?.message})`);
 
+    // Calls: judged by whether the phone system started them, not by whether somebody answered.
+    await q(`insert into "IntegrationSetting" (id, "tenantId", type, config, "isActive", "updatedAt") values ($1, $2, 'TELEPHONY', '{"provider":"custom"}', true, now())`, [randomUUID(), tenant]);
+    const call = (minutesAgo: number, status: string, metadata: Record<string, unknown> = {}, tenantId = tenant) => q(
+      `insert into "TelephonyCallLog" (id, "tenantId", provider, "callId", status, metadata, "startedAt") values ($1, $2, 'custom', $6, $3, $4, now() - ($5 || ' minutes')::interval)`,
+      [randomUUID(), tenantId, status, { source: "click-to-call", ...metadata }, minutesAgo, randomUUID()],
+    );
+    const refused = { outcomeReason: "PROVIDER_REQUEST_FAILED", httpStatus: 401 };
+    await call(60, "no-answer");
+    await call(59, "failed", { outcomeReason: "PROVIDER_REQUEST_FAILED", httpStatus: 200 });
+    for (const minutes of [58, 57, 56]) { await call(minutes, "failed", { ...refused, test: true }); await call(minutes, "failed", refused, other); }
+    await call(55, "failed", refused);
+    await call(54, "failed", { outcomeReason: "PLIVO_REQUEST_FAILED", error: "PLIVO_CALL_FAILED:401" });
+    h = await health();
+    check(h.TELEPHONY.state === "HEALTHY", "unanswered calls, a dialler that answered, test calls, another workspace's calls and two failures are no problem");
+    await call(53, "failed", { outcomeReason: "PROVIDER_REQUEST_FAILED", httpStatus: null });
+    h = await health();
+    const calls = h.TELEPHONY.issues.find((issue) => issue.kind === "CONNECTOR_FAILING");
+    check(calls?.message === "3 of 5 calls could not be started in the last 24 hours. The phone system did not accept the CRM's key: check it in the phone system's settings.", `calls the phone system refused -> connector failing (${calls?.message})`);
+    for (const minutes of [3, 2, 1]) await call(minutes, "completed");
+    h = await health();
+    check(h.TELEPHONY.state === "HEALTHY", "fixed again once the last three calls started");
+
     // Notices: once per module and kind per day, to each admin.
     await health();
     const alerts = (await one(`select count(*)::int as n from "TenantModuleHealthAlert" where "tenantId" = $1`, [tenant])).n;
@@ -89,7 +111,7 @@ async function main() {
       `select coalesce(max(n), 0)::int as n from (select count(*) as n from "Notification" where "tenantId" = $1 and data ->> 'event' = 'MODULE_HEALTH_PROBLEM' group by "userId", data ->> 'moduleKey', data ->> 'kind') x`,
       [tenant],
     )).n;
-    check(alerts === 2 && perAdmin === 1, `one notice per module/kind per day (alerts ${alerts}, max per admin ${perAdmin})`);
+    check(alerts === 3 && perAdmin === 1, `one notice per module/kind per day (alerts ${alerts}, max per admin ${perAdmin})`);
     const setupNotices = (await one(`select count(*)::int as n from "Notification" where "tenantId" = $1 and data ->> 'event' = 'MODULE_HEALTH_PROBLEM' and data ->> 'kind' not in ('CONNECTOR_FAILING', 'WORKER_BACKLOG')`, [tenant])).n;
     check(setupNotices === 0, "setup-incomplete and stale data never notify");
 

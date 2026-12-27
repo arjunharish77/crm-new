@@ -36,16 +36,16 @@ function frozenBefore(now: Date) {
   return new Date(now.getTime() - ROLLUP_FROZEN_AFTER_DAYS * 86_400_000);
 }
 
-async function readState(key: string): Promise<{ watermark: Date | null; details: Record<string, unknown> } | null> {
-  const row = (await queryAsSystem<{ watermark: Date | null; details: Record<string, unknown> }>(`select watermark, details from "CommunicationAnalyticsState" where key = $1`, [key]))[0];
+async function readState(key: string): Promise<{ watermark: Date | null; exactAt: string | null; details: Record<string, unknown> } | null> {
+  const row = (await queryAsSystem<{ watermark: Date | null; exactAt: string | null; details: Record<string, unknown> }>(`select watermark, watermark::text as "exactAt", details from "CommunicationAnalyticsState" where key = $1`, [key]))[0];
   return row ?? null;
 }
 
-async function writeState(key: string, watermark: Date | null, details: Record<string, unknown>) {
+async function writeState(key: string, watermark: Date | string | null, details: Record<string, unknown>) {
   await queryAsSystem(
     `insert into "CommunicationAnalyticsState" (key, watermark, details, "updatedAt") values ($1, $2, $3::jsonb, now())
      on conflict (key) do update set watermark = excluded.watermark, details = excluded.details, "updatedAt" = now()`,
-    [key, watermark ? watermark.toISOString() : null, JSON.stringify(details)]);
+    [key, watermark instanceof Date ? watermark.toISOString() : watermark, JSON.stringify(details)]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -269,11 +269,11 @@ export async function markChangedMessages(options: { limit?: number; now?: Date 
   const cursorTs = state?.watermark ?? new Date(0);
   const cursorId = typeof state?.details?.id === "string" ? state.details.id : "";
   // Discovery across workspaces on the app login (the comm_updated index serves it).
-  const changed = await queryAsSystem<{ tenantId: string; id: string; createdAt: Date; updatedAt: Date }>(
-    `select o."tenantId", o.id, o."createdAt", o."updatedAt" from "CommunicationOutbox" o
+  const changed = await queryAsSystem<{ tenantId: string; id: string; createdAt: Date; updatedAt: Date; exactAt: string }>(
+    `select o."tenantId", o.id, o."createdAt", o."updatedAt", o."updatedAt"::text as "exactAt" from "CommunicationOutbox" o
       where o.dispatcher = 'COMM_SERVICE' and o.channel = 'EMAIL' and (o."updatedAt", o.id) > ($1::timestamptz, $2::text)
       order by o."updatedAt", o.id limit $3`,
-    [cursorTs.toISOString(), cursorId, limit]);
+    [state?.exactAt ?? cursorTs.toISOString(), cursorId, limit]);
   const frozen = frozenBefore(now);
   const byTenant = new Map<string, Array<{ id: string; createdAt: Date }>>();
   for (const row of changed) {
@@ -298,7 +298,8 @@ export async function markChangedMessages(options: { limit?: number; now?: Date 
   }
   if (changed.length === limit) {
     const last = changed[changed.length - 1];
-    await writeState(CURSOR_KEY, new Date(last.updatedAt), { id: last.id });
+    // As text: a Date drops the microseconds, and a batch of rows changed at one moment would come back for ever.
+    await writeState(CURSOR_KEY, last.exactAt, { id: last.id });
   } else {
     // Caught up: keep a short overlap so a transaction that committed late (older updatedAt) is still seen.
     const latest = changed.length ? new Date(changed[changed.length - 1].updatedAt) : cursorTs;

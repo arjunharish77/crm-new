@@ -1,10 +1,12 @@
+import { HIDDEN_EMAIL, HIDDEN_NUMBER } from "@/lib/server/contact-text";
 import { randomUUID } from "crypto";
 import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
 import { writeAuditRow } from "@/lib/server/audit-write";
 import { checkRateLimit } from "@/lib/server/rate-limit";
 import { fieldPermissionMap } from "@/lib/server/field-permissions";
 import { listCustomFieldDefinitions } from "@/lib/repositories/custom-field-values-postgres";
-import { getLeadForTenant } from "@/lib/server/crm";
+import { canUseModule } from "@/lib/module-access";
+import { getLeadForTenant, getOpportunityForTenant } from "@/lib/server/crm";
 import {
   buildTemplateFieldCatalogue,
   findTemplateField,
@@ -106,7 +108,7 @@ export const TEMPLATE_ERROR_MESSAGES: Record<TemplateErrorCode, string> = {
   FOLDER_NOT_FOUND: "That folder wasn't found.",
   FOLDER_NAME_TAKEN: "A folder with this name already exists.",
   SYSTEM_TEMPLATE_NOT_FOUND: "That starter template wasn't found.",
-  SAMPLE_RECORD_NOT_FOUND: "That lead wasn't found, or you can't open it.",
+  SAMPLE_RECORD_NOT_FOUND: "That record wasn't found, or you can't open it.",
   RATE_LIMITED: "Too many previews in a short time. Wait a minute and try again.",
   TEMPLATE_TEST_SEND_UNAVAILABLE: "Test sends become available with the new sending pipeline.",
   TEMPLATE_HTML_NOT_READY: "This version has no rendered email yet. Save it again (or create a new version) in the email builder, then submit it.",
@@ -681,7 +683,11 @@ export async function cloneSystemTemplate(user: TemplateUser, systemId: string, 
 // ---------------------------------------------------------------------------------------------
 // Preview (text and variables; the HTML preview comes with WP-3C) and the test-send stub
 // ---------------------------------------------------------------------------------------------
-type SampleLead = Record<string, any> | null;
+/**
+ * The record a preview is filled from. An opportunity comes with its student's name, phone and email; when the
+ * viewer can't open its lead (`leadClosed`), the lead's other fields stay masked (owner decision, 27 Dec 2026).
+ */
+type SampleRecord = { lead: Record<string, any>; opportunity?: Record<string, any>; leadClosed?: boolean } | null;
 /** Marks the unbound variables a legacy (pre-0187) version previews with. Never stored. */
 const LEGACY_FIELD_ID = "__legacy_token__";
 
@@ -700,14 +706,15 @@ async function resolveValues(
   user: TemplateUser,
   variables: readonly TemplateVariable[],
   catalogue: readonly TemplateField[],
-  lead: SampleLead,
+  sample: SampleRecord,
   sampleValues: Record<string, string> | undefined,
 ): Promise<Record<string, VariableValue>> {
   const access = fieldAccess(user);
   let owner: { name: string | null; email: string | null } | null = null;
   let tenantName: string | null = null;
-  if (lead?.ownerId && variables.some((variable) => variable.source === "owner")) {
-    const { rows } = await tx.query(`select name, email from "User" where "tenantId" = $1 and id = $2`, [tenantId, lead.ownerId]);
+  const record = sample?.opportunity ?? sample?.lead ?? null;
+  if (record?.ownerId && variables.some((variable) => variable.source === "owner")) {
+    const { rows } = await tx.query(`select name, email from "User" where "tenantId" = $1 and id = $2`, [tenantId, record.ownerId]);
     owner = rows[0] ?? null;
   }
   if (variables.some((variable) => variable.source === "tenant")) {
@@ -728,19 +735,23 @@ async function resolveValues(
       continue;
     }
     let value: string | null = null;
-    if (lead && field.source === "lead") {
-      if (lead[`${field.key}Hidden`] === true) {
+    const from = field.source === "lead" ? sample?.lead : field.source === "opportunity" ? sample?.opportunity : undefined;
+    if (from) {
+      const closed = field.source === "lead" && sample?.leadClosed === true && (field.custom || !["name", "phone", "email"].includes(field.key));
+      if (closed || from[`${field.key}Hidden`] === true) {
         values[variable.key] = { state: "hidden" };
         continue;
       }
-      value = printable(field.custom ? lead.customFields?.[field.key] : lead[field.key]);
-    } else if (lead && field.source === "owner") {
-      value = printable(field.key === "name" ? (owner?.name ?? lead.ownerName) : owner?.email);
+      value = printable(field.custom ? from.customFields?.[field.key] : from[field.key]);
+    } else if (record && field.source === "owner") {
+      value = printable(field.key === "name" ? (owner?.name ?? record.ownerName) : owner?.email);
     } else if (field.source === "tenant") {
       value = printable(tenantName);
     }
     if (value === null && sampleValues?.[variable.key] !== undefined) value = printable(sampleValues[variable.key]);
-    values[variable.key] = value === null ? { state: "empty" } : { state: "value", value };
+    // The record comes without the numbers this person may not see; a name that lost one is treated like a hidden name.
+    const cut = !!from && (value?.includes(HIDDEN_NUMBER) || value?.includes(HIDDEN_EMAIL));
+    values[variable.key] = value === null ? { state: "empty" } : cut ? { state: "hidden" } : { state: "value", value };
   }
   return values;
 }
@@ -766,8 +777,8 @@ type PreviewSource = {
   htmlNote?: string | null;
 };
 
-async function renderPreview(tx: TransactionClient, tenantId: string, user: TemplateUser, source: PreviewSource, catalogue: readonly TemplateField[], lead: SampleLead, input: PreviewInput) {
-  const values = await resolveValues(tx, tenantId, user, source.variables, catalogue, lead, input.sampleValues);
+async function renderPreview(tx: TransactionClient, tenantId: string, user: TemplateUser, source: PreviewSource, catalogue: readonly TemplateField[], sample: SampleRecord, input: PreviewInput) {
+  const values = await resolveValues(tx, tenantId, user, source.variables, catalogue, sample, input.sampleValues);
   const subjectText = source.subject ? (source.allowSnippets ? await expandSnippets(tx, tenantId, source.subject) : source.subject) : null;
   const bodyText = source.allowSnippets ? await expandSnippets(tx, tenantId, source.textBody) : source.textBody;
   try {
@@ -800,7 +811,7 @@ async function renderPreview(tx: TransactionClient, tenantId: string, user: Temp
       masked: merge("masked"),
       defaulted: merge("defaulted"),
       missing: merge("missing"),
-      sample: lead ? { leadId: String(lead.id) } : null,
+      sample: sample?.opportunity ? { opportunityId: String(sample.opportunity.id) } : sample ? { leadId: String(sample.lead.id) } : null,
       note: htmlPreview ? (source.htmlNote ?? null) : "Text preview. This template has no HTML part.",
     };
   } catch (error) {
@@ -834,21 +845,30 @@ async function previewLimit(user: TemplateUser) {
   if (!limit.allowed) throw new TemplateCatalogueError("RATE_LIMITED");
 }
 
-/** The sample lead is read through the CRM's scoped, field-masked reader, before the transaction. */
-async function sampleLead(user: TemplateUser, leadId: string | undefined): Promise<SampleLead> {
-  if (!leadId) return null;
-  const lead = await getLeadForTenant(user as never, leadId);
+/** The sample record is read through the CRM's scoped, field-masked readers, before the transaction. */
+async function sampleRecord(user: TemplateUser, input: Pick<PreviewInput, "sampleLeadId" | "sampleOpportunityId">): Promise<SampleRecord> {
+  if (input.sampleOpportunityId) {
+    const opportunity = canUseModule(user as never, "opportunities") ? ((await getOpportunityForTenant(user as never, input.sampleOpportunityId)) as Record<string, any> | null) : null;
+    if (!opportunity) throw new TemplateCatalogueError("SAMPLE_RECORD_NOT_FOUND");
+    // `lead` is there only for someone who can open it.
+    const lead = opportunity.lead ? ((await getLeadForTenant(user as never, String(opportunity.leadId))) as Record<string, any> | null) : null;
+    if (lead) return { lead, opportunity };
+    const { leadName, leadNameHidden, phone, phoneHidden, email, emailHidden } = opportunity;
+    return { lead: { name: leadName, nameHidden: leadNameHidden, phone, phoneHidden, email, emailHidden }, opportunity, leadClosed: true };
+  }
+  if (!input.sampleLeadId) return null;
+  const lead = await getLeadForTenant(user as never, input.sampleLeadId);
   if (!lead) throw new TemplateCatalogueError("SAMPLE_RECORD_NOT_FOUND");
-  return lead as Record<string, any>;
+  return { lead: lead as Record<string, any> };
 }
 
 export async function previewTemplateVersion(user: TemplateUser, id: string, input: PreviewInput) {
   const tenantId = requireManager(user);
   await previewLimit(user);
-  const lead = await sampleLead(user, input.sampleLeadId);
+  const sample = await sampleRecord(user, input);
   return inTenant(user, tenantId, async (tx) => {
     const row = await loadVersion(tx, tenantId, id);
-    return previewStoredVersion(tx, tenantId, user, row, await loadCatalogue(tx, tenantId), lead, input);
+    return previewStoredVersion(tx, tenantId, user, row, await loadCatalogue(tx, tenantId), sample, input);
   });
 }
 
@@ -858,7 +878,7 @@ function storedVariables(row: VersionRow): TemplateVariable[] {
   return variables.success && variables.data.length ? variables.data : legacyVariables(row);
 }
 
-function previewStoredVersion(tx: TransactionClient, tenantId: string, user: TemplateUser, row: VersionRow, catalogue: readonly TemplateField[], lead: SampleLead, input: PreviewInput) {
+function previewStoredVersion(tx: TransactionClient, tenantId: string, user: TemplateUser, row: VersionRow, catalogue: readonly TemplateField[], sample: SampleRecord, input: PreviewInput) {
   const editorType = row.editorType ?? "plain";
   const stored = storedPreviewHtml(row);
   return renderPreview(tx, tenantId, user, {
@@ -871,7 +891,7 @@ function previewStoredVersion(tx: TransactionClient, tenantId: string, user: Tem
     templateHtml: stored.html,
     doc: row.designJson ?? null,
     htmlNote: stored.note,
-  }, catalogue, lead, input);
+  }, catalogue, sample, input);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -926,17 +946,17 @@ export async function listApprovedTemplateVersions(user: TemplateUser) {
   });
 }
 
-/** One approved version with its sandboxed preview (optional sample lead read through the scoped, masked reader). */
-export async function readApprovedTemplateVersion(user: TemplateUser, id: string, input: Pick<PreviewInput, "sampleLeadId" | "loadImages"> = {}) {
+/** One approved version with its sandboxed preview (optional sample lead or opportunity read through the scoped, masked reader). */
+export async function readApprovedTemplateVersion(user: TemplateUser, id: string, input: Pick<PreviewInput, "sampleLeadId" | "sampleOpportunityId" | "loadImages"> = {}) {
   const tenantId = requireApprovedReader(user);
   await previewLimit(user);
-  const lead = await sampleLead(user, input.sampleLeadId);
+  const sample = await sampleRecord(user, input);
   return inTenant(user, tenantId, async (tx) => {
     const { rows } = await tx.query(`select ${VERSION_COLUMNS} from "CommunicationTemplate" where ${APPROVED_WHERE} and id = $2`, [tenantId, id]);
     if (!rows[0]) throw new TemplateCatalogueError("TEMPLATE_NOT_FOUND");
     const catalogue = await loadCatalogue(tx, tenantId);
     const template = toApprovedVersion(rows[0], await approvalRequired(tx, tenantId), catalogue, fieldAccess(user));
-    const preview = await previewStoredVersion(tx, tenantId, user, rows[0], catalogue, lead, { loadImages: input.loadImages === true });
+    const preview = await previewStoredVersion(tx, tenantId, user, rows[0], catalogue, sample, { loadImages: input.loadImages === true });
     return { template, preview };
   });
 }
@@ -954,7 +974,7 @@ function legacyVariables(row: VersionRow): TemplateVariable[] {
 export async function previewTemplateContent(user: TemplateUser, input: { content: TemplateContentInput; channel: TemplateChannel } & PreviewInput) {
   const tenantId = requireManager(user);
   await previewLimit(user);
-  const lead = await sampleLead(user, input.sampleLeadId);
+  const sample = await sampleRecord(user, input);
   return inTenant(user, tenantId, async (tx) => {
     const { content, catalogue } = await validateForSave(tx, user, tenantId, input.content, input.channel);
     const preview = await renderPreview(tx, tenantId, user, {
@@ -966,7 +986,7 @@ export async function previewTemplateContent(user: TemplateUser, input: { conten
       purpose: content.purpose,
       templateHtml: templateHtmlForDelivery({ editorType: content.editorType, htmlBody: content.htmlBody, textBody: content.textBody }),
       doc: content.designJson,
-    }, catalogue, lead, input);
+    }, catalogue, sample, input);
     return { ...preview, htmlHash: content.htmlHash, sanitizerVersion: content.sanitizerVersion, warnings: content.warnings };
   });
 }

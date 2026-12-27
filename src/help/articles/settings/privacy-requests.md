@@ -62,8 +62,9 @@ If it was off, nothing is kept. So when a student says "delete my data and never
 ### The person comes back and wants messages again. What do I do?
 
 - **Email:** an admin lifts the address in the **Suppression list**. See [Email setup](settings/email-setup).
-- **Calls:** an admin removes the number from the do-not-call list, under **Compliance & queues**. See [Phone system](settings/phone-system).
-- **WhatsApp:** the student writes START to you.
+- **Calls:** an admin lifts the number in the **Do-not-call list**, under **Compliance & queues**. See [Phone system](settings/phone-system).
+- **SMS:** an admin lifts the number under **Blocked numbers**. See [Set up SMS](settings/sms-setup).
+- **WhatsApp:** the student writes START to you, or an admin lifts the number under **Blocked numbers**. See [Connect your WhatsApp number](settings/whatsapp-setup).
 
 ### Does the person get a message from the CRM?
 

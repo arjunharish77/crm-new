@@ -38,7 +38,7 @@ No. A group doesn't open records. Use **Team records** in the role, or share the
 
 ### What happens when I delete a group?
 
-Everyone in it is removed from the group. Their accounts and records stay. Check first that no assignment rule uses the group. You can't undo it.
+Everyone in it is removed from the group. Their accounts and records stay. If an assignment rule, a team or an automation still uses the group, the window names it before you confirm. You can't undo it.
 
 ### Who can make groups?
 

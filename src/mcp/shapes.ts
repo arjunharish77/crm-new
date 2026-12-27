@@ -36,12 +36,15 @@ export function leadShape(caller: Caller, row: Row) {
   });
 }
 
+/** The linked lead. One this account can't open has only its name, and that where it can open an opportunity of that lead. */
+const leadOf = (row: Row) => (row.lead ? compact({ id: row.lead.id, name: row.lead.name }) : row.leadName ? { name: row.leadName } : null);
+
 export function opportunityShape(caller: Caller, row: Row) {
   return compact({
     id: row.id, title: row.title, amount: row.amount === null || row.amount === undefined ? null : Number(row.amount),
     type: row.opportunityType ? compact({ id: row.opportunityTypeId, name: row.opportunityType.name }) : null,
     stage: row.stage ? compact({ id: row.stageId, name: row.stage.label ?? row.stage.name, closed: !!row.stage.isClosed, won: !!row.stage.isWon }) : null,
-    lead: row.lead ? compact({ id: row.lead.id, name: row.lead.name }) : null,
+    lead: leadOf(row), phone: row.phone, email: row.email,
     owner: person(row.ownerId, row.ownerName), priority: row.priority, expectedCloseDate: row.expectedCloseDate, tags: row.tags,
     createdAt: row.createdAt, updatedAt: row.updatedAt, customFields: customFields(caller, row), url: recordLink("opportunity", row.id),
   });
@@ -59,7 +62,7 @@ function activityNotes(caller: Caller, row: Row) {
 export function activityShape(caller: Caller, row: Row, notesLength = 1_000) {
   return compact({
     id: row.id, type: row.type?.name, outcome: row.outcomeLabel ?? row.outcome, notes: cut(activityNotes(caller, row), notesLength),
-    lead: row.lead ? compact({ id: row.lead.id, name: row.lead.name }) : null,
+    lead: leadOf(row),
     opportunity: row.opportunity ? compact({ id: row.opportunity.id, title: row.opportunity.title }) : null,
     dueAt: row.dueAt, completedAt: row.completedAt, createdAt: row.createdAt, by: row.user?.name ?? row.createdByUser?.name,
     customFields: customFields(caller, row), url: activityLink(row),
@@ -69,7 +72,7 @@ export function activityShape(caller: Caller, row: Row, notesLength = 1_000) {
 export function taskShape(row: Row, full = false) {
   return compact({
     id: row.id, title: row.title, description: cut(row.description, full ? 5_000 : 500), status: row.status, priority: row.priority, dueAt: row.dueAt, reminderAt: row.reminderAt,
-    owner: person(row.ownerId, row.owner?.name), lead: row.lead ? compact({ id: row.lead.id, name: row.lead.name }) : null,
+    owner: person(row.ownerId, row.owner?.name), lead: leadOf(row),
     opportunity: row.opportunity ? compact({ id: row.opportunity.id, title: row.opportunity.title }) : null,
     completedAt: row.completedAt, completionNote: cut(row.completionNote, 1_000), createdAt: row.createdAt, repeats: row.recurrenceRule ? true : null,
     ...(full ? { checklist: (row.checklist ?? []).map((item: Row) => ({ title: item.title, done: !!item.isDone })), waitingFor: (row.blockedBy ?? []).map((item: Row) => compact({ id: item.taskId, title: item.title, status: item.status })) } : {}),

@@ -20,7 +20,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { ConditionBuilder, type ConditionFieldOption, type CrmCondition } from "@/components/common/condition-builder";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
-import { useConfirm } from "@/components/common/dialogs-provider";
+import { useConfirmDelete } from "@/components/common/used-by-note";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { withoutModelScoreFields } from "@/lib/display/score";
 
@@ -63,7 +63,7 @@ function emptyScript(): Partial<CallScript> {
 }
 
 function CallScriptsSettingsPageContent() {
-    const confirm = useConfirm();
+    const confirmDelete = useConfirmDelete();
     const [scripts, setScripts] = useState<CallScript[]>([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
@@ -83,7 +83,7 @@ function CallScriptsSettingsPageContent() {
     useEffect(load, []);
 
     const remove = async (script: CallScript) => {
-        if (!(await confirm({ title: `Delete ${script.name}?`, confirmLabel: "Delete script", destructive: true }))) return;
+        if (!(await confirmDelete("callScript", script.id, { title: `Delete ${script.name}?`, confirmLabel: "Delete script", destructive: true }))) return;
         try {
             await apiFetch(`/call-scripts/${script.id}`, { method: "DELETE" });
             setScripts((current) => current.filter((s) => s.id !== script.id));

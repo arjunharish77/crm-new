@@ -142,7 +142,7 @@ async function main() {
     const managerRole = await role(tenantId, "Manager", { recordAccess: "TEAM", modules });
     const agentRole = await role(tenantId, "Agent", { recordAccess: "OWN", modules });
     const maskedRole = await role(tenantId, "Masked", { recordAccess: "OWN", modules, fieldPermissions: { leads: { phone: "hidden" } } });
-    const noLeadsRole = await role(tenantId, "No leads", { recordAccess: "ALL", modules: { leads: "none", reports: "read" } });
+    const noLeadsRole = await role(tenantId, "No leads", { recordAccess: "ALL", modules: { leads: "none", opportunities: "none", reports: "read" } });
     const partnerRole = await role(tenantId, "Partner", { isPartnerRole: true, recordAccess: "OWN", modules: { leads: "write" } });
     const asha = await person(tenantId, "Asha Admin", adminRole, { admin: true });
     const meera = await person(tenantId, "Meera Manager", managerRole, { teamId: teamA });

@@ -1,6 +1,7 @@
 import { query, queryOne } from "@/lib/db/query";
 import { getActingUserById } from "@/lib/server/acting-user";
 import { createUserNotification } from "@/lib/server/notifications";
+import { personName } from "@/lib/person-name";
 
 // "@name" in a note on a lead or opportunity: the person is told in their notifications, if they can
 // open that record. What the note says stays on the record, behind the record's own access check.
@@ -36,7 +37,7 @@ export async function saveMentions(input: {
     // Someone from another workspace is ignored without a word: the id didn't come from the list.
     if (!viewer || viewer.tenantId !== tenantId || viewer.isPartner || viewer.deletedAt || (viewer.status ?? "ACTIVE") !== "ACTIVE") continue;
     const recordName = await open(viewer).catch(() => null);
-    if (recordName === null) { notTold.push(viewer.name || viewer.email); continue; }
+    if (recordName === null) { notTold.push(personName(viewer, "Someone")); continue; }
     told.push(id);
     if (already.has(id)) continue; // Told when the note was first written.
     const record = entityType === "LEAD" ? "lead" : "opportunity";

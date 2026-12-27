@@ -16,7 +16,7 @@ import { RecordPicker, type PickedRecord } from "@/components/common/record-pick
 // readOnly (21 Dec 2026): the person can't change the owner (no Edit on the record, or the Owner field
 // is read-only or hidden for them), so the owner shows as plain text with no button.
 export function OwnerControl({ entityType, entityId, ownerId, ownerName, onChanged, readOnly = false }: {
-    entityType: "LEAD" | "OPPORTUNITY";
+    entityType: "LEAD" | "OPPORTUNITY" | "APPLICATION";
     entityId: string;
     ownerId: string | null | undefined;
     ownerName: string | null | undefined;
@@ -32,10 +32,13 @@ export function OwnerControl({ entityType, entityId, ownerId, ownerName, onChang
         if (!picked) return;
         setSaving(true);
         try {
-            const result = await apiFetch<any>("/assignment/reassign", {
-                method: "POST",
-                body: JSON.stringify({ entityType, entityId, newOwnerId: picked.id, reason: reason.trim() || undefined }),
-            });
+            // An application has no assignment rules or approval of its own.
+            const result = entityType === "APPLICATION"
+                ? await apiFetch<any>(`/applications/${entityId}/owner`, { method: "PUT", body: JSON.stringify({ ownerId: picked.id, expectedOwnerId: ownerId ?? null, reason: reason.trim() || undefined }) })
+                : await apiFetch<any>("/assignment/reassign", {
+                    method: "POST",
+                    body: JSON.stringify({ entityType, entityId, newOwnerId: picked.id, reason: reason.trim() || undefined }),
+                });
             if (result?.pendingApproval) toast.success(`Reassignment to ${picked.label} sent for approval`);
             else toast.success(`Owner changed to ${picked.label}`);
             setOpen(false);

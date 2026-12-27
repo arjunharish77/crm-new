@@ -44,7 +44,7 @@ The hours of the main team. A person with no main team goes by the teams they we
 
 ### What happens when I delete a team?
 
-The people and their records stay. They are only without a team, so a person with **Team records** sees only their own. You can't undo it.
+The people and their records stay. They are only without a team, so a person with **Team records** sees only their own. Before you confirm, the window shows what still uses the team, such as a call campaign or a WhatsApp number. You can't undo it.
 
 ### We have a day shift and an evening shift. What do I do?
 

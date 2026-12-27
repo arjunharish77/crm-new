@@ -1,0 +1,51 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { signInState, type PersonFound } from "@/lib/platform-people";
+
+const auth = vi.hoisted(() => ({ requirePlatformAdmin: vi.fn() }));
+const db = vi.hoisted(() => ({ queryAsSystem: vi.fn(async (_sql: string, _values: unknown[]) => [] as any[]) }));
+vi.mock("@/lib/server/auth", () => auth);
+vi.mock("@/lib/server/platform-actor", () => ({ requireSavedPlatformAdmin: vi.fn(async () => undefined) }));
+vi.mock("@/lib/db/query", async (original) => ({ ...(await original<typeof import("@/lib/db/query")>()), ...db }));
+
+const person = (more: Partial<PersonFound> = {}): PersonFound => ({ id: "u1", name: "Demo Counsellor 1", email: "demo.counsellor1@example.com", role: "Counsellor", workspace: { id: "t1", name: "Demo Institute", suspended: false }, active: true, deleted: false, twoStep: false, mustChangePassword: false, lastSignInAt: null, invitation: null, ...more });
+const ask = async (query: string) => { const { GET } = await import("@/app/api/platform-admin/people/route"); return GET(new Request(`http://localhost/api/platform-admin/people?${query}`)); };
+
+describe("why somebody can't sign in", () => {
+  it("names the first thing that stops them", () => {
+    const label = (more: Partial<PersonFound>) => signInState(person(more)).label;
+    expect(label({})).toBe("Can sign in");
+    expect(label({ active: false, deleted: true })).toBe("Deleted");
+    expect(label({ active: false, invitation: "PENDING" })).toBe("Switched off");
+    expect(label({ workspace: { id: "t1", name: "Demo", suspended: true }, mustChangePassword: true })).toBe("Workspace suspended");
+    expect(label({ invitation: "PENDING" })).toBe("Invited");
+    expect(label({ invitation: "EXPIRED" })).toBe("Invitation ran out");
+    // Somebody who has signed in since then doesn't need the old invitation.
+    expect(label({ invitation: "EXPIRED", lastSignInAt: "2026-12-01T00:00:00Z" })).toBe("Can sign in");
+    expect(label({ mustChangePassword: true })).toBe("Has to choose a password");
+    expect(signInState(person({ twoStep: true })).help).toContain("authenticator");
+  });
+});
+
+describe("GET /api/platform-admin/people", () => {
+  beforeEach(() => { vi.clearAllMocks(); auth.requirePlatformAdmin.mockResolvedValue({ id: "p1", isPlatformAdmin: true }); });
+
+  it("is for platform admins only", async () => {
+    auth.requirePlatformAdmin.mockRejectedValue(new Error("FORBIDDEN"));
+    expect((await ask("search=demo")).status).toBe(403);
+    expect(db.queryAsSystem).not.toHaveBeenCalled();
+  });
+
+  it("wants three letters, and reads a typed % as a letter", async () => {
+    expect((await ask("search=%20ab%20")).status).toBe(400);
+    expect(db.queryAsSystem).not.toHaveBeenCalled();
+    expect((await ask(`search=${encodeURIComponent("50%_x")}`)).status).toBe(200);
+    expect(db.queryAsSystem.mock.calls[0]![1][0]).toBe("%50\\%\\_x%");
+  });
+
+  it("says when there are more, and never sends what isn't shown", async () => {
+    db.queryAsSystem.mockResolvedValue(Array.from({ length: 51 }, (_, index) => ({ id: `u${index}`, name: "Demo", email: `demo${index}@example.com`, status: "ACTIVE", tenantId: "t1", workspaceName: "Demo", workspaceStatus: "ACTIVE", password: "x", phone: "1" })));
+    const body = await (await ask("search=demo")).json();
+    expect([body.people.length, body.more]).toEqual([50, true]);
+    expect(Object.keys(body.people[0]).sort()).toEqual(["active", "deleted", "email", "id", "invitation", "lastSignInAt", "mustChangePassword", "name", "role", "twoStep", "workspace"]);
+  });
+});

@@ -3,6 +3,7 @@ import type { DesignRecords } from "@/lib/designed-report";
 import type { FieldPermissionModule } from "@/lib/field-permission-map";
 import { canFilterByOwnerTeam } from "@/lib/owner-team-filter";
 import { customFieldFilterColumns } from "@/lib/repositories/custom-field-values-postgres";
+import { STAGE_OVERDUE_SQL, STAGE_SINCE_SQL } from "@/lib/repositories/opportunities-postgres";
 import { datasetName, datasetStatus } from "@/lib/report-datasets";
 import type { ReportValueType } from "@/lib/report-format";
 import { isFieldHidden } from "@/lib/server/record-privacy";
@@ -102,6 +103,11 @@ const STANDARD: Record<DesignRecords, Field[]> = {
     { key: "stageId", label: "Stage", type: "choice", sql: '"stageId"', names: "stage", uses: PICK, rules: [["opportunities", "stageId"]], none: "No stage" },
     { key: "stageCategory", label: "Open, won or lost", type: "choice", codes: ["OPEN", "WON", "LOST"], uses: PICK, rules: [["opportunities", "stageId"]],
       sql: `coalesce((select case when s."isClosed" and s."isWon" then 'WON' when s."isClosed" then 'LOST' else 'OPEN' end from "StageDefinition" s where s.id = "Opportunity"."stageId" and s."tenantId" = "Opportunity"."tenantId"), 'OPEN')` },
+    { key: "stageReason", label: "Reason won or lost", type: "choice", uses: PICK, rules: [["opportunities", "stageId"]], none: "No reason chosen", help: "Chosen from the stage's list when it was won or lost",
+      sql: `(select nullif(btrim(h.reason), '') from "OpportunityStageHistory" h where h."tenantId" = "Opportunity"."tenantId" and h."opportunityId" = "Opportunity".id and h."toStageId" = "Opportunity"."stageId" order by h."changedAt" desc, h.id desc limit 1)` },
+    { key: "stageSince", label: "In this stage since", type: "date", sql: STAGE_SINCE_SQL, uses: WHEN, rules: [["opportunities", "stageId"]] },
+    { key: "stageDays", label: "Days in this stage", type: "days", sql: daysBetween(STAGE_SINCE_SQL, "now()"), uses: NUMBER, rules: [["opportunities", "stageId"]] },
+    { key: "stageOverdue", label: "Over its stage's time limit", type: "yesno", sql: `(${STAGE_OVERDUE_SQL} = 'YES')`, uses: FLAG, rules: [["opportunities", "stageId"]], help: "Only for stages where an admin set a number of days" },
     { key: "amount", label: "Amount", type: "money", sql: "amount::float8", uses: NUMBER, rules: [["opportunities", "amount"]] },
     { key: "expectedValue", label: "Likely value", type: "money", uses: NUMBER, rules: [["opportunities", "amount"], ["opportunities", "stageId"]], help: "The amount times the stage's chance of winning",
       sql: `(amount::float8 * coalesce((select s.probability from "StageDefinition" s where s.id = "Opportunity"."stageId" and s."tenantId" = "Opportunity"."tenantId"), 0) / 100.0)` },

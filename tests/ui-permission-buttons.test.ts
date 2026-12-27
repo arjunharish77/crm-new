@@ -144,7 +144,7 @@ describe("screens use the checks", () => {
 
   it("opportunity and activity lists and forms are type-aware", () => {
     const list = read("src/app/dashboard/opportunities/page.tsx");
-    expect(list).toContain('opportunityTypes.some((type) => can("opportunities", "create", type.id))');
+    expect(list).toContain('pickableTypes(opportunityTypes).some((type) => can("opportunities", "create", type.id))');
     expect(list).toContain('can("opportunities", "edit", opportunity.opportunityTypeId)');
     expect(list).toContain('...(canDelete ? [{ label: "Delete"');
     expect(list).toContain("dragDisabled={!canEditScope}");
@@ -171,9 +171,11 @@ describe("screens use the checks", () => {
     expect(read("src/lib/server/field-permissions.ts")).toContain('from "@/lib/field-permission-map"');
   });
 
-  it("Applications page: click-to-call like the lead page, no tel: or WhatsApp, hidden numbers called by record", () => {
+  it("Applications page: click-to-call like the lead page, no tel: or wa.me link, hidden numbers called by record", () => {
     const page = read("src/app/dashboard/applications/[id]/page.tsx");
-    expect(page).not.toMatch(/whatsAppHref|telHref|tel:|MessageCircle|WhatsApp/);
+    expect(page).not.toMatch(/whatsAppHref|telHref|tel:|wa\.me|MessageCircle/);
+    // The CRM's own chat, opened by the lead, never by a number.
+    expect(page).toMatch(/<WhatsAppButton leadId=\{/);
     expect(page).toContain("placeCall(lead.phone || null, { leadId: record.leadId");
     expect(page).toContain("(lead.phone || lead.phoneHidden)");
     expect(page).toContain('<span className="text-muted-foreground">Hidden</span>');

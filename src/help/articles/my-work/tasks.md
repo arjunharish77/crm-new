@@ -46,6 +46,10 @@ Open a saved task to add a **Checklist**, comments, or tasks it has to wait for 
 
 It waits for another task, or it asks for a note first. The window says which.
 
+### It says "A task you can't open"
+
+Your task waits for a task of somebody whose work you may not see. Ask your manager who has it.
+
 ### I deleted a task by mistake
 
 A deleted task can't be brought back, and its checklist and comments go with it. When you aren't sure, complete it instead.

@@ -11,6 +11,7 @@ import { apiFetch } from "@/lib/api";
 import { useAbortableRequest } from "@/hooks/use-abortable-request";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { useConfirm } from "@/components/common/dialogs-provider";
+import { UsedByList } from "@/components/common/used-by-note";
 import { ErrorState } from "@/components/common/error-state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,6 +28,7 @@ import { EmptyState } from "@/components/common/empty-state";
 import { DependsOnPanel, RulesPanel, rulesDraftOf, type ParentChoice, type RulesDraft } from "@/components/admin/field-rule-tabs";
 import { useEditorDismissGuard } from "@/hooks/use-editor-dismiss-guard";
 import { humanizeEnum } from "@/lib/display/status";
+import { fieldValuesLine, type FieldUsage } from "@/lib/custom-field-usage";
 import { carryOptionRenames, cleanFieldRules, cleanOptionParents, fieldRuleKind, isDropdownType, renameInOptionParents, type FieldDependency, type FieldRules } from "@/lib/field-rules";
 
 // The one custom-field editor (UI/UX plan §11.7): Settings › Objects & fields for fields on every
@@ -115,9 +117,12 @@ export function FieldsEditor({ objectType, scope }: { objectType: ObjectType; sc
     }, [objectType, scope]);
 
     const remove = async (field: Field) => {
+        // What uses it, told before the question. Not knowing never stops an admin from deleting.
+        const usage = await apiFetch<FieldUsage>(`/custom-fields/${field.id}/usage`).catch(() => null);
         const ok = await confirm({
             title: `Delete “${field.label}”?`,
             description: "It's removed from forms, records, filters and imports. Values already saved stay in the database but are no longer shown, and the field can't be brought back here.",
+            body: <FieldUsageNote usage={usage} record={objectType} />,
             confirmLabel: "Delete field",
             destructive: true,
         });
@@ -230,6 +235,19 @@ function FieldRow({ field, appliesTo, onEdit, onDelete }: { field: Field; applie
                 </div>
             </TableCell>
         </TableRow>
+    );
+}
+
+/** In the delete window: how many records have a value, and what is set up with the field. */
+function FieldUsageNote({ usage, record }: { usage: FieldUsage | null; record: ObjectType }) {
+    if (!usage) return <p>The CRM couldn&apos;t check where this field is used. Look at your forms, automations and views before you delete it.</p>;
+    return (
+        <div className="space-y-2">
+            <p className="font-medium">{fieldValuesLine(usage.records, record)}</p>
+            <UsedByList uses={usage.uses} advice="Change these first. They can't use the field after it's deleted." />
+            {usage.uses.length && usage.sharedKey ? <p className="text-muted-foreground">Another field has the same key, so some of these may be about that one.</p> : null}
+            {usage.uses.length ? null : <p className="text-muted-foreground">Nothing else that is set up uses it.</p>}
+        </div>
     );
 }
 

@@ -26,7 +26,9 @@ import {
     FilterField,
     FilterOperator,
     OPERATORS_BY_TYPE,
+    isDaysOperator,
 } from "@/types/filters";
+import { DaysInput } from "@/components/filters/days-input";
 import { formatWorkspaceDateInput, workspaceDateInputToIso } from "@/lib/date-format";
 
 interface FilterBuilderProps {
@@ -155,18 +157,26 @@ export function FilterBuilder({ fields, value, onChange }: FilterBuilderProps) {
             );
         }
 
+        if (fieldType === "date" && isDaysOperator(condition.operator)) {
+            return <DaysInput value={condition.value} onChange={(value) => updateCondition(condition.id, { value })} className="w-full sm:w-[190px] sm:flex-none" />;
+        }
+
         if (fieldType === "date") {
-            return (
+            const between = condition.operator === "between";
+            const pair = between ? [0, 1].map((index) => (Array.isArray(condition.value) ? condition.value[index] ?? "" : "")) : [condition.value];
+            return pair.map((current, index) => (
                 <Input
+                    key={index}
                     type="date"
-                    value={formatWorkspaceDateInput(condition.value as string)}
+                    aria-label={between ? (index === 0 ? "From" : "To") : "Date"}
+                    value={formatWorkspaceDateInput(current as string)}
                     onChange={(event) => {
-                        const raw = event.target.value;
-                        updateCondition(condition.id, { value: workspaceDateInputToIso(raw) ?? "" });
+                        const next = workspaceDateInputToIso(event.target.value) ?? "";
+                        updateCondition(condition.id, { value: between ? pair.map((item, at) => (at === index ? next : item)) : next });
                     }}
-                    className="w-full sm:w-[190px] sm:flex-none"
+                    className={between ? "w-full sm:w-[150px] sm:flex-none" : "w-full sm:w-[190px] sm:flex-none"}
                 />
-            );
+            ));
         }
 
         if ((condition.field === "phone" || condition.field === "lead.phone") && ["equals", "not_equals", "eq", "neq"].includes(condition.operator)) {
@@ -265,7 +275,11 @@ export function FilterBuilder({ fields, value, onChange }: FilterBuilderProps) {
 
                             <Select
                                 value={condition.operator}
-                                onValueChange={(newValue) => updateCondition(condition.id, { operator: newValue as FilterOperator })}
+                                onValueChange={(newValue) => {
+                                    // A date, two dates and a number of days are different values: the old one isn't kept.
+                                    const shape = (operator: string) => (operator === "between" ? "pair" : isDaysOperator(operator) ? "days" : "one");
+                                    updateCondition(condition.id, { operator: newValue as FilterOperator, ...(shape(newValue) !== shape(condition.operator) ? { value: isDaysOperator(newValue) ? 7 : "" } : {}) });
+                                }}
                             >
                                 <SelectTrigger size="sm" className="w-full md:w-[170px] md:flex-none">
                                     <SelectValue placeholder="Operator" />

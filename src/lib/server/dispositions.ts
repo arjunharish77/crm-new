@@ -12,8 +12,10 @@ import { requireTenantId } from "@/lib/server/tenant-guard";
 import { getCallLogForUser } from "@/lib/server/call-log-access";
 import { logEvent } from "@/lib/server/logger";
 import { mergeDispositionWithCall } from "@/lib/telephony-call-status";
+import { DEFAULT_SERVER_TIME_ZONE, getTenantTimeZone, isWallClockText, parseInWorkspaceZone } from "@/lib/server/date-format";
 import { BUILT_IN_KEYS, DISPOSITION_TARGET_FIELDS, dispositionFormFields, displayDispositionValue, effectiveFieldModes, effectiveLeadStatus, effectiveOpportunityStage, normalizeDispositionValue, type DispositionFieldMode } from "@/lib/call-disposition-fields";
 import { hideContactsInText, hideContactsInValue, maskLinkedColumns } from "@/lib/server/record-privacy";
+import { leadNameSql } from "@/lib/server/open-links";
 import { applyRecordScopeClause, orReportsClause } from "@/lib/server/record-scope";
 import { canReadRecordModule } from "@/lib/server/template-access";
 import { isTenantAdminPermissions } from "@/lib/tenant-admin";
@@ -484,7 +486,8 @@ function callOutcomeScope(user: TenantUser, values: unknown[]): { where: string 
   const opportunityOpen = readsOpportunities ? `(${["op.id is not null", ...opportunity].join(" and ")})` : "false";
   return {
     where: `(${author} or ${leadOpen} or ${opportunityOpen})`,
-    leadName: `case when ${leadOpen} then l.name end`,
+    // Also the lead of an opportunity of theirs, whose name is the opportunity's own.
+    leadName: leadNameSql(user as any, values, "l"),
     opportunityTitle: `case when ${opportunityOpen} then op.title end`,
   };
 }
@@ -550,7 +553,9 @@ export async function logCallDispositionForTenant(user: TenantUser, rawInput: Lo
   if (!input.dispositionOutcomeId) throw new Error("DISPOSITION_OUTCOME_REQUIRED");
   // A campaign call's outcome: only its agent, that agent's managers and admins (owner decision 8,
   // 25 Dec 2026). Asked before anything is written, so a refused request leaves no outcome, task or activity.
-  if (input.campaignMemberId) await assertCanLogCampaignMemberOutcome(user, String(input.campaignMemberId));
+  const member = input.campaignMemberId ? await assertCanLogCampaignMemberOutcome(user, String(input.campaignMemberId)) : null;
+  // The outcome is about the record that is in the campaign, also when the request names no record.
+  if (member && !input.leadId && !input.opportunityId) input = { ...input, leadId: member.leadId, opportunityId: member.opportunityId };
 
   const chosen = await queryOne<any>(`select ${OUTCOME_COLUMNS} from "DispositionOutcome" where "tenantId" = $1 and id = $2`, [tenantId, input.dispositionOutcomeId]);
   if (!chosen) throw new Error("DISPOSITION_OUTCOME_NOT_FOUND");
@@ -568,11 +573,16 @@ export async function logCallDispositionForTenant(user: TenantUser, rawInput: Lo
   const modes = effectiveFieldModes(outcome, subOutcome, formFields.map((field) => field.key));
   const builtInInput = input as unknown as Record<string, unknown>;
   const rawValues = input.fieldValues && typeof input.fieldValues === "object" ? input.fieldValues : {};
+  const givenFor = (field: { key: string; builtIn: boolean }) => (field.builtIn ? builtInInput[field.key] : (rawValues as Record<string, unknown>)[field.key]);
+  // Read only when the outcome has a date and time in it.
+  const timeZone = formFields.some((field) => field.type === "DATETIME" && givenFor(field)) ? await getTenantTimeZone(tenantId) : DEFAULT_SERVER_TIME_ZONE;
   const values: Record<string, unknown> = {};
   for (const field of formFields) {
     const mode = modes[field.key] ?? "HIDDEN";
     if (mode === "HIDDEN") continue;
-    const raw = field.builtIn ? builtInInput[field.key] : (rawValues as Record<string, unknown>)[field.key];
+    const given = givenFor(field);
+    // The screen sends an exact moment; a time without a zone (the API) is the workspace's own time.
+    const raw = field.type === "DATETIME" && isWallClockText(given) ? parseInWorkspaceZone(given, timeZone)?.toISOString() ?? given : given;
     const normalized = normalizeDispositionValue(field, raw);
     if ("error" in normalized) throw new DispositionInputError(normalized.error);
     if (normalized.value === null && mode === "REQUIRED") throw new DispositionInputError(`${field.label} is required for this outcome.`);
@@ -596,18 +606,32 @@ export async function logCallDispositionForTenant(user: TenantUser, rawInput: Lo
 
   // Record-access-scoped lookups (not raw tenant-only queries) so a disposition can't be
   // logged against a Lead/Opportunity the calling user isn't allowed to see.
+  // One they can't open is accepted only when they were allowed to call it (27 Dec 2026): the call's own record,
+  // a campaign member's, or the lead of an opportunity they can open. Nothing about it is told.
   let lead: any = null;
   let opportunity: any = null;
-  if (input.leadId) {
-    lead = await getLeadForTenant(user, input.leadId);
-    if (!lead) throw new Error("LEAD_NOT_FOUND");
-  }
   if (input.opportunityId) {
     opportunity = await getOpportunityForTenant(user, input.opportunityId);
+    if (!opportunity && [call?.opportunityId, member?.opportunityId].includes(input.opportunityId)) {
+      opportunity = await queryOne<any>(`select id, "leadId", "opportunityTypeId", "stageId" from "Opportunity" where id = $1 and "tenantId" = $2`, [input.opportunityId, tenantId]);
+    }
     if (!opportunity) throw new Error("OPPORTUNITY_NOT_FOUND");
+  }
+  if (input.leadId) {
+    lead = await getLeadForTenant(user, input.leadId);
+    if (!lead && ![call?.leadId, member?.leadId, opportunity?.leadId].includes(input.leadId)) throw new Error("LEAD_NOT_FOUND");
   }
   // The lead the outcome belongs to: the lead itself, or the opportunity's lead.
   const leadId: string | null = input.leadId || opportunity?.leadId || null;
+  // A campaign call can't be closed with an outcome about another record: it would be saved on that
+  // record, while the campaign counted its own lead as called. An opportunity in the campaign may come
+  // with its own lead, and a lead with one of its own opportunities.
+  if (member) {
+    const sameRecord = member.opportunityId
+      ? input.opportunityId === member.opportunityId && (!input.leadId || input.leadId === opportunity?.leadId)
+      : leadId === member.leadId && (!opportunity || opportunity.leadId === member.leadId);
+    if (!sameRecord) throw new Error("CALL_CAMPAIGN_MEMBER_OTHER_RECORD");
+  }
   // An activity id that came with the request (the screens send none; the API accepts one) must be an
   // activity of this workspace on the same lead or opportunity, which were checked just above. It used
   // to be stored as sent, on the outcome and on its callback task. The call's own activity needs no check.
@@ -640,7 +664,7 @@ export async function logCallDispositionForTenant(user: TenantUser, rawInput: Lo
     `Outcome: ${outcomeLabel}`,
     ...formFields
       .filter((field) => values[field.key] !== undefined)
-      .map((field) => `${field.label}: ${displayDispositionValue(field, values[field.key], (iso) => `${new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }).replace(/\b[ap]m\b/, (half) => half.toUpperCase())} IST`)}`),
+      .map((field) => `${field.label}: ${displayDispositionValue(field, values[field.key], (iso) => `${new Date(iso).toLocaleString("en-IN", { timeZone, dateStyle: "medium", timeStyle: "short" }).replace(/\b[ap]m\b/, (half) => half.toUpperCase())}${timeZone === "Asia/Kolkata" ? " IST" : ""}`)}`),
   ];
   const now = new Date().toISOString();
   const row = await queryOne<any>(
@@ -680,7 +704,7 @@ export async function logCallDispositionForTenant(user: TenantUser, rawInput: Lo
       opportunityId: input.opportunityId || null,
       notes: historyLines.join("\n"),
       completedAt: now,
-    }, { system: true }).catch((error) => {
+    }, { system: true, linksChecked: true }).catch((error) => {
       logEvent("error", "CALL_DISPOSITION_ACTIVITY_FAILED", { tenantId, dispositionId: row!.id, error: error instanceof Error ? error.message.slice(0, 200) : String(error).slice(0, 200) });
       return null;
     });
@@ -718,7 +742,9 @@ export async function logCallDispositionForTenant(user: TenantUser, rawInput: Lo
   const mapping = await applyDispositionMapping(user, tenantId, { outcome, subOutcome, leadId, opportunity, added, values, dispositionId: row!.id });
 
   if (leadId) {
-    await runAutomationsForEvent(user, "DISPOSITION_SELECTED", "LEAD", leadId, { ...(lead ?? { id: leadId }), dispositionOutcomeName: chosen.name }).catch(() => undefined);
+    // An automation decides by the lead itself, also when the agent can't open it.
+    const about = lead ?? (await getLeadForTenant(dispositionSystemActor(user, tenantId, row!.id) as any, leadId).catch(() => null)) ?? { id: leadId };
+    await runAutomationsForEvent(user, "DISPOSITION_SELECTED", "LEAD", leadId, { ...about, dispositionOutcomeName: chosen.name }).catch(() => undefined);
   } else if (input.opportunityId) {
     await runAutomationsForEvent(user, "DISPOSITION_SELECTED", "OPPORTUNITY", input.opportunityId, { ...opportunity, dispositionOutcomeName: chosen.name }).catch(() => undefined);
   }
@@ -738,7 +764,7 @@ type MappingResult = { lead: "updated" | "skipped" | "off" | "none"; opportunity
 // Lead status, opportunity stage and mapped fields, when the workspace switch is on. A system action
 // (owner decision, 21 Dec 2026): done by the CRM, not the agent -- the agent's template and field rules
 // don't limit it (they only decide what the agent may change by hand), and the record's history shows
-// "System · Call disposition", like automations. Only records the agent could open get here.
+// "System · Call disposition", like automations. Only records the agent could open or was allowed to call get here.
 // The id is the agent's only as the audit log's stand-in (it must be a real user of the workspace,
 // as for automations); the SYSTEM source is what history shows, and updatedBy stays empty. No role
 // or templates: field rules and template actions don't apply to the CRM's own action.

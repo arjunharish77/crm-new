@@ -5,6 +5,7 @@
 // actual Lead/Opportunity CRUD APIs returned every column regardless of what an admin configured.
 // This module is the shared, single source of truth both paths now use.
 import { fieldPermissionMap, type FieldAccess, type FieldPermissionModule, type FieldPermissionUser } from "@/lib/field-permission-map";
+import { contactRules, replaceContacts } from "@/lib/server/contact-text";
 
 export { fieldPermissionMap };
 export type { FieldAccess, FieldPermissionModule };
@@ -14,9 +15,12 @@ type TenantUserLike = FieldPermissionUser;
 // Values that only restate another field (the owner's name, the stage's details): hidden with it.
 const DERIVED_FIELDS: Record<FieldPermissionModule, Record<string, string[]>> = {
   leads: { ownerId: ["ownerName", "owner", "assignedUserId", "assignedUser"], phone: ["phoneCountryCode", "phoneNational"] },
-  opportunities: { ownerId: ["ownerName", "owner"], stageId: ["stage", "stageName"] },
+  opportunities: { ownerId: ["ownerName", "owner"], stageId: ["stage", "stageName", "stageSince"] },
   activities: { createdBy: ["user", "createdByName"], outcome: ["outcomeLabel"] },
 };
+
+/** The words of a record that can hold a number or address; saving them puts back what was hidden (restoreContactsInText). */
+export const NAMED_FIELDS: Record<FieldPermissionModule, string[]> = { leads: ["name", "company"], opportunities: ["title"], activities: [] };
 
 // Applied to every record read from the server -- a "hidden" field's value is replaced with
 // null and flagged (`${field}Hidden`) so the UI can distinguish "genuinely empty" from
@@ -36,6 +40,13 @@ export function maskFieldsForUser<T extends Record<string, any>>(
       masked[`${field}Hidden`] = true;
     }
     for (const derived of DERIVED_FIELDS[module][field] ?? []) if (derived in masked) masked[derived] = null;
+  }
+  // A customer who wrote or called without a name is a lead named after their number; people write it into
+  // a company or an opportunity's title too.
+  const named = NAMED_FIELDS[module].filter((field) => typeof masked[field] === "string");
+  if (named.length) {
+    const rules = contactRules(user);
+    if (rules.phone || rules.email) for (const field of named) masked[field] = replaceContacts(masked[field], rules);
   }
   return masked as T;
 }

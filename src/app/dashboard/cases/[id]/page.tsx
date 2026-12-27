@@ -22,6 +22,7 @@ import { ErrorState } from "@/components/common/error-state";
 import { formatWorkspaceDateTime, formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { cn } from "@/lib/utils";
 import { COMMENT_DELIVERY_LABELS, type CommentDelivery } from "@/lib/case-comment-delivery";
+import { CaseEmailAnswer } from "@/components/cases/case-email-answer";
 import { DetailPageHeader } from "@/components/detail-shell/detail-page-header";
 import { HistoryCard } from "@/components/governance/history-card";
 import { CaseRatingCard } from "@/components/cases/case-rating-card";
@@ -31,6 +32,7 @@ import { PhoneText } from "@/components/common/phone-text";
 import type { CaseCreateOptions } from "@/lib/case-defaults";
 import { humanizeEnum, statusLabel } from "@/lib/display/status";
 import { useAuth } from "@/providers/auth-provider";
+import { personName } from "@/lib/person-name";
 
 const NOT_FOUND_STATUS = new Set([403, 404]);
 // A long conversation shows ten comments at a time (owner, 23 Dec 2026: no list should be a long scroll).
@@ -252,7 +254,7 @@ export default function CaseDetailPage() {
             setAssignUserId("");
             setAssignReason("");
             const newOwner = userById.get(assignUserId);
-            const name = newOwner?.name ?? newOwner?.email;
+            const name = personName(newOwner, null);
             if (updated?.viewerCanOpen === false) {
                 toast.success(name ? `Case reassigned to ${name}` : "Case reassigned", { description: "It isn't in your list any more." });
                 router.push("/dashboard/cases");
@@ -281,7 +283,7 @@ export default function CaseDetailPage() {
     if (!record) return <ErrorState description={fetchError ?? "The case couldn't be loaded."} onRetry={fetchCase} />;
 
     const ownershipWarning = reassignWarning(record.viewerAccess, assignUserId, user?.id, userById.get(assignUserId)?.name);
-    const authorName = (authorId: string | null) => userById.get(authorId)?.name ?? userById.get(authorId)?.email ?? (authorId ? "Former user" : "System");
+    const authorName = (authorId: string | null) => personName(userById.get(authorId), authorId ? "Former user" : "System");
 
     return (
         <div className="mx-auto min-w-0 max-w-[1400px]">
@@ -289,8 +291,7 @@ export default function CaseDetailPage() {
                 onBack={goBack}
                 backLabel="Back to cases"
                 title={record.subject}
-                subtitle={`Case #${record.caseNumber}`}
-                meta={<Badge tone="neutral">{statuses.find((status) => status.id === record.statusId)?.name || "Status unavailable"}</Badge>}
+                meta={<><span className="shrink-0 text-sm text-muted-foreground">Case #{record.caseNumber}</span><Badge tone="neutral">{statuses.find((status) => status.id === record.statusId)?.name || "Status unavailable"}</Badge></>}
                 quickActions={<Button variant="outline" size="sm" onClick={() => setAssignOpen(true)}><UserCog className="size-4" />Reassign</Button>}
             />
                     {/* The requester and what the case is about, in one place and never folded away on a phone. */}
@@ -327,7 +328,7 @@ export default function CaseDetailPage() {
                 <div className="min-w-0 max-w-full space-y-1 sm:max-w-52">
                     <p className="text-xs text-muted-foreground">Owner</p>
                     <div className="flex min-h-8 flex-wrap items-center gap-2">
-                        <span className="min-w-0 break-words text-sm font-medium">{userById.get(record.ownerId)?.name ?? userById.get(record.ownerId)?.email ?? "Unassigned"}</span>
+                        <span className="min-w-0 break-words text-sm font-medium">{personName(userById.get(record.ownerId), "Unassigned")}</span>
                         {/* Wider screens have Reassign in the header. */}
                         <Button variant="outline" size="sm" className="md:hidden" onClick={() => setAssignOpen(true)}>
                             <UserCog className="size-4" />
@@ -417,8 +418,8 @@ export default function CaseDetailPage() {
                             <Textarea id="case-comment" aria-label="Comment" rows={2} placeholder="Add a comment…" value={commentBody} aria-describedby={commentInternal ? undefined : "case-comment-help"} onChange={(e) => setCommentBody(e.target.value)} />
                             {commentInternal ? null : (
                                 <p id="case-comment-help" role="status" className="text-xs text-muted-foreground">
-                                    This is saved on the case, not sent to the requester.{record.firstRespondedAt ? "" : " It counts as the first reply, because you may have answered by phone."}
-                                    {record.openLeadId ? <> To send your answer, write an email from <Link className="underline" href={`/dashboard/leads/${record.openLeadId}`}>the lead page</Link>.</> : null}
+                                    {record.openLeadId ? "“Email this answer” sends it to the lead and keeps it here. “Save without sending” only saves it." : "This is saved on the case, not sent to the requester."}
+                                    {record.firstRespondedAt ? "" : " A saved answer counts as the first reply, because you may have answered by phone."}
                                 </p>
                             )}
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -426,9 +427,12 @@ export default function CaseDetailPage() {
                                     <Checkbox checked={commentInternal} onCheckedChange={(checked) => setCommentInternal(!!checked)} />
                                     Internal note
                                 </label>
-                                <Button size="sm" onClick={handleAddComment} disabled={commentSubmitting || !commentBody.trim()}>
-                                    {commentSubmitting ? "Saving…" : commentInternal ? "Save note" : "Save without sending"}
-                                </Button>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    {!commentInternal && record.openLeadId ? <CaseEmailAnswer record={record} text={commentBody} onSent={() => { setCommentBody(""); fetchCase(); }} /> : null}
+                                    <Button size="sm" onClick={handleAddComment} disabled={commentSubmitting || !commentBody.trim()}>
+                                        {commentSubmitting ? "Saving…" : commentInternal ? "Save note" : "Save without sending"}
+                                    </Button>
+                                </div>
                             </div>
                         </div>
                     </Card>
@@ -568,6 +572,7 @@ export default function CaseDetailPage() {
                                             </div>
                                         ))
                                     )}
+                                    {history.leftOut ? <p className="text-muted-foreground">Messages of leads and other records you can&apos;t open are left out.</p> : null}
                                 </div>
                             ) : (
                                 <p className="text-xs text-muted-foreground">Loading…</p>

@@ -1,6 +1,7 @@
 import { designedRecordsHref, presentDesignedReport, type DesignedResult } from "@/lib/designed-report";
 import { formatReportValue, plainLabel, type ReportValueType } from "@/lib/report-format";
-import { REPORT_FILTER_SUPPORT } from "@/lib/report-filter-support";
+import { isFieldHidden, type FieldPermissionUser } from "@/lib/field-permission-map";
+import { reportFilterSupport } from "@/lib/report-filter-support";
 import { fallbackTable, narrowingFunnel, pipelineStages, type ReportChart, type ReportTable, type ReportView } from "@/lib/report-presentation";
 
 // What a dashboard widget draws from its data (UI review 23 Dec 2026, R20). The widget component
@@ -40,20 +41,31 @@ export function widgetLimitNote(type: string, data: any): string | null {
     return ROW_LIMITED_TYPES.has(type) && Array.isArray(data) && data.length >= WIDGET_ROW_LIMIT ? `The first ${WIDGET_ROW_LIMIT} rows` : null;
 }
 
-/** Which of the dashboard's filters (#289) a widget follows; a report's widget follows what the report does. */
-export function widgetFilterSupport(widget: { type?: string; config?: Row | null }): { dates: boolean; owner: boolean } {
+// Someone who can't see who owns a record can't find out by picking a person or a team either. A pivot or a
+// measure doesn't say here what it counts, so it needs both owner fields.
+function ownerHiddenFor(widget: { type?: string; config?: Row | null }, user: unknown): boolean {
+    if (!user) return false;
+    const about = String(widget.config?.module ?? "").toUpperCase();
+    if (about === "ACTIVITIES") return false;
+    const modules = about === "LEADS" || widget.config?.reportKey === "predictive_scoring" ? ["leads"] as const
+        : about === "OPPORTUNITIES" || widget.type === "FUNNEL" || widget.type === "SANKEY" ? ["opportunities"] as const : ["leads", "opportunities"] as const;
+    return modules.some((module) => isFieldHidden(user as FieldPermissionUser, module, "ownerId"));
+}
+
+/** Which of the dashboard's filters (#289) a widget follows for this person; a report's widget follows what the report does. */
+export function widgetFilterSupport(widget: { type?: string; config?: Row | null }, user?: unknown): { dates: boolean; owner: boolean } {
     const none = { dates: false, owner: false };
     if (widget.type === "NBA" || widget.config?.appReportKey) return none;
     if (widget.config?.savedReportId) return { dates: widget.config.followsDates !== false, owner: true };
     const reportKey = widget.config?.reportKey;
-    if (!reportKey || reportKey === "predictive_scoring") return { dates: true, owner: true };
-    const support = REPORT_FILTER_SUPPORT[reportKey];
+    if (!reportKey || reportKey === "predictive_scoring") return { dates: true, owner: !ownerHiddenFor(widget, user) };
+    const support = reportFilterSupport(reportKey, user);
     return support ? { dates: support.dates, owner: support.owner } : none;
 }
 
 /** Said on a widget that can't follow a filter that is on. */
-export function unfilteredNote(widget: { type?: string; config?: Row | null }, active: { dates: boolean; people: boolean }): string | null {
-    const support = widgetFilterSupport(widget);
+export function unfilteredNote(widget: { type?: string; config?: Row | null }, active: { dates: boolean; people: boolean }, user?: unknown): string | null {
+    const support = widgetFilterSupport(widget, user);
     const dates = active.dates && !support.dates;
     const people = active.people && !support.owner;
     if (dates && people) return "Not filtered";

@@ -5,7 +5,7 @@ import { createAuditLog, getLeadForTenant } from "@/lib/server/crm";
 import { chatBlankContext, hiddenSources, mergeCatalogue } from "@/lib/server/whatsapp/blanks";
 import { BLANK_SOURCE, blankRules, blankSettings, idList, isMergeSource, NO_DEFAULT, setupState, shownBlanks, templateOnNumber, templateType, TEMPLATE_TYPES, usesOpportunity, type BlankSetting, type SetupState, type TemplateType } from "@/lib/whatsapp/blanks";
 import { checkHeaderFile, checkHeaderFileSize, storeHeaderFile, type KeptFile } from "@/lib/server/whatsapp/template-files";
-import { inTenant, requireWhatsApp, WhatsAppError, type WhatsAppErrorCode, type WhatsAppUser } from "@/lib/server/whatsapp/access";
+import { inTenant, requireWhatsApp, usesLeads, WhatsAppError, writesThroughOpportunity, type WhatsAppErrorCode, type WhatsAppUser } from "@/lib/server/whatsapp/access";
 import { logEvent } from "@/lib/server/logger";
 import { safeFileName } from "@/lib/storage/attachment-policy";
 import { loadConnection, metaSetupError, openConnectionSecrets, parseInput, setHealth, storedAppId } from "@/lib/server/whatsapp/connections";
@@ -353,7 +353,8 @@ export async function chatTemplateForm(user: WhatsAppUser, input: { numberId: st
     const rows = (await tx.query<TemplateRow>(
       `select ${TEMPLATE_COLUMNS} from public."WhatsAppTemplate" t join public."WhatsAppNumber" n on n."tenantId" = t."tenantId" and ${TEMPLATE_ON_NUMBER_SQL}
         where t."tenantId" = $1 and n.id = $2 and n."isActive" and not t."isHidden" and t.status = 'APPROVED' order by t.name, t.language`, [tenantId, input.numberId])).rows;
-    if (input.leadId && !lead) throw new WhatsAppError("LEAD_NOT_FOUND");
+    // Their lead, or the lead of an opportunity they work on (owner decision, 27 Dec 2026): its other fields are then placeholders.
+    if (input.leadId && !(lead && usesLeads(user, "write")) && !(await writesThroughOpportunity(tx, user, input.leadId, input.opportunityId))) throw new WhatsAppError("LEAD_NOT_FOUND");
     const usable = rows.filter((row) => !templateBlockedReason(row)).map((row) => ({ row, rules: blankRules(row) }));
     const catalogue = await mergeCatalogue(tx, tenantId);
     const context = await chatBlankContext(tx, user, tenantId, {

@@ -111,7 +111,7 @@ function Inbox({ options, onOptionsChanged }: { options: InboxOptions; onOptions
         // phone the list scrolls with the page, and an open chat takes the screen.
         <div className={cn("flex min-w-0 flex-col md:h-[calc(100dvh-var(--app-header-offset,3rem)-4.75rem)] md:min-h-[30rem]", chatId && "max-md:h-[calc(100dvh-var(--app-header-offset,3rem)-9.75rem)] max-md:min-h-[24rem]")}>
             <div className={cn("min-w-0", chatId && "max-md:hidden")}>
-                <PageHeader title={TITLE} description={DESCRIPTION} primaryAction={options.canSend ? <Button onClick={() => setStarting(true)}><Plus aria-hidden />New chat</Button> : undefined} />
+                <PageHeader title={TITLE} description={DESCRIPTION} primaryAction={options.canSend && options.canUseLeads ? <Button onClick={() => setStarting(true)}><Plus aria-hidden />New chat</Button> : undefined} />
                 <PageTabs tabs={tabs} value={view} onChange={setView} label="Which chats" idPrefix="whatsapp-inbox" />
                 <ListToolbar className="py-2" search={{ value: search, onChange: setSearch, placeholder: "Search by name or number", label: "Search chats", wide: true }} actions={filters} />
             </div>
@@ -187,9 +187,9 @@ function OpenChat({ chatId, options, onChat, onRead, onChanged, onOptionsChanged
     return (
         <>
             <ChatThread
-                chatId={chatId} beside onBack={() => onChat("")} onChat={onChat} numbers={options.sendFrom} canSend={options.canSend} onRead={onRead}
+                chatId={chatId} beside onBack={() => onChat("")} onChat={onChat} numbers={options.sendFrom} canSend={options.canSend} canUseLeads={options.canUseLeads} onRead={onRead}
                 actions={(chat, reload) => (
-                    chat.leadId && options.canAssign && !pending ? <Button size="sm" variant="outline" className="shrink-0" onClick={() => setOpened({ kind: "assign", chat, reload })}><UserRoundCog aria-hidden />Assign</Button>
+                    chat.leadId && !chat.leadClosed && options.canAssign && !pending ? <Button size="sm" variant="outline" className="shrink-0" onClick={() => setOpened({ kind: "assign", chat, reload })}><UserRoundCog aria-hidden />Assign</Button>
                         : !chat.leadId && options.canAddLead ? <Button size="sm" variant="outline" className="shrink-0" onClick={() => setOpened({ kind: "lead", chat, reload })}><UserPlus aria-hidden />Add as a lead</Button>
                         : null
                 )}

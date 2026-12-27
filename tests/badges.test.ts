@@ -26,7 +26,7 @@ const dbMocks = vi.hoisted(() => {
             award.tenantId === params[0] &&
             award.userId === params[1] &&
             award.badgeId === params[2] &&
-            award.sourcePeriodStart === params[3],
+            (award.sourcePeriodStart === params[3] || (params[4] === true && award.earnedAt > (params[5] as string))),
         ) ?? null;
       }
 
@@ -74,7 +74,7 @@ vi.mock("@/lib/server/crm", () => ({
   createAuditLog: vi.fn(),
 }));
 
-import { computeBadgeWindow, evaluateBadgesForEvent } from "@/lib/server/badges";
+import { badgeAwardPeriodStart, computeBadgeWindow, evaluateBadgesForEvent } from "@/lib/server/badges";
 
 const TENANT = "tenant-a";
 const adminUser = { id: "admin-1", tenantId: TENANT };
@@ -166,6 +166,35 @@ describe("evaluateBadgesForEvent", () => {
     ];
     const earned = await evaluateBadgesForEvent(adminUser, USER_ID, false, "STAGE_CHANGED", now);
     expect(earned).toHaveLength(1); // exactly 2 within window meets threshold of 2
+  });
+
+  it("gives a badge with a window once, however many events follow, and again only after the window has passed", async () => {
+    const day = (n: number, hour = 0) => new Date(Date.UTC(2026, 5, n, hour));
+    dbMocks.state.Badge = [badge({ id: "badge-1", criteriaRules: { eventType: "STAGE_CHANGED", threshold: 2, windowDays: 30 } })];
+    const event = async (at: Date) => {
+      dbMocks.state.GamificationPointsLedger.push(ledgerEntry({ createdAt: at.toISOString() }));
+      return (await evaluateBadgesForEvent(adminUser, USER_ID, false, "STAGE_CHANGED", at)).length;
+    };
+    expect(await event(day(1))).toBe(0);
+    expect(await event(day(2))).toBe(1);
+    for (const at of [day(2, 1), day(3), day(20), day(31)]) expect(await event(at)).toBe(0);
+    expect(await event(day(33))).toBe(1);
+    expect(dbMocks.state.UserBadge).toHaveLength(2);
+  });
+
+  it("counts a badge given before the fix, whose period started at a moving time", async () => {
+    const now = new Date("2026-06-15T10:00:00.000Z");
+    dbMocks.state.Badge = [badge({ id: "badge-1", criteriaRules: { eventType: "STAGE_CHANGED", threshold: 1, windowDays: 30 } })];
+    dbMocks.state.UserBadge = [{ id: "old", tenantId: TENANT, userId: USER_ID, badgeId: "badge-1", earnedAt: "2026-06-01T09:13:00.000Z", sourcePeriodStart: "2026-05-02T09:13:00.000Z" }];
+    dbMocks.state.GamificationPointsLedger = [ledgerEntry({ createdAt: "2026-06-15T09:59:00.000Z" })];
+    expect(await evaluateBadgesForEvent(adminUser, USER_ID, false, "STAGE_CHANGED", now)).toHaveLength(0);
+    expect(dbMocks.state.UserBadge).toHaveLength(1);
+  });
+
+  it("stores the same period start for events close together, so the unique key stops two at the same moment", () => {
+    const start = badgeAwardPeriodStart(30, new Date("2026-06-15T10:00:00.000Z"));
+    expect(badgeAwardPeriodStart(30, new Date("2026-06-15T10:00:01.000Z"))).toBe(start);
+    expect(badgeAwardPeriodStart(null, new Date())).toBe("1970-01-01T00:00:00.000Z");
   });
 
   it("respects audience scope — a PARTNER-only badge doesn't fire for an internal rep", async () => {

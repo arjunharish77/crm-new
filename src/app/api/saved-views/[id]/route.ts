@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { cloneSavedViewForTenant, deleteSavedViewForTenant, updateSavedViewForTenant } from "@/lib/server/crm";
 import { requireCurrentUser } from "@/lib/server/auth";
-import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { serverError, unauthorized, userMessage } from "@/lib/server/http";
+
+const VIEW_NOT_FOUND = "This view was deleted, or you can't open it.";
 
 export async function PATCH(
   request: Request,
@@ -18,13 +20,13 @@ export async function PATCH(
       return unauthorized();
     }
     if (error instanceof Error && error.message === "SAVED_VIEW_NOT_FOUND") {
-      return NextResponse.json({ message: "Saved view not found" }, { status: 404 });
+      return userMessage(VIEW_NOT_FOUND, 404);
     }
     if (error instanceof Error && error.message === "FORBIDDEN") {
-      return forbidden("Only this View's owner or a tenant admin can edit it");
+      return userMessage("Only the view's owner or an admin can change it.", 403);
     }
     if (error instanceof Error && error.message === "OWNER_NOT_FOUND") {
-      return badRequest("That user isn't part of this tenant");
+      return userMessage("That person isn't part of this workspace.");
     }
 
     return serverError("Failed to update saved view", error);
@@ -66,8 +68,11 @@ export async function DELETE(
     if (error instanceof Error && error.message === "UNAUTHORIZED") {
       return unauthorized();
     }
+    if (error instanceof Error && error.message === "SAVED_VIEW_NOT_FOUND") {
+      return userMessage(VIEW_NOT_FOUND, 404);
+    }
     if (error instanceof Error && error.message === "FORBIDDEN") {
-      return forbidden("Only this View's owner or a tenant admin can delete it");
+      return userMessage("Only the view's owner or an admin can delete it.", 403);
     }
 
     return serverError("Failed to delete saved view", error);

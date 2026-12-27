@@ -2,6 +2,7 @@ import { archiveItemForTenant } from "@/lib/server/archive-items";
 import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/entitlements";
 import { randomUUID } from "crypto";
 import { createAuditLog, automationConditionMatches } from "@/lib/server/crm";
+import { conditionTimeZone } from "@/lib/server/date-format";
 import { getPayoutVisiblePartnerUserIds } from "@/lib/server/partner-access";
 import { execute, query, queryOne, type Queryable } from "@/lib/db/query";
 
@@ -178,13 +179,14 @@ export async function resolveCommissionRule(
     client,
   );
 
+  const timeZone = await conditionTimeZone(tenantId, rules.map((rule) => rule.conditions), client);
   for (const rule of rules) {
     if (rule.partnerId && rule.partnerId !== params.partnerId) continue;
     if (rule.opportunityTypeId && params.opportunityTypeId && rule.opportunityTypeId !== params.opportunityTypeId) continue;
     if (rule.opportunityTypeId && !params.opportunityTypeId) continue;
     if (rule.effectiveFrom && asOfDate < new Date(rule.effectiveFrom)) continue;
     if (rule.effectiveTo && asOfDate > new Date(rule.effectiveTo)) continue;
-    if (!automationConditionMatches(params.record, (rule.conditions ?? {}) as Record<string, unknown>)) continue;
+    if (!automationConditionMatches(params.record, (rule.conditions ?? {}) as Record<string, unknown>, timeZone)) continue;
     return rule;
   }
 

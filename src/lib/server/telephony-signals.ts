@@ -4,6 +4,8 @@
 // without a mocking-heavy test setup. Callers are responsible for fetching TelephonyCallLog/
 // CallDisposition/Task rows and grouping them per Lead/Opportunity before calling this.
 
+import { DEFAULT_SERVER_TIME_ZONE, zonedWallClockParts } from "@/lib/server/date-format";
+
 export type TelephonyCallSignal = {
   status: string | null;
   duration: number | null;
@@ -79,6 +81,8 @@ export function computeTelephonySignals(
   dispositions: TelephonyDispositionSignal[],
   tasksById: Map<string, { status?: string | null }>,
   now: Date = new Date(),
+  // The workspace's: "morning" is the lead's morning, not the server's (UTC in production).
+  timeZone: string = DEFAULT_SERVER_TIME_ZONE,
 ): TelephonySignals {
   const callCount = calls.length;
   if (callCount === 0) {
@@ -114,7 +118,7 @@ export function computeTelephonySignals(
   const totalTalkTimeSeconds = durations.reduce((sum, duration) => sum + duration, 0);
   const avgTalkTimeSeconds = durations.length ? Math.round((totalTalkTimeSeconds / durations.length) * 100) / 100 : null;
 
-  const preferredContactWindow = mostFrequent(answered.map((call) => contactWindowForHour(new Date(call.startedAt).getHours())));
+  const preferredContactWindow = mostFrequent(answered.map((call) => contactWindowForHour(zonedWallClockParts(new Date(call.startedAt), timeZone).hour)));
   const missedCallbackCount = countMissedCallbacks(dispositions, tasksById, now);
   const dispositionQualityScore = dispositionQualityFor(dispositions);
   const lastDispositionOutcome = lastDispositionOutcomeFor(dispositions);

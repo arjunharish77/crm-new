@@ -7,7 +7,7 @@ screens: /dashboard/settings/security/export-rules
 keywords: export approval, protect phone numbers, sensitive field, data leak, stop export, permission to export
 related: settings/export-activity, my-work/approvals, sales/export-leads, settings/fields
 ---
-An export rule says: "If this field is in the export, an admin must agree first." For example, add the lead's email, and every lead export waits until an admin approves it.
+An export rule says: "If this field is in the export, an admin must agree first." For example, add the lead's email, and every lead export waits until an admin approves it. A rule for a lead's name, phone or email also counts for files of opportunities, because these have them too.
 
 ## Add a rule
 

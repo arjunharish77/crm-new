@@ -21,6 +21,15 @@ describe("which dashboard filters a widget follows", () => {
     expect(unfilteredNote({ type: "NBA" }, { dates: true, people: false })).toBe("Not filtered by date");
     expect(unfilteredNote({ type: "STAT", config: { module: "LEADS" } }, { dates: true, people: true })).toBeNull();
   });
+  it("takes no person or team from someone whose permissions hide who owns the records", () => {
+    const hiding = (...modules: string[]) => ({ role: { permissions: { fieldPermissions: Object.fromEntries(modules.map((module) => [module, { ownerId: "hidden" }])) } } });
+    const owner = (widget: any, user: unknown) => widgetFilterSupport(widget, user).owner;
+    const leads = { type: "STAT", config: { module: "LEADS" } }, deals = { type: "BAR", config: { module: "OPPORTUNITIES" } }, pivot = { type: "PIVOT", config: { pivot: { metricId: "m" } } };
+    expect([owner(leads, hiding("leads")), owner({ type: "BAR", config: { reportKey: "predictive_scoring" } }, hiding("leads")), owner(pivot, hiding("leads"))]).toEqual([false, false, false]);
+    expect([owner(deals, hiding("opportunities")), owner({ type: "FUNNEL" }, hiding("opportunities")), owner({ type: "SANKEY", config: {} }, hiding("opportunities"))]).toEqual([false, false, false]);
+    expect([owner(deals, hiding("leads")), owner(leads, hiding("opportunities")), owner({ type: "STAT", config: { module: "ACTIVITIES" } }, hiding("leads", "opportunities")), owner(leads, hiding())]).toEqual([true, true, true, true]);
+    expect(unfilteredNote(leads, { dates: true, people: true }, hiding("leads"))).toBe("Not filtered by owner or team");
+  });
   it("never leaves a report in the library undecided", () => {
     for (const { value } of INBUILT_REPORT_OPTIONS) expect(widgetFilterSupport({ type: "BAR", config: { reportKey: value } })).toEqual({ dates: expect.any(Boolean), owner: expect.any(Boolean) });
   });

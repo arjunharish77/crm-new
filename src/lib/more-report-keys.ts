@@ -16,9 +16,13 @@ export const MORE_REPORTS = {
   form_results: { audience: "MANAGER", dates: true, owner: true },
   // Everyone with access to Applications (report-access.ts); it covers the applications they can open.
   admissions_funnel: { audience: "EVERYONE", dates: true, owner: true },
+  // Everyone: it covers the opportunities they can open, and leaves out those whose stage is hidden from them.
+  close_reasons: { audience: "EVERYONE", dates: true, owner: true },
   partner_performance: { audience: "ALL_RECORDS", dates: true, owner: true },
   campaign_influence: { audience: "MANAGER", dates: true, owner: true },
   gamification_activity: { audience: "MANAGER", dates: true, owner: true },
+  // Everyone: a person their own, a manager their people's (lib/server/targets/progress.ts).
+  targets: { audience: "EVERYONE", dates: true, owner: true },
   payout_disputes: { audience: "PAYOUTS", dates: true, owner: false },
 } as const satisfies Record<string, MoreReportDefinition>;
 

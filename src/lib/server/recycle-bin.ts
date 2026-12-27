@@ -118,7 +118,7 @@ export async function listRecycleBinForTenant(user: BinUser, input: { type?: str
   const [count, rows] = await Promise.all([
     queryOne<{ total: number }>(`select count(*)::int as total from "RecycleBinItem" b where ${where}`, values),
     query<RecycleBinEntry>(
-      `select b.id, b."recordType", b."recordId", b.name, coalesce(u.name, u.email) as "deletedByName", b."deletedAt", b."expiresAt"
+      `select b.id, b."recordType", b."recordId", b.name, coalesce(nullif(btrim(u.name), ''), case when u.id is not null then 'No name' end) as "deletedByName", b."deletedAt", b."expiresAt"
        from "RecycleBinItem" b left join "User" u on u.id = b."deletedBy"
        where ${where} order by b."deletedAt" desc, b.id limit $${values.length + 1} offset $${values.length + 2}`, [...values, limit, (page - 1) * limit]),
   ]);

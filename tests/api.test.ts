@@ -179,3 +179,44 @@ describe("apiFetch shares identical reads that start together", () => {
     await expect(apiFetch("/opportunities/1")).rejects.toMatchObject({ status: 404 });
   });
 });
+
+// 27 Dec 2026: hundreds of refusals written for the person were replaced by "Please check your input".
+describe("what a refused request says", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const refused = async (status: number, message: string) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ message }), { status, headers: { "content-type": "application/json" } })));
+    return apiFetch("/x", { method: "POST", body: "{}" }).then(() => "", (error: Error) => error.message);
+  };
+
+  it.each([
+    [400, "Pause the campaign to change who dials it."],
+    [409, "One of these records has already been merged or deleted. Run the scan again."],
+    [404, "This journey no longer exists."],
+    [403, "Only workspace admins can see this."],
+    [400, "The setup token is not correct."],
+    [400, "Give the automation a name before publishing."],
+    [400, '"{{leadname}}" isn\'t a valid placeholder.'],
+  ])("%i: shows our own sentence, %s", async (status, message) => {
+    expect(await refused(status, message)).toBe(message);
+  });
+
+  it("ends a sentence that has no full stop", async () => {
+    expect(await refused(400, "This download link has expired")).toBe("This download link has expired.");
+    expect(await refused(409, "A template with this name already exists")).toBe("A template with this name already exists.");
+  });
+
+  it.each([
+    [400, "Invalid input: expected string, received undefined", "Please check your input and try again."],
+    [400, "Settings payload is required", "Please check your input and try again."],
+    [400, "Invalid status", "Please check your input and try again."],
+    [400, "queueId is required", "Please check your input and try again."],
+    [400, "CASE_NOT_OPEN", "Please check your input and try again."],
+    [400, "Set newOwnerId and try the call again.", "Please check your input and try again."],
+    [409, 'duplicate key value violates unique constraint "Lead_pkey"', "This item already exists. Please use a different value."],
+    [400, "Unexpected token < in JSON at position 0.", "Your session has expired. Please log in again."],
+    [500, "The database is not available right now.", "Something went wrong on our end. Please try again later."],
+    [403, "Forbidden", "You don't have permission to perform this action."],
+  ])("%i: keeps %s to itself", async (status, message, shown) => {
+    expect(await refused(status, message)).toBe(shown);
+  });
+});

@@ -41,6 +41,10 @@ Open it, change it and press **Save**. An approved version is never changed: sav
 
 It depends on a setting. When **Send only approved templates** is on, another admin must approve what you wrote. See [Email setup](settings/email-setup).
 
+### What if my template is rejected?
+
+It can't be sent. Open it, correct it and press **Save**. That makes a new version, which you submit for approval. A campaign that was already running with the rejected version stops and says why.
+
 ### What if a field is empty for a student?
 
 Give the field a default, such as "there" for the name. The default is used when the field is empty.

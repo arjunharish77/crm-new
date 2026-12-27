@@ -2,6 +2,7 @@
 // the words for a status, a source and a billing category, and the sums behind the rates.
 // Browser-safe; the database side is src/lib/server/whatsapp/report-scope.ts, reports.ts and message-log.ts.
 import type { ReportAudience } from "@/lib/report-access";
+import type { ClosedLeadView } from "@/lib/whatsapp/chat-types";
 import type { MessageStatus } from "@/lib/whatsapp/rules";
 
 /** Communications › WhatsApp log. */
@@ -192,8 +193,8 @@ export type Direction = keyof typeof DIRECTIONS;
 /** One row of the log, as the browser gets it. */
 export type LogRow = {
   id: string; at: string; direction: Direction;
-  /** The lead, linked when there is one; else the customer as the chat names them. Never a hidden number. */
-  who: { leadId: string | null; name: string; phone: string | null; phoneHidden: boolean };
+  /** The lead, linked when there is one (or its opportunity, when the lead is closed to this person); else the customer as the chat names them. Never a hidden number. */
+  who: ClosedLeadView & { leadId: string | null; name: string; phone: string | null; phoneHidden: boolean };
   number: { phone: string; name: string | null };
   /** "Template: Order update", one line of the text, or the kind of file. */
   line: string | null;

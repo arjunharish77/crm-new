@@ -38,7 +38,8 @@
 
 | Item | Status | Release |
 |---|---|---|
-| **Import says how a duplicate is found (27 Dec 2026):** the same email; capitals and spaces around it are ignored (wording only, the matching is unchanged). The example row in the template is "Demo Student 1" | implemented locally | not committed |
+| **Undo an import (#33, part of #273; 27 Dec 2026, built by choice while the owner was away):** "Undo" at the end of the import window and in Settings › Integrations › Imports, for leads and opportunities, admins only. Shows first what goes and what stays, then moves what the import created to the recycle bin (30 days), 500 at a time, 12 s per request, and goes on by itself. Kept: records a person, an app or another import has worked on since, leads with opportunities, opportunities with commission entries. Changes to records that were there before are not taken back. Only imports with a row report (0203) can be undone. `src/lib/import-undo.ts`, `src/lib/server/import-undo.ts`, `scripts/import-undo-smoke.ts` (23 checks; 1,200 leads in 0.6 s). No migration | locally tested | not released |
+| **Import says how a duplicate is found (27 Dec 2026):** the same email; capitals and spaces around it are ignored (wording only, the matching is unchanged). The example row in the template is "Demo Student 1" | committed 27 Dec 2026 (`964fea9`), not deployed | — |
 | **Old small faults settled (25 Dec 2026):** a built export and its shareable link re-check the export right and the requester's account (403 otherwise); a failed export removes its file; privacy erasure deletes rows before stored files and ends as Partial when a file can't be removed. `scripts/old-minors-smoke.ts` (40 checks) | deployed 27 Dec 2026 (`sha-9b80988`) | — |
 | **Import preview counts refused rows; duplicates looked up in batches (25–26 Dec 2026):** see How it works. `scripts/import-preview-rules-smoke.ts` (37 checks; 20,000 rows with `IMPORT_PREVIEW_TIMING_ROWS=20000`) | deployed 27 Dec 2026 (`sha-9b80988`) | — |
 | CSV import governance (templates, staged validation, duplicate strategy, history, row failures) | deployed | Sep 2026 |
@@ -50,16 +51,17 @@
 | Smarter phone import + review fix | production accepted (`05c5c97`, 22 Dec) | owner browser checks passed 22 Dec |
 | **One way to export (23–24 Dec 2026):** the Export button opens the same box on every list (current page or everything matching, "Start export"); the import mapping step uses the shared pick lists; Exports no longer jumps while loading | deployed 25 Dec 2026 (`b0b244f`) | [UI_REVIEW_2](../UI_REVIEW_2_2026-12-23.md#build-status) |
 | **Export box follows the ticks (24 Dec 2026, release review):** with rows ticked the box opens on "Selected rows"; call record files stop at 25,000 rows; the whole Call log and Disposition log wait for approval when export rules cover name or phone | deployed 25 Dec 2026 (`b0b244f`) | [UI_REVIEW_2](../UI_REVIEW_2_2026-12-23.md#build-status), [DESIGN_SYSTEM](../DESIGN_SYSTEM.md) |
+| **"Due at" of an activities import (27 Dec 2026):** a time without a time zone (`2026-12-28 10:00`, `9:00`, `28 Dec 2026 10:00`) is the workspace's time, for the duplicate check too; a Date field keeps its day when the file has a time beside it | locally tested | `withWorkspaceTimes` in `src/lib/server/date-format.ts`; `tests/workspace-wall-clock.test.ts` |
 
 ## Pending
 
 - Browser click-through of the import wizard (owner) (Piece 4 report).
 - Wizard limits: job status comes from the newest-50 job list; ACTIVITY imports stay in the quick dialog (Piece 4 report).
 - Header on list pages now has 3–4 secondary actions — could move Import into More (P2 ledger 16 Dec).
-- BE-29 imports with no size cap (audit §4.2). The other half, stuck at "Queued" when the queue push fails, is fixed locally (25 Dec 2026).
-- Export downloads don't re-check access after rights are removed (messaging M-16; unverified).
-- A failed export leaves its written file unreferenced; privacy erase deletes files before rows (phase-b ledger, parked).
-- Import rollback/cancel and approval for destructive imports (old checklist #33/#273, verified 22 Dec 2026: still open); ~~bulk field update with preview and undo (#275)~~ (built 25 Dec 2026, see [core-records](core-records.md)); unified request history (#270) — [BACKLOG](../BACKLOG.md#leadsquared-checklist-gaps-verified-22-dec-2026).
+- ~~BE-29~~ done, locally tested 27 Dec 2026: the server refuses an import above 10 MB with a clear message (`src/lib/server/import-body.ts`; the import window stops at 9 MB), and the older import window in Settings shows the real reason. The other half was fixed on 25 Dec 2026.
+- ~~M-16~~ checked 27 Dec 2026: a download asks again whether the person may still export (`assertExportStillAllowed`).
+- ~~A failed export leaves its written file unreferenced; privacy erase deletes files before rows~~ (checked 27 Dec 2026: both are right in the code).
+- ~~Import rollback~~ (27 Dec 2026, see Done; it doesn't bring back old values of records an import changed); approval for destructive imports exists for "Update the existing record" (old checklist #33/#273); ~~bulk field update with preview and undo (#275)~~ (built 25 Dec 2026, see [core-records](core-records.md)); unified request history (#270) — [BACKLOG](../BACKLOG.md#leadsquared-checklist-gaps-verified-22-dec-2026).
 
 ## Known issues / risks
 

@@ -1,5 +1,6 @@
 import { createObjectDefinition } from "@/lib/repositories/object-definitions";
 import { leadStatusKey } from "@/lib/lead-status-options";
+import { campaignTags } from "@/lib/form-utm";
 import { redactForLog } from "@/lib/log-redaction";
 import { mentionIdsFrom, saveMentions } from "@/lib/server/note-mentions";
 import { assertCanWriteNotes, assertLeadAction, assertTypedAction, canReadRecordModule } from "@/lib/server/template-access";
@@ -19,7 +20,7 @@ import { canUseApplications } from "@/lib/application-access";
 import { tenantPhoneColumns, getTenantPhoneCountry } from "@/lib/server/phone";
 import { phonePartsOfStored, phonePartExportText, phoneExportText, phoneForImport, isPhoneCountry, isPhoneFormat, PhoneValidationError } from "@/lib/phone";
 import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/entitlements";
-import { canOpenLinked } from "@/lib/server/open-links";
+import { canOpenLinked, closeLinkedColumns } from "@/lib/server/open-links";
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, jsonbParam, queryOneAsSystem, type Queryable } from "@/lib/db/query";
 import * as pgActivities from "@/lib/repositories/activities-postgres";
@@ -34,7 +35,7 @@ import * as pgRecordShare from "@/lib/repositories/record-share-postgres";
 import * as pgReportsDashboards from "@/lib/repositories/reports-dashboards-postgres";
 import * as pgViews from "@/lib/repositories/views-postgres";
 import { SmartViewTab } from "@/types/smart-views";
-import { formatExportDateValue, formatTenantDate, getTenantTimeZone } from "@/lib/server/date-format";
+import { formatExportDateValue, formatTenantDate, getTenantTimeZone, isBeforeOrAfter, isOnDay, withWorkspaceTimes } from "@/lib/server/date-format";
 import { getActingUserById } from "@/lib/server/acting-user";
 import { enqueueImportJob } from "@/lib/server/job-queue";
 import { MAX_TRANSFER_ATTEMPTS, TRANSFER_LEASE_MS } from "@/lib/server/transfer-limits";
@@ -200,7 +201,7 @@ async function searchCases(user: TenantUser, term: string): Promise<GlobalSearch
 async function searchApplications(user: TenantUser, term: string): Promise<GlobalSearchResults["applications"]> {
   if (!canUseApplications(user as any, "read") || !(await isModuleEnabledForTenant(user.tenantId, "PRODUCT_CATALOG"))) return [];
   const { listApplications } = await import("@/lib/repositories/applications-postgres");
-  const { data } = await listApplications(user as any, term, 1, { limit: SEARCH_RESULTS_PER_KIND, onlyOpenLeads: true });
+  const { data } = await listApplications(user as any, term, 1, { limit: SEARCH_RESULTS_PER_KIND });
   return data.map((item: any) => ({ id: item.id, type: "application" as const, number: item.applicationNumber, name: item.applicantName ?? null, program: item.programName ?? null }));
 }
 
@@ -283,11 +284,12 @@ function valueAtPath(record: Record<string, unknown>, field: string) {
   }, record);
 }
 
-export function automationConditionMatches(record: Record<string, unknown>, nodeData: Record<string, unknown>): boolean {
+/** `timeZone`: conditionTimeZone's answer for these conditions; a "before" or "after" a day needs it. */
+export function automationConditionMatches(record: Record<string, unknown>, nodeData: Record<string, unknown>, timeZone = "UTC"): boolean {
   const conditions = Array.isArray(nodeData.conditions) ? nodeData.conditions : [];
   if (conditions.length > 0) {
     const logic = String(nodeData.conditionLogic ?? nodeData.logic ?? "AND").toUpperCase();
-    const checks: boolean[] = conditions.map((condition) => automationConditionMatches(record, condition as Record<string, unknown>));
+    const checks: boolean[] = conditions.map((condition) => automationConditionMatches(record, condition as Record<string, unknown>, timeZone));
     return logic === "OR" ? checks.some(Boolean) : checks.every(Boolean);
   }
 
@@ -301,14 +303,15 @@ export function automationConditionMatches(record: Record<string, unknown>, node
   if (operator === "not_contains_data") return actual === undefined || actual === null || String(actual).length === 0;
   if ((operator === "equals" || operator === "in") && expectedValues.length > 0) return expectedValues.includes(String(actual ?? ""));
   if ((operator === "not_equals" || operator === "not_in") && expectedValues.length > 0) return !expectedValues.includes(String(actual ?? ""));
+  const onDay = operator === "equals" || operator === "not_equals" ? isOnDay(actual, expected, timeZone) : null;
+  if (onDay !== null) return operator === "equals" ? onDay : !onDay;
   if (operator === "not_equals") return String(actual ?? "") !== String(expected ?? "");
   if (operator === "contains") return String(actual ?? "").toLowerCase().includes(String(expected ?? "").toLowerCase());
   if (operator === "greater_than") return Number(actual) > Number(expected);
   if (operator === "less_than") return Number(actual) < Number(expected);
   if (operator === "greater_than_or_equal") return Number(actual) >= Number(expected);
   if (operator === "less_than_or_equal") return Number(actual) <= Number(expected);
-  if (operator === "before") return new Date(String(actual)).getTime() < new Date(String(expected)).getTime();
-  if (operator === "after") return new Date(String(actual)).getTime() > new Date(String(expected)).getTime();
+  if (operator === "before" || operator === "after") return isBeforeOrAfter(actual, operator, expected, timeZone);
   return String(actual ?? "").toLowerCase() === String(expected ?? "").toLowerCase();
 }
 
@@ -878,7 +881,7 @@ export async function getDashboardWidgetDataForTenant(user: TenantUser, id: stri
     throw new AccessDeniedError(status === "off" ? `${name[0].toUpperCase()}${name.slice(1)} are switched off in this workspace.` : `Your role can't open ${name}.`, "WIDGET_DATASET_CLOSED");
   }
 
-  const support = widgetFilterSupport(widget);
+  const support = widgetFilterSupport(widget, user);
   const filters: ReportFilters = {
     ...(support.dates ? { from: requested.from, to: requested.to } : { from: null, to: null }),
     ...(support.owner ? { ownerIds: requested.ownerIds, teamId: requested.teamId } : { ownerIds: null, teamId: null }),
@@ -920,6 +923,10 @@ async function readWidgetData(user: TenantUser, widget: any, crossFilter: Dashbo
   }
 
   const moduleName = String((widget.config as any)?.module ?? "").toUpperCase();
+  // Made of stages, like the reports of them (lib/report-access.ts): closed when the stage is hidden.
+  const byStage = widget.type === "FUNNEL" || widget.type === "SANKEY" || (moduleName === "OPPORTUNITIES" && (widget.type === "BAR" || crossFilter?.module === moduleName));
+  if (byStage && isFieldHidden(user as any, "opportunities", "stageId")) throw new AccessDeniedError("This shows the stages of opportunities, which your role can't see.", "WIDGET_FIELD_HIDDEN");
+
   const metric = String((widget.config as any)?.metric ?? "COUNT").toUpperCase();
   const activeFilter = crossFilter && crossFilter.module === moduleName ? crossFilter : null;
 
@@ -1328,7 +1335,7 @@ export async function exportDashboardTabPdfForTenant(user: TenantUser, tabId: st
   // are still exported. Four at a time, as on screen.
   const active = { dates: Boolean(filters.from || filters.to), people: Boolean(filters.ownerIds || filters.teamId) };
   const read = async (widget: any) => {
-    const note = unfilteredNote(widget, active);
+    const note = unfilteredNote(widget, active, user);
     const item = { title: note ? `${widget.title} (${note.toLowerCase()})` : widget.title, type: widget.type, config: widget.config ?? null };
     try {
       return { ...item, data: await getDashboardWidgetDataForTenant(user, widget.id, null, filters) };
@@ -1542,16 +1549,26 @@ export async function getActivitiesReportForTenant(user: TenantUser) {
   };
 }
 
-export async function listCustomReportsForTenant(user: TenantUser) {
+/** `whole` is for the server's own checks: each report with its conditions, never to be sent on. */
+export async function listCustomReportsForTenant(user: TenantUser, options: { whole?: boolean } = {}) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  const reports = await pgReportsDashboards.listCustomReportsForTenant(user);
-  return reports.filter((report) => pgReportsDashboards.savedReportListed(user, report)).map((report) => pgReportsDashboards.savedReportForViewer(user, report));
+  const reports = (await pgReportsDashboards.listCustomReportsForTenant(user)).filter((report) => pgReportsDashboards.savedReportListed(user, report));
+  return options.whole ? reports : reports.map((report) => pgReportsDashboards.savedReportForViewer(user, report));
 }
 
 export async function getCustomReportForTenant(user: TenantUser, reportId: string) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   const report = await pgReportsDashboards.getCustomReportForTenant(user, reportId);
   return report && pgReportsDashboards.savedReportListed(user, report) ? pgReportsDashboards.savedReportForViewer(user, report) : null;
+}
+
+/** The rows of a published report from the report builder, for anyone who can open it: its filters stay on the server. */
+export async function runCustomReportForTenant(user: TenantUser, reportId: string, limit?: number) {
+  const report = await pgReportsDashboards.getCustomReportForTenant(user, reportId);
+  const definition = Number(report?.currentVersion ?? 0) > 0 ? report.config?.queryDefinition : null;
+  if (!definition?.root || !Array.isArray(definition.fields)) throw new Error("CUSTOM_REPORT_NOT_FOUND");
+  const { executeReportQueryForTenant } = await import("@/lib/server/reporting-query");
+  return executeReportQueryForTenant(user, limit ? { ...definition, limit } : definition);
 }
 
 export async function createCustomReportForTenant(user: TenantUser, input: CustomReportInput) {
@@ -1784,12 +1801,8 @@ export async function ingestWebsiteVisitForTenant(input: Record<string, unknown>
     notes,
   }, { system: true });
 
-  // The tracking script (src/app/api/tracking/script/route.ts) has always sent these,
-  // but until now nothing here read them -- captured UTM params were silently dropped
-  // instead of ever reaching an attribution record.
-  const utmSource = typeof input.utm_source === "string" ? input.utm_source : null;
-  const utmMedium = typeof input.utm_medium === "string" ? input.utm_medium : null;
-  const utmCampaign = typeof input.utm_campaign === "string" ? input.utm_campaign : null;
+  // The campaign tags of the page's address, or those the tracking script sends beside it.
+  const { utm_source: utmSource = null, utm_medium: utmMedium = null, utm_campaign: utmCampaign = null } = campaignTags([input.url], input) as Record<string, string | undefined>;
   if (utmSource || utmMedium || utmCampaign) {
     const { recordAttributionTouch } = await import("@/lib/server/marketing-journeys");
     await recordAttributionTouch(user, {
@@ -1853,6 +1866,11 @@ function mapImportRow(row: Record<string, unknown>, mappings: ImportMapping[] | 
   }
   return nestCustomFieldTargets(mapped);
 }
+
+// A row as it is looked up and written: "2026-12-28 10:00" in a file is the workspace's 10:00, for the
+// duplicate lookup as for the record (27 Dec 2026).
+const importRowPayload = (tenantId: string | null | undefined, importModule: string, row: Record<string, unknown>, mappings: ImportMapping[] | undefined) =>
+  importModule === "ACTIVITY" ? withWorkspaceTimes(tenantId, mapImportRow(row, mappings), ["dueAt", "completedAt"]) : Promise.resolve(mapImportRow(row, mappings));
 
 // The duplicate lookup itself is in lib/server/import-duplicates.ts: the preview and the run ask for
 // a batch of rows at a time (findDuplicatesForImport); the single lookup is kept for a row whose
@@ -2078,7 +2096,7 @@ export async function previewImportForTenant(user: TenantUser, input: ImportInpu
     const batchRows: Array<{ index: number; payload: Record<string, unknown> }> = [];
     for (let index = start; index < Math.min(rows.length, start + IMPORT_PREVIEW_BATCH); index++) {
       try {
-        const payload = mapImportRow(rows[index], input.mappings);
+        const payload = await importRowPayload(user.tenantId, importModule, rows[index], input.mappings);
         // P3 WP-3M: an unaccepted flag value fails the row; a flag the importer can't edit is skipped.
         const { cells, ignoredNote } = importRowFlagCells(importModule, payload, flagAccess);
         const skippedNotes = flagNoteTexts(planFlagIntake(cells, flagAccess, null).notes.filter(note => note.outcome === "NOT_EDITABLE"));
@@ -2346,7 +2364,7 @@ async function processClaimedImportJob(importJobId: string, claimed: any, attemp
     if (!lookedUp || index < lookedUp.from || index >= lookedUp.from + lookedUp.answers.length) {
       const batch: Array<Record<string, unknown> | null> = [];
       for (let at = index; at < Math.min(rows.length, index + IMPORT_RUN_LOOKUP_ROWS); at++) {
-        try { batch.push(mapImportRow(rows[at], mappings)); } catch { batch.push(null); }
+        try { batch.push(await importRowPayload(user.tenantId, importModule, rows[at], mappings)); } catch { batch.push(null); }
       }
       lookedUp = { from: index, answers: await findDuplicatesForImport(writer, importModule, batch), written: new Set() };
     }
@@ -2370,7 +2388,7 @@ async function processClaimedImportJob(importJobId: string, claimed: any, attemp
     }
     reached = index + 1;
     try {
-      const payload = mapImportRow(row, mappings);
+      const payload = await importRowPayload(user.tenantId, importModule, row, mappings);
       const { cells, ignoredNote } = importRowFlagCells(importModule, payload, flagAccess);
       const extraNotes = ignoredNote ? [ignoredNote] : [];
       const intake: FlagIntake = { cells, access: flagAccess, context: flagContext };
@@ -2613,7 +2631,7 @@ export async function deleteWebhookForTenant(user: TenantUser, id: string) {
 export { getTelephonySettingsForTenant, saveTelephonySettingsForTenant, listTelephonyCallLogsForTenant, createTelephonyCallLogForTenant, getAgentPopupContextForTenant } from "@/lib/server/telephony-settings";
 export { buildClickToCallPayloadForTenant } from "@/lib/server/telephony-click-to-call";
 
-/** Every result is found by, and names, only leads this person can open: an application's applicant too. */
+/** Every result is found by, and names, only leads whose name this person may have: an application's applicant too. */
 export async function searchTenantData(user: TenantUser, term: string): Promise<GlobalSearchResults> {
   const normalized = term.trim();
 
@@ -2658,9 +2676,9 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
   // probed by searching for it), and only modules the role and templates let them view are searched.
   const leadHidden = new Set(Object.entries(fieldPermissionMap(user, "leads", null)).filter(([, access]) => access === "hidden").map(([field]) => field));
   const matchPhone = !leadHidden.has("phone") && normalized.replace(/\D/g, "").length >= 4;
-  const leadMatchOn = (row: "" | "l.") => [
-    ...["name", "email", "company"].filter((column) => !leadHidden.has(column)).map((column) => `${column === "email" ? `${row}email` : searchableName(user as any, `${row}${column}`)} ilike $1`),
-    ...(matchPhone ? [`regexp_replace(coalesce(${row}phone, ''), '\\D', '', 'g') like '%' || regexp_replace($1, '\\D', '', 'g') || '%'`] : []),
+  const leadMatchOn = (row: "" | "l.", columns = ["name", "email", "company"]) => [
+    ...columns.filter((column) => !leadHidden.has(column)).map((column) => `${column === "email" ? `${row}email` : searchableName(user as any, `${row}${column}`)} ilike $1`),
+    ...(matchPhone && columns.includes("name") ? [`regexp_replace(coalesce(${row}phone, ''), '\\D', '', 'g') like '%' || regexp_replace($1, '\\D', '', 'g') || '%'`] : []),
   ];
   const leadMatch = leadMatchOn("");
   // "$1::text is null" is never true; it keeps the term's type known when a hidden field isn't searched.
@@ -2669,12 +2687,12 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
   const leadQuery = scoped("Lead", only(...leadMatch));
   const canSearch = (module: string) => !!(user.isTenantAdmin || user.isPlatformAdmin) || canUseModule(user as any, module, "read");
   // By title or by its lead's name, email, company or phone, as in the opportunity list.
-  // Only through a lead this person can open, and only such a lead is named.
+  // The name, email and phone are the opportunity's own; the company only of a lead this person can open.
   const opportunityQuery = scoped("Opportunity", (values, tenantIdParam) => only(
     !isFieldHidden(user as any, "opportunities", "title") && `${searchableName(user as any, "title")} ilike $1`,
-    leadMatch.length > 0 && `exists (select 1 from "Lead" l where l.id = "Opportunity"."leadId" and ${[searchClause(leadMatchOn("l.")), ...openLead(values, tenantIdParam)].join(" and ")})`,
+    leadMatch.length > 0 && `exists (select 1 from "Lead" l where l.id = "Opportunity"."leadId" and ${only(...leadMatchOn("l.", ["name", "email"]), !leadHidden.has("company") && `(${[...leadMatchOn("l.", ["company"]), ...openLead(values, tenantIdParam)].join(" and ")})`)})`,
   ));
-  const opportunityLead = `(select l.name from "Lead" l where ${['l.id = "Opportunity"."leadId"', ...openLead(opportunityQuery.values, user.tenantId ? 2 : null)].join(" and ")})`;
+  const opportunityLead = '(select l.name from "Lead" l where l.id = "Opportunity"."leadId")';
   // A sent email's text that may show a hidden field can't be found by its words (merged-fields.ts).
   const heldNotes = heldNotesSql(user as any);
   const activityQuery = scoped("Activity", (values) => only(!isFieldHidden(user as any, "activities", "notes") && !digitsHidden && `(${searchableText(user as any, searchableNotesSql(user as any, values, "notes"))} ilike $1${heldNotes ? ` and not ${heldNotes}` : ""})`));
@@ -2709,7 +2727,8 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
   // Results follow the field rules too: hidden lead fields, opportunity fields and activity notes are left out.
   const visibleLeads = leads.map((item: any) => maskFieldsForUser(user, "leads", item));
   const visibleOpportunities = opportunities.map((item: any) => maskFieldsForUser(user, "opportunities", item, item.opportunityTypeId));
-  const visibleActivities = (await withReadableNotes(user as any, activities)).map((item: any) => pgActivities.maskActivityForUser(user as any, item));
+  // Linked only to records this person can open. Closed last: which numbers the notes may show depends on the lead.
+  const visibleActivities = (await closeLinkedColumns(user as any, await withReadableNotes(user as any, activities), { leadLink: ["leadId"], opportunity: ["opportunityId"] })).map((item: any) => pgActivities.maskActivityForUser(user as any, item));
   return {
     leads: visibleLeads.map((item: any) => ({
       id: item.id,
@@ -2725,7 +2744,7 @@ export async function searchTenantData(user: TenantUser, term: string): Promise<
       type: "opportunity" as const,
       title: item.title,
       amount: item.amount == null ? null : Number(item.amount),
-      leadName: leadHidden.has("name") ? null : item.leadName ?? null,
+      leadName: leadHidden.has("name") ? null : hideContactsInText(user as any, item.leadName) ?? null,
     })),
     activities: visibleActivities.map((item: any) => ({
       id: item.id,

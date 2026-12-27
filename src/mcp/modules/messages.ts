@@ -5,6 +5,7 @@ import { activityContactLabels, chatMessageShape, HELD_BACK, listRecordMessages,
 import { decodeFeedCursor, getRecordFeedForUser } from "@/lib/server/record-feed";
 import { isFieldHidden } from "@/lib/server/record-privacy";
 import { getChat } from "@/lib/server/whatsapp/conversations";
+import { mayUseWhatsApp } from "@/lib/server/whatsapp/access";
 import { listInbox } from "@/lib/server/whatsapp/inbox";
 import { templateAllows } from "@/lib/template-actions";
 import type { ChatMessage } from "@/lib/whatsapp/chat-types";
@@ -34,9 +35,17 @@ function readPlace(cursor: string | undefined) {
 }
 const placeOf = (message: { at: string | Date; id: string }) => Buffer.from(JSON.stringify([new Date(message.at).toISOString(), message.id])).toString("base64url");
 
+/** Leads or Opportunities is enough, as on the Chats page; the workspace's choice for partner logins is checked when the chats are read. */
+const CHATS = { allowed: (user: User) => mayUseWhatsApp(user, "read", true) };
+
+/** The record a chat is about: the opportunity, where the account has the chat through one and can't open the lead. */
+const chatRecord = (chat: Pick<InboxChat, "leadId" | "leadClosed" | "opportunityId">) => (chat.leadClosed
+  ? { opportunity: chat.opportunityId ? { id: chat.opportunityId, url: recordLink("opportunity", chat.opportunityId) } : null }
+  : { lead: chat.leadId ? { id: chat.leadId, url: recordLink("lead", chat.leadId) } : null });
+
 function chatShape(caller: Caller, chat: InboxChat) {
   return compact({
-    id: chat.id, name: chat.name, phone: caller.showContacts ? chat.phone : null, lead: chat.leadId ? { id: chat.leadId, url: recordLink("lead", chat.leadId) } : null,
+    id: chat.id, name: chat.name, phone: caller.showContacts ? chat.phone : null, ...chatRecord(chat),
     owner: chat.ownerId ? compact({ id: chat.ownerId, name: chat.ownerName?.includes("@") ? null : chat.ownerName }) : null, account: chat.number.name,
     lastMessageAt: chat.lastMessageAt, waitingSince: chat.waitingSince, unread: (caller.kind === "PERSON" && chat.unread) || null, canReplyFreely: !!chat.window?.open,
     lastMessage: chat.preview.text ? compact({ text: chat.preview.text, from: chat.preview.direction === "IN" ? "customer" : "us" }) : null,
@@ -65,7 +74,7 @@ export const messagesModule: McpModule = {
     defineTool({
       name: "list_messages",
       title: "List a record's messages",
-      description: "Emails, SMS and WhatsApp messages of one lead or opportunity, newest first, with their status and the beginning of the text. get_message has an email's full text; WhatsApp messages are on the lead, and read_chat has the conversation.",
+      description: "Emails, SMS and WhatsApp messages of one lead or opportunity, newest first, with their status and the beginning of the text. get_message has an email's full text; for WhatsApp, read_chat has the whole conversation. An opportunity's WhatsApp messages are those of its lead, who has one chat.",
       version: 1, level: "read", callers: EVERYONE, permission: { module: "activities", need: "read" }, choices: ["recordType", "channel"],
       input: z.strictObject({ ...recordInput, channel: z.enum(["EMAIL", "WHATSAPP", "SMS"]).optional(), ...pageInput }),
       async run({ reader }, input) {
@@ -91,7 +100,7 @@ export const messagesModule: McpModule = {
       name: "list_chats",
       title: "List WhatsApp chats",
       description: "WhatsApp conversations this account may open, newest first; WAITING has the customers who wait for a reply, longest first. UNKNOWN: people who aren't leads yet.",
-      version: 1, level: "read", callers: EVERYONE, workspaceModules: ["COMMUNICATIONS_WHATSAPP"], permission: { module: "leads", need: "read" }, choices: ["view"],
+      version: 1, level: "read", callers: EVERYONE, workspaceModules: ["COMMUNICATIONS_WHATSAPP"], permission: CHATS, choices: ["view"],
       input: z.strictObject({
         view: z.enum(["ALL", "WAITING", "UNKNOWN", "MINE", "TEAM", "UNREAD"]).default("ALL"),
         search: z.string().trim().min(2).max(80).optional().describe("A part of the person's name. To find someone by phone number, use the search tool."),
@@ -116,7 +125,7 @@ export const messagesModule: McpModule = {
       name: "read_chat",
       title: "Read a WhatsApp chat",
       description: "The messages of one WhatsApp conversation, oldest first, beginning with the latest part. Reading it here doesn't mark it as read. Give `next` for older messages.",
-      version: 1, level: "read", callers: EVERYONE, workspaceModules: ["COMMUNICATIONS_WHATSAPP"], permission: { module: "leads", need: "read" },
+      version: 1, level: "read", callers: EVERYONE, workspaceModules: ["COMMUNICATIONS_WHATSAPP"], permission: CHATS,
       input: z.strictObject({ chatId: plainId("The chat's id, from list_chats or list_messages"), next: cursorInput.describe("`next` of the last answer, for older messages"), limit: limitInput }),
       async run({ caller, reader }, input) {
         const found = await getChat(reader as User, input.chatId, readPlace(input.next)).catch((error) => { throw whatsAppRefusal(error); });
@@ -125,7 +134,7 @@ export const messagesModule: McpModule = {
         const chat = found.chat;
         return {
           data: { ...compact({
-            id: chat.id, name: chat.name, phone: caller.showContacts ? chat.phone : null, lead: chat.leadId ? { id: chat.leadId, url: recordLink("lead", chat.leadId) } : null,
+            id: chat.id, name: chat.name, phone: caller.showContacts ? chat.phone : null, ...chatRecord(chat),
             owner: chat.ownerName?.includes("@") ? null : chat.ownerName, account: chat.number.name, canReplyFreely: !!chat.window?.open, replyUntil: chat.window?.closesAt,
             next: older && messages[0] ? placeOf(messages[0]) : null,
           }), messages: messages.map((message) => compact(chatMessageShape(message, input.limit > 20 ? 1_500 : 4_000))) },

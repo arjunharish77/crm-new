@@ -34,6 +34,8 @@ Under **More for this tab** you can choose the order of the rows, and add counts
 
 You can change your own views. Admins can change all of them.
 
+A campaign, a journey or a report can read a view. **Edit view** then says how many use it, because a change also changes who they reach. If you delete such a view, the CRM asks first.
+
 ## Common questions
 
 ### Can I share my view with my team?
@@ -43,6 +45,22 @@ An admin can. When an admin makes or edits a view, **Who can see it** offers peo
 ### My colleague sees other numbers in the same view
 
 A view never shows more than your role allows. So two people can see different records in one view.
+
+### Can a tab show leads nobody worked on for a week?
+
+Yes. Add the filter **Last activity**, **Not in the last … days**, and type 7. The tab stays right by itself, day after day.
+
+### Can a tab show leads nobody planned to call?
+
+Yes. Add the filter **Next task**, **is**, **No open task**. Choose **Overdue** instead to see where a planned task is late. It counts the tasks of everybody, not only your own.
+
+### What does "today" or "this week" mean in a filter?
+
+The day where your workspace is, not where you are. A week starts on Monday.
+
+### Which view opens first?
+
+The one with **Open this view by default** switched on. Admins find this switch when they edit a view. An admin's own choice comes before a view that somebody shared.
 
 ### A tab says Off
 

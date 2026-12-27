@@ -27,7 +27,7 @@ export function StatCard({ title, value, icon, trend }: StatCardProps) {
         <Card className="relative h-full overflow-hidden py-2.5">
             <CardContent>
                 <div className="mb-0.5 flex items-center justify-between gap-2">
-                    <span className="min-w-0 text-sm font-medium text-muted-foreground">
+                    <span className="min-w-0 break-words text-sm font-medium text-muted-foreground">
                         {title}
                     </span>
                     <div

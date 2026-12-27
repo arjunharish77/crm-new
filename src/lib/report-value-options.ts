@@ -18,7 +18,7 @@ export type ReportLists = {
 };
 
 const PEOPLE = new Set(["leadOwner", "opportunityOwner", "activityCreator", "assignedTo", "taskOwner", "telephonyAgent", "caseOwner", "partner"]);
-const NUMBERS = new Set(["score", "order", "duration", "defaultSLA", "fitScore", "engagementScore", "conversionProbability", "winProbability", "stallRisk", "confidence"]);
+const NUMBERS = new Set(["score", "order", "duration", "defaultSLA", "fitScore", "engagementScore", "conversionProbability", "winProbability", "stallRisk", "confidence", "value", "goal", "sharePercent"]);
 const MONEY = new Set(["amount", "baseAmount", "commissionAmount", "totalCommissionAmount"]);
 const CODES = new Set(["status", "priority", "slaStatus", "direction", "channel", "category", "scoreBand", "entryType", "triggerEvent", "provider", "entityType", "outcome", "exitReason", "level"]);
 
@@ -50,6 +50,9 @@ export function reportValueOptions(object: string, field: string, lists: ReportL
     if (field === "opportunityTypeId") return types.map((type) => ({ value: type.id, label: type.name }));
     if (field === "typeId" && object === "activity") return (lists.activityTypes ?? []).map((type) => ({ value: type.id, label: type.name }));
     switch (`${object}.${field}`) {
+        case "target.kind": return [{ value: "Person", label: "Person" }, { value: "Team", label: "Team" }];
+        case "target.periodType": return [{ value: "Week", label: "Weekly" }, { value: "Month", label: "Monthly" }];
+        case "target.who": return names(users);
         case "stage.name": return names(types.flatMap((type) => type.stages ?? []));
         case "activityType.name": return names(lists.activityTypes);
         case "caseType.name": return names(lists.caseTypes);

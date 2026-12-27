@@ -12,9 +12,10 @@ import { assertRecordVisibleForUser } from "@/lib/server/crm";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import type { McpCaller } from "@/lib/server/mcp/access";
 import { isContactKey } from "@/lib/server/mcp/hide";
+import { canOpenLinked } from "@/lib/server/open-links";
 import { hiddenFieldsOf, isFieldHidden, visibleAddress } from "@/lib/server/record-privacy";
 import { heldMessageColumn } from "@/lib/server/merged-fields";
-import { inTenant, requireWhatsApp, WhatsAppError, type WhatsAppUser } from "@/lib/server/whatsapp/access";
+import { closedLeads, inTenant, requireWhatsApp, WhatsAppError, type WhatsAppUser } from "@/lib/server/whatsapp/access";
 import { toChatMessage, type MessageRow } from "@/lib/server/whatsapp/conversations";
 import { opportunityTypeSql, shownText } from "@/lib/server/whatsapp/shown-message";
 import { kindName, templateTitle, type ChatMessage } from "@/lib/whatsapp/chat-types";
@@ -122,7 +123,7 @@ const own = (row: Pick<OutboxRow, "dispatcher">) => row.dispatcher === "COMM_SER
 /** The wide rule above, and the CRM's own rule for this message (merged-fields.ts). */
 const textHeldBack = (user: User, row: Pick<OutboxRow, "heldBack">) => messageTextHeldBack(user) || row.heldBack;
 
-/** `closed`: the message went to a lead this person can't open, through an opportunity they can. */
+/** `closed`: the message went to a lead whose phone and email this person may not have (closed-numbers.ts). */
 function outboxShape(user: User, row: OutboxRow, length: number, closed: boolean) {
   const held = textHeldBack(user, row);
   const outcome = own(row) ? messageActivityOutcome(row) : row.status;
@@ -152,15 +153,19 @@ export function chatMessageShape(message: ChatMessage, length: number) {
 export async function listRecordMessages(user: User, input: { type: RecordType; recordId: string; channel?: Channel; page: number; limit: number }) {
   await proveRecord(user, input.type, input.recordId);
   if (!canUseModule(user as never, "activities", "read")) throw new Error("FORBIDDEN");
-  // A chat belongs to a lead. Asked for by name, a closed WhatsApp is said; otherwise its messages just aren't there.
-  const wanted = input.type === "LEAD" && (!input.channel || input.channel === "WHATSAPP");
+  // A chat belongs to a lead; an opportunity has its lead's (owner, 27 Dec 2026: it has the student's phone itself).
+  // Asked for by name, a closed WhatsApp is said; otherwise its messages just aren't there.
+  const wanted = !input.channel || input.channel === "WHATSAPP";
   const refusal = wanted ? await chatsRefusal(user) : null;
   if (refusal && input.channel === "WHATSAPP") throw refusal;
 
+  const leadId = input.type === "LEAD" ? input.recordId : wanted && !refusal
+    ? (await queryOne<{ leadId: string | null }>(`select op."leadId" from "Opportunity" op join "Lead" l on l.id = op."leadId" and l."tenantId" = op."tenantId" and l."deletedAt" is null where op."tenantId" = $1 and op.id = $2`, [user.tenantId, input.recordId]))?.leadId ?? null
+    : null;
   const values: unknown[] = [];
   const parts = [`select 'OUTBOX' as source, o.id, o."createdAt" as at from "CommunicationOutbox" o where ${outboxOfRecord(user, input.type, input.recordId, input.channel, values)}`];
-  if (wanted && !refusal) {
-    values.push(user.tenantId, input.recordId);
+  if (wanted && !refusal && leadId) {
+    values.push(user.tenantId, leadId);
     parts.push(`select 'CHAT', m.id, m."occurredAt" from public."WhatsAppConversation" c join public."WhatsAppMessage" m on m."tenantId" = c."tenantId" and m."conversationId" = c.id
       where c."tenantId" = $${values.length - 1} and c."leadId" = $${values.length}`);
   }
@@ -177,13 +182,16 @@ export async function listRecordMessages(user: User, input: { type: RecordType; 
               m."occurredAt", m."deliveredAt", m."readAt", l.name as "leadName", ${opportunityTypeSql("m")} as "opportunityTypeId"
          from public."WhatsAppMessage" m join public."WhatsAppConversation" c on c.id = m."conversationId" and c."tenantId" = m."tenantId" join "Lead" l on l.id = c."leadId" and l."tenantId" = c."tenantId"
          left join "User" u on u.id = m."sentBy" and u."tenantId" = m."tenantId"
-        where m."tenantId" = $1 and m.id = any($2::text[]) and c."leadId" = $3`, [user.tenantId, idsOf("CHAT"), input.recordId]),
+        where m."tenantId" = $1 and m.id = any($2::text[]) and c."leadId" = $3`, [user.tenantId, idsOf("CHAT"), leadId]),
   ]);
   const closed = !!sent.length && (await isAboutClosedLead(user, input.type, input.recordId));
   const shapes = new Map<string, Record<string, unknown>>();
   for (const row of sent) shapes.set(`OUTBOX${row.id}`, { ...outboxShape(user, row, 500, closed), openWith: "get_message" });
+  // What a template took from a closed lead's other fields stays hidden, as in the chat itself.
+  const person = user as unknown as WhatsAppUser;
+  const closedLead = chat.length && !(await canOpenLinked(user as never, "LEAD", leadId)) ? (await inTenant(person, (tx) => closedLeads(tx, person, [{ leadId, leadOpen: false }]))).get(leadId!) : undefined;
   for (const row of chat) {
-    const shape = chatMessageShape(toChatMessage(user as unknown as WhatsAppUser, row, row.leadName) as unknown as ChatMessage, 500);
+    const shape = chatMessageShape(toChatMessage(person, row, row.leadName, closedLead) as unknown as ChatMessage, 500);
     shapes.set(`CHAT${row.id}`, { ...shape, channel: "WHATSAPP", chatId: row.conversationId, openWith: "read_chat" });
   }
   return { total: counted?.total ?? 0, messages: rows.flatMap((row): Array<Record<string, unknown>> => { const shape = shapes.get(row.source + row.id); return shape ? [shape] : []; }) };

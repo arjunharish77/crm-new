@@ -14,7 +14,7 @@ import { EXCLUSION_REASON_TEXT, apiProblem, formatNumber, type AudiencePreviewVi
 
 // Communications P3 WP-3O: the WP-3D audience picker. CRM records only (P3-Q16): a lead list, a saved
 // view (its leads or opportunities tab), a lead filter, or opportunities matching a filter (the recipient
-// is the linked lead's email). "Preview" asks POST /api/communications/audiences/preview: the exact record
+// is the opportunity's own email, its lead's). "Preview" asks POST /api/communications/audiences/preview: the exact record
 // count under your record access, the eligibility breakdown over the first records, and masked samples.
 // Nothing is saved or sent by a preview.
 // UI audit 2026-12-16: CA-11 the shared Select (SELECT_CLASS is gone), CA-03 field names in words.
@@ -44,7 +44,7 @@ const SOURCE_LABELS: Record<SourceType, string> = {
   LEAD_LIST: "A lead list",
   SAVED_VIEW: "A saved view",
   FILTER: "Leads matching a filter",
-  OPPORTUNITY: "Opportunities matching a filter (emails go to the linked lead)",
+  OPPORTUNITY: "Opportunities matching a filter",
 };
 
 /** CRM filter AST (one level of groups) ↔ the FilterBuilder's single group. */
@@ -211,7 +211,7 @@ export function AudiencePicker({ id, value, onChange, previewContext, error, dis
             <div className="flex w-full flex-col gap-1 sm:w-72">
               <label htmlFor={`${id}-view-module`} className="text-xs font-medium">Records</label>
               <OptionSelect id={`${id}-view-module`} value={viewModule} disabled={disabled} onValueChange={(next) => onChange({ type: "SAVED_VIEW", savedViewId: "", module: next === "OPPORTUNITIES" ? "OPPORTUNITIES" : "LEADS" })}
-                options={[{ value: "LEADS", label: "Leads" }, { value: "OPPORTUNITIES", label: "Opportunities (emails go to the linked lead)" }]} />
+                options={[{ value: "LEADS", label: "Leads" }, { value: "OPPORTUNITIES", label: "Opportunities" }]} />
             </div>
             <div className="flex w-full flex-col gap-1 sm:w-72">
               <label htmlFor={`${id}-view`} className="text-xs font-medium">Saved view</label>
@@ -232,7 +232,7 @@ export function AudiencePicker({ id, value, onChange, previewContext, error, dis
             <p role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-status-warning bg-status-warning/30 px-2 py-1.5 text-xs" data-audience-everyone>
               <Badge tone="warning">No conditions</Badge>
               <span>
-                This sends to every {value.type === "FILTER" ? "lead" : "opportunity's lead"} you can see{preview ? ` (${formatNumber(preview.totalRecords)} ${preview.module === "OPPORTUNITY" ? "opportunities" : "leads"})` : ""}. Add a condition to narrow it{preview ? "" : ", or preview the audience to see how many"}.
+                This sends to every {value.type === "FILTER" ? "lead" : "opportunity"} you can see{preview ? ` (${formatNumber(preview.totalRecords)} ${preview.module === "OPPORTUNITY" ? "opportunities" : "leads"})` : ""}. Add a condition to narrow it{preview ? "" : ", or preview the audience to see how many"}.
               </span>
             </p>
           ) : <p className="mb-2 text-xs text-muted-foreground">Only records matching these conditions receive it.</p>}

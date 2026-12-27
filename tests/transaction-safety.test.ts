@@ -38,6 +38,13 @@ describe("withTransaction commit guard", () => {
     expect(poolMocks.client.release).toHaveBeenCalledTimes(1);
   });
 
+  it("gives the first error, not the rollback's, and doesn't use a broken connection again", async () => {
+    poolMocks.client.query.mockImplementation(async (sql: string) => { if (sql === "rollback") throw new Error("connection is gone"); return { command: "SELECT", rows: [] }; });
+    const { withTransaction } = await import("@/lib/db/transaction");
+    await expect(withTransaction({ id: "u1", tenantId: "t1" } as any, async () => { throw new Error("the real reason"); })).rejects.toThrow("the real reason");
+    expect(poolMocks.client.release).toHaveBeenCalledWith(true);
+  });
+
   it("returns the callback's result when COMMIT succeeds", async () => {
     poolMocks.client.query.mockImplementation(async (sql: string) => ({ command: sql === "commit" ? "COMMIT" : "SELECT", rows: [] }));
     const { withTransaction } = await import("@/lib/db/transaction");

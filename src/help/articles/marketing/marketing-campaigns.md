@@ -4,7 +4,7 @@ summary: Send one message to many students from a list or a view, and see who go
 for: Admins
 order: 70
 screens: /dashboard/marketing/campaigns/new, /dashboard/marketing/campaigns/[id], /dashboard/marketing/campaigns/[id]/edit
-keywords: bulk whatsapp, bulk sms, broadcast, mass message, launch, pause, test message, quiet hours, drip
+keywords: send to opportunities, bulk whatsapp, bulk sms, broadcast, mass message, launch, pause, test message, quiet hours, drip
 related: messages/whatsapp-templates, messages/sms, messages/email-campaigns, settings/sending-limits
 module: Marketing Communications
 ---
@@ -13,7 +13,7 @@ Use a campaign to tell many students the same thing, such as the last date for d
 1. Open **Communications** › **Campaigns** and press **New campaign**.
 2. Choose **WhatsApp** or **SMS**.
    ![Choosing the channel](messages-new-campaign)
-3. In **1. Audience**, type a name and choose a lead list or a view.
+3. In **1. Audience**, type a name and choose a lead list or a view. If the view shows both, choose **Leads** or **Opportunities** under **Send to**.
    ![A new WhatsApp campaign](marketing-whatsapp-campaign-new)
 4. In **2. Message**, choose the template, or write the text of an SMS. Set the hours when nothing is sent.
 5. In **3. Preview**, check the message and how many people get it.
@@ -25,7 +25,13 @@ Use a campaign to tell many students the same thing, such as the last date for d
 
 ## Send a test
 
-On the campaign's page, use **Send a test**. For WhatsApp from your own number, choose one of your leads: they get the real message. You can send ten tests of one campaign in 24 hours.
+On the campaign's page, use **Send a test**. For WhatsApp from your own number, choose one of your leads, or one of your opportunities when the campaign goes to opportunities: that student gets the real message. You can send ten tests of one campaign in 24 hours.
+
+## Send to opportunities
+
+Choose a view that shows opportunities, for example "Documents missing". Then the message can say something about that opportunity, such as its stage or its amount.
+
+Each student gets one message, also with two opportunities in the view. The messages count towards the student's [sending limits](settings/sending-limits).
 
 ## While it runs
 
@@ -45,7 +51,7 @@ Not after you asked for approval. Then another admin must do it.
 
 ### The campaign paused by itself
 
-WhatsApp may have refused more messages for now, or many messages failed. The page says why. Fix it and press **Resume**.
+WhatsApp may have refused more messages for now, or many messages failed. The page says why. Fix it and press **Resume**. If its template was rejected there is no **Resume**: cancel the campaign and start a new one with the corrected template.
 
 ### Do WhatsApp messages cost money?
 

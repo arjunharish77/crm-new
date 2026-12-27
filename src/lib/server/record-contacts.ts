@@ -2,11 +2,11 @@ import { getLeadForTenant } from "@/lib/repositories/leads-postgres";
 import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
 import { DEFAULT_PHONE_COUNTRY, phoneKey, type CountryCode } from "@/lib/phone";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
-import { canOpenLinked } from "@/lib/server/open-links";
+import { canReadRecordModule } from "@/lib/server/template-access";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 
-// Who a one-off message about a record may go to: the record's own email/phone (for an
-// opportunity, its lead's), read through the same scoped, field-masked readers the record page
+// Who a one-off message about a record may go to: the record's own email/phone (an
+// opportunity's are the student's), read through the same scoped, field-masked readers the record page
 // uses, so a user who can't open the record (or can't see the field) can't message it.
 export type RecordContactAddresses = { emails: string[]; phones: string[]; phoneCountry?: CountryCode };
 
@@ -27,6 +27,9 @@ function collect(rows: Array<{ email?: unknown; phone?: unknown } | null | undef
 export async function getRecordContactAddresses(user: ContactUser, entityType: string, entityId: string): Promise<RecordContactAddresses> {
   const tenantId = requireTenantId(user);
   const type = String(entityType ?? "").toUpperCase();
+  // The readers below follow the person's record scope and hidden fields, not whether their role has the
+  // module at all: somebody without Leads could read a lead's address with its id (27 Dec 2026).
+  if ((type === "LEAD" || type === "OPPORTUNITY") && !canReadRecordModule(user as any, type)) throw new Error("RECORD_NOT_FOUND");
   let contacts: RecordContactAddresses;
   if (type === "LEAD") {
     const lead = await getLeadForTenant(user as any, entityId);
@@ -35,11 +38,9 @@ export async function getRecordContactAddresses(user: ContactUser, entityType: s
   } else if (type === "OPPORTUNITY") {
     const opportunity = await getOpportunityForTenant(user as any, entityId);
     if (!opportunity) throw new Error("RECORD_NOT_FOUND");
-    const leadId = (opportunity as { leadId?: string | null }).leadId;
-    // Opening an opportunity does not grant unmasked access to its linked lead. Use the same
-    // scoped/masked reader as a direct lead send; an inaccessible lead contributes no address.
-    const lead = leadId && (await canOpenLinked(user as any, "LEAD", leadId)) ? await getLeadForTenant(user as any, leadId) : null;
-    contacts = collect([lead]);
+    // An opportunity has its own phone and email (owner decision, 27 Dec 2026): whoever can open it may write
+    // to them, also without access to the lead. A field the permission template hides comes back empty.
+    contacts = collect([opportunity as any]);
   } else {
     throw new Error("RECORD_TYPE_NOT_SENDABLE");
   }

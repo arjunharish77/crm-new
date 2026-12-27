@@ -61,10 +61,10 @@ Communications › WhatsApp inbox, and "Open inbox" in the chat window. A full p
 
 ### Bulk campaigns through the workspace's own account (W11)
 
-New campaign › WhatsApp › Send through "Your WhatsApp account" (the default when WhatsApp is on and an account is connected; "Another provider" is the older route). It sends one approved template from one of our numbers to a lead list or a view.
+New campaign › WhatsApp › Send through "Your WhatsApp account" (the default when WhatsApp is on and an account is connected; "Another provider" is the older route). It sends one approved template from one of our numbers to a lead list or a view, to its leads or to its opportunities ([marketing](marketing.md)).
 
 - **Before launch** every blank needs a default. A check counts who gets it and who is left out, with reasons: no valid phone number, Do not WhatsApp, STOP, the same number as another lead, over the frequency limit, an empty blank, a value that is too long. It also notes that Meta bills the account holder for each template message.
-- **Send a test to one of my leads** (owner, 25 Dec 2026): until launch, also before approval, a workspace admin sends the campaign's real message to one lead they may open. It is that person's message, marked "Test of campaign: <name>". It is not a recipient, not in the results, not counted by the frequency limits and not an answer for "Waiting for a reply"; the lead still gets the campaign. Ten a campaign in 24 hours; Meta bills each. The page gives each test a key, so pressing again after a time-out sends nothing more.
+- **Send a test to one of my leads** (owner, 25 Dec 2026; for a campaign to opportunities "Send a test to one of my opportunities"): until launch, also before approval, a workspace admin sends the campaign's real message to one lead they may open. It is that person's message, marked "Test of campaign: <name>". It is not a recipient, not in the results, not counted by the frequency limits and not an answer for "Waiting for a reply"; the lead still gets the campaign. Ten a campaign in 24 hours; Meta bills each. The page gives each test a key, so pressing again after a time-out sends nothing more.
 - **Sending:** each recipient is a normal message in the lead's chat and on its Activity tab, marked "Campaign: <name>". The campaign queues one minute's worth at a time at its "Messages a minute" (120 by default, 1 to 600); people's own messages go first. It waits during its quiet hours, on a no-marketing date and while WhatsApp is paused.
 - **Pause, Stop and Resume:** Pause holds what hasn't gone, Stop closes it, and both are read again at the moment each message is sent (`claim` in `messages.ts`). Resume releases nothing in the request: the next round (within a minute) lets the held messages go after its own checks, so a campaign resumed inside its quiet hours keeps waiting.
 - **Waiting messages follow the template as it is when they go:** its current default file and its offer's current end (`withCurrentDefaults` in `template-send.ts`). When an offer ends during a campaign that still has people to reach, the campaign pauses and says why; set a later end in the template and press Resume, and the messages closed because the offer was over go too.
@@ -83,7 +83,15 @@ New campaign › WhatsApp › Send through "Your WhatsApp account" (the default 
 
 ## Rules
 
-- Chat access is the lead's: `read` to see, `write` to send. Only the lead's owner is notified (workspace admins when there is no owner). Chats without a lead show to admins and users who see all leads.
+- Chat access is the lead's: `read` to see, `write` to send. The lead's owner is notified (workspace admins when there is no owner), and so is the person of ours who wrote in the chat last, when they may still open it (owner, 27 Dec 2026). Chats without a lead show to admins and users who see all leads.
+- **An opportunity opens the chat too** (owner, 27 Dec 2026: "email and whatsapp should be there for opporunity everywhere … dont consider it as a lead access"; locally tested, not released). Whoever can open a live opportunity of the lead reads the chat, and writes in it when they may change that opportunity. A role needs Leads **or** Opportunities, not both.
+  - They see the student's name, number and email (the Leads field rules still hide them), with the opportunity's title below the name; the chat links to the opportunity. The lead's owner, status, company, source and own fields stay closed, also in template previews and in messages already sent (`•••••`).
+  - They can't assign or link the chat, add a lead, see chats without a lead or use New chat: they start from the opportunity. Reports and the log's file still need Leads.
+  - There is one chat for each student, so they read all of it, colleagues' messages included.
+  - When the student answers, the lead's owner **and** the person who wrote last are told (owner, 27 Dec 2026: "A"; `tellLastWriter` in `inbound.ts`). The last writer counts as in "Waiting for a reply": a person's message that didn't fail, not an automation's or a campaign's. Unread stays with the lead's owner. 
+  - **In the opportunity's Activity tab: only what was sent from it** (owner, 27 Dec 2026: "B"). A text, file or template sent from the chat opened on an opportunity, a template about it, and an automation's or a campaign's message for it show there as well as on the lead. Answers show only on the lead and in the chat, because an answer doesn't say which opportunity it is about. The message's entry keeps both records (`showOnOpportunity` in `store.ts`, `sentFrom` in `messages.ts`), so it also counts in the opportunity's "Last activity". Somebody who can't open the lead reads it as in the chat. Messages from before this release stay on the lead only.
+  - Where a lead has no working owner, such a person reading the chat can mark it read for everyone.
+  - Code: `src/lib/server/whatsapp/access.ts`. Check: `scripts/whatsapp-opportunity-smoke.ts` (141, also with the restricted database role).
 - A customer is known by Meta's user ID, phone number, or both. A number two leads share is never guessed; the chat stays unlinked.
 - STOP adds a suppression (`STOP reply`) and START lifts only that, and what a privacy deletion kept (`Privacy request`, 27 Dec 2026). The lead's Do not WhatsApp flag isn't changed by either.
 - Notifications have no message text, and neither do Activity rows, audit lines or a campaign's recipients.
@@ -110,6 +118,9 @@ Added by the release review of 24 Dec 2026 (all with tests):
 - The chat's entries on the lead's timeline are no one's activity in the reports (they were credited to the lead's owner).
 
 - Every CRM notification in the corner has an x on its top right, and notifications, the incoming-call card, the chat window and the chat button don't cover each other.
+
+- **Hidden names and numbers in the chats (27 Dec 2026, locally tested, not released):** the search doesn't find a chat by a name, a number or part of an email address that is hidden from the person searching; a customer saved under their number shows their WhatsApp name or username, else "Unknown customer", to somebody from whom numbers are hidden. In the chat list, the inbox and the log. `scripts/whatsapp-inbox-smoke.ts`, `tests/whatsapp-access.test.ts`.
+- **Blocked numbers (27 Dec 2026, locally tested, not released):** Settings › Messaging › WhatsApp lists the numbers that get no messages, with the reason; an admin can lift a block and says why (audit log). Checked again at the moment of sending.
 
 ## Pending
 

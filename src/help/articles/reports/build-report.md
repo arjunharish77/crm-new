@@ -26,6 +26,8 @@ After the first **Save draft**, the CRM saves your changes to the draft while yo
 
 > Tip: You can press **Describe it instead**, write what you need in your own words, and press **Build it**. Check the columns and filters afterwards.
 
+To list results of [targets](rewards/targets), choose **Results of targets** under **Records**. They can't be combined with other records.
+
 ## Change, copy or remove it
 
 Your reports are in the **Saved reports** tab. The menu of a report has **Version history**, **Make a copy**, **Change owner**, **Mark as no longer used** and **Delete**. Only its owner and admins can change it. A deleted report can be brought back for 30 days, under **Archived reports**.
@@ -49,3 +51,7 @@ The screen shows up to 1,000. The exported file has every row, up to the export 
 ### Why does a colleague see other rows than I do?
 
 Each person sees only records and fields their role allows, also in a shared report.
+
+### Why does it say that a report uses something my role can't see?
+
+The report has a filter on a field that is hidden from you, so its rows would be wrong for you. The same can happen with a metric on a dashboard, a file or a scheduled report. You can't make a copy of such a report either. Ask an admin if you need the field.

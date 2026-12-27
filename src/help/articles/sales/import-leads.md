@@ -4,7 +4,7 @@ summary: Bring many leads into the CRM from Excel or Google Sheets, in five step
 for: Admins
 order: 90
 screens: /dashboard/imports/new
-keywords: import, csv, excel, google sheets, upload, bulk add, mapping, import history, opportunities import
+keywords: undo import, wrong file, import, csv, excel, google sheets, upload, bulk add, mapping, import history, opportunities import
 related: sales/add-lead, sales/duplicate-leads, settings/assignment-rules
 ---
 You come back from an education fair with 200 names in a sheet. Import the sheet instead of typing them. Nothing changes in the CRM until the last step.
@@ -12,7 +12,7 @@ You come back from an education fair with 200 names in a sheet. Import the sheet
 ## Before you start
 
 - Put the column names in the first row, and one person in each row below it.
-- Save the sheet as **CSV** in Excel or Google Sheets. A file can be up to 25 MB.
+- Save the sheet as **CSV** in Excel or Google Sheets. A file can be up to 25 MB, and one import takes up to 9 MB of the columns you choose. Split a bigger file.
 
 ## Bring the file in
 
@@ -36,6 +36,19 @@ At the end you see how many were created, updated, skipped and failed. Press **D
 Your workspace's own [duplicate rules](settings/duplicates) also apply. The preview can't check those.
 
 > Tip: import a small file with three rows first. If those three look right, import the rest.
+
+## Undo an import
+
+You brought in the wrong file, or the columns went to the wrong fields. You can take back what the import created.
+
+1. Press **Undo** at the end of the import. For an older one, open **Settings**, then **Integrations**, then **Imports**, and press **Undo** next to it.
+2. Read how many leads go, and how many stay.
+3. Press the **Delete** button in the window. A big import takes a little longer, so keep the window open.
+
+The leads go to the [recycle bin](settings/recycle-bin), where you can bring them back for 30 days.
+
+- A lead that somebody has worked on since stays, for example with a call, a note or a new status. A lead with an opportunity stays too.
+- A lead that was already in the CRM stays, with the new details from the file. Undo doesn't bring the old details back.
 
 ## Common questions
 

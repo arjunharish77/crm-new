@@ -82,6 +82,18 @@ export function isComposerDocEmpty(doc: RichTextDoc): boolean {
   return !docInlineNodes(doc).some((node) => (node.type === "text" && node.text.trim().length > 0) || node.type === "variable");
 }
 
+/** The document as plain text, for keeping what was written: paragraphs apart, list items on lines of their own. */
+export function composerDocText(doc: RichTextDoc): string {
+  const line = (content: readonly RichTextInline[] | undefined) => (content ?? []).map((node) => (node.type === "text" ? node.text : node.type === "hardBreak" ? "\n" : "")).join("");
+  return doc.content
+    .map((node) => {
+      if (node.type === "paragraph" || node.type === "heading") return line(node.content);
+      return node.content.map((item, index) => `${node.type === "orderedList" ? `${index + 1}.` : "-"} ${item.content.map((part) => line(part.content)).join("\n")}`).join("\n");
+    })
+    .filter((block) => block.trim())
+    .join("\n\n");
+}
+
 /** The variable chips left in the document (a template's {{key}} the server did not fill in). */
 export function docVariableKeys(doc: RichTextDoc): string[] {
   return [...new Set(docInlineNodes(doc).flatMap((node) => (node.type === "variable" ? [node.attrs.key] : [])))];

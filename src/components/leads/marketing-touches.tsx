@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Badge } from "@/components/ui/badge";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import type { MarketingTouch } from "@/lib/server/marketing-journeys";
@@ -11,8 +12,8 @@ export function touchTitle(touch: Pick<MarketingTouch, "channel" | "touchType">)
     return touch.touchType === "CONVERSION" ? "Opportunity created" : CHANNELS[touch.channel] ?? "Other";
 }
 
-export function touchDetail(touch: Pick<MarketingTouch, "source" | "medium" | "campaign" | "campaignName" | "journeyName">) {
-    return [touch.journeyName, touch.campaignName ?? touch.campaign, touch.source, touch.medium].filter(Boolean).join(" · ");
+export function touchDetail(touch: Pick<MarketingTouch, "source" | "medium" | "campaign" | "campaignName" | "journeyName" | "formName">) {
+    return [touch.formName, touch.journeyName, touch.campaignName ?? touch.campaign, touch.source, touch.medium].filter(Boolean).join(" · ");
 }
 
 // Details tab: how marketing reached this lead, newest first. Nothing is shown for a lead without any.
@@ -32,7 +33,7 @@ export function MarketingTouches({ leadId, className }: { leadId: string; classN
             <ul className="divide-y rounded-lg border">
                 {touches.map((touch) => (
                     <li key={touch.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 px-3 py-2 text-sm">
-                        <span className="min-w-0 break-words"><span className="font-medium">{touchTitle(touch)}</span>{touchDetail(touch) ? <span className="text-muted-foreground"> · {touchDetail(touch)}</span> : null}</span>
+                        <span className="min-w-0 break-words"><span className="font-medium">{touchTitle(touch)}</span>{touchDetail(touch) ? <span className="text-muted-foreground"> · {touchDetail(touch)}</span> : null}{touch.first && touches.length > 1 ? <Badge variant="outline" className="ml-2 align-middle">First</Badge> : null}</span>
                         <span className="text-xs text-muted-foreground">{formatWorkspaceDateTime(touch.occurredAt)}</span>
                     </li>
                 ))}

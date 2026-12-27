@@ -16,6 +16,8 @@ export type FilterOperator =
     | 'before'
     | 'after'
     | 'between'
+    | 'in_last_days'
+    | 'not_in_last_days'
     | 'includes'
     | 'includes_all'
     | 'includes_any';
@@ -47,6 +49,11 @@ export interface SortConfig {
     order: 'asc' | 'desc';
 }
 
+/** Operators whose value is a number of days, on a date field. */
+export const isDaysOperator = (operator: string | undefined) => operator === 'in_last_days' || operator === 'not_in_last_days';
+/** "7 days", "1 day". */
+export const daysWords = (value: unknown) => `${value} ${Number(value) === 1 ? 'day' : 'days'}`;
+
 // Operators available for each field type
 export const OPERATORS_BY_TYPE: Record<FilterFieldType, { value: FilterOperator; label: string }[]> = {
     text: [
@@ -74,6 +81,8 @@ export const OPERATORS_BY_TYPE: Record<FilterFieldType, { value: FilterOperator;
         { value: 'before', label: 'Before' },
         { value: 'after', label: 'After' },
         { value: 'between', label: 'Between' },
+        { value: 'in_last_days', label: 'In the last … days' },
+        { value: 'not_in_last_days', label: 'Not in the last … days' },
         { value: 'is_empty', label: 'Is empty' },
         { value: 'is_not_empty', label: 'Is not empty' },
     ],

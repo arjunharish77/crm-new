@@ -573,6 +573,7 @@ export default function TenantDetailPage() {
                                 <TableHead>Name</TableHead>
                                 <TableHead>Email</TableHead>
                                 <TableHead>Role</TableHead>
+                                <TableHead>Status</TableHead>
                                 <TableHead>Joined</TableHead>
                                 <TableHead><span className="sr-only">Actions</span></TableHead>
                             </TableRow>
@@ -583,9 +584,10 @@ export default function TenantDetailPage() {
                                     <TableCell className="font-medium">{u.name}</TableCell>
                                     <TableCell>{u.email}</TableCell>
                                     <TableCell>{u.role?.name || 'User'}</TableCell>
+                                    <TableCell><StatusBadge tone={u.status === "ACTIVE" ? "success" : "neutral"} label={u.status === "ACTIVE" ? "Active" : "Switched off"} /></TableCell>
                                     <TableCell>{formatWorkspaceRelativeTime(u.createdAt)}</TableCell>
                                     <TableCell className="text-right">
-                                        <Button
+                                        {u.status === "ACTIVE" && <Button
                                             variant="outline"
                                             size="sm"
                                             onClick={() => { setImpersonateTarget({ id: u.id, email: u.email }); setImpersonateReason(""); }}
@@ -594,7 +596,7 @@ export default function TenantDetailPage() {
                                         >
                                             <UserCog className="size-4" />
                                             Impersonate
-                                        </Button>
+                                        </Button>}
                                     </TableCell>
                                 </TableRow>
                             ))}

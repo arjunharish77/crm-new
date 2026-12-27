@@ -1,6 +1,6 @@
 import { humanizeEnum } from "@/lib/display/status";
 import { formatWorkspaceDate } from "@/lib/date-format";
-import type { FilterCondition, FilterConfig, FilterField, FilterOperator } from "@/types/filters";
+import { daysWords, isDaysOperator, type FilterCondition, type FilterConfig, type FilterField, type FilterOperator } from "@/types/filters";
 import type { SmartViewModule } from "@/types/smart-views";
 
 // Plain words for a view's filters and cells (UI review 23 Dec 2026, P9).
@@ -23,6 +23,8 @@ const OPERATOR_WORDS: Record<FilterOperator, string> = {
     before: "is before",
     after: "is after",
     between: "is between",
+    in_last_days: "is in the last",
+    not_in_last_days: "isn't in the last",
     includes: "includes",
     includes_all: "includes all of",
     includes_any: "includes any of",
@@ -40,6 +42,7 @@ function valueList(value: unknown): unknown[] {
 function valueWords(condition: FilterCondition, field: FilterField | undefined): string {
     const values = valueList(condition.value);
     if (!values.length) return "…";
+    if (isDaysOperator(condition.operator)) return daysWords(values[0]);
     if (field?.type === "record") return values.length === 1 ? "one chosen record" : `any of ${values.length} chosen records`;
     const words = values.map((value) => {
         const text = String(value);
@@ -86,7 +89,7 @@ export function viewCellKind(module: SmartViewModule, key: string): ViewCellKind
     if (key === "priority") return "priority";
     if (key === "slaStatus") return "sla";
     if (key === "predictiveScoreBand") return "scoreBand";
-    if (["source", "outcome", "caseState", "due", "module", "partnerLoginRole", "ownerSegment", "teamSegment", "activitySegment"].includes(key)) return "words";
+    if (["source", "outcome", "caseState", "stageState", "nextTaskState", "due", "module", "partnerLoginRole", "ownerSegment", "teamSegment", "activitySegment"].includes(key)) return "words";
     return "plain";
 }
 

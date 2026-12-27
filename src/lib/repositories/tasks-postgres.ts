@@ -10,13 +10,15 @@ import { enqueueWebhookEvent } from "@/lib/server/webhook-outbox";
 import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { loadAgentLimits } from "@/lib/server/agent-limits";
 import { applyTaskScopeClause } from "@/lib/server/record-scope";
+import { inTeamsSql, teamIdsOfUser } from "@/lib/server/team-lists";
 import { formatTenantDateTime, getTenantTimeZone, getTenantTodayRange } from "@/lib/server/date-format";
 import { assertFilterGroupsSupported, buildGroupedFilterClause, normalizeFilterGroups, type FilterColumnEntry } from "@/lib/query-filters";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { hideLeadInText, isFieldHidden, maskLinkedActivity, maskLinkedLead, maskLinkedOpportunity, restoreContactsInText, HIDDEN_NAME } from "@/lib/server/record-privacy";
 import { freeTextFilters, mayBeHiddenNumber, searchableText } from "@/lib/server/list-filters";
 import { withReadableNotes } from "@/lib/server/merged-fields";
-import { closeLinkedRecords } from "@/lib/server/open-links";
+import { CLOSED_TASK } from "@/lib/closed-links";
+import { closeLinkedRecords, openTaskIds } from "@/lib/server/open-links";
 import { canUseModule } from "@/lib/module-access";
 import { buildWhere as activityWhere } from "@/lib/repositories/activities-postgres";
 
@@ -148,8 +150,7 @@ function isQueueSupervisor(user: TenantUser, team: { leadId?: string | null } | 
 }
 
 async function isQueueMember(user: TenantUser, teamId: string) {
-  const row = await queryOne<any>('select "teamId" from "User" where id::text = $1', [user.id]);
-  return row?.teamId != null && String(row.teamId) === String(teamId);
+  return !!user.tenantId && (await teamIdsOfUser(user.tenantId, user.id)).has(String(teamId));
 }
 
 // `today`: the workspace's today (getTenantTodayRange), needed for the "due today" filter.
@@ -199,7 +200,7 @@ export function buildWhere(user: TenantUser, filters: TaskFilters = {}, today?: 
   } else if (filters.due === "today") {
     if (!today) throw new Error("TASK_TODAY_RANGE_REQUIRED");
     values.push(today.start, today.end);
-    clauses.push(`"dueAt" >= $${values.length - 1} and "dueAt" < $${values.length}`);
+    clauses.push(`"dueAt" >= $${values.length - 1} and "dueAt" < $${values.length} and status not in ('COMPLETED', 'CANCELLED')`);
   } else if (filters.due === "upcoming") {
     values.push(now.toISOString());
     clauses.push(`"dueAt" >= $${values.length} and status not in ('COMPLETED', 'CANCELLED')`);
@@ -283,6 +284,8 @@ async function hydrate(user: TenantUser, tasks: any[]) {
     list.push(dep);
     dependenciesByTask.set(dep.taskId, list);
   }
+  // A task that waits for another, or is part of one, names it only to someone who can open that one too.
+  const openTasks = await openTaskIds(user as any, [...parentTaskIds, ...dependencies.map((dep) => dep.blockedByTaskId)]);
   const subtaskCountMap = new Map(subtaskCounts.map((row) => [row.parentTaskId, row.count]));
 
   // The records' field rules apply here too, and to what people and the CRM wrote in the task: a hidden
@@ -292,6 +295,8 @@ async function hydrate(user: TenantUser, tasks: any[]) {
     const blockedBy = dependenciesByTask.get(task.id) ?? [];
     const leadName = task.leadId ? leadMap.get(task.leadId)?.name : null;
     const text = <T extends string | null | undefined>(value: T) => hideLeadInText(user as any, value, leadName);
+    const parent = task.parentTaskId ? parentTaskMap.get(task.parentTaskId) : null;
+    const named = (id: string, title: string) => (openTasks.has(id) ? { title: text(title) } : { title: CLOSED_TASK, closed: true });
     return {
       ...task,
       title: text(task.title),
@@ -302,10 +307,10 @@ async function hydrate(user: TenantUser, tasks: any[]) {
       lead: task.leadId ? maskLinkedLead(user as any, leadMap.get(task.leadId) ?? null) : null,
       opportunity: task.opportunityId ? maskLinkedOpportunity(user as any, opportunityMap.get(task.opportunityId) ?? null) : null,
       activity: task.activityId ? maskLinkedActivity(user as any, activityMap.get(task.activityId) ?? null) : null,
-      parentTask: task.parentTaskId && parentTaskMap.has(task.parentTaskId) ? { ...parentTaskMap.get(task.parentTaskId), title: text(parentTaskMap.get(task.parentTaskId).title) } : null,
+      parentTask: parent ? { ...parent, ...named(parent.id, parent.title) } : null,
       subtaskCount: subtaskCountMap.get(task.id) ?? 0,
       checklist: (checklistByTask.get(task.id) ?? []).map((item) => ({ ...item, title: text(item.title) })),
-      blockedBy: blockedBy.map((dep) => ({ taskId: dep.blockedByTaskId, title: text(dep.blockedByTitle), status: dep.blockedByStatus })),
+      blockedBy: blockedBy.map((dep) => ({ taskId: dep.blockedByTaskId, ...named(dep.blockedByTaskId, dep.blockedByTitle), status: dep.blockedByStatus })),
       isBlocked: blockedBy.some((dep) => dep.blockedByStatus !== "COMPLETED" && dep.blockedByStatus !== "CANCELLED"),
     };
   }));
@@ -850,7 +855,11 @@ export async function autoBalanceQueueForTenant(user: TenantUser, queueId: strin
   if (!team) throw new Error("QUEUE_NOT_FOUND");
   if (!isQueueSupervisor(user, team)) throw new Error("FORBIDDEN");
 
-  const members = await query<any>('select id from "User" where "tenantId" = $1 and "teamId"::text = $2', [user.tenantId, queueId]);
+  const members = await query<any>(
+    `select u.id from "User" u
+     where u."tenantId" = $1 and ${inTeamsSql("u", "$1", "$2")} and coalesce(u.status::text, 'ACTIVE') = 'ACTIVE' and u."deletedAt" is null`,
+    [user.tenantId, [queueId]],
+  );
   const memberIds = members.map((member: any) => member.id);
   if (!memberIds.length) return { assigned: [], remainingUnclaimed: 0 };
 
@@ -990,10 +999,13 @@ export async function setTaskDependenciesForTenant(user: TenantUser, taskId: str
 
   const uniqueIds = [...new Set(blockedByTaskIds.filter((id) => id && id !== taskId))];
   if (uniqueIds.length) {
-    // A blocking task must be one this user can see too, since its title is shown on this task.
+    // A blocking task must be one this user can see too. One the task already waits for stays, also when they
+    // can't open it: the window sends it back with the others.
+    const already = new Set((await query<{ blockedByTaskId: string }>('select "blockedByTaskId" from "TaskDependency" where "tenantId" = $1 and "taskId" = $2', [user.tenantId, taskId]) ?? []).map((row) => row.blockedByTaskId));
+    const added = uniqueIds.filter((id) => !already.has(id));
     const where = buildWhere(user);
-    const visible = await query<{ id: string }>(`select id from "Task" ${where.sql} and id = any($${where.values.length + 1}::text[])`, where.values.concat([uniqueIds]));
-    if ((visible ?? []).length !== uniqueIds.length) throw new Error("TASK_NOT_FOUND");
+    const visible = added.length ? await query<{ id: string }>(`select id from "Task" ${where.sql} and id = any($${where.values.length + 1}::text[])`, where.values.concat([added])) : [];
+    if ((visible ?? []).length !== added.length) throw new Error("TASK_NOT_FOUND");
     const reverse = await query<{ taskId: string }>(
       'select "taskId" from "TaskDependency" where "tenantId" = $1 and "taskId" = any($2::text[]) and "blockedByTaskId" = $3',
       [user.tenantId, uniqueIds, taskId],

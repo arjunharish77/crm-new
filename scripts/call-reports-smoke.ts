@@ -467,6 +467,15 @@ async function main() {
       if (team) for (const [person, name] of names) if (!team.includes(person)) check(!body.includes(`${name}:`), `${names.get(id)}: ${name} isn't in their email`);
     }
 
+    // --- Somebody whose name is empty: "No name", never their email address --------------------
+    await q(`update "User" set name = ' ' where id = $1`, [users.c1]);
+    for (const key of ["counsellor_day_summary", "counsellor_performance", "call_log", "disposition_log", "callback_follow_up"] as const) {
+      const everything = { ...NO_CALL_FILTERS, ...dates };
+      const report = JSON.stringify(await getCallReportForTenant(admin, key, everything, now));
+      const records = (await Promise.all(callReportDefinition(key).lists.map((list) => listCallReportRecords(admin, key, everything, { list, pageSize: 100 }, now)))).map((part) => JSON.stringify(part.rows));
+      check([report, ...records].some((text) => text.includes("No name")) && ![report, ...records].some((text) => text.includes("@smoke.invalid")), `${key}: a person without a name reads "No name", not their email`);
+    }
+
     for (const list of Object.keys(CALL_LIST_SHOWS)) check(Object.keys(CALL_LIST_SHOWS[list as CallListName].shows)[0] === "all", `${list} starts with everything`);
     console.log(`call-reports-smoke: ${checks} checks passed`);
 

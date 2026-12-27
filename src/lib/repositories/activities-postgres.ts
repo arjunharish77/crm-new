@@ -3,7 +3,7 @@ import { randomUUID } from "crypto";
 import { execute, query, queryOne, type Queryable } from "@/lib/db/query";
 import { listOpportunityTypesForTenant } from "@/lib/repositories/opportunities-postgres";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
-import { formatTenantDate, getTenantTimeZone } from "@/lib/server/date-format";
+import { formatTenantDate, getTenantTimeZone, withWorkspaceTimes } from "@/lib/server/date-format";
 import { enqueueWebhookEvent } from "@/lib/server/webhook-outbox";
 import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { invalidateReportRollupsForTenant } from "@/lib/server/report-rollups";
@@ -17,7 +17,7 @@ import { hideContactsInText, isFieldHidden, maskHistoryValue, restoreContactsInT
 import { heldNoteIds, heldNotesSql, readableNotesSql, withReadableNotes } from "@/lib/server/merged-fields";
 import { canUseModule } from "@/lib/module-access";
 import { aboutClosedLead, searchableNotesSql } from "@/lib/server/closed-numbers";
-import { closeLinkedRecords } from "@/lib/server/open-links";
+import { closeLinkedRecords, contactLeadSql } from "@/lib/server/open-links";
 import { addOpenLeadClause, applyRecordScopeClause, recordAccessLevel } from "@/lib/server/record-scope";
 import { appendWhere } from "@/lib/repositories/leads-postgres";
 import { loadCustomFieldValues, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
@@ -215,7 +215,12 @@ async function assertActivityLinksAllowed(user: TenantUser, leadId: unknown, opp
     }
     applyRecordScopeClause(clauses, values, user, recordType, tenantIdParam);
     const visible = await queryOne<{ id: string }>(`select id from "${table}" where ${clauses.join(" and ")} limit 1`, values);
-    if (!visible) throw new Error("ACTIVITY_RECORD_NOT_ACCESSIBLE");
+    if (visible) continue;
+    // A call the CRM logs from an opportunity is also its lead's, though the caller can't open that lead
+    // (27 Dec 2026). The opportunity itself is checked next.
+    const onOwnLead = system && table === "Lead" && opportunityId && user.tenantId
+      && (await queryOne(`select id from "Opportunity" where id = $1 and "leadId" = $2 and "tenantId" = $3`, [opportunityId, id, user.tenantId]));
+    if (!onOwnLead) throw new Error("ACTIVITY_RECORD_NOT_ACCESSIBLE");
   }
 }
 
@@ -433,21 +438,20 @@ const ACTIVITY_SORTS: Record<string, string> = {
   type: '(select lower(t.name) from "ActivityType" t where t.id = "Activity"."typeId")',
 };
 
-// Notes, or the linked lead's name: only of a lead this person can open, as the list names only those.
+// Notes, or the linked lead's name: only of a lead whose name this person may have, as the list names only those.
 export function applyActivitySearch(where: { sql: string; values: unknown[] }, search: string | null | undefined, user: TenantUser) {
   const term = typeof search === "string" ? search.trim() : "";
   if (!term) return where;
   const values = [...where.values, `%${escapeLike(term)}%`];
   const param = `$${values.length}`;
-  const openLeads: string[] = [];
-  if (!isFieldHidden(user, "leads", "name")) addOpenLeadClause(openLeads, values, user, "l");
+  const mayHaveName = isFieldHidden(user, "leads", "name") ? null : contactLeadSql(user as any, values, "l");
   const held = heldNotesSql(user);
   const byNotes = !isFieldHidden(user, "activities", "notes") && !mayBeHiddenNumber(user, term);
   const notes = byNotes ? searchableNotesSql(user as any, values, "notes") : "notes";
   const clause = searchClause([
     `${param}::text is null`, // never true: keeps the term's type known when every searched field is hidden
     byNotes && `(${searchableText(user, notes)} ilike ${param}${held ? ` and not ${held}` : ""})`,
-    !isFieldHidden(user, "leads", "name") && `exists (select 1 from "Lead" l where l.id = "Activity"."leadId" and ${[`${searchableName(user, "l.name")} ilike ${param}`, ...openLeads].join(" and ")})`,
+    !isFieldHidden(user, "leads", "name") && `exists (select 1 from "Lead" l where l.id = "Activity"."leadId" and ${searchableName(user, "l.name")} ilike ${param}${mayHaveName ? ` and ${mayHaveName}` : ""})`,
   ]);
   return { sql: where.sql ? `${where.sql} and ${clause}` : `where ${clause}`, values };
 }
@@ -491,11 +495,12 @@ function customFieldInput(user: TenantUser, payload: Record<string, unknown>, ty
 }
 
 // `system`: the CRM itself is logging this (a call, a sent message, a page visit), so a system
-// activity type is allowed. People, imports, automations and Next Best Action can't use one.
-export async function createActivityForTenant(user: TenantUser, payload: Record<string, unknown>, options: { system?: boolean } = {}) {
+// activity type is allowed. `linksChecked`: its caller has already decided which record it may be on. People, imports, automations and Next Best Action can't use one.
+export async function createActivityForTenant(user: TenantUser, payload: Record<string, unknown>, options: { system?: boolean; linksChecked?: boolean } = {}) {
   if (!options.system) await assertActivityTypeSelectable(user, payload.typeId);
-  await assertActivityLinksAllowed(user, payload.leadId, payload.opportunityId, options.system);
+  if (!(options.system && options.linksChecked)) await assertActivityLinksAllowed(user, payload.leadId, payload.opportunityId, options.system);
   const objectId = await getObjectId(user);
+  const { dueAt } = await withWorkspaceTimes(user.tenantId, { dueAt: payload.dueAt || null }, ["dueAt"]);
   const now = new Date().toISOString();
   const activity = await queryOne<any>(
     `insert into "Activity" (id, "tenantId", "objectId", "typeId", "leadId", "opportunityId", outcome, notes, "dueAt", "completedAt", "slaStatus", "slaTarget", "isRecurring", "recurrenceRule", "seriesId", "createdBy", "createdAt", "updatedAt", "createdSource")
@@ -510,7 +515,7 @@ export async function createActivityForTenant(user: TenantUser, payload: Record<
       payload.opportunityId || null,
       payload.outcome || null,
       payload.notes || null,
-      payload.dueAt || null,
+      dueAt,
       user.id,
       now,
       cleanSource(user.changeSource),
@@ -603,6 +608,7 @@ export async function updateActivityForTenant(user: TenantUser, id: string, payl
     sanitized.notes = phoneHidden ? restoreCallNumberLines(existing.notes, restored) : restored;
   }
 
+  Object.assign(sanitized, await withWorkspaceTimes(user.tenantId, sanitized, ["dueAt", "completedAt", "slaTarget"]));
   const patch: Record<string, unknown> = {};
   for (const key of ["typeId", "leadId", "opportunityId", "outcome", "notes", "dueAt", "completedAt", "slaStatus", "slaTarget"]) {
     if (sanitized[key] !== undefined) patch[key] = sanitized[key] || null;

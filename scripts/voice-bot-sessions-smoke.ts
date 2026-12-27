@@ -16,16 +16,18 @@ import { randomUUID } from "crypto";
 import { createServer } from "http";
 import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
-import { addVoiceBotField, createVoiceBot, getVoiceBot, updateVoiceBot } from "../src/lib/server/voice-bots";
-import { claimVoiceBotSession, createTestSession, endVoiceBotSession, getVoiceBotSession, recordVoiceBotSessionUsage } from "../src/lib/server/voice-bot-sessions";
+import { runInWorkspace } from "../src/lib/db/tenant-context";
+import { addVoiceBotField as addVoiceBotFieldNow, createVoiceBot as createVoiceBotNow, getVoiceBot as getVoiceBotNow, updateVoiceBot as updateVoiceBotNow } from "../src/lib/server/voice-bots";
+import { claimVoiceBotSession, endVoiceBotSession, recordVoiceBotSessionUsage, createTestSession as createTestSessionNow, getVoiceBotSession as getVoiceBotSessionNow } from "../src/lib/server/voice-bot-sessions";
 import { resetVoiceBotHealthCache, signVoiceBotRequest } from "../src/lib/server/voice-bot-service";
-import { FREE_VOICE_CHARACTERS, saveVoiceProviderSettings } from "../src/lib/server/voice-providers";
+import { FREE_VOICE_CHARACTERS, saveVoiceProviderSettings as saveVoiceProviderSettingsNow } from "../src/lib/server/voice-providers";
 import { VOICE_BOT_SESSION_CLOSING } from "../src/lib/server/housekeeping";
 import { executeAsSystem } from "../src/lib/db/query";
-import { createLeadForTenant } from "../src/lib/repositories/leads-postgres";
+import { createLeadForTenant as createLeadForTenantNow } from "../src/lib/repositories/leads-postgres";
 import { POST as claimRoute } from "../src/app/api/internal/voice-bot/sessions/claim/route";
 import { resolveLocalStoragePath } from "../src/lib/storage/file-storage";
 import { rm } from "fs/promises";
+import { withTemporaryTenantRole } from "./lib/temporary-tenant-role";
 
 const require = createRequire(import.meta.url);
 const d = require("./db-utils.js");
@@ -41,6 +43,19 @@ function wav(samples: number) {
     header.write("data", 36, "ascii"); header.writeUInt32LE(data.length, 40);
     return Buffer.concat([header, data]);
 }
+
+// What a signed-in person does runs in their workspace, as the server does it for a request; Plivo's callbacks, the bot
+// service and the worker are left to name their workspace themselves. So the checks also hold with row security on.
+const tenantId = randomUUID();
+const asRequest = <A extends unknown[], T>(run: (...args: A) => Promise<T>) => (...args: A) => runInWorkspace(tenantId, () => run(...args));
+const addVoiceBotField = asRequest(addVoiceBotFieldNow);
+const createVoiceBot = asRequest(createVoiceBotNow);
+const getVoiceBot = asRequest(getVoiceBotNow);
+const updateVoiceBot = asRequest(updateVoiceBotNow);
+const createTestSession = asRequest(createTestSessionNow);
+const getVoiceBotSession = asRequest(getVoiceBotSessionNow);
+const saveVoiceProviderSettings = asRequest(saveVoiceProviderSettingsNow);
+const createLeadForTenant = asRequest(createLeadForTenantNow);
 
 async function main() {
     for (const url of [d.directDatabaseUrl(), d.appDatabaseUrl()]) assert.ok(["localhost", "127.0.0.1"].includes(new URL(url).hostname), "Local database required");
@@ -78,7 +93,6 @@ async function main() {
     const servicePort = (health.address() as any).port;
     const savedEnv = { url: process.env.VOICE_BOT_SERVICE_URL, secret: process.env.VOICE_BOT_SERVICE_SECRET, public: process.env.VOICE_BOT_PUBLIC_URL };
 
-    const tenantId = randomUUID();
     try {
         await q(`insert into "Tenant" (id, name, "updatedAt") values ($1, 'Voice bot sessions smoke', now())`, [tenantId]);
         await q(`insert into "TenantConfig" (id, "tenantId", "featureFlags") values ($1, $2, $3)`, [randomUUID(), tenantId, {}]);
@@ -237,6 +251,6 @@ async function main() {
     console.log(`Voice bot sessions smoke: ${checks} checks passed`);
 }
 
-main()
+withTemporaryTenantRole(main)
     .catch((error) => { console.error(error); process.exitCode = 1; })
     .finally(() => process.exit(process.exitCode ?? 0));

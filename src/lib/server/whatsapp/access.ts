@@ -9,7 +9,8 @@ import { loadTenantCommunicationGateSnapshot } from "@/lib/server/comm-gates";
 import { applyRecordScopeClause, recordAccessLevel } from "@/lib/server/record-scope";
 
 // Who may use WhatsApp, and when it's on (docs/crm/WHATSAPP_DESIGN.md, W3). A chat is as visible as its
-// lead. A chat with no lead yet is for people who can see every lead.
+// lead, or as an opportunity of that lead: the student's name, phone and email count as the opportunity's
+// own fields (owner decision, 27 Dec 2026). A chat with no lead yet is for people who can see every lead.
 
 export type WhatsAppUser = {
   id: string; tenantId: string | null; teamId?: string | null; isTenantAdmin?: boolean | null; isPlatformAdmin?: boolean | null;
@@ -21,9 +22,12 @@ const ERRORS = {
   WHATSAPP_PAUSED: ["Sending is paused by Unnatify for now. Try again later.", 503],
   NOT_ALLOWED: ["Your role can't do this. Ask a workspace admin.", 403],
   CHAT_NOT_FOUND: ["This chat isn't available.", 404],
+  CHAT_READ_ONLY: ["You can read this chat, but your role can't write in it.", 403],
   LEAD_NOT_FOUND: ["This lead isn't available.", 404],
   NOT_FOUND: ["This item isn't available any more. Refresh and try again.", 404],
   LEAD_HAS_NO_PHONE: ["This lead has no valid phone number.", 400],
+  OPPORTUNITY_HAS_NO_PHONE: ["This opportunity has no valid phone number.", 400],
+  LEAD_CLOSED: ["You can't open this chat's lead, so you can't change who owns it.", 403],
   NO_NUMBER: ["No WhatsApp number is connected yet. Ask a workspace admin.", 409],
   TEXT_REQUIRED: ["Write a message first.", 400],
   TEXT_TOO_LONG: ["The message is too long. WhatsApp allows 4,096 characters.", 400],
@@ -55,7 +59,7 @@ const ERRORS = {
   LEAD_WITH_NUMBER_EXISTS: ["A lead with this number already exists. Link the chat to it instead.", 409],
   // A template's blanks (W12, W13), templates per number (W14) and numbers per team (W16).
   BLANK_LOCKED: ["A value of this template is set by your admin and can't be changed. Open the template again and send it as it is.", 400],
-  BLANK_EMPTY: ["This lead has nothing in a field this template uses, and the template has no fallback text for it. Ask a workspace admin.", 400],
+  BLANK_EMPTY: ["A field this template uses is empty, and the template has no fallback text for it. Ask a workspace admin.", 400],
   TEMPLATE_NOT_SET_UP: ["An admin needs to set up this template's blanks.", 409],
   OPPORTUNITY_REQUIRED: ["Choose which opportunity this message is about.", 400],
   OPPORTUNITY_NOT_FOUND: ["This opportunity isn't available for this lead.", 404],
@@ -116,11 +120,20 @@ const isPartner = (user: WhatsAppUser) => user.isPartner === true || (!!user.rol
 /** A partner login, for rules that leave partners as they are (numbers per team, W16). */
 export const isPartnerLogin = (user: WhatsAppUser): boolean => isPartner(user);
 
-/** Whether this person may use WhatsApp at all, before the workspace's switch is looked at. */
+type Need = "read" | "write";
+/** The Leads module of this person's role. What a chat does to a lead (link, add, assign) and what shows leads needs it. */
+export const usesLeads = (user: WhatsAppUser, need: Need): boolean => canUseModule(user as never, "leads", need);
+/** Whether opportunities open chats for this person. Never for a partner login: it chats with its own leads only. */
+export const usesOpportunities = (user: WhatsAppUser, need: Need): boolean => !isPartner(user) && canUseModule(user as never, "opportunities", need);
+
+/**
+ * Whether this person may use WhatsApp at all, before the workspace's switch is looked at. Leads or
+ * Opportunities at that level is enough (owner decision, 27 Dec 2026); which chats: `chatScopeSql`.
+ */
 export function mayUseWhatsApp(user: WhatsAppUser, need: "read" | "write" | "admin", partnersAllowed = false): boolean {
   if (!user.tenantId) return false;
-  if (isPartner(user)) return partnersAllowed && need !== "admin" && canUseModule(user as never, "leads", need);
-  return need === "admin" ? isAdmin(user) : canUseModule(user as never, "leads", need);
+  if (isPartner(user)) return partnersAllowed && need !== "admin" && usesLeads(user, need);
+  return need === "admin" ? isAdmin(user) : usesLeads(user, need) || usesOpportunities(user, need);
 }
 
 /** The workspace's own choice for partner logins (false when it has never been set). */
@@ -142,14 +155,80 @@ export async function requireWhatsApp(client: Queryable, user: WhatsAppUser, nee
 /** True for a chat (alias c) whose lead is still there. A deleted lead's chat is a chat with someone who isn't a lead. */
 export const LIVE_LEAD_SQL = `exists (select 1 from "Lead" x where x.id = c."leadId" and x."tenantId" = $1 and x."deletedAt" is null)`;
 
-/** Adds "this user may open the chat" to a query on "WhatsAppConversation" (alias c); $1 must be the workspace id. */
-export function chatScopeSql(user: WhatsAppUser, values: unknown[]): string {
-  const lead = ['l.id = c."leadId"', 'l."tenantId" = $1', 'l."deletedAt" is null'];
+/** Sees every lead of the workspace: the Leads module and access to all records. */
+export const opensEveryLead = (user: WhatsAppUser): boolean => usesLeads(user, "read") && recordAccessLevel(user as never) === "ALL";
+
+/** "This person can open this lead" (a live one); `ref`: the lead's id in the query; $1 must be the workspace id. */
+function openLeadArm(user: WhatsAppUser, values: unknown[], need: Need, ref = 'c."leadId"'): string | null {
+  if (!usesLeads(user, need)) return null;
+  const lead = [`l.id = ${ref}`, 'l."tenantId" = $1', 'l."deletedAt" is null'];
   applyRecordScopeClause(lead, values, user as never, "LEAD", 1, "l");
-  const linked = `exists (select 1 from "Lead" l where ${lead.join(" and ")})`;
-  // A chat with no lead, or whose lead was deleted, is for the people who look after unknown numbers:
-  // hidden with its lead, it would take the customer's next messages where nobody can read them.
-  return isAdmin(user) || recordAccessLevel(user as never) === "ALL" ? `(not ${LIVE_LEAD_SQL} or ${linked})` : linked;
+  return `exists (select 1 from "Lead" l where ${lead.join(" and ")})`;
+}
+
+/** What makes an opportunity (alias op) one this person can open; null when none is. $1 must be the workspace id. */
+function openOpportunityRules(user: WhatsAppUser, values: unknown[], need: Need): string[] | null {
+  if (!usesOpportunities(user, need)) return null;
+  const rules = ['op."tenantId" = $1', 'op."deletedAt" is null', 'op."mergedIntoId" is null'];
+  applyRecordScopeClause(rules, values, user as never, "OPPORTUNITY", 1, "op");
+  return rules;
+}
+
+/**
+ * Adds "this user may open the chat" to a query on "WhatsAppConversation" (alias c); $1 must be the workspace id.
+ * They can open its lead, or a live opportunity of that lead (owner decision, 27 Dec 2026: the opportunity
+ * counts as a record with a phone of its own). `need` "write": of the records their role lets them edit, to send.
+ */
+export function chatScopeSql(user: WhatsAppUser, values: unknown[], need: Need = "read"): string {
+  const everything = recordAccessLevel(user as never) === "ALL", leads = usesLeads(user, need);
+  const lead = openLeadArm(user, values, need);
+  // Every lead is open already: its opportunities add nothing.
+  const rules = leads && everything ? null : openOpportunityRules(user, values, need);
+  const arms = [
+    // A chat with no lead, or whose lead was deleted, is for the people who look after unknown numbers:
+    // hidden with its lead, it would take the customer's next messages where nobody can read them.
+    ...(leads && (isAdmin(user) || everything) ? [`not ${LIVE_LEAD_SQL}`] : []),
+    ...(lead ? [lead] : []),
+    ...(rules ? [`exists (select 1 from "Opportunity" op join "Lead" ol on ol.id = op."leadId" and ol."tenantId" = $1 and ol."deletedAt" is null where op."leadId" = c."leadId" and ${rules.join(" and ")})`] : []),
+  ];
+  return !arms.length ? "false" : arms.length === 1 ? arms[0] : `(${arms.join(" or ")})`;
+}
+
+/** "This person can open the chat's lead" as a value of a query on chats (alias c): "true" at once for someone who sees every lead. */
+export const leadOpenSql = (user: WhatsAppUser, values: unknown[], ref?: string): string => (opensEveryLead(user) ? "true" : openLeadArm(user, values, "read", ref) ?? "false");
+
+/**
+ * A chat this person has through an opportunity while its lead is closed to them: the opportunity it links
+ * to (the one changed last), and every one of that lead they can open.
+ */
+export type ClosedLead = { opportunityId: string | null; title: string | null; typeId: string | null; opportunityIds: ReadonlySet<string> };
+export type ClosedLeads = ReadonlyMap<string, ClosedLead>;
+
+/** Of these rows (`leadOpen` from `leadOpenSql`), the closed leads by lead id. Asks nothing when every lead is open. */
+export async function closedLeads(client: Queryable, user: WhatsAppUser, rows: ReadonlyArray<{ leadId?: string | null; leadOpen?: boolean }>): Promise<ClosedLeads> {
+  const ids = [...new Set(rows.flatMap((row) => (row.leadId && row.leadOpen === false ? [row.leadId] : [])))];
+  if (!ids.length) return new Map();
+  const values: unknown[] = [user.tenantId, ids];
+  const rules = openOpportunityRules(user, values, "read");
+  const found = rules ? (await client.query<{ id: string; leadId: string; title: string | null; typeId: string | null }>(
+    `select op.id, op."leadId", op.title, op."opportunityTypeId" as "typeId" from "Opportunity" op where op."leadId" = any($2::text[]) and ${rules.join(" and ")} order by op."updatedAt" desc, op.id`, values)).rows : [];
+  return new Map(ids.map((id) => {
+    const own = found.filter((row) => row.leadId === id);
+    return [id, { opportunityId: own[0]?.id ?? null, title: own[0]?.title ?? null, typeId: own[0]?.typeId ?? null, opportunityIds: new Set(own.map((row) => row.id)) }];
+  }));
+}
+
+/** Whether this person may write to this lead from an opportunity of it (this one, when it is given). */
+export const writesThroughOpportunity = (client: Queryable, user: WhatsAppUser, leadId: string, opportunityId?: string | null): Promise<boolean> => reachesOpportunity(client, user, "write", leadId, opportunityId);
+/** Whether this person can open this opportunity, and it is this lead's. */
+export const opensOpportunity = (client: Queryable, user: WhatsAppUser, leadId: string, opportunityId: string): Promise<boolean> => reachesOpportunity(client, user, "read", leadId, opportunityId);
+
+async function reachesOpportunity(client: Queryable, user: WhatsAppUser, need: Need, leadId: string, opportunityId?: string | null): Promise<boolean> {
+  const values: unknown[] = [user.tenantId, leadId];
+  const rules = openOpportunityRules(user, values, need);
+  if (!rules) return false;
+  if (opportunityId) { values.push(opportunityId); rules.push(`op.id = $${values.length}`); }
+  return !!(await client.query(`select 1 from "Opportunity" op join "Lead" l on l.id = op."leadId" and l."tenantId" = $1 and l."deletedAt" is null where op."leadId" = $2 and ${rules.join(" and ")} limit 1`, values)).rows[0];
 }
 
 export const inTenant = <T>(user: { id: string; tenantId: string | null }, fn: (tx: Queryable) => Promise<T>) =>

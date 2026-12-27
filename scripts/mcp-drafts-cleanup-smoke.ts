@@ -98,7 +98,7 @@ async function main() {
     check(!(await tool(pass.colleague, "list_views")).text.includes("Hot leads") && !(await tool(pass.admin, "list_views")).text.includes("Hot leads"), "nobody else sees it");
 
     const view = (...filters: Array<Record<string, unknown>>) => ({ name: "Not saved", tabs: [{ name: "Tab", records: "LEADS", filters }] });
-    const missing = await refuses(pass.rep, "create_view", view({ field: "lastActivityAt", operator: "before", value: "@last_7_days" }, { field: "score", operator: "greater_than", value: 1 }, { field: "tags", operator: "includes_any", value: ["x"] }), /lastActivityAt, tags/, "every condition a view can't hold is named");
+    const missing = await refuses(pass.rep, "create_view", view({ field: "updatedAt", operator: "before", value: "@last_7_days" }, { field: "score", operator: "greater_than", value: 1 }, { field: "tags", operator: "includes_any", value: ["x"] }), /updatedAt, tags/, "every condition a view can't hold is named");
     check(!/budget|cf_pan|cf_9|company|phone|email/i.test(missing), `the fields it offers leave out what is hidden: ${missing}`);
     const hiddenWords = new Set<string>();
     for (const field of ["customFields.budget", "company", "customFields.cf_pan", "customFields.cf_9", "phone", "email", "customFields.nosuchfield"]) for (const operator of ["contains", "is_empty"]) {

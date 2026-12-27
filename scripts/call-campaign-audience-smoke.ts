@@ -6,7 +6,8 @@
  *   - an empty audience, a module change with people in the campaign, an id of another workspace and
  *     a person who isn't an admin change nothing;
  *   - "Reached" counts answered calls, not saved outcomes;
- *   - a call from the campaign shows the campaign's script, then the best match.
+ *   - a call from the campaign shows the campaign's script, then the best match;
+ *   - only a view the person can open may be chosen; at the start the author's own view does too.
  * Temporary tenants, removed afterwards.
  * Run: tsx scripts/call-campaign-audience-smoke.ts
  */
@@ -126,6 +127,28 @@ async function main() {
     equal(await script(noLeadsId, campaign.id), "Campaign script", "also for a caller whose role can't open leads");
     await q(`update "CallScript" set "isActive" = false where id = $1`, [campaignScript]);
     equal(await script(agentId, campaign.id), "Best match", "a switched-off script isn't shown");
+
+    // 5. The audience is a view only its owner can open.
+    const colleagueId = await person({ recordAccess: "ALL", modules: { admin: "full" } });
+    const privateView = async (ownerId: string) => {
+      const id = randomUUID();
+      await q(`insert into "CustomReport" (id, "tenantId", name, module, config, "chartType", "isPublic", "createdBy", "updatedAt") values ($1, $2, 'Private view', 'LEADS', $3, 'SAVED_VIEW', false, $4, now())`,
+        [id, tenantId, { scope: "PRIVATE", tabs: [{ id: "t", name: "Leads", module: "LEADS", filters: { logic: "AND", conditions: [] } }] }, ownerId]);
+      return { audienceType: "SAVED_VIEW", audienceConfig: { savedViewId: id } };
+    };
+    const [mine, theirs] = [await privateView(adminId), await privateView(colleagueId)];
+    const notOpen = async (run: Promise<unknown>, message = "AUDIENCE_VIEW_NOT_OPEN") => { await assert.rejects(run, { message }); checks++; };
+    await notOpen(as(adminId, (user) => createCallCampaignForTenant(user, { name: "Not mine", ...theirs })));
+    const viewCampaign = await as(adminId, (user) => createCallCampaignForTenant(user, { name: "View campaign", ...mine }));
+    await notOpen(as(adminId, (user) => updateCallCampaignForTenant(user, viewCampaign.id, theirs)));
+    await as(colleagueId, (user) => updateCallCampaignForTenant(user, viewCampaign.id, { name: "Renamed" }));
+    equal((await as(colleagueId, (user) => updateCallCampaignForTenant(user, viewCampaign.id, { status: "ACTIVE" }))).status, "ACTIVE", "a colleague can start a campaign that goes to its author's own view");
+    equal((await as(colleagueId, (user) => addAudienceToCallCampaign(user, viewCampaign.id))).added > 0, true, "and add its people");
+    // Someone who left behind a campaign to a view neither they nor the person starting it can open.
+    await q(`update "CallCampaign" set status = 'DRAFT', "audienceConfig" = $2 where id = $1`, [viewCampaign.id, (await privateView(agentId)).audienceConfig]);
+    await notOpen(as(colleagueId, (user) => updateCallCampaignForTenant(user, viewCampaign.id, { status: "ACTIVE" })));
+    await q(`update "CustomReport" set "deletedAt" = now() where id = $1`, [mine.audienceConfig.savedViewId]);
+    await notOpen(as(adminId, (user) => createCallCampaignForTenant(user, { name: "Deleted view", ...mine })), "AUDIENCE_VIEW_NOT_FOUND");
 
     console.log(`call-campaign-audience-smoke: ${checks} checks passed`);
   } finally {

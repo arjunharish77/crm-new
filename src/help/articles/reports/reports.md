@@ -43,6 +43,7 @@ The **Reports** page answers questions such as "Which source brings the most adm
 - Reports that compare people are for managers: roles that see a team's or all records, and people others report to.
 - A few reports about costs or the whole workspace need a role that sees all records. Money reports need access to payouts.
 - Reports about a part of the CRM that your workspace doesn't use are hidden.
+- If your role can't see the stage of an opportunity, the reports about stages are hidden, such as **Pipeline by stage**. If it can't see the status of a lead, **Leads being missed** is hidden.
 - Partner logins can't open reports.
 
 ## Common questions
@@ -50,6 +51,10 @@ The **Reports** page answers questions such as "Which source brings the most adm
 ### Why do I see fewer reports than a colleague?
 
 Your role sees fewer records, or doesn't have access to that part of the CRM. A workspace admin can change it.
+
+### I can't choose an owner or a team
+
+Your role may not see who owns a record. The report then counts every record you can open.
 
 ### Why is my number lower than my manager's?
 

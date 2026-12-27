@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { useConfirm } from "@/components/common/dialogs-provider";
+import { useConfirmDelete } from "@/components/common/used-by-note";
 import { moveRadio } from "@/components/common/page-tabs";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -59,6 +60,7 @@ function sortByOrder<T extends { order: number }>(items: T[]) {
 
 function CallOutcomesSettings() {
     const confirm = useConfirm();
+    const confirmDelete = useConfirmDelete();
     const [groups, setGroups] = useState<Group[]>([]);
     const [fields, setFields] = useState<AddedField[]>([]);
     const [statuses, setStatuses] = useState<LeadStatus[]>([]);
@@ -110,7 +112,7 @@ function CallOutcomesSettings() {
     };
 
     const deleteGroup = async (group: Group) => {
-        if (!(await confirm({ title: `Delete ${group.name}?`, description: "Its outcomes and sub-outcomes are deleted too. Outcomes already logged keep their history.", confirmLabel: "Delete group", destructive: true }))) return;
+        if (!(await confirmDelete("outcomeGroup", group.id, { title: `Delete ${group.name}?`, description: "Its outcomes and sub-outcomes are deleted too. Outcomes already logged keep their history.", confirmLabel: "Delete group", destructive: true }))) return;
         try {
             await apiFetch(`/disposition-groups/${group.id}`, { method: "DELETE" });
             setGroups((current) => current.filter((g) => g.id !== group.id));
@@ -122,7 +124,7 @@ function CallOutcomesSettings() {
 
     const deleteOutcome = async (outcome: Outcome) => {
         const isSub = !!outcome.parentOutcomeId;
-        if (!(await confirm({ title: `Delete ${outcome.name}?`, description: isSub ? "Outcomes already logged with it keep their history." : "Its sub-outcomes are deleted too. Outcomes already logged keep their history.", confirmLabel: isSub ? "Delete sub-outcome" : "Delete outcome", destructive: true }))) return;
+        if (!(await confirmDelete("outcome", outcome.id, { title: `Delete ${outcome.name}?`, description: isSub ? "Outcomes already logged with it keep their history." : "Its sub-outcomes are deleted too. Outcomes already logged keep their history.", confirmLabel: isSub ? "Delete sub-outcome" : "Delete outcome", destructive: true }))) return;
         try {
             await apiFetch(`/disposition-outcomes/${outcome.id}`, { method: "DELETE" });
             setGroups((current) => current.map((g) => (g.id === outcome.groupId ? { ...g, outcomes: g.outcomes.filter((o) => o.id !== outcome.id && o.parentOutcomeId !== outcome.id) } : g)));
@@ -214,9 +216,9 @@ function CallOutcomesSettings() {
     // Outcomes tab: the groups on the left, the chosen group's outcomes on the right, so nothing
     // opens further down the page. Sub-outcomes sit under their outcome, indented.
     const outcomesTab = (
-        <div className="grid min-w-0 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
+        <div className="grid min-w-0 gap-4 lg:grid-cols-[clamp(260px,16.25rem,30vw)_minmax(0,1fr)]">
             <div className="min-w-0">
-                <div className="mb-2 flex items-center justify-between gap-2">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                     <h2 className="text-sm font-semibold">Groups</h2>
                     <Button size="sm" variant="outline" onClick={() => setGroupDialog({ open: true, group: null })}><Plus className="size-4" />Add group</Button>
                 </div>
@@ -249,7 +251,7 @@ function CallOutcomesSettings() {
                             <h2 className="truncate text-sm font-semibold">{group.name}</h2>
                             <span className="shrink-0 text-xs text-muted-foreground">{topLevel.length} outcome{topLevel.length === 1 ? "" : "s"}</span>
                         </div>
-                        <div className="flex shrink-0 items-center gap-1">
+                        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
                             <IconButton label={`Move ${group.name} up`} disabled={groupIndex === 0} onClick={() => moveGroup(group, -1)}><ChevronUp className="size-4" /></IconButton>
                             <IconButton label={`Move ${group.name} down`} disabled={groupIndex === sortedGroups.length - 1} onClick={() => moveGroup(group, 1)}><ChevronDown className="size-4" /></IconButton>
                             <IconButton label={`Edit ${group.name}`} onClick={() => setGroupDialog({ open: true, group })}><Pencil className="size-4" /></IconButton>
@@ -427,14 +429,15 @@ function OutcomeRow({ outcome, statuses, first, last, onMove, onAddSub, onEdit, 
     const isSub = !!outcome.parentOutcomeId;
     const status = outcome.leadStatusKey ? statuses.find((item) => item.key === outcome.leadStatusKey)?.label ?? outcome.leadStatusKey : null;
     return (
-        <div className={cn("flex min-h-8 min-w-0 items-center justify-between gap-2 py-0.5 pr-2 text-sm", isSub ? "bg-muted/30 pl-9" : "pl-3")}>
-            <div className="flex min-w-0 items-center gap-2">
-                <span className={cn("truncate", !isSub && "font-medium")}>{outcome.name}</span>
+        <div className={cn("flex min-h-8 min-w-0 flex-wrap items-center justify-between gap-x-2 py-0.5 pr-2 text-sm", isSub ? "bg-muted/30 pl-9" : "pl-3")}>
+            {/* With large text the buttons go below the name instead of squeezing it away. */}
+            <div className="flex min-w-0 flex-1 basis-24 flex-wrap items-center gap-x-2">
+                <span className={cn("max-w-full truncate", !isSub && "font-medium")}>{outcome.name}</span>
                 {isSub && <Badge variant="outline">Sub-outcome</Badge>}
                 {!outcome.isActive && <Badge variant="outline">Inactive</Badge>}
                 {status && <span className="truncate text-xs text-muted-foreground">Lead status → {status}</span>}
             </div>
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
                 {onAddSub && <Button variant="ghost" size="xs" onClick={onAddSub} aria-label={`Add a sub-outcome to ${outcome.name}`}><ListPlus className="size-3.5" />Sub-outcome</Button>}
                 <IconButton size="icon-xs" label={`Move ${outcome.name} up`} disabled={first} onClick={() => onMove(-1)}><ChevronUp className="size-4" /></IconButton>
                 <IconButton size="icon-xs" label={`Move ${outcome.name} down`} disabled={last} onClick={() => onMove(1)}><ChevronDown className="size-4" /></IconButton>

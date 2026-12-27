@@ -18,6 +18,7 @@ import {
   dateRangeWhere,
   reportRows,
   scopedRecordsSql,
+  usableReportFilters,
   type ReportFilters,
 } from "@/lib/server/report-scope";
 import { REPORT_ROW_LIMIT, ReportTooLargeError } from "@/lib/server/report-too-large";
@@ -64,6 +65,7 @@ import {
 import { loadPeriodMetrics, type PeriodMetrics } from "@/lib/server/reports/period-metrics";
 import { loadStageFunnel, type FunnelByStageRow } from "@/lib/server/reports/stage-funnel";
 import { hideContactsInText, hideContactsInValue, isFieldHidden } from "@/lib/server/record-privacy";
+import { personName } from "@/lib/person-name";
 
 export type { FunnelByStageRow, PeriodComparisonPreset };
 
@@ -506,6 +508,7 @@ export async function getFunnelByStageReportForTenant(
 ): Promise<WithPeriod<FunnelByStageReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   assertReportAccess(user, "funnel_conversion_by_stage");
+  filters = usableReportFilters(user, "funnel_conversion_by_stage", filters);
   const funnel = await loadStageFunnel(user, filters, opportunityTypeId);
   return { reportKey: "funnel_conversion_by_stage", generatedAt: new Date().toISOString(), period: reportPeriod(filters), opportunityTypeId, ...funnel };
 }
@@ -513,6 +516,7 @@ export async function getFunnelByStageReportForTenant(
 export async function getFunnelBySourceCampaignReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<FunnelBySourceCampaignReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   assertReportAccess(user, "funnel_conversion_by_source_campaign");
+  filters = usableReportFilters(user, "funnel_conversion_by_source_campaign", filters);
   const [leads, deals, campaignLookup] = await Promise.all([loadReportLeads(user, filters), loadReportDeals(user, filters), getLeadCampaignLookup(user)]);
   return {
     ...calculateFunnelBySourceCampaignReport(leads, deals, campaignLookup.valuesByLeadId, campaignLookup.fieldFound, new Date()),
@@ -584,7 +588,8 @@ export function calculateFunnelExplorerReport(
     if (isClosed && !isWon) {
       const bucket = dropOffByStage.get(key) ?? { stageId, stageName, order, lostCount: 0, reasons: new Map<string, number>() };
       bucket.lostCount += 1;
-      const reason = reasonLostByOpportunityId.get(opportunity.id);
+      // The reason chosen from the stage's list, else the one given with a call's outcome.
+      const reason = history.findLast((entry) => entry.toStageId === stageId)?.reason?.trim() || reasonLostByOpportunityId.get(opportunity.id);
       if (reason) bucket.reasons.set(reason, (bucket.reasons.get(reason) ?? 0) + 1);
       dropOffByStage.set(key, bucket);
     }
@@ -678,6 +683,7 @@ export async function getFunnelExplorerForTenant(
 ): Promise<WithPeriod<FunnelExplorerReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   assertReportAccess(user, "funnel_explorer");
+  filters = usableReportFilters(user, "funnel_explorer", filters);
   const [opportunities, opportunityTypes, users] = await Promise.all([
     opportunitiesFor(user, filters),
     listOpportunityTypesForTenant(user),
@@ -700,7 +706,7 @@ export async function getFunnelExplorerForTenant(
 
   // Whenever the lead was created: a deal's source doesn't depend on the dates.
   const leadSourceById = segmentDimension === "SOURCE" ? await leadSourcesOf(user, opportunities.data) : new Map<string, string>();
-  const userNameById = new Map(users.map((u: any) => [u.id, u.name || u.email || u.id]));
+  const userNameById = new Map(users.map((u: any) => [u.id, personName(u, u.id)]));
   const typeNameById = new Map(opportunityTypes.map((type: any) => [type.id, type.name]));
 
   // Gap checklist Module 17, item 8 ("segmentation and comparison tools" -- "partners").
@@ -786,7 +792,7 @@ async function resolveLeadDimensionMap(user: TenantUser, dimension: string, lead
     return new Map(leads.map((lead: any) => [lead.id, scoreBandByLeadId.get(lead.id) || "Unscored"]));
   }
   if (dimension === "OWNER") {
-    const nameById = new Map(users.map((u: any) => [u.id, u.name || u.email || u.id]));
+    const nameById = new Map(users.map((u: any) => [u.id, personName(u, u.id)]));
     return new Map(leads.map((lead: any) => [lead.id, lead.ownerId ? nameById.get(lead.ownerId) ?? lead.ownerId : "Unassigned"]));
   }
   throw new Error(`Unsupported lead comparison dimension: ${dimension}`);
@@ -801,7 +807,7 @@ async function resolveOpportunityDimensionMap(
 ): Promise<Map<string, string>> {
   if (dimension === "STAGE") return new Map(opportunities.map((o: any) => [o.id, o.stage?.name || "Unassigned"]));
   if (dimension === "OWNER") {
-    const nameById = new Map(users.map((u: any) => [u.id, u.name || u.email || u.id]));
+    const nameById = new Map(users.map((u: any) => [u.id, personName(u, u.id)]));
     return new Map(opportunities.map((o: any) => [o.id, o.ownerId ? nameById.get(o.ownerId) ?? "Unassigned" : "Unassigned"]));
   }
   if (dimension === "OPPORTUNITY_TYPE") {
@@ -873,6 +879,7 @@ export async function getSegmentComparisonReportForTenant(
 ): Promise<WithPeriod<SegmentComparisonReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   assertReportAccess(user, "segment_comparison");
+  filters = usableReportFilters(user, "segment_comparison", filters);
   const [leads, leadDeals, opportunities, opportunityTypes, users] = await Promise.all([
     loadReportLeads(user, filters),
     loadReportDeals(user, filters),
@@ -1026,6 +1033,7 @@ async function dailySeries(
 export async function getAnomalyDetectionReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<AnomalyDetectionReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   assertReportAccess(user, "anomaly_detection");
+  filters = usableReportFilters(user, "anomaly_detection", filters);
   const now = new Date();
 
   // Round-2 plan wave 3 (decision 1): record series follow the viewer's record access and the
@@ -1174,6 +1182,7 @@ function buildForecastDomain(domain: ForecastDomain, history: ForecastPoint[]): 
 export async function getForecastReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<ForecastReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   assertReportAccess(user, "forecast");
+  filters = usableReportFilters(user, "forecast", filters);
   const now = new Date();
 
   // Same rules as anomaly detection: record series follow record access and the owner/team
@@ -1258,6 +1267,7 @@ async function unlessModuleIsOff<T>(load: Promise<T>): Promise<T | null> {
 export async function getExecutiveScorecardReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<ExecutiveScorecardReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   assertReportAccess(user, "executive_scorecard");
+  filters = usableReportFilters(user, "executive_scorecard", filters);
   const now = new Date().toISOString();
   const period = reportPeriod(filters);
   if (!user.tenantId) return { reportKey: "executive_scorecard", generatedAt: now, period, sections: [] };
@@ -1449,6 +1459,7 @@ export async function getPeriodComparisonReportForTenant(
 ): Promise<WithPeriod<PeriodComparisonReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   assertReportAccess(user, "period_comparison");
+  filters = usableReportFilters(user, "period_comparison", filters);
   const now = new Date();
   const timeZone = await getTenantTimeZone(user.tenantId);
   const ranges = comparisonRanges(preset, now, timeZone);
@@ -1481,6 +1492,7 @@ async function personCallsIfTracked(user: TenantUser, filters: ReportFilters) {
 export async function getRepPerformanceReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<RepPerformanceReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   assertReportAccess(user, "rep_performance");
+  filters = usableReportFilters(user, "rep_performance", filters);
   const [leads, deals, activities, users, limit, calls] = await Promise.all([
     loadReportLeads(user, filters),
     loadReportDeals(user, filters),
@@ -1518,6 +1530,7 @@ export async function getSlaResponseBreachReportForTenant(
 ): Promise<WithPeriod<SlaResponseBreachReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   assertReportAccess(user, "sla_response_breaches");
+  filters = usableReportFilters(user, "sla_response_breaches", filters);
   const [leads, activities, users] = await Promise.all([
     loadReportLeads(user, filters),
     loadReportActivities(user, filters),
@@ -1645,6 +1658,7 @@ export async function getFormDropOffReportForTenant(user: TenantUser, filters: R
 export async function getLeadSourceRoiReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<LeadSourceRoiReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   assertReportAccess(user, "lead_source_roi");
+  filters = usableReportFilters(user, "lead_source_roi", filters);
   const [leads, deals] = await Promise.all([loadReportLeads(user, filters), loadReportDeals(user, filters)]);
   return { ...calculateLeadSourceRoiReport(leads, deals, new Date()), period: reportPeriod(filters) };
 }
@@ -1656,6 +1670,7 @@ export async function getReassignmentImpactReportForTenant(
 ): Promise<WithPeriod<ReassignmentImpactReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   assertReportAccess(user, "reassignment_impact");
+  filters = usableReportFilters(user, "reassignment_impact", filters);
   const [leads, deals, assignmentEvents, users] = await Promise.all([
     loadReportLeads(user, filters),
     loadReportDeals(user, filters),
@@ -1673,6 +1688,7 @@ export async function getReassignmentImpactReportForTenant(
 export async function getDistributionFairnessReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<DistributionFairnessReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   assertReportAccess(user, "distribution_fairness");
+  filters = usableReportFilters(user, "distribution_fairness", filters);
   const period = reportPeriod(filters);
   if (!user.tenantId) return { ...calculateDistributionFairnessReport([], [], new Date()), period };
   const [events, users, timeZone, people] = await Promise.all([
@@ -1729,6 +1745,7 @@ export async function getCohortReportForTenant(
 ): Promise<WithPeriod<CohortReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   assertReportAccess(user, "cohort_funnel_progression");
+  filters = usableReportFilters(user, "cohort_funnel_progression", filters);
   if (!availableCohortDimensions().includes(dimension)) throw new Error(`Unsupported cohort dimension: ${dimension}`);
   const [leadRows, opportunities, opportunityTypes, timeZone] = await Promise.all([
     loadReportLeads(user, filters),
@@ -1759,7 +1776,7 @@ export async function getCohortReportForTenant(
     dimensionValueByLeadId = new Map(leads.data.map((lead: any) => [lead.id, scoreBandByLeadId.get(lead.id) || "Unscored"]));
   } else if (dimension === "OWNER") {
     const users = await listTenantUsers(user);
-    const nameById = new Map(users.map((u: any) => [u.id, u.name || u.email || u.id]));
+    const nameById = new Map(users.map((u: any) => [u.id, personName(u, u.id)]));
     dimensionValueByLeadId = new Map(leads.data.map((lead: any) => [lead.id, lead.ownerId ? nameById.get(lead.ownerId) ?? lead.ownerId : "Unassigned"]));
   } else if (dimension === "SALES_GROUP") {
     // Gap checklist Module 17, item 8 ("segmentation and comparison tools" -- "sales groups").
@@ -1814,6 +1831,7 @@ export async function getDataQualityReportForTenant(
 ): Promise<WithPeriod<DataQualityReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   assertReportAccess(user, "data_quality");
+  filters = usableReportFilters(user, "data_quality", filters);
   const requiredFieldsQuery = listRequiredLeadFieldsForTenant(user);
   const [leads, activities, requiredFields, customFieldValues, attributionTouches, slaBreachCount, opportunities, opportunityTypes] =
     await Promise.all([
@@ -2078,7 +2096,7 @@ export function calculateRepPerformanceReport(
       const user = userById.get(id);
       row = {
         repId: id,
-        repName: user?.name || user?.email || (id === "unassigned" ? "Unassigned" : "Unknown User"),
+        repName: personName(user, id === "unassigned" ? "Unassigned" : "Unknown User"),
         leadsOwned: 0, convertedLeads: 0, opportunitiesOwned: 0, wonOpportunities: 0, lostOpportunities: 0, wonValue: 0,
         activitiesCreated: 0, callsCreated: 0, connectedCalls: options.calls ? 0 : null, dispositions: 0,
         conversionRate: null, respondedLeads: 0, pendingLeads: 0, avgFirstResponseMinutes: null, lateFirstResponses: 0,
@@ -2160,7 +2178,7 @@ export function calculateSlaResponseBreachReport(
       const user = userById.get(id);
       row = {
         ownerId: id,
-        ownerName: user?.name || user?.email || (id === "unassigned" ? "Unassigned" : "Unknown User"),
+        ownerName: personName(user, id === "unassigned" ? "Unassigned" : "Unknown User"),
         totalLeads: 0, respondedLeads: 0, pendingLeads: 0, avgFirstResponseMinutes: null, responseBreaches: 0, activitySlaBreaches: 0, breachRate: null,
       };
       rowsByOwner.set(id, row);
@@ -2214,7 +2232,7 @@ export function calculateTaskSlaPerformanceReport(
     const teamId = user?.teamId ?? null;
     const row = rowsByOwner.get(id) ?? {
       ownerId: id,
-      ownerName: user?.name || user?.email || (id === "unassigned" ? "Unassigned" : "Unknown User"),
+      ownerName: personName(user, id === "unassigned" ? "Unassigned" : "Unknown User"),
       teamId,
       teamName: teamId ? teamNameById.get(teamId) ?? teamId : null,
       totalTasks: 0,
@@ -2541,7 +2559,7 @@ export function calculateDistributionFairnessReport(events: any[], users: any[],
     const assignedUser = userById.get(event.assignedToId);
     const row = rowsByUser.get(event.assignedToId) ?? {
       userId: event.assignedToId,
-      userName: assignedUser?.name || assignedUser?.email || "Unknown user",
+      userName: personName(assignedUser, "Unknown user"),
       totalAssigned: 0,
       leadAssigned: 0,
       opportunityAssigned: 0,
@@ -3253,7 +3271,7 @@ async function listOpportunityStageHistoryForTenant(user: TenantUser, opportunit
   const rows: any[] = [];
   for (let index = 0; index < opportunityIds.length; index += 5000) {
     const changes = await pgQuery<any>(
-      `select "opportunityId", "toStageId", "changedAt"
+      `select "opportunityId", "toStageId", "changedAt", reason
        from "OpportunityStageHistory"
        where "tenantId" = $1 and "opportunityId" = any($2::text[])`,
       [user.tenantId, opportunityIds.slice(index, index + 5000)],
@@ -3386,6 +3404,7 @@ export type NextBestActionPerformanceReport = {
 export async function getNextBestActionPerformanceReportForTenant(user: TenantUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<WithPeriod<NextBestActionPerformanceReport>> {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   assertReportAccess(user, "next_best_action_performance");
+  filters = usableReportFilters(user, "next_best_action_performance", filters);
   const period = reportPeriod(filters);
   const empty: WithPeriod<NextBestActionPerformanceReport> = {
     period,
@@ -3600,7 +3619,7 @@ export function calculateNextBestActionPerformanceReport(
     byOwner: [...ownerMap.entries()]
       .map(([ownerId, bucket]) => ({
         ownerId,
-        ownerName: ownerById.get(ownerId)?.name || ownerById.get(ownerId)?.email || ownerId,
+        ownerName: personName(ownerById.get(ownerId), ownerId),
         total: bucket.total,
         accepted: bucket.accepted,
         acceptedRate: rate(bucket),
@@ -3913,7 +3932,7 @@ export function calculateTelephonyCallPerformanceReport(
   generatedAt: Date,
   options: { botCalls?: number; goodConversationSeconds?: number } = {},
 ): TelephonyCallPerformanceReport {
-  const userNameById = new Map(users.map((user) => [user.id, user.name || user.email || "Unknown"]));
+  const userNameById = new Map(users.map((user) => [user.id, personName(user, "Unknown")]));
   const goodSeconds = options.goodConversationSeconds ?? DEFAULT_GOOD_CONVERSATION_SECONDS;
   const results = { CONNECTED: 0, NO_TALK_TIME: 0, MISSED: 0, FAILED: 0, VOICEMAIL: 0, IN_PROGRESS: 0 };
   let [inbound, finished, good, talkSeconds] = [0, 0, 0, 0];

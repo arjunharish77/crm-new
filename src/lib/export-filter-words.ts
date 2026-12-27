@@ -1,5 +1,6 @@
 import { inbuiltReportOption } from "@/lib/report-catalog";
 import type { ExportFilterPart } from "@/lib/security-activity";
+import { daysWords, isDaysOperator } from "@/types/filters";
 
 // The filters saved with an export, in plain words, for Settings › Security & compliance › Export
 // activity. Used on the server (it needs the list of reports, which the screen doesn't have to load).
@@ -16,6 +17,8 @@ const OPERATOR_WORDS: Record<string, [text: string, date: string]> = {
     less_than: ["is less than", "is before"],
     gte: ["is at least", "is on or after"],
     lte: ["is at most", "is on or before"],
+    in_last_days: ["is in the last", "is in the last"],
+    not_in_last_days: ["isn't in the last", "isn't in the last"],
     is_empty: ["is empty", "is empty"],
     is_not_empty: ["is filled in", "is filled in"],
 };
@@ -95,7 +98,7 @@ export function describeExportFilters(moduleName: string, rawFilters: unknown, o
             const field = typeof condition.field === "string" ? condition.field : "";
             if (!field) continue;
             const operator = typeof condition.operator === "string" && condition.operator ? condition.operator : "equals";
-            const value = isHidden(field) ? { text: "a hidden value" } : valueWords(condition.value);
+            const value = isHidden(field) ? { text: "a hidden value" } : isDaysOperator(operator) ? { text: daysWords(condition.value) } as ReturnType<typeof valueWords> : valueWords(condition.value);
             const [plain, dated] = OPERATOR_WORDS[operator] ?? [operator.replace(/_/g, " "), operator.replace(/_/g, " ")];
             texts.push(value.date ? { text: `${fieldWords(field)} ${dated}`, date: value.date } : { text: `${fieldWords(field)} ${plain}${value.text ? ` ${value.text}` : ""}` });
         }

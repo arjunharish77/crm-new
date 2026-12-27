@@ -5,6 +5,7 @@ import { query as pgQuery, queryOne as pgQueryOne, queryAsSystem as pgQueryAsSys
 import { trainViaMlService, scoreViaMlService } from "@/lib/server/ml-service-client";
 import { refreshNextBestActionsForRecord } from "@/lib/server/next-best-action";
 import { computeTelephonySignals, type TelephonyCallSignal, type TelephonyDispositionSignal } from "@/lib/server/telephony-signals";
+import { getTenantTimeZone } from "@/lib/server/date-format";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 
@@ -106,6 +107,7 @@ type LogisticModel = {
 };
 
 const MIN_LOGISTIC_TRAINING_ROWS = 20;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function sigmoid(z: number) {
   if (z >= 0) {
@@ -538,8 +540,9 @@ function telephonyFeatureFields(
   dispositions: TelephonyDispositionSignal[],
   tasksById: Map<string, { status?: string | null }>,
   now: Date,
+  timeZone?: string,
 ) {
-  const signals = computeTelephonySignals(calls, dispositions, tasksById, now);
+  const signals = computeTelephonySignals(calls, dispositions, tasksById, now, timeZone);
   return {
     callCount: signals.callCount,
     answeredCallRate: signals.answeredCallRate,
@@ -563,6 +566,7 @@ export function buildLeadFeatureSnapshot(input: {
   dispositions?: TelephonyDispositionSignal[];
   tasksById?: Map<string, { status?: string | null }>;
   now?: Date;
+  timeZone?: string;
 }): FeatureSnapshot {
   const now = input.now ?? new Date();
   const latestActivityAt = latestDate(input.activities);
@@ -588,7 +592,7 @@ export function buildLeadFeatureSnapshot(input: {
       firstResponseMinutes: firstActivityAt && input.lead.createdAt
         ? Math.max(0, Math.round((new Date(firstActivityAt).getTime() - new Date(input.lead.createdAt).getTime()) / 60000))
         : null,
-      ...telephonyFeatureFields(input.calls ?? [], input.dispositions ?? [], input.tasksById ?? new Map(), now),
+      ...telephonyFeatureFields(input.calls ?? [], input.dispositions ?? [], input.tasksById ?? new Map(), now, input.timeZone),
     },
   };
 }
@@ -602,6 +606,7 @@ export function buildOpportunityFeatureSnapshot(input: {
   dispositions?: TelephonyDispositionSignal[];
   tasksById?: Map<string, { status?: string | null }>;
   now?: Date;
+  timeZone?: string;
 }): FeatureSnapshot {
   const now = input.now ?? new Date();
   const latestActivityAt = latestDate(input.activities);
@@ -624,7 +629,7 @@ export function buildOpportunityFeatureSnapshot(input: {
       completedTaskCount: completedTasks(input.tasks),
       overdueTaskCount: overdueTasks(input.tasks, now),
       lastActivityAgeDays: daysBetween(latestActivityAt, now),
-      ...telephonyFeatureFields(input.calls ?? [], input.dispositions ?? [], input.tasksById ?? new Map(), now),
+      ...telephonyFeatureFields(input.calls ?? [], input.dispositions ?? [], input.tasksById ?? new Map(), now, input.timeZone),
     },
   };
 }
@@ -1542,6 +1547,7 @@ export async function recomputeSelfLearningScoresForTenant(user: TenantUser, inp
     ),
   ]);
 
+  const timeZone = await getTenantTimeZone(tenantId);
   const opportunitiesByLeadId = groupByNullableId(opportunities, "leadId");
   const activitiesByLeadId = groupByNullableId(activities, "leadId");
   const tasksByLeadId = groupByNullableId(tasks, "leadId");
@@ -1590,6 +1596,7 @@ export async function recomputeSelfLearningScoresForTenant(user: TenantUser, inp
         calls: callsByLeadId.get(lead.id) ?? [],
         dispositions: dispositionsByLeadId.get(lead.id) ?? [],
         tasksById,
+        timeZone,
       });
 
       const holdoutSamples = holdout.map((lead) => {
@@ -1725,11 +1732,13 @@ export async function recomputeSelfLearningScoresForTenant(user: TenantUser, inp
         }
         const ids = rest.map((lead) => lead.id);
         const sinceIso = since.toISOString();
+        // The call log keeps its lead as a uuid, while a lead's own id is text.
+        const callLeadIds = ids.filter((id) => UUID.test(String(id)));
         const [batchOpportunities, batchActivities, batchTasks, batchCalls, batchDispositions] = await Promise.all([
           pgQuery<any>(`select id, "leadId", "stageId", title, amount, priority, "ownerId", "createdAt", "updatedAt" from "Opportunity" where "tenantId" = $1 and "leadId" = any($2::text[])`, [tenantId, ids]),
           pgQuery<any>(`select id, "leadId", "opportunityId", "createdAt", "updatedAt", "completedAt", "slaStatus" from "Activity" where "tenantId" = $1 and "leadId" = any($2::text[]) and "createdAt" >= $3`, [tenantId, ids, sinceIso]),
           pgQuery<any>(`select id, "leadId", "opportunityId", status, "dueAt", "createdAt", "updatedAt", "completedAt" from "Task" where "tenantId" = $1 and "leadId" = any($2::text[]) and "createdAt" >= $3`, [tenantId, ids, sinceIso]),
-          pgQuery<any>(`select id, "leadId", "opportunityId", status, duration, "startedAt" from "TelephonyCallLog" where "tenantId" = $1 and "leadId" = any($2::text[]) and "startedAt" >= $3`, [tenantId, ids, sinceIso]),
+          pgQuery<any>(`select id, "leadId", "opportunityId", status, duration, "startedAt" from "TelephonyCallLog" where "tenantId" = $1 and "leadId" = any($2::uuid[]) and "startedAt" >= $3`, [tenantId, callLeadIds, sinceIso]),
           pgQuery<any>(
             `select cd.id, cd."leadId", cd."opportunityId", cd."interestLevel", cd."callbackAt", cd."taskId", cd."createdAt", o.name as "outcomeName"
              from "CallDisposition" cd left join "DispositionOutcome" o on o.id = cd."dispositionOutcomeId"
@@ -1754,6 +1763,7 @@ export async function recomputeSelfLearningScoresForTenant(user: TenantUser, inp
             calls: byLead.calls.get(lead.id) ?? [],
             dispositions: byLead.dispositions.get(lead.id) ?? [],
             tasksById: batchTasksById,
+            timeZone,
           });
           const score = leadScoreFromFeatures(snapshot, lead, scoringCalibration, settings, scoringLogisticModel, scoringMlPredictions?.get(lead.id) ?? null);
           score.similarRecordIds = similarConvertedLeadIdsFor(lead);
@@ -1834,6 +1844,7 @@ export async function recomputeSelfLearningScoresForTenant(user: TenantUser, inp
         calls: callsByOpportunityId.get(opportunity.id) ?? [],
         dispositions: dispositionsByOpportunityId.get(opportunity.id) ?? [],
         tasksById,
+        timeZone,
       });
 
       const holdoutSamples = holdout.map((opportunity) => {

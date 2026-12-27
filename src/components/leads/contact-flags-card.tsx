@@ -24,6 +24,7 @@ type Card = {
     flags: Partial<ContactFlags>;
     access: Record<ContactFlag, FieldAccess>;
     email: { suppressedReasons: string[]; unsubscribed: boolean } | null;
+    blocked?: Partial<Record<ContactFlag, string>>;
     history: Array<{ id: string; flag: ContactFlag; newValue: boolean; source: FlagChangeSource; sourceKind?: string | null; actorUserId: string | null; createdAt: string | null }>;
 };
 
@@ -34,11 +35,12 @@ const SUPPRESSION_LABELS: Record<string, string> = {
     MANUAL: "an admin's suppression",
 };
 
+const BLOCKED_AT: Partial<Record<ContactFlag, string>> = { doNotCall: "Settings › Calling › Phone system, under Do-not-call list", doNotSms: "Settings › Messaging & AI › SMS, under Blocked numbers", doNotWhatsapp: "Settings › Messaging & AI › WhatsApp, under Blocked numbers" };
 const FLAG_WORDS: Record<ContactFlag, string> = { doNotCall: "calls", doNotEmail: "email", doNotSms: "SMS", doNotWhatsapp: "WhatsApp" };
 
 /** The closed card's one line: "Can be contacted", or what is off: "No email, no calls". */
-export function contactFlagsSummary(flags: Partial<ContactFlags>, visible: readonly ContactFlag[]): string {
-    const on = visible.filter((flag) => flags[flag]).map((flag) => `no ${FLAG_WORDS[flag]}`);
+export function contactFlagsSummary(flags: Partial<ContactFlags>, visible: readonly ContactFlag[], blocked: Card["blocked"] = {}): string {
+    const on = visible.filter((flag) => flags[flag] || blocked[flag]).map((flag) => `no ${FLAG_WORDS[flag]}`);
     // A hidden setting may still be on, so only someone who sees all four is told "Can be contacted".
     if (!on.length) return visible.length === CONTACT_FLAGS.length ? "Can be contacted" : "No contact limits shown";
     const text = on.join(", ");
@@ -87,11 +89,11 @@ export function ContactFlagsCard({ entityType, entityId }: { entityType: "LEAD" 
     const visible = card ? CONTACT_FLAGS.filter((flag) => card.access[flag] !== "hidden") : [];
     const headingId = `contact-flags-${entityId}-heading`;
     const panelId = `contact-flags-${entityId}-panel`;
-    const blocked = !!card && visible.some((flag) => card.flags[flag]);
+    const blocked = !!card && visible.some((flag) => card.flags[flag] || card.blocked?.[flag]);
     const emailWarning = card?.email && (card.email.suppressedReasons.length > 0 || card.email.unsubscribed) ? (
         <p role="note" className="rounded-md border border-status-warning bg-status-warning px-2 py-1.5 text-xs text-status-warning-foreground">
             {card.email.suppressedReasons.length > 0
-                ? `This email address is on the suppression list (${card.email.suppressedReasons.map((reason) => SUPPRESSION_LABELS[reason] ?? reason.toLowerCase()).join(", ")}), so no email is sent even if Do not Email is off. A workspace admin can lift it in Settings › Messaging › Email preferences.`
+                ? `This email address is on the suppression list (${card.email.suppressedReasons.map((reason) => SUPPRESSION_LABELS[reason] ?? reason.toLowerCase()).join(", ")}), so no email is sent even if Do not Email is off. A workspace admin can lift it in Settings › Messaging & AI › Email, under Suppression list.`
                 : "The person unsubscribed this address. Turning Do not Email off records that you may email them again."}
         </p>
     ) : null;
@@ -109,7 +111,7 @@ export function ContactFlagsCard({ entityType, entityId }: { entityType: "LEAD" 
                 <button type="button" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((value) => !value)}
                     className="flex w-full items-center gap-2 rounded-sm text-left text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                     {blocked ? <BellOff className="size-4 shrink-0 text-destructive" aria-hidden /> : <CircleCheck className="size-4 shrink-0 text-status-success-foreground" aria-hidden />}
-                    <span className={cn("min-w-0 flex-1 break-words", blocked && "text-destructive")}>{contactFlagsSummary(card.flags, visible)}</span>
+                    <span className={cn("min-w-0 flex-1 break-words", blocked && "text-destructive")}>{contactFlagsSummary(card.flags, visible, card.blocked)}</span>
                     <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none", open && "rotate-180")} aria-hidden />
                 </button>
             )}
@@ -127,6 +129,7 @@ export function ContactFlagsCard({ entityType, entityId }: { entityType: "LEAD" 
                                     <div className="min-w-0">
                                         <label htmlFor={id} className="text-sm font-medium">{CONTACT_FLAG_LABELS[flag]}</label>
                                         <p className="text-xs text-muted-foreground">{CONTACT_FLAG_DESCRIPTIONS[flag]}</p>
+                                        {card.blocked?.[flag] ? <p className="mt-1 text-xs text-destructive">This number is on the list of blocked numbers ({card.blocked[flag]}), so it stays blocked even with this off. An admin can lift it in {BLOCKED_AT[flag]}.</p> : null}
                                     </div>
                                     <Switch
                                         id={id}

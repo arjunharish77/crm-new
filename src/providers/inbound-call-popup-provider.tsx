@@ -25,7 +25,7 @@ type InboundCallContext = {
     // Field permissions hide phone numbers from this user: phoneNumber is empty.
     numberHidden?: boolean;
     leadMatches: Array<{ id: string; name: string; email: string | null; phone: string | null; company: string | null; status: string; ownerId: string | null }>;
-    opportunityMatches: Array<{ id: string; title: string; leadId: string; stageName: string | null; isClosed: boolean }>;
+    opportunityMatches: Array<{ id: string; title: string; leadId: string; leadName?: string | null; stageName: string | null; isClosed: boolean }>;
     partnerMatches: Array<{ id: string; legalBusinessName: string; userName: string }>;
     recentActivities: Array<{ id: string; leadId: string | null; opportunityId: string | null; outcome: string | null; createdAt: string }>;
     recentCalls: Array<{ id: string; direction: string; status: string; startedAt: string }>;
@@ -254,7 +254,7 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
                                             onClick={dismiss}
                                             className="block text-sm text-primary hover:underline"
                                         >
-                                            {opportunity.title} {opportunity.stageName ? `· ${opportunity.stageName}` : ""}
+                                            {[opportunity.leadName, opportunity.title, opportunity.stageName].filter(Boolean).join(" · ")}
                                         </Link>
                                     ))}
                                 </div>

@@ -271,7 +271,7 @@ async function main() {
     ok(hiddenCheck.preview && !/[0-9]{5}/.test(JSON.stringify(hiddenCheck.preview)), "a person who can't see phone numbers doesn't get one in the preview");
     const plain = await save(admin, draft("Second look", offer.id, mainList));
     await as(admin, () => updateTemplate(admin, welcome.id, { variables: { "body.1": { source: "lead.firstName" } } }));
-    ok((await preview(admin, main)).whatsapp.problems.some((problem: string) => /not matched to a lead field/.test(problem)), "a blank nobody matched to a field is a problem before launch");
+    ok((await preview(admin, main)).whatsapp.problems.some((problem: string) => /not matched to a field/.test(problem)), "a blank nobody matched to a field is a problem before launch");
     await refused(() => launch(admin, main.id), "CAMPAIGN_MUST_BE_APPROVED_BEFORE_LAUNCH", "a draft can't be launched: the approval rule is as before");
     await approve(admin, main.id);
     await refused(() => launch(admin, main.id), "WHATSAPP_CAMPAIGN_BLANKS", "nor a campaign with an unmatched blank: nobody would get it");

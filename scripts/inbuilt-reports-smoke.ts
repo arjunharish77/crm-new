@@ -4,6 +4,7 @@
  * (report-export.ts), which is the same loader and the same tables as the screen:
  *   - in a workspace with no records, with records, for a range with none, and for one owner;
  *   - for an admin, a manager and a counsellor: opened or refused as report-access.ts says;
+ *   - somebody for whom the Owner field is hidden can't narrow a report by the owner of its records;
  *   - no value is NaN, Infinity, undefined or an unprinted object, and an empty range counts nothing.
  * The call reports have their own check (call-reports-smoke.ts). A temporary tenant, removed afterwards.
  * Run: tsx scripts/inbuilt-reports-smoke.ts
@@ -66,9 +67,9 @@ async function main() {
     await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status) values ($1, $2, 'COMMUNICATIONS_WHATSAPP', 'ENABLED')`, [randomUUID(), tenantId]);
     const teamId = randomUUID();
     await q(`insert into "Team" (id, "tenantId", name) values ($1, $2, 'Smoke team')`, [teamId, tenantId]);
-    const person = async (name: string, recordAccess: "OWN" | "TEAM" | "ALL", modules: Record<string, string> = {}) => {
+    const person = async (name: string, recordAccess: "OWN" | "TEAM" | "ALL", modules: Record<string, string> = {}, more: object = {}) => {
       const [roleId, id] = [randomUUID(), randomUUID()];
-      await q(`insert into "Role" (id, "tenantId", name, permissions, "updatedAt") values ($1, $2, $3, $4, now())`, [roleId, tenantId, `Smoke ${name}`, { recordAccess, modules: { leads: "write", opportunities: "write", reports: "read", ...modules } }]);
+      await q(`insert into "Role" (id, "tenantId", name, permissions, "updatedAt") values ($1, $2, $3, $4, now())`, [roleId, tenantId, `Smoke ${name}`, { recordAccess, modules: { leads: "write", opportunities: "write", reports: "read", ...modules }, ...more }]);
       await q(`insert into "User" (id, "tenantId", email, name, password, "roleId", "teamId", "updatedAt") values ($1, $2, $3, $4, 'x', $5, $6, now())`, [id, tenantId, `reports.${id.slice(0, 8)}@smoke.invalid`, name, roleId, teamId]);
       const user = await getCurrentUserById(id); // as a request loads them
       assert.ok(user, `${name} loads`);
@@ -147,6 +148,21 @@ async function main() {
         else expect(allowed ? Array.isArray(result) : result === "refused", `${key} for ${who}: ${Array.isArray(result) ? "opened" : result}, should be ${allowed ? "opened" : "refused"}`);
       }
     }
+    // --- Owner hidden: picking a person or a team changes nothing. Every record is the counsellor's, so for the
+    // admin the reports of leads and opportunities do change when the manager is picked.
+    const ownerHidden = await person("Smoke owner hidden", "ALL", { admin: "none" }, { fieldPermissions: { leads: { ownerId: "hidden" }, opportunities: { ownerId: "hidden" } } });
+    const elsewhere = randomUUID();
+    await q(`insert into "Team" (id, "tenantId", name) values ($1, $2, 'Smoke empty team')`, [elsewhere, tenantId]);
+    const byRecordOwner = ["funnel_conversion_by_stage", "funnel_conversion_by_source_campaign", "funnel_explorer", "cohort_funnel_progression", "rep_performance", "sla_response_breaches", "lead_source_roi", "executive_scorecard", "data_quality"];
+    for (const key of [...byRecordOwner, "period_comparison", "reassignment_impact", "distribution_fairness", "next_best_action_performance", "anomaly_detection", "forecast"]) {
+      const all = JSON.stringify(await read(ownerHidden, key, recent, "with the owner hidden"));
+      for (const chosen of [{ owner: manager.id }, { team: elsewhere }] as Array<Record<string, string>>) {
+        expect(all.startsWith("[") && JSON.stringify(await read(ownerHidden, key, { ...recent, ...chosen }, "with the owner hidden")) === all, `${key}: ${Object.keys(chosen)} narrows it for somebody who can't see the owner`);
+        if (byRecordOwner.includes(key)) expect(JSON.stringify(await read(admin, key, { ...recent, ...chosen }, "narrowed")) !== JSON.stringify(await read(admin, key, recent, "not narrowed")), `${key}: ${Object.keys(chosen)} no longer narrows it for an admin`);
+      }
+    }
+    // What isn't about a record's owner is still narrowed: tasks, calls.
+    for (const key of ["task_sla_performance", "telephony_call_performance"]) expect(JSON.stringify(await read(ownerHidden, key, { ...recent, owner: manager.id }, "own work")) !== JSON.stringify(await read(ownerHidden, key, recent, "own work")), `${key}: the person filter no longer works`);
     expect(!counted.length, `these count something in a range with no records:\n  ${counted.join("\n  ")}`);
 
     assert.deepEqual([...new Set(problems)], [], "every inbuilt report works");

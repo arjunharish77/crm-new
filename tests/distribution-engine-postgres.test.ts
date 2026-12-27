@@ -1102,9 +1102,9 @@ describe("direct Postgres distribution engine", () => {
     expect(result.assignedUserId).toBe("user-always");
   });
 
-  it("still matches a rule when 'now' is late on the activeUntil day -- inclusive of the whole day, not just up to UTC midnight", async () => {
+  it("still matches a rule when 'now' is late on the activeUntil day in the workspace -- the whole day counts, and the next one doesn't", async () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-06-15T23:30:00.000Z"));
+    vi.setSystemTime(new Date("2026-06-15T18:15:00.000Z")); // 23:45 in India
     pushRule({
       id: "rule-last-day",
       tenantId: "tenant-1",
@@ -1122,6 +1122,9 @@ describe("direct Postgres distribution engine", () => {
     const result = await distributeRecord({ id: "admin-1", tenantId: "tenant-1" }, "LEAD", "lead-1", {});
 
     expect(result.assignedUserId).toBe("user-1");
+
+    vi.setSystemTime(new Date("2026-06-15T18:45:00.000Z")); // 00:15 on the 16th there, still the 15th in UTC
+    expect((await distributeRecord({ id: "admin-1", tenantId: "tenant-1" }, "LEAD", "lead-1", {})).assignedUserId).not.toBe("user-1");
   });
 
   it("does not auto-assign and returns a graceful no-op when the DISTRIBUTION module is disabled", async () => {

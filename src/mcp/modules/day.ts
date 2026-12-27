@@ -29,7 +29,7 @@ export const dayModule: McpModule = {
     defineTool({
       name: "my_day",
       title: "My day",
-      description: "What the signed-in person has to do today, as on the CRM's My day: overdue tasks, tasks due today, follow-ups due, their leads of the last 7 days and their open opportunities by closing date. The first 5 of each, with the total.",
+      description: "What the signed-in person has to do today, as on the CRM's My day: overdue tasks, tasks due today, follow-ups due, their leads of the last 7 days and their open opportunities by closing date. The first 5 of each, with the total. Also their targets for this week and month, and how many of their people reached theirs.",
       version: 1, level: "read", callers: ["PERSON"],
       permission: { none: "Each part follows the role's level for tasks, activities, leads and opportunities." },
       input: z.strictObject({}),
@@ -44,11 +44,16 @@ export const dayModule: McpModule = {
           newLeads: part(day.newLeads, (row) => leadShape(caller, row)),
           openOpportunities: part(await linked(day.pipeline), (row) => opportunityShape(caller, row)),
         };
+        const targets = day.targets.map((item) => compact({
+          target: item.name, counts: item.counts, period: item.label, daysLeft: item.daysLeft, ...(item.goal ? { result: item.value, toReach: item.goal, unit: item.unit, shareReachedPercent: item.share } : {}),
+          nextReward: item.next && { atPercent: item.next.percent, resultNeeded: item.next.needs, points: item.next.points, badge: item.next.badge }, peopleReached: item.people && `${item.people.reached} of ${item.people.total}`,
+          url: `${appBaseUrlString()}/dashboard/targets/${item.targetId}?period=${item.periodType}&start=${item.periodStart}`,
+        }));
         const names = { overdueTasks: "tasks", tasksDueToday: "tasks", followUpsDue: "follow-ups", newLeads: "leads", openOpportunities: "opportunities" };
         const closed = [...new Set(Object.entries(names).filter(([key]) => !parts[key as keyof typeof parts]).map(([, name]) => name))];
         const ids = [day.overdue, day.today, day.followUps, day.newLeads, day.pipeline].flatMap((page) => page?.data ?? []).map((row: any) => row.id as string);
         return {
-          data: { day: day.day, timeZone: day.timeZone, ...compact(parts), ...(closed.length ? { notOpenToThisAccount: closed } : {}), url: `${appBaseUrlString()}/dashboard` },
+          data: { day: day.day, timeZone: day.timeZone, ...compact(parts), ...(targets.length ? { targets } : {}), ...(closed.length ? { notOpenToThisAccount: closed } : {}), url: `${appBaseUrlString()}/dashboard` },
           recordType: "MIXED", recordIds: [...new Set(ids)],
         };
       },

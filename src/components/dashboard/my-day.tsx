@@ -16,7 +16,9 @@ import { useRecordsChanged } from "@/lib/records-events";
 import { formatWorkspaceDate, formatWorkspaceDateParts, formatWorkspaceRelativeTime, formatWorkspaceTime, isPastDate } from "@/lib/date-format";
 import { formatCount, formatMoney } from "@/lib/display/format";
 import { cn } from "@/lib/utils";
+import { MyTargets } from "@/components/dashboard/my-targets";
 import { EmptyState } from "@/components/common/empty-state";
+import { endOfWorkspaceToday } from "@/components/tasks/task-overdue";
 
 type Row = { id: string; href: string; title: string; detail?: string; meta?: string; urgent?: boolean; taskId?: string };
 type Section = { total: number; rows: Row[] } | null;
@@ -50,8 +52,7 @@ export function MyDay() {
         if (!userId) return;
         setFailed(false);
         const me = userId;
-        const endOfToday = new Date();
-        endOfToday.setHours(23, 59, 59, 999);
+        const endOfToday = endOfWorkspaceToday();
         const weekAgo = new Date();
         weekAgo.setDate(weekAgo.getDate() - 7);
         const taskRows = (rows: any[]): Row[] => rows.map((task) => ({
@@ -59,7 +60,7 @@ export function MyDay() {
             taskId: task.id,
             href: `/dashboard/tasks?taskId=${task.id}`,
             title: task.title,
-            detail: task.opportunity?.title || task.lead?.name || undefined,
+            detail: task.opportunity?.title || task.lead?.name || task.leadName || undefined,
             meta: task.dueAt ? (isPastDate(task.dueAt) ? `Due ${formatWorkspaceRelativeTime(task.dueAt)}` : `Due ${formatWorkspaceTime(task.dueAt)}`) : undefined,
             urgent: !!task.dueAt && isPastDate(task.dueAt),
         }));
@@ -75,12 +76,12 @@ export function MyDay() {
                 !showActivities ? Promise.resolve(null) : section(`/activities?page=1&limit=${LIMIT}&filters=${encodeFilters([
                     { field: "createdBy", operator: "equals", value: me },
                     { field: "completedAt", operator: "is_empty" },
-                    { field: "dueAt", operator: "lte", value: endOfToday.toISOString() },
+                    { field: "dueAt", operator: "lte", value: new Date(endOfToday.getTime() - 1).toISOString() },
                 ])}`, (rows) => rows.map((activity) => ({
                     id: activity.id,
                     href: activity.opportunityId && !activity.opportunityClosed ? `/dashboard/opportunities/${activity.opportunityId}?tab=activity` : activity.leadId && !activity.leadClosed ? `/dashboard/leads/${activity.leadId}?tab=activity` : "/dashboard/activities",
                     title: activity.type?.name ? `${activity.type.name}${activity.notes ? ` · ${activity.notes}` : ""}` : activity.notes || "Activity",
-                    detail: activity.opportunity?.title || activity.lead?.name || undefined,
+                    detail: activity.opportunity?.title || activity.lead?.name || activity.leadName || undefined,
                     meta: activity.dueAt ? `Due ${formatWorkspaceRelativeTime(activity.dueAt)}` : undefined,
                     urgent: !!activity.dueAt && isPastDate(activity.dueAt),
                 }))),
@@ -159,7 +160,7 @@ export function MyDay() {
     if (failed) return <ErrorState description="Your day couldn't be loaded." onRetry={load} />;
 
     const firstName = (user?.name || "").split(" ")[0];
-    const hour = new Date().getHours();
+    const hour = Number(formatWorkspaceDateParts(new Date(), { hour: "2-digit", hourCycle: "h23" }).slice(0, 2));
     const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 
     return (
@@ -169,6 +170,7 @@ export function MyDay() {
                 <p className="text-sm text-muted-foreground">{formatWorkspaceDateParts(new Date(), { weekday: "long", day: "numeric", month: "long" })}</p>
             </div>
             {caughtUp ? <EmptyState variant="inline" icon={<CheckCircle2 />} title="You're all caught up" description="No tasks or follow-ups are due." /> : null}
+            <MyTargets />
             <div className="grid gap-4 empty:hidden md:grid-cols-2 xl:grid-cols-3">
                 {showTasks && !caughtUp ? <DayCard title="Overdue tasks" section={overdue} tone="danger" empty="Nothing overdue." viewAll="/dashboard/tasks?view=overdue" onComplete={completeTask} /> : null}
                 {showTasks && !caughtUp ? <DayCard title="Due today" section={today} empty="Nothing else due today." viewAll="/dashboard/tasks?view=today" onComplete={completeTask} /> : null}

@@ -96,7 +96,7 @@ Built and checked against a stand-in of Meta, never sent on the real Meta (26 De
 
 | # | Check | Expected |
 |---|---|---|
-| 15 | "Send a test to one of my leads" before launch | One message, marked as a test; the campaign's results don't count it |
+| 15 | "Send a test to one of my leads" (or "… of my opportunities") before launch | One message, marked as a test; the campaign's results don't count it |
 | 16 | A campaign to a few of your own phones at 1 message a minute. **Pause** after the first message, wait two minutes, then **Resume** | Nothing arrives while it is paused; after Resume the rest arrive, each phone once. Results match the phones |
 
 **For whoever maintains the CRM, while doing the above:** which error Meta gives for an expired or foreign upload id (the CRM uploads again only after Meta's own refusal); that a system user's token may upload under the App ID; that a login-code template read back with a button of type OTP is sent the same way; that button positions sent as numbers (coupon, offer, cards) and as text (links, forms) are both accepted, and a card's quick-reply button without a payload; that the form token "unused" is accepted; which code a number at its sending limit answers with, and whether it comes with the send or in a later status.

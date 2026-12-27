@@ -10,13 +10,13 @@ import { phoneChannelBlockedByFlag } from "@/lib/server/contact-flags";
 import { getTenantTimeZone } from "@/lib/server/date-format";
 import { logEvent } from "@/lib/server/logger";
 import { checkRateLimit } from "@/lib/server/rate-limit";
-import { inTenant, inWorkspace, requireWhatsApp, WhatsAppError, whatsAppState, type WhatsAppUser } from "@/lib/server/whatsapp/access";
+import { inTenant, inWorkspace, opensOpportunity, requireWhatsApp, WhatsAppError, whatsAppState, type WhatsAppUser } from "@/lib/server/whatsapp/access";
 import { openConnectionSecrets, parseInput, setHealth, type ConnectionRow } from "@/lib/server/whatsapp/connections";
 import { readPrivateFile } from "@/lib/storage/file-storage";
 import { requireChat } from "@/lib/server/whatsapp/conversations";
 import { storeOutgoingFile, type StoredFile } from "@/lib/server/whatsapp/files";
 import { metaSendMessage, metaUpload, type SendOutcome } from "@/lib/server/whatsapp/meta-client";
-import { loadConversation, lockNumber, signalChat, syncTimeline, updateContact, type Conversation } from "@/lib/server/whatsapp/store";
+import { loadConversation, lockNumber, showOnOpportunity, signalChat, syncTimeline, updateContact, type Conversation } from "@/lib/server/whatsapp/store";
 import { loadTemplate, TEMPLATE_ON_NUMBER_SQL, type TemplateRow } from "@/lib/server/whatsapp/templates";
 import { offerEnd, personTemplateValues } from "@/lib/server/whatsapp/blanks";
 import { blankSettings, templateOnNumber } from "@/lib/whatsapp/blanks";
@@ -53,12 +53,15 @@ export async function withinSendLimit(user: WhatsAppUser) {
 }
 
 const key = z.string().regex(/^[A-Za-z0-9._:-]{8,120}$/);
-const textInput = z.object({ kind: z.literal("TEXT"), body: z.string().max(20_000), replyTo: z.string().max(300).nullish(), idempotencyKey: key }).strict();
+/** The opportunity whose page the chat was opened from: the message shows in its Activity tab too (owner, 27 Dec 2026). */
+const sentFrom = z.string().min(1).max(100).nullish();
+const textInput = z.object({ kind: z.literal("TEXT"), body: z.string().max(20_000), replyTo: z.string().max(300).nullish(), sentFrom, idempotencyKey: key }).strict();
 /** `opportunityId`: the opportunity the message is about, when the template has an opportunity blank (W13). */
-const templateInput = z.object({ kind: z.literal("TEMPLATE"), templateId: z.string().min(1).max(100), values: z.record(z.string().max(120), z.string().max(2000)), opportunityId: z.string().min(1).max(100).nullish(), idempotencyKey: key }).strict();
+const templateInput = z.object({ kind: z.literal("TEMPLATE"), templateId: z.string().min(1).max(100), values: z.record(z.string().max(120), z.string().max(2000)), opportunityId: z.string().min(1).max(100).nullish(), sentFrom, idempotencyKey: key }).strict();
 const messageInput = z.discriminatedUnion("kind", [textInput, templateInput]);
 
-export type NewMessage = { source: "USER" | "AUTOMATION"; sentBy: string | null; idempotencyKey: string } & (
+/** `sentFrom`: the opportunity it was sent from, for a message that isn't a template about one. */
+export type NewMessage = { source: "USER" | "AUTOMATION"; sentBy: string | null; idempotencyKey: string; sentFrom?: string | null } & (
   | { kind: "TEXT"; body: string; replyTo?: string | null }
   /**
    * `campaign`: the campaign this message belongs to; `delaySeconds`: when the worker may send it (campaigns space their messages out).
@@ -134,8 +137,14 @@ export async function storeMessage(tx: Queryable, conversation: Conversation, in
   // Only a person's reply answers the customer: an automation's or a campaign's message leaves the chat waiting.
   if (input.source === "USER") await syncWaiting(tx, tenantId, conversation.id);
   await syncTimeline(tx, tenantId, conversation.id);
+  await showOnOpportunity(tx, conversation, id, (input.kind === "TEMPLATE" ? input.opportunityId : null) ?? input.sentFrom);
   await signalChat(tx, conversation);
   return id;
+}
+
+/** The opportunity the sender opened the chat from, when it is one of this chat's lead that they can open. Anything else is left out: the message still goes. */
+async function openedFrom(tx: Queryable, user: WhatsAppUser, conversation: Conversation, opportunityId: string | null | undefined): Promise<string | null> {
+  return opportunityId && conversation.leadId && (await opensOpportunity(tx, user, conversation.leadId, opportunityId)) ? opportunityId : null;
 }
 
 /** A person's message in a chat they can open: stored, then sent before the answer goes back. */
@@ -151,7 +160,7 @@ export async function sendChatMessage(user: WhatsAppUser, conversationId: string
     // Who may write in this chat comes first: nobody else's file is stored.
     const template = await inTenant(user, async (tx) => {
       const tenantId = await requireWhatsApp(tx, user, "write");
-      await requireChat(tx, user, conversationId);
+      await requireChat(tx, user, conversationId, false, "write");
       return loadTemplate(tx, tenantId, data.templateId);
     });
     const fields = templateFields(template.components, template.category);
@@ -170,9 +179,9 @@ export async function sendChatMessage(user: WhatsAppUser, conversationId: string
   const { tenantId, messageId } = await inTenant(user, async (tx) => {
     const tenantId = await requireWhatsApp(tx, user, "write");
     if ((await whatsAppState(tx, tenantId)) !== "ON") throw new WhatsAppError("WHATSAPP_PAUSED");
-    const conversation = await requireChat(tx, user, conversationId, true);
+    const conversation = await requireChat(tx, user, conversationId, true, "write");
     // The key is the browser's; tying it to the person keeps one user's key from meeting another's.
-    const common = { source: "USER" as const, sentBy: user.id, idempotencyKey: `user:${user.id}:${data.idempotencyKey}` };
+    const common = { source: "USER" as const, sentBy: user.id, idempotencyKey: `user:${user.id}:${data.idempotencyKey}`, sentFrom: await openedFrom(tx, user, conversation, data.sentFrom) };
     let message: NewMessage;
     if (data.kind === "TEXT") message = { ...common, kind: "TEXT", body: data.body, replyTo: data.replyTo };
     else {
@@ -201,18 +210,18 @@ export async function sendChatMessage(user: WhatsAppUser, conversationId: string
   return { messageId };
 }
 
-const fileInput = z.object({ caption: z.string().max(20_000), replyTo: z.string().max(300).nullable(), voice: z.boolean(), idempotencyKey: key }).strict();
+const fileInput = z.object({ caption: z.string().max(20_000), replyTo: z.string().max(300).nullable(), voice: z.boolean(), sentFrom, idempotencyKey: key }).strict();
 
 /** A file sent from the chat: checked, stored privately, then given to Meta and sent. */
 export async function sendChatFile(user: WhatsAppUser, conversationId: string, form: FormData | null): Promise<{ messageId: string }> {
   const file = form?.get("file");
   if (!form || !(file instanceof File)) throw new WhatsAppError("REQUEST_INVALID");
-  const data = parseInput(fileInput, { caption: form.get("caption") ?? "", replyTo: form.get("replyTo") || null, voice: form.get("voice") === "true", idempotencyKey: form.get("idempotencyKey") });
+  const data = parseInput(fileInput, { caption: form.get("caption") ?? "", replyTo: form.get("replyTo") || null, voice: form.get("voice") === "true", sentFrom: form.get("sentFrom") || null, idempotencyKey: form.get("idempotencyKey") });
   await withinSendLimit(user);
   const ready = async (tx: Queryable) => {
     const tenantId = await requireWhatsApp(tx, user, "write");
     if ((await whatsAppState(tx, tenantId)) !== "ON") throw new WhatsAppError("WHATSAPP_PAUSED");
-    return { tenantId, conversation: await requireChat(tx, user, conversationId, true) };
+    return { tenantId, conversation: await requireChat(tx, user, conversationId, true, "write") };
   };
   // Refused before anything is written, then checked again when the message is stored.
   await inTenant(user, async (tx) => {
@@ -224,7 +233,7 @@ export async function sendChatFile(user: WhatsAppUser, conversationId: string, f
   try {
     result = await inTenant(user, async (tx) => {
       const { tenantId, conversation } = await ready(tx);
-      const messageId = await storeMessage(tx, conversation, { source: "USER", sentBy: user.id, idempotencyKey: `user:${user.id}:${data.idempotencyKey}`, kind: stored.kind, file: stored.file, caption: data.caption, replyTo: data.replyTo });
+      const messageId = await storeMessage(tx, conversation, { source: "USER", sentBy: user.id, idempotencyKey: `user:${user.id}:${data.idempotencyKey}`, sentFrom: await openedFrom(tx, user, conversation, data.sentFrom), kind: stored.kind, file: stored.file, caption: data.caption, replyTo: data.replyTo });
       const used = (await tx.query(`select 1 from public."WhatsAppMessage" where "tenantId" = $1 and id = $2 and media ->> 'storageKey' = $3`, [tenantId, messageId, stored.file.storageKey])).rows.length > 0;
       return { tenantId, messageId, used };
     });

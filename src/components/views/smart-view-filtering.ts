@@ -1,27 +1,50 @@
+import { daysInFilter, lastDaysRange, resolveRelativeDateRange } from "@/lib/query-filters";
+import { DATE_TOKENS } from "@/components/views/smart-view-server-query";
+import { getDisplaySettingsSnapshot } from "@/lib/date-format";
 import { FilterCondition, FilterConfig } from "@/types/filters";
 
 export function applySmartViewFilters<T extends Record<string, any>>(records: T[], filters: FilterConfig): T[] {
     if (!filters.conditions.length) return records;
+    const dates = filters.conditions.map(relativeDates);
 
     return records.filter((record) => {
-        const results = filters.conditions.map((condition) => conditionMatches(record, condition));
+        const results = filters.conditions.map((condition, index) => conditionMatches(record, condition, dates[index]));
         return filters.logic === "OR" ? results.some(Boolean) : results.every(Boolean);
     });
 }
 
-function conditionMatches(record: Record<string, any>, condition: FilterCondition) {
+// "Today", "This week" and so on, by the same rule as a list filtered on the server: the workspace's days.
+function relativeDates({ operator, value }: FilterCondition) {
+    const token = operator === "equals" && typeof value === "string" ? DATE_TOKENS[value] : undefined;
+    const range = token ? resolveRelativeDateRange(token, getDisplaySettingsSnapshot().timezone) : null;
+    return range && { start: Date.parse(range.start), end: Date.parse(range.end) };
+}
+
+function conditionMatches(record: Record<string, any>, condition: FilterCondition, dates: { start: number; end: number } | null) {
     const actual = readValue(record, condition.field);
     const expected = condition.value;
 
     if (condition.operator === "is_empty") return actual === null || actual === undefined || actual === "";
     if (condition.operator === "is_not_empty") return actual !== null && actual !== undefined && actual !== "";
 
+    if (condition.operator === "in_last_days" || condition.operator === "not_in_last_days") {
+        const days = daysInFilter(expected);
+        if (days === null) return true;
+        const { start, end } = lastDaysRange(days, getDisplaySettingsSnapshot().timezone);
+        const time = actual ? new Date(String(actual)).getTime() : Number.NaN;
+        if (condition.operator === "not_in_last_days") return Number.isNaN(time) || time < Date.parse(start);
+        return time >= Date.parse(start) && time < Date.parse(end);
+    }
+
     const actualString = String(actual ?? "").toLowerCase();
     const expectedString = String(expected ?? "").toLowerCase();
     const actualNumber = Number(actual);
     const expectedNumber = Number(expected);
 
-    if (condition.operator === "equals" && typeof expected === "string" && expected.startsWith("__DATE_")) return inRelativeDateWindow(actual, expected);
+    if (dates) {
+        const time = actual ? new Date(String(actual)).getTime() : Number.NaN;
+        return time >= dates.start && time < dates.end;
+    }
     if (condition.operator === "equals") {
         if (typeof actual === "boolean") return actual === expected || String(actual) === String(expected);
         return actualString === expectedString;
@@ -57,31 +80,4 @@ function compareDate(actual: unknown, expected: unknown) {
 function readValue(record: Record<string, any>, path: string) {
     if (path in record) return record[path];
     return path.split(".").reduce((value, key) => value?.[key], record);
-}
-
-function inRelativeDateWindow(actual: unknown, token: string) {
-    const actualTime = actual ? new Date(String(actual)).getTime() : Number.NaN;
-    if (Number.isNaN(actualTime)) return false;
-    const now = new Date();
-    const start = new Date(now);
-    start.setHours(0, 0, 0, 0);
-    const end = new Date(start);
-    if (token === "__DATE_TODAY__") end.setDate(end.getDate() + 1);
-    else if (token === "__DATE_TOMORROW__") {
-        start.setDate(start.getDate() + 1);
-        end.setDate(end.getDate() + 2);
-    } else if (token === "__DATE_THIS_WEEK__") {
-        const day = start.getDay();
-        start.setDate(start.getDate() - day);
-        end.setTime(start.getTime());
-        end.setDate(end.getDate() + 7);
-    } else if (token === "__DATE_LAST_7_DAYS__") {
-        start.setDate(start.getDate() - 7);
-        end.setTime(now.getTime());
-    } else if (token === "__DATE_NEXT_7_DAYS__") {
-        end.setDate(end.getDate() + 7);
-    } else {
-        return false;
-    }
-    return actualTime >= start.getTime() && actualTime < end.getTime();
 }

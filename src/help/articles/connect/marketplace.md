@@ -39,7 +39,7 @@ If an app later wants to do more, it asks again here.
 
 ## Look after it
 
-The menu of an app has **Health and usage**, **Deliveries** and **Sync settings**. **Suspend** stops it for a while. **Uninstall** removes it for good.
+The menu of an app has **Health and usage**, **Deliveries** and **Sync settings**. **Suspend** stops it for a while. **Uninstall** removes it for good. If an automation still uses the app, the window names it first, because that step then does nothing.
 
 ## Common questions
 

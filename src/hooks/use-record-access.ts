@@ -6,6 +6,7 @@ import { apiFetch } from "@/lib/api";
 import { canUseModule, effectiveModuleLevels } from "@/lib/module-access";
 import { fieldPermissionMap } from "@/lib/field-permission-map";
 import { hasTemplateActions, templateAllows, type TemplateAction, type TemplateRecordModule } from "@/lib/template-actions";
+import { pickableTypes } from "@/lib/type-choices";
 
 // What the signed-in person may do with leads, opportunities and activities, for hiding buttons they
 // can't use (21 Dec 2026). The same rules the server enforces: the role's module level (view / export
@@ -76,8 +77,8 @@ export function useCanAnyType(module: "opportunities" | "activities", action: "c
     }, [module, needsTypes]);
     if (!can(module, action)) return false;
     if (!needsTypes || !types) return true;
-    // Activity forms offer only the user-loggable types (not system ones, not inactive ones).
-    const pickable = module === "activities" && action === "create" ? types.filter((type) => !type.isSystem && type.isActive !== false) : types;
+    // The forms offer no closed types, and for activities no system ones.
+    const pickable = action === "create" ? pickableTypes(types).filter((type) => !type.isSystem) : types;
     return pickable.some((type) => can(module, action, type.id));
 }
 

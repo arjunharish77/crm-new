@@ -184,6 +184,7 @@ describe("call disposition framework", () => {
     it("creates a callback Task when callbackAt is supplied and links its id", async () => {
       dbMocks.queryOne
         .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Callback", requiredFields: [], subOutcomeRequired: false })
+        .mockResolvedValueOnce(null) // the workspace's time zone: the default
         .mockResolvedValueOnce({ id: "disposition-1", taskId: "task-1" });
       leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1", name: "Jane" });
       tasksRepoMocks.createTaskForTenant.mockResolvedValueOnce({ id: "task-1" });
@@ -199,8 +200,23 @@ describe("call disposition framework", () => {
       const taskInput = tasksRepoMocks.createTaskForTenant.mock.calls[0][1];
       expect(taskInput.dueAt).toBe("2026-08-10T10:00:00.000Z");
       expect(taskInput.title).toContain("Send proposal");
-      const insertCall = dbMocks.queryOne.mock.calls[1];
+      const insertCall = dbMocks.queryOne.mock.calls[2];
       expect(insertCall[1][12]).toBe("task-1"); // taskId column
+    });
+
+    it("reads a callback time without a time zone (the API) as the workspace's own time", async () => {
+      dbMocks.queryOne
+        .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Callback", requiredFields: [], subOutcomeRequired: false })
+        .mockResolvedValueOnce({ featureFlags: { generalSettings: { timezone: "Asia/Dubai" } } })
+        .mockResolvedValueOnce({ id: "disposition-1", taskId: "task-1" });
+      leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1", name: "Jane" });
+      tasksRepoMocks.createTaskForTenant.mockResolvedValueOnce({ id: "task-1" });
+
+      await logCallDispositionForTenant(user, { dispositionOutcomeId: "outcome-1", leadId: "lead-1", callbackAt: "2026-08-10T10:00" });
+
+      expect(tasksRepoMocks.createTaskForTenant.mock.calls[0][1].dueAt).toBe("2026-08-10T06:00:00.000Z");
+      const activity = activitiesRepoMocks.createActivityForTenant.mock.calls.at(-1);
+      expect(JSON.stringify(activity)).toMatch(/10:00.AM/);
     });
 
     it("does not create a Task when callbackAt is absent", async () => {
@@ -261,6 +277,7 @@ describe("call disposition framework", () => {
     it("still logs the disposition even when the callback Task creation fails", async () => {
       dbMocks.queryOne
         .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Callback", requiredFields: [], subOutcomeRequired: false })
+        .mockResolvedValueOnce(null) // the workspace's time zone: the default
         .mockResolvedValueOnce({ id: "disposition-1" });
       leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1", name: "Jane" });
       tasksRepoMocks.createTaskForTenant.mockRejectedValueOnce(new Error("db down"));
@@ -369,9 +386,23 @@ describe("call disposition framework", () => {
       expect(callQueuesMocks.removeCallFromQueue).not.toHaveBeenCalled();
     });
 
+    it("refuses an outcome about another record than the campaign member's, before saving anything", async () => {
+      callCampaignsMocks.assertCanLogCampaignMemberOutcome.mockResolvedValueOnce({ id: "member-1", leadId: "lead-2", opportunityId: null });
+      dbMocks.queryOne.mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [], subOutcomeRequired: false });
+      leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1", name: "Jane" });
+      tasksRepoMocks.createTaskForTenant.mockClear();
+      callCampaignsMocks.recordCallCampaignAttemptOutcome.mockClear();
+      await expect(logCallDispositionForTenant(user, { dispositionOutcomeId: "outcome-1", leadId: "lead-1", campaignMemberId: "member-1", callbackAt: "2026-06-01T00:00:00.000Z" }))
+        .rejects.toThrow("CALL_CAMPAIGN_MEMBER_OTHER_RECORD");
+      expect(tasksRepoMocks.createTaskForTenant).not.toHaveBeenCalled();
+      expect(callCampaignsMocks.recordCallCampaignAttemptOutcome).not.toHaveBeenCalled();
+    });
+
     it("records the campaign attempt outcome when a campaignMemberId is given", async () => {
+      callCampaignsMocks.assertCanLogCampaignMemberOutcome.mockResolvedValueOnce({ id: "member-1", leadId: "lead-1", opportunityId: null });
       dbMocks.queryOne
         .mockResolvedValueOnce({ id: "outcome-1", groupId: "group-1", name: "Interested", requiredFields: [], subOutcomeRequired: false })
+        .mockResolvedValueOnce(null) // the workspace's time zone: the default
         .mockResolvedValueOnce({ id: "disposition-1" });
       leadsRepoMocks.getLeadForTenant.mockResolvedValueOnce({ id: "lead-1", name: "Jane" });
       tasksRepoMocks.createTaskForTenant.mockResolvedValueOnce({ id: "task-1" });

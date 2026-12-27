@@ -5,6 +5,7 @@ import { canUseModule } from "@/lib/module-access";
 import { addressSpellings } from "@/lib/lead-identity";
 import { execute, query, queryOne, queryAsSystem, type Queryable } from "@/lib/db/query";
 import { runWithTenantContext } from "@/lib/db/tenant-context";
+import { PhoneValidationError } from "@/lib/phone";
 import { tenantPhoneForStorage } from "@/lib/server/phone";
 import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
 import { DatabaseError } from "@/lib/db/errors";
@@ -25,7 +26,9 @@ import { getLeadForTenant } from "@/lib/repositories/leads-postgres";
 import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
 import { hideContactsInText, isFieldHidden, maskCaseForUser, restoreContactsInText, visibleAddress } from "@/lib/server/record-privacy";
 import { mayBeHiddenNumber, searchableText } from "@/lib/server/list-filters";
-import { auditMetadataFor, type ChangeSource } from "@/lib/change-source";
+import { auditMetadataFor, userIdForWrite, type ChangeSource } from "@/lib/change-source";
+import { openRecordIds } from "@/lib/server/open-links";
+import { personName } from "@/lib/person-name";
 
 // Gap checklist Module 16's app event bus, "case" event domain -- previously undelivered since
 // no automation-trigger-equivalent hook existed for Case at the time of that pass; confirmed
@@ -410,7 +413,9 @@ export async function caseRequesterPhone(tenantId: string, value: unknown, clien
   if (!text) return null;
   try {
     return (await tenantPhoneForStorage(tenantId, text, client)) ?? text;
-  } catch {
+  } catch (error) {
+    // Only a number that can't be read; a database failure is not a short code.
+    if (!(error instanceof PhoneValidationError)) throw error;
     return text;
   }
 }
@@ -555,15 +560,17 @@ export async function updateCaseForTenant(user: TenantUser, id: string, input: U
     const wasClosed = await isStatusClosed(tenantId, existing.statusId);
     patch.statusId = input.statusId;
     if (newStatus.isClosedStatus) {
-      patch.resolvedAt = existing.resolvedAt || new Date().toISOString();
+      // From one closed status to another, the time it was solved stays.
+      patch.resolvedAt = (wasClosed && existing.resolvedAt) || new Date().toISOString();
       patch.closedAt = new Date().toISOString();
       statusEventType = "CASE_RESOLVED";
-    } else if (wasClosed) {
-      patch.reopenedCount = Number(existing.reopenedCount ?? 0) + 1;
-      patch.closedAt = null;
-      statusEventType = "CASE_REOPENED";
     } else {
-      statusEventType = "CASE_STATUS_CHANGED";
+      // An open case isn't solved: its deadline counts again, and closing it later sets a new time. Also for
+      // a case that kept its old time from a reopening before 27 Dec 2026.
+      patch.resolvedAt = null;
+      patch.closedAt = null;
+      if (wasClosed) patch.reopenedCount = Number(existing.reopenedCount ?? 0) + 1;
+      statusEventType = wasClosed ? "CASE_REOPENED" : "CASE_STATUS_CHANGED";
     }
   }
 
@@ -602,8 +609,9 @@ export async function addCommentToCase(user: TenantUser, caseId: string, input: 
   if (!comment) throw new Error("CASE_COMMENT_INSERT_FAILED");
 
   // A comment that isn't an internal note counts as the first reply, though saving it sends nothing: the
-  // person may have answered by phone (owner, 27 Dec 2026). The case page says both. An internal note never counts.
-  if (!isInternal && !existing.firstRespondedAt) {
+  // person may have answered by phone (owner, 27 Dec 2026). The case page says both. An internal note never counts,
+  // and nor does what no colleague wrote: the requester's next message, an automation's or an AI agent's comment.
+  if (!isInternal && !existing.firstRespondedAt && userIdForWrite(user)) {
     await execute('update "Case" set "firstRespondedAt" = $1, "updatedAt" = $1 where "tenantId" = $2 and id = $3', [now, tenantId, caseId], undefined);
   }
 
@@ -647,7 +655,7 @@ export async function assignCaseToUser(user: TenantUser, caseId: string, input: 
       tenantId,
       userId: previousOwnerId,
       title: "Case reassigned",
-      message: `Case #${existing.caseNumber} "${existing.subject}" was reassigned to ${newOwner.name ?? newOwner.email ?? "another user"}. Reason: ${reason}`,
+      message: `Case #${existing.caseNumber} "${existing.subject}" was reassigned to ${personName(newOwner, "another user")}. Reason: ${reason}`,
       data: { entityType: "CASE", entityId: caseId, caseId },
       category: "CASES",
     }).catch(() => undefined);
@@ -1107,26 +1115,30 @@ export async function getCaseCommunicationHistoryForTenant(user: TenantUser, cas
   const existing = await queryOne<any>(`select ${CASE_COLUMNS} from "Case" where ${clauses.join(" and ")} limit 1`, values);
   if (!existing) return null;
 
+  // Opening the case doesn't open its lead: what was sent to that lead shows only to those who can open it.
+  const leadId = (await openableLinkedLead(user as CaseAccessUser, existing.relatedLeadId)) ? (existing.relatedLeadId as string) : null;
   let events: any[] = [];
-  if (existing.relatedLeadId) {
+  if (leadId) {
     const { listCommunicationEventsForTenant } = await import("@/lib/server/communications");
-    events = await listCommunicationEventsForTenant(user, { entityType: "LEAD", entityId: existing.relatedLeadId, limit: 50 });
+    events = await listCommunicationEventsForTenant(user, { entityType: "LEAD", entityId: leadId, limit: 50 });
   }
 
   const recipients = addressSpellings([existing.requesterEmail, existing.requesterPhone]);
-  const outbox = recipients.length
+  const sent = recipients.length
     ? await query<any>(
-        `select id, channel, recipient, subject, status, "sentAt", "createdAt", ${heldMessageColumn(user as any, '"CommunicationOutbox"')} from "CommunicationOutbox"
-         where "tenantId" = $1 and recipient = any($2::text[]) order by "createdAt" desc limit 50`,
+        `select id, channel, recipient, subject, status, "sentAt", "createdAt", upper("entityType") as "entityType", "entityId", ${heldMessageColumn(user as any, '"CommunicationOutbox"')} from "CommunicationOutbox"
+         where "tenantId" = $1 and recipient = any($2::text[]) order by "createdAt" desc limit 200`,
         [tenantId, recipients],
       )
     : [];
+  const openMessages = await messagesOfOpenRecords(user, tenantId, sent, [caseId, leadId]);
+  const outbox = openMessages.slice(0, 50);
 
   const suppressions = recipients.length
     ? await query<any>(`select channel, address, reason from "CommunicationSuppression" where "tenantId" = $1 and address = any($2::text[])`, [tenantId, recipients])
     : [];
-  const consent = existing.relatedLeadId
-    ? await query<any>(`select channel, status from "CommunicationConsent" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, existing.relatedLeadId])
+  const consent = leadId
+    ? await query<any>(`select channel, status from "CommunicationConsent" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, leadId])
     : [];
 
   const previousClauses = [
@@ -1143,11 +1155,31 @@ export async function getCaseCommunicationHistoryForTenant(user: TenantUser, cas
 
   return {
     events,
-    outbox: outbox.map(({ heldBack, ...row }) => ({ ...row, recipient: visibleAddress(user as any, row.recipient), subject: heldBack ? TEXT_LEFT_OUT : hideContactsInText(user as any, row.subject) })),
+    // Says on the page that there may be more, without saying what.
+    leftOut: (!!existing.relatedLeadId && !leadId) || openMessages.length < sent.length,
+    outbox: outbox.map(({ heldBack, entityType: _type, entityId: _record, ...row }) => ({ ...row, recipient: visibleAddress(user as any, row.recipient), subject: heldBack ? TEXT_LEFT_OUT : hideContactsInText(user as any, row.subject) })),
     suppressions: suppressions.map((row) => ({ ...row, address: visibleAddress(user as any, row.address) })),
     consent,
     previousCases: previousCases.map((row) => maskCaseForUser(user as any, row)),
   };
+}
+
+// Messages found by the requester's address can belong to any record. Only the ones of a record this person can
+// open, or of no record; of any other kind of record for those who open every case.
+async function messagesOfOpenRecords(user: TenantUser, tenantId: string, rows: any[], known: Array<string | null>) {
+  const ids = (type: string) => rows.filter((row) => row.entityType === type).map((row) => row.entityId as string);
+  const caseIds = ids("CASE");
+  const caseClauses = ['"tenantId" = $1', "id = any($2::text[])"];
+  const caseValues: unknown[] = [tenantId, caseIds];
+  applyCaseScopeClause(caseClauses, caseValues, user as CaseAccessUser, 1);
+  const [leads, opportunities, cases] = await Promise.all([
+    openRecordIds(user as any, "LEAD", ids("LEAD")),
+    openRecordIds(user as any, "OPPORTUNITY", ids("OPPORTUNITY")),
+    caseIds.length ? query<{ id: string }>(`select id from "Case" where ${caseClauses.join(" and ")}`, caseValues) : [],
+  ]);
+  const open = new Set([...leads, ...opportunities, ...cases.map((row) => row.id), ...known]);
+  const everyCase = canOpenEveryCase(user as CaseAccessUser);
+  return rows.filter((row) => !row.entityId || open.has(row.entityId) || (everyCase && !["LEAD", "OPPORTUNITY", "CASE"].includes(row.entityType)));
 }
 
 // Worker job (checklist item 20's "stale/unassigned queue alerts"): tells every member of a queue about

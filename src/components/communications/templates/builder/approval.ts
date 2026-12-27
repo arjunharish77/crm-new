@@ -4,9 +4,9 @@ import type { TemplateVersionView } from "@/components/communications/templates/
 // UI audit TB-17: approval from the builder, on the EXISTING approval model. The transition, the
 // self-approval rule and the "HTML must be built first" check all live on the server:
 //   POST /api/communications/templates/:id/approval { status: PENDING_APPROVAL | APPROVED | REJECTED }
-//   (route: src/app/api/communications/templates/[id]/approval/route.ts, Tenant Admins; DRAFT or
-//   REJECTED -> PENDING_APPROVAL -> APPROVED or REJECTED; the author can't approve their own version
-//   while "Send only approved templates" is on).
+//   (route: src/app/api/communications/templates/[id]/approval/route.ts, Tenant Admins; DRAFT ->
+//   PENDING_APPROVAL -> APPROVED or REJECTED; a rejected version stays rejected and never sends; the
+//   author can't approve their own version while "Send only approved templates" is on).
 // The campaign template picker lists only APPROVED versions (listApprovedTemplateVersions).
 
 export type ApprovalStatusChange = "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
@@ -45,7 +45,9 @@ export function approvalOptions({ version, dirty, userId, requireApproval }: App
   const status = version.approvalStatus ?? "DRAFT";
   if (status === "DRAFT" || status === "REJECTED") {
     if (dirty) return { actions: [], note: "Save your changes, then submit this version for approval." };
-    return { actions: ["submit"], note: status === "REJECTED" ? "Rejected. Change it and save (that makes a new version), then submit again." : null };
+    return status === "REJECTED"
+      ? { actions: [], note: "Rejected, so it can't be sent. Correct it and save (that makes a new version), then submit that one." }
+      : { actions: ["submit"], note: null };
   }
   if (status === "PENDING_APPROVAL") {
     const own = !!requireApproval && !!userId && version.createdBy === userId;

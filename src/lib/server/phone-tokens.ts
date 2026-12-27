@@ -27,7 +27,7 @@ async function customPhoneKeys(tenantId: string, client?: Queryable) {
 
 export async function recordPhoneTokens(
   tenantId: string,
-  input: { lead?: Record<string, any> | null; opportunity?: Record<string, any> | null; ownerPhone?: string | null; agentPhone?: string | null; recipient?: string | null },
+  input: { lead?: Record<string, any> | null; opportunity?: Record<string, any> | null; ownerId?: string | null; ownerPhone?: string | null; agentPhone?: string | null; recipient?: string | null },
   options: { defaultFormat?: PhoneFormat; agentFormat?: PhoneFormat; client?: Queryable } = {},
 ) {
   const settings = await getTenantPhoneSettings(tenantId, options.client);
@@ -39,7 +39,7 @@ export async function recordPhoneTokens(
     if (record) Object.assign(tokens, phoneTokenSet(`${field.object}.${field.key}`, record.customFields?.[field.key], base));
   }
   let ownerPhone = input.ownerPhone;
-  const ownerId = input.lead?.ownerId ?? input.opportunity?.ownerId;
+  const ownerId = input.ownerId ?? input.lead?.ownerId ?? input.opportunity?.ownerId;
   if (ownerPhone === undefined && ownerId) {
     ownerPhone = (await queryOne<{ phone: string | null }>('select phone from "User" where "tenantId" = $1 and id = $2', [tenantId, ownerId], options.client))?.phone ?? null;
   }

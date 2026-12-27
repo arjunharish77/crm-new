@@ -2,7 +2,7 @@
 
 Public pages that explain every part of the CRM in simple words, with pictures and a search. Address: `/help`. Nobody has to sign in.
 
-Status: **locally tested** (27 Dec 2026, second design with the Super Admin switch and the help panel). Not committed, not deployed. See Done and Pending below.
+Status: **committed** 27 Dec 2026 (`964fea9`, CI green), not deployed. The pages about targets, blocked numbers, the API and the rest of that day's work are locally tested, not committed. See Done and Pending below.
 
 ## The rule: a change isn't finished until its help page is
 
@@ -19,7 +19,7 @@ A new screen needs a page. The test `tests/help-coverage.test.ts` fails when a d
 ## How it works
 
 - **Pages** are files: `src/help/articles/<section>/<slug>.md`. Sections and their order: `src/lib/help/sections.ts`. There is no editing screen; pages are written with the code and go live with a release.
-- **Format:** a small, fixed part of Markdown, read by `src/lib/help/parse.ts` while the CRM is built. Anything it doesn't know stops the build.
+- **Format:** a small, fixed part of Markdown, read by `src/lib/help/parse.ts` while the CRM is built. Anything it doesn't know stops the build. A block of code between two lines of three backticks is for developers' pages only (27 Dec 2026).
 - **Speed:** every page is ready-made at build time. Opening one uses no database and no sign-in.
 - **Search** runs in the reader's browser (`src/lib/help/search.ts`): titles, headings, keywords and text, other words for the same thing, and one wrong letter.
 - **Help button** in the CRM's header opens the help panel (`src/components/help/help-panel.tsx`) beside the screen: the pages about that screen first, the search, and every page in full. A wide window gives the panel a column of its own (1280 px and up); a smaller one lays it on top. Its pages are ready-made too (`/help/panel/<section>/<slug>`). On a phone, Help is in the account menu and opens the help centre.
@@ -105,7 +105,7 @@ Pictures come from a made-up workspace, "Demo Institute", in the throwaway datab
 
 ## Pending
 
-- The owner's look on the laptop, then the commit and one release.
+- The deploy of `964fea9`, on the owner's word.
 - Not seen working, written from the code: API keys, email reports, approval of an app, agent keys. The steps in Claude and ChatGPT are copied from the CRM's own screen; ChatGPT hasn't been tried.
 - No picture where the screen shows an example number outside the demo range (+91-9876543210): workspace profile, external push.
 - What the writing brought up about the CRM itself: [BACKLOG](../BACKLOG.md).

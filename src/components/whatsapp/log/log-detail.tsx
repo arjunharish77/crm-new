@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
-import type { ChatMessage } from "@/lib/whatsapp/chat-types";
+import { chatRecordHref, type ChatMessage } from "@/lib/whatsapp/chat-types";
 import { inboxChatHref } from "@/lib/whatsapp/inbox";
 import { DIRECTIONS, STATUS_GROUPS, type LogDetail } from "@/lib/whatsapp/reports";
 
@@ -38,6 +38,7 @@ export function LogDetailDialog({ id, onClose, onOnlyLead }: { id: string; onClo
 
     const shown = entry?.id === id ? entry : null;
     const who = shown?.who;
+    const record = who ? chatRecordHref(who) : null;
     return (
         <>
             <StandardDialog
@@ -62,9 +63,9 @@ export function LogDetailDialog({ id, onClose, onOnlyLead }: { id: string; onClo
                             {
                                 label: shown.direction === "IN" ? "From" : "To", value: (
                                     <>
-                                        {who?.leadId ? <Link href={`/dashboard/leads/${encodeURIComponent(who.leadId)}`} className={LINK}>{who.name}</Link> : who?.name}
+                                        {record ? <Link href={record} className={LINK}>{who?.name}</Link> : who?.name}
                                         {who?.phone && who.phone !== who.name ? <span className="text-muted-foreground"> {who.phone}</span> : who?.phoneHidden ? <span className="text-muted-foreground"> Number hidden</span> : null}
-                                        {who?.leadId ? <button type="button" className={`${LINK} ml-2 text-sm`} onClick={() => onOnlyLead(who.leadId!)}>Only this lead&apos;s messages</button> : null}
+                                        {who?.leadId ? <button type="button" className={`${LINK} ml-2 text-sm`} onClick={() => onOnlyLead(who.leadId!)}>{who.leadClosed ? "Only this student's messages" : "Only this lead's messages"}</button> : null}
                                     </>
                                 ),
                             },

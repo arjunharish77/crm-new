@@ -3,7 +3,9 @@ import { execute, query, queryOne, queryAsSystem, jsonbParam, type Queryable } f
 import { withTransaction } from "@/lib/db/transaction";
 import { createAuditLog } from "@/lib/repositories/leads-postgres";
 import { datasetStatus } from "@/lib/report-datasets";
+import { getTenantTimeZone, zonedWallClockParts, zonedWallClockToUTC } from "@/lib/server/date-format";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
+import { sharedWithTeamOfSql } from "@/lib/server/team-lists";
 import {
   MetricAggregation,
   MetricQueryDefinition,
@@ -150,7 +152,7 @@ export async function listMetricsForTenant(user: TenantUser) {
        and (
          "ownerId" = $1
          or visibility = 'TENANT'
-         or (visibility = 'TEAM' and "sharedWithTeamId" = (select "teamId" from "User" where id::text = $1))
+         or (visibility = 'TEAM' and ${sharedWithTeamOfSql('"sharedWithTeamId"', "$1")})
        )
      order by name asc`,
     values,
@@ -169,7 +171,7 @@ export async function getMetricForTenant(user: TenantUser, id: string) {
        and (
          "ownerId" = $2
          or visibility = 'TENANT'
-         or (visibility = 'TEAM' and "sharedWithTeamId" = (select "teamId" from "User" where id::text = $2))
+         or (visibility = 'TEAM' and ${sharedWithTeamOfSql('"sharedWithTeamId"', "$2")})
        )
      limit 1`,
     values,
@@ -454,32 +456,19 @@ export async function getMetricRecordsForTenant(user: TenantUser, id: string, gr
 // Monday, a MONTHLY metric's to the 1st of that month -- so callers reading the series don't
 // need to know which grain produced a given row.
 
-// UTC arithmetic throughout, matching this codebase's own established anomaly-detection/
-// forecast fix: this dev environment's local timezone is UTC+5:30, and local-time Date methods
-// (setHours/setDate) would silently shift bucketed calendar days by up to 24 hours relative to
-// Postgres's own UTC date_trunc.
-function resolveLastCompletedPeriod(grain: MetricGrain, now = new Date()) {
-  if (grain === "DAILY") {
-    const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    const start = new Date(end);
-    start.setUTCDate(start.getUTCDate() - 1);
-    return { periodDate: start.toISOString().slice(0, 10), start, end };
-  }
-  if (grain === "WEEKLY") {
-    const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    const isoDayOfWeek = todayUtc.getUTCDay() === 0 ? 7 : todayUtc.getUTCDay(); // Monday=1..Sunday=7
-    const thisMonday = new Date(todayUtc);
-    thisMonday.setUTCDate(thisMonday.getUTCDate() - (isoDayOfWeek - 1));
-    const start = new Date(thisMonday);
-    start.setUTCDate(start.getUTCDate() - 7);
-    const end = thisMonday;
-    return { periodDate: start.toISOString().slice(0, 10), start, end };
-  }
-  // MONTHLY
-  const thisMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const start = new Date(Date.UTC(thisMonthStart.getUTCFullYear(), thisMonthStart.getUTCMonth() - 1, 1));
-  const end = thisMonthStart;
-  return { periodDate: start.toISOString().slice(0, 10), start, end };
+// The days are the workspace's own (27 Dec 2026; they were UTC days, so in India "yesterday" ran from
+// 05:30 to 05:30). The day itself is worked out with UTC arithmetic on its date, never with local-time
+// Date methods, which would shift it by the server's own zone.
+export function resolveLastCompletedPeriod(grain: MetricGrain, timeZone: string, now = new Date()) {
+  const today = zonedWallClockParts(now, timeZone);
+  const day = (year: number, month: number, date: number) => new Date(Date.UTC(year, month - 1, date));
+  const [first, end] = grain === "DAILY"
+    ? [day(today.year, today.month, today.day - 1), day(today.year, today.month, today.day)]
+    : grain === "WEEKLY" // Monday to Monday
+      ? [-7, 0].map((offset) => day(today.year, today.month, today.day - ((today.dayOfWeek + 6) % 7) + offset))
+      : [day(today.year, today.month - 1, 1), day(today.year, today.month, 1)];
+  const midnight = (date: Date) => zonedWallClockToUTC(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), 0, 0, timeZone);
+  return { periodDate: first.toISOString().slice(0, 10), start: midnight(first), end: midnight(end) };
 }
 
 // System-context worker job -- no real requesting user exists, mirroring
@@ -499,9 +488,12 @@ export async function computeDueMetricGrainSnapshots(limit = 200) {
 
   let computed = 0;
   let skipped = 0;
+  const zones = new Map<string, string>();
   for (const metric of metrics) {
     try {
-      const period = resolveLastCompletedPeriod(metric.grain as MetricGrain);
+      const timeZone = zones.get(metric.tenantId) ?? await getTenantTimeZone(metric.tenantId);
+      zones.set(metric.tenantId, timeZone);
+      const period = resolveLastCompletedPeriod(metric.grain as MetricGrain, timeZone);
       const existingSnapshot = await queryOne<{ id: string }>(
         `select id from "DailyMetric" where "tenantId" = $1 and date = $2 and metric = $3 and dimensions = '{}'::jsonb limit 1`,
         [metric.tenantId, period.periodDate, metric.id],

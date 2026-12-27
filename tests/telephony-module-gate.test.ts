@@ -32,7 +32,7 @@ describe("Telephony module gate", () => {
   it("guards every user-facing telephony function (source contract)", () => {
     // Deliberately not gated: pure scoring input, data-retention cleanup, and internal helpers
     // only reachable through a gated entry point (pure time-window checks, webhook ingestion / click-to-call).
-    const notGated = new Set(["computeTelephonySignals", "expireCallRecordings", "queueTelephonyCall", "removeCallFromQueue", "checkTelephonyComplianceForCall", "verifyTelephonyWebhookRequest", "isWithinQuietHours", "isWithinWorkingHours"]);
+    const notGated = new Set(["computeTelephonySignals", "expireCallRecordings", "queueTelephonyCall", "removeCallFromQueue", "checkTelephonyComplianceForCall", "verifyTelephonyWebhookRequest", "isWithinQuietHours", "isWithinWorkingHours", "campaignMemberOutcomeAllowed"]);
     const files = ["agent-availability", "call-campaigns", "call-center", "call-queues", "call-recordings", "call-scripts", "dispositions", "inbound-caller-context", "telephony-webhook", "telephony-signals"];
     const ungated: string[] = [];
     for (const file of files) {

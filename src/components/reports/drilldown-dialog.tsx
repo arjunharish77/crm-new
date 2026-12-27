@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { CallRecordsPanel } from "@/app/dashboard/reports/_components/call-records-panel";
-import { REPORT_FILTER_SUPPORT, reportFilterDates, reportFilterParams, reportFiltersFromAddress, DEFAULT_REPORT_FILTERS } from "@/app/dashboard/reports/_components/report-filter-bar";
+import { reportFilterSupport } from "@/lib/report-filter-support";
+import { reportFilterDates, reportFilterParams, reportFiltersFromAddress, DEFAULT_REPORT_FILTERS } from "@/app/dashboard/reports/_components/report-filter-bar";
 import { ErrorState } from "@/components/common/error-state";
 import { PhoneText } from "@/components/common/phone-text";
 import { StandardDialog } from "@/components/common/standard-dialog";
@@ -29,6 +30,7 @@ import { useAuth } from "@/providers/auth-provider";
 import type { DrillView } from "./drilldown";
 import { ReportTable } from "./report-table";
 import { ReportView } from "./report-view";
+import { personName } from "@/lib/person-name";
 
 const PAGE_SIZE = 25;
 const PAGE_NAMES = { leads: "Leads", opportunities: "Opportunities", activities: "Activities", tasks: "Tasks", cases: "Cases" } as const;
@@ -68,7 +70,7 @@ function ReportDrill({ drill }: { drill: Extract<Drill, { kind: "report" }> }) {
     const account = user as any;
     const { can } = useRecordAccess();
     const [records, setRecords] = useState<{ list?: string; show?: string }>({ list: drill.list, show: drill.show });
-    const params = useMemo(() => reportFilterParams(filtersOf(drill.search), REPORT_FILTER_SUPPORT[drill.key]), [drill]);
+    const params = useMemo(() => reportFilterParams(filtersOf(drill.search), reportFilterSupport(drill.key, account)), [drill, account]);
     const query = useMemo(() => new URLSearchParams(params).toString(), [params]);
     const [report, setReport] = useState<any>(null);
     const [problem, setProblem] = useState<string | null>(null);
@@ -190,13 +192,13 @@ function columnsFor(list: Extract<Drill, { kind: "list" }>["list"], status: (key
         { label: "Related to", cell: relatedTo },
         { label: "Outcome", cell: (row) => (row.outcomeHidden ? value(row, "outcome") : row.outcomeLabel || (row.outcome ? humanizeEnum(row.outcome) : NONE)) },
         { label: "Notes", cell: (row) => value(row, "notes", <span className="line-clamp-2 min-w-48 whitespace-normal break-words">{row.notes}</span>) },
-        { label: "By", cell: (row) => value(row, "createdBy", row.user?.name ?? row.user?.email ?? NONE) },
+        { label: "By", cell: (row) => value(row, "createdBy", personName(row.user, NONE)) },
         { label: "When", cell: created.cell },
     ];
     if (list === "tasks") return [
         { label: "Task", cell: (row) => record(`/dashboard/tasks?taskId=${encodeURIComponent(row.id)}`, <span className="whitespace-normal break-words">{row.title}</span>) },
         { label: "Related to", cell: relatedTo },
-        { label: "Owner", cell: (row) => row.owner?.name ?? row.owner?.email ?? NONE },
+        { label: "Owner", cell: (row) => personName(row.owner, NONE) },
         { label: "Priority", cell: (row) => humanizeEnum(row.priority) },
         { label: "Status", cell: (row) => humanizeEnum(row.status) },
         { label: "Due", cell: (row) => (row.dueAt ? formatWorkspaceDateTime(row.dueAt) : NONE) },
@@ -236,9 +238,9 @@ function ListDrill({ drill, title }: { drill: Extract<Drill, { kind: "list" }>; 
     useEffect(() => {
         if (drill.list !== "cases") return;
         let live = true;
-        const map = (rows: any) => new Map<string, string>((Array.isArray(rows) ? rows : []).map((row: any) => [String(row.id), String(row.name || row.email || "Unnamed")]));
+        const map = (rows: any) => new Map<string, string>((Array.isArray(rows) ? rows : []).map((row: any) => [String(row.id), String(row.name || "Unnamed")]));
         void Promise.all([apiFetch<any>("/cases/options").catch(() => null), apiFetch<any[]>("/users").catch(() => [])]).then(([options, people]) => {
-            if (live) setNames({ statuses: map(options?.statuses), priorities: map(options?.priorities), queues: map(options?.queues), people: map(people) });
+            if (live) setNames({ statuses: map(options?.statuses), priorities: map(options?.priorities), queues: map(options?.queues), people: new Map((Array.isArray(people) ? people : []).map((person: any) => [String(person.id), personName(person, "")])) });
         });
         return () => { live = false; };
     }, [drill.list]);

@@ -322,6 +322,7 @@ describe("what was exported", () => {
 
 describe("an export's filters in words", () => {
   it("writes conditions with their field and value, dates apart", () => {
+    expect(describeExportFilters("LEADS", { conditions: [{ field: "lastActivityAt", operator: "not_in_last_days", value: 7 }] })).toEqual([{ text: "Last activity at isn't in the last 7 days" }]);
     const parts = describeExportFilters("LEADS", { logic: "AND", conditions: [
       { field: "status", operator: "equals", value: "Converted" },
       { field: "createdAt", operator: "gte", value: "2026-12-01T18:30:00.000Z" },
@@ -515,7 +516,7 @@ describe("the audit line of a download that is sent at once", () => {
 
   it("the partner invoice link that needs no sign-in is recorded for the invoice's partner", () => {
     const source = readFileSync(join(process.cwd(), "src/lib/server/partner-invoices.ts"), "utf8");
-    expect(source).toMatch(/recordDirectDownload\(\{ id: invoice\.partnerId!, tenantId: invoice\.tenantId \}, "PARTNER_INVOICE", invoice\.id, \{ viaSignedUrl: true \}\)/);
+    expect(source).toMatch(/recordDirectDownload\(\{ id: partnerId, tenantId \}, "PARTNER_INVOICE", invoice\.id, \{ viaSignedUrl: true \}\)/);
   });
 
   it("a call recording's download is still written to the audit log (only the page leaves it out)", () => {

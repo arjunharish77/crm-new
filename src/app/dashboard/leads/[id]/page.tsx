@@ -320,18 +320,19 @@ export default function LeadDetailPage() {
                                     <Mail className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                                     {lead.email ? <button type="button" onClick={openEmailComposer} className="min-w-0 break-all rounded-sm text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{lead.email}</button> : <span className="text-muted-foreground">No email</span>}
                                 </li>
-                                <li className="flex min-w-0 items-center gap-2">
-                                    <Phone className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                                    {lead.phoneReviewReason ? <p role="status" className="text-sm text-status-warning-foreground">{lead.phone} — Needs review. Edit this lead to confirm its country and number.</p> : lead.phone || lead.phoneHidden ? (
-                                        <>
-                                            {canCall ? (
-                                                <button type="button" onClick={handleClickToCall} aria-label={`Call ${lead.name}`} className="rounded-sm tabular-nums hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                                                    {lead.phone ? <PhoneText value={lead.phone} /> : <span className="text-muted-foreground">Hidden</span>}
+                                {/* With large text the Call button goes under the number, and a number wider than the card wraps. */}
+                                <li className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                                    <span className="flex min-w-0 max-w-full items-center gap-2">
+                                        <Phone className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                                        {lead.phoneReviewReason ? <span role="status" className="min-w-0 text-sm text-status-warning-foreground">{lead.phone} — Needs review. Edit this lead to confirm its country and number.</span> : lead.phone || lead.phoneHidden ? (
+                                            canCall ? (
+                                                <button type="button" onClick={handleClickToCall} aria-label={`Call ${lead.name}`} className="min-w-0 rounded-sm text-left tabular-nums hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                                                    {lead.phone ? <PhoneText value={lead.phone} wraps /> : <span className="text-muted-foreground">Hidden</span>}
                                                 </button>
-                                            ) : lead.phone ? <span className="tabular-nums"><PhoneText value={lead.phone} /></span> : <span className="text-muted-foreground">Hidden</span>}
-                                            {canCall ? <Button size="xs" variant="outline" className="ml-auto" onClick={handleClickToCall}>Call</Button> : null}
-                                        </>
-                                    ) : <span className="text-muted-foreground">No phone</span>}
+                                            ) : lead.phone ? <span className="min-w-0 tabular-nums"><PhoneText value={lead.phone} wraps /></span> : <span className="text-muted-foreground">Hidden</span>
+                                        ) : <span className="text-muted-foreground">No phone</span>}
+                                    </span>
+                                    {canCall ? <Button size="xs" variant="outline" className="ml-auto" onClick={handleClickToCall}>Call</Button> : null}
                                 </li>
                             </ul>
                         </section>

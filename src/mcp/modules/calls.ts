@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CALL_REPORT_KEYS, type CallReportKey } from "@/lib/call-report-keys";
-import { isReportOfHiddenField } from "@/lib/server/mcp/reports";
+import { isReportOfHiddenField } from "@/lib/report-access";
 import { listRecordCalls, readCall, type Call } from "@/lib/server/mcp/calls";
 import { getCallReportForTenant, parseCallReportFilters } from "@/lib/server/reports/calls";
 import { callStatusLabel, formatCallDuration } from "@/components/records/call-words";

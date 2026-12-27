@@ -8,7 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Section, DescriptionList } from "@/components/common/section";
-import { formatWorkspaceDateTime } from "@/lib/date-format";
+import { formatWorkspaceDateTime, workspaceDateTimeInputToIso } from "@/lib/date-format";
 import { BUCKET_LABEL, ENTRY_LABEL, formatCredits, formatMinor, newRequestKey, parseMajorToMinor, priceText } from "./format";
 import { OptionSelect } from "@/components/communications/shared/option-select";
 import { SettingsSections } from "@/components/layout/settings-sections";
@@ -100,7 +100,7 @@ function GrantForm({ currency, onSubmit, busy }: { currency: string; onSubmit: (
     const amountMinor = parseMajorToMinor(amount, currency);
     const valid = wholeOk(credits, 1) && amountMinor !== null && reasonOk(reason);
     const submit = async () => {
-        const ok = await onSubmit({ action: "GRANT", credits: Number(credits), amountMinor, currency, expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null, reference, reason, requestKey });
+        const ok = await onSubmit({ action: "GRANT", credits: Number(credits), amountMinor, currency, expiresAt: workspaceDateTimeInputToIso(expiresAt), reference, reason, requestKey });
         if (ok) { setCredits(""); setAmount("0"); setExpiresAt(""); setReference(""); setReason(""); setRequestKey(newRequestKey()); }
     };
     return (

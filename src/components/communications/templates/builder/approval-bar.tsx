@@ -30,7 +30,7 @@ const CONFIRM: Record<ApprovalAction, (label: string) => { title: string; descri
   }),
   reject: (label) => ({
     title: `Reject ${label}?`,
-    description: "It stays rejected. To try again, change the template and save (that makes a new version), then submit it.",
+    description: "It can't be sent any more. To use it, someone corrects the template and saves it (that makes a new version), then submits that one.",
     confirmLabel: "Reject",
     destructive: true,
   }),

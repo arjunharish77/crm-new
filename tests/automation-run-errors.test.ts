@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { automationRunStatusLabel, describeAutomationRunError, describeWebhookDelivery } from "@/lib/automation-run-errors";
+import { automationRunStatusLabel, automationStepName, describeAutomationRunError, describeWebhookDelivery } from "@/lib/automation-run-errors";
 
 describe("describeAutomationRunError", () => {
   it("turns engine codes into plain sentences", () => {
@@ -47,5 +47,15 @@ describe("queued runs", () => {
     expect(describeAutomationRunError("AUTOMATION_NOT_ACTIVE")).toBe("Not run: the automation was switched off or archived before its turn came.");
     expect(describeAutomationRunError("MAX_EXECUTIONS_PER_RECORD")).toBe("Skipped: this record has already been through this automation the most times its settings allow.");
     expect(describeAutomationRunError("AUTOMATION_QUEUE_ABANDONED")).toBe("Stopped: the background worker was interrupted while running this too many times.");
+  });
+});
+
+describe("automationStepName", () => {
+  it("shows the step's own name, and words instead of a code", () => {
+    expect(automationStepName({ type: "create_task", action: "Call the student" })).toBe("Call the student");
+    expect(automationStepName({ type: "trigger", action: "APPLICATION_STAGE_CHANGED" })).toBe("Application stage changed");
+    expect(automationStepName({ type: "send_email" })).toBe("Send email");
+    expect(automationStepName({ type: "send_email", action: "send_email" })).toBe("Send email");
+    expect(automationStepName({ type: "condition", action: "MBA" })).toBe("MBA");
   });
 });

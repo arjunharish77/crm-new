@@ -4,7 +4,7 @@ summary: Get from thousands of leads to the ones you need now, and save the filt
 for: Everyone who works with leads
 order: 20
 screens: /dashboard/leads
-keywords: filter, search, sort, columns, saved filter, my leads, owner, date, uncontacted, conditions
+keywords: last activity, no activity, not contacted lately, filter, search, sort, columns, saved filter, my leads, owner, date, uncontacted, conditions
 related: sales/leads, sales/views, sales/lists
 ---
 You rarely want the whole list. You want, for example, all qualified leads who asked last week. Use search for one person, and filters for a group.
@@ -23,6 +23,16 @@ You rarely want the whole list. You want, for example, all qualified leads who a
 4. Choose a field, for example **Status**. Then choose how to compare it, and the value.
 5. Press **Add condition** to add more. **Match all of these** means every line must be true. **Match any of these** means one is enough.
 6. Look at the count at the bottom, then press **Apply filters**.
+
+## Find leads nobody worked on lately
+
+1. Press **Filters** and choose the field **Last activity**.
+2. Choose **Not in the last … days** and type the number, for example 7.
+3. Press **Apply filters**.
+
+You get leads without any activity in that time, also those that never had one. **In the last … days** does the opposite. Every date field has these two choices, so you can also find leads added in the last 3 days.
+
+## After you apply
 
 Each condition now shows above the list. Press its cross to remove it. **Clear all** removes them together.
 

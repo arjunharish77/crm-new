@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "crypto";
 import { execute, executeAsSystem, query, queryAsSystem, queryOne, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
 import { redactForLog } from "@/lib/log-redaction";
+import { messageRecordOf, usesCurrentValues, withCurrentValues } from "@/lib/server/automation-current-values";
 import { PhoneValidationError } from "@/lib/phone";
 import {
   ENGAGEMENT_TRIGGER_TYPES,
@@ -152,15 +153,15 @@ async function lockCursor(client: Queryable, tenantId: string, source: "MESSAGE_
     [tenantId, source, initialAt.toISOString()], client,
   );
   // Serializes two workers on the same workspace and source; the ledger makes any overlap harmless anyway.
-  const row = await queryOne<{ cursorAt: Date; cursorId: string }>(
-    `select "cursorAt", "cursorId" from "AutomationEngagementCursor" where "tenantId" = $1 and source = $2 for update`, [tenantId, source], client);
-  return { cursorAt: new Date(row!.cursorAt), cursorId: row!.cursorId ?? "" };
+  const row = await queryOne<{ cursorAt: Date; exactAt: string; cursorId: string }>(
+    `select "cursorAt", "cursorAt"::text as "exactAt", "cursorId" from "AutomationEngagementCursor" where "tenantId" = $1 and source = $2 for update`, [tenantId, source], client);
+  return { cursorAt: new Date(row!.cursorAt), exactAt: row!.exactAt, cursorId: row!.cursorId ?? "" };
 }
 
 async function saveCursor(client: Queryable, tenantId: string, source: "MESSAGE_EVENT" | "UNSUBSCRIBE", cursor: Cursor) {
   await execute(
     `update "AutomationEngagementCursor" set "cursorAt" = $3, "cursorId" = $4, "updatedAt" = clock_timestamp() where "tenantId" = $1 and source = $2`,
-    [tenantId, source, cursor.cursorAt.toISOString(), cursor.cursorId], client);
+    [tenantId, source, cursor.exactAt ?? cursor.cursorAt.toISOString(), cursor.cursorId], client);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -174,12 +175,13 @@ async function loadRecord(client: Queryable, tenantId: string, entityType: strin
     const lead = opportunity.leadId ? await queryOne<Record<string, unknown>>(`select * from "Lead" where "tenantId" = $1 and id = $2`, [tenantId, opportunity.leadId], client) : null;
     return { ...opportunity, lead };
   }
+  if (entityType === "APPLICATION") return (await import("@/lib/repositories/applications-postgres")).applicationForAutomation(tenantId, entityId, client);
   return null;
 }
 
 type MessageEventRow = {
   id: string; outboxId: string; source: "LIFECYCLE" | "PROVIDER"; eventType: string; bounceType: string | null; detailCode: string | null;
-  occurredAt: Date; recordedAt: Date; entityType: string | null; entityId: string | null; category: string | null; templateId: string | null;
+  occurredAt: Date; recordedAt: Date; exactAt: string; entityType: string | null; entityId: string | null; category: string | null; templateId: string | null;
   campaignRunId: string | null; campaignVariantKey: string | null; campaignId: string | null; campaignVersionId: string | null;
   linkKey: string | null; linkLabel: string | null; suspectedAutomated: boolean | null; clientClass: string | null;
   linkAutomationId: string | null; linkNodeId: string | null; linkEntityType: string | null; linkEntityId: string | null; linkFallbackState: string | null;
@@ -214,7 +216,7 @@ export function engagementContext(row: MessageEventRow, triggerType: EngagementT
 }
 
 const MESSAGE_EVENT_SQL = `
-  select e.id, e."outboxId", e.source, e."eventType", e."bounceType", e."detailCode", e."occurredAt", e."recordedAt",
+  select e.id, e."outboxId", e.source, e."eventType", e."bounceType", e."detailCode", e."occurredAt", e."recordedAt", e."recordedAt"::text as "exactAt",
          o."entityType", o."entityId", o.category, o."templateId", o."campaignRunId", o."campaignVariantKey",
          d."campaignId", d."campaignVersionId",
          t."linkKey", t."suspectedAutomated", t."clientClass",
@@ -266,7 +268,7 @@ async function processMessageEvents(tenantId: string, relevance: Relevance, opti
       await saveCursor(client, tenantId, "MESSAGE_EVENT", nextCursor([], options.batchSize, upper, cursor));
       return;
     }
-    const rows = await query<MessageEventRow>(MESSAGE_EVENT_SQL, [tenantId, cursor.cursorAt.toISOString(), cursor.cursorId, upper.toISOString(), [...providerTypes], options.batchSize], client);
+    const rows = await query<MessageEventRow>(MESSAGE_EVENT_SQL, [tenantId, cursor.exactAt ?? cursor.cursorAt.toISOString(), cursor.cursorId, upper.toISOString(), [...providerTypes], options.batchSize], client);
     const records = new Map<string, Record<string, unknown> | null>();
     const recordFor = async (entityType: string, entityId: string) => {
       const key = `${entityType}:${entityId}`;
@@ -299,7 +301,7 @@ async function processMessageEvents(tenantId: string, relevance: Relevance, opti
         if (outcome === "SKIPPED") work.fallbacksSkipped += 1;
       }
     }
-    await saveCursor(client, tenantId, "MESSAGE_EVENT", nextCursor(rows.map((row) => ({ at: new Date(row.recordedAt), id: row.id })), options.batchSize, upper, cursor));
+    await saveCursor(client, tenantId, "MESSAGE_EVENT", nextCursor(rows.map((row) => ({ at: new Date(row.recordedAt), exactAt: row.exactAt, id: row.id })), options.batchSize, upper, cursor));
   });
   return work;
 }
@@ -313,12 +315,12 @@ async function processUnsubscribes(tenantId: string, options: Required<Pick<Enga
       await saveCursor(client, tenantId, "UNSUBSCRIBE", nextCursor([], options.batchSize, upper, cursor));
       return;
     }
-    const rows = await query<{ id: string; leadId: string; createdAt: Date; actorKind: string; sourceRef: string | null }>(
-      `select id, "leadId", "createdAt", "actorKind", "sourceRef" from "LeadContactFlagChange"
+    const rows = await query<{ id: string; leadId: string; createdAt: Date; exactAt: string; actorKind: string; sourceRef: string | null }>(
+      `select id, "leadId", "createdAt", "createdAt"::text as "exactAt", "actorKind", "sourceRef" from "LeadContactFlagChange"
         where "tenantId" = $1 and source = 'UNSUBSCRIBE' and flag = 'doNotEmail' and "newValue" = true
           and ("createdAt", id) > ($2::timestamptz, $3::text) and "createdAt" <= $4::timestamptz
         order by "createdAt", id limit $5`,
-      [tenantId, cursor.cursorAt.toISOString(), cursor.cursorId, upper.toISOString(), options.batchSize], client);
+      [tenantId, cursor.exactAt ?? cursor.cursorAt.toISOString(), cursor.cursorId, upper.toISOString(), options.batchSize], client);
     for (const row of rows) {
       work.events += 1;
       const base = await loadRecord(client, tenantId, "LEAD", row.leadId);
@@ -330,7 +332,7 @@ async function processUnsubscribes(tenantId: string, options: Required<Pick<Enga
       work.triggered += started;
       if (started) work.enqueued = true;
     }
-    await saveCursor(client, tenantId, "UNSUBSCRIBE", nextCursor(rows.map((row) => ({ at: new Date(row.createdAt), id: row.id })), options.batchSize, upper, cursor));
+    await saveCursor(client, tenantId, "UNSUBSCRIBE", nextCursor(rows.map((row) => ({ at: new Date(row.createdAt), exactAt: row.exactAt, id: row.id })), options.batchSize, upper, cursor));
   });
   return work;
 }
@@ -566,21 +568,25 @@ async function fireFallback(client: Queryable, tenantId: string, outboxId: strin
       return "SKIPPED";
     }
   }
-  const version = await queryOne<{ workflow: { nodes?: Array<{ id?: string; data?: Record<string, unknown> }> } | null }>(
+  const version = await queryOne<{ workflow: { config?: Record<string, unknown>; nodes?: Array<{ id?: string; data?: Record<string, unknown> }> } | null }>(
     `select workflow from "AutomationVersion" where "tenantId" = $1 and "automationId" = $2 and version = $3`, [tenantId, link.automationId, link.automationVersion], client)
     ?? await queryOne(`select workflow from "AutomationV2" where "tenantId" = $1 and id = $2`, [tenantId, link.automationId], client);
   const node = (Array.isArray(version?.workflow?.nodes) ? version!.workflow!.nodes! : []).find((candidate) => candidate?.id === link.nodeId);
   if (!node?.data) return skipFallback(client, tenantId, outboxId, "STEP_NOT_FOUND");
   const record = await loadRecord(client, tenantId, link.entityType, link.entityId);
-  if (!record && (link.entityType === "LEAD" || link.entityType === "OPPORTUNITY")) return skipFallback(client, tenantId, outboxId, "RECORD_NOT_FOUND");
+  if (!record && ["LEAD", "OPPORTUNITY", "APPLICATION"].includes(link.entityType)) return skipFallback(client, tenantId, outboxId, "RECORD_NOT_FOUND");
+  // The document it was about isn't kept with the link; a message with a gap in its place helps nobody.
+  if (link.entityType === "APPLICATION" && /\{\{\s*application\.(document|rejectionReason)\b/.test(`${node.data.fallbackSubject ?? ""} ${node.data.fallbackMessage ?? ""}`)) return skipFallback(client, tenantId, outboxId, "DOCUMENT_NOT_KNOWN");
   const user = SYSTEM_USER(tenantId);
-  const message = await buildSendStepMessage(user, link.entityType, record ?? {}, node.data, client);
+  // The same view of the record as the step had: its lead's address, for one.
+  const values = usesCurrentValues(link.entityType, version?.workflow) ? await withCurrentValues(tenantId, link.entityType, link.entityId, record ?? {}, client) : record ?? {};
+  const message = await buildSendStepMessage(user, link.entityType, values, node.data, client);
   if (!message?.fallback) return skipFallback(client, tenantId, outboxId, "NO_FALLBACK");
   const fallback = message.fallback;
   const { queueCommunicationForTenant } = await import("@/lib/server/communications");
   await queueCommunicationForTenant(user, {
     channel: fallback.channel, recipient: fallback.recipient, subject: fallback.subject ?? null, body: fallback.body, mergedFields: fallback.mergedFields,
-    sourceType: "AUTOMATION", sourceId: link.entityId, entityType: link.entityType, entityId: link.entityId,
+    sourceType: "AUTOMATION", sourceId: link.entityId, ...messageRecordOf(link.entityType, link.entityId, values),
     payload: { fallbackFromOutboxId: outboxId, fallbackReason: link.fallbackReason ?? "SEND_FAILED" },
     idempotencyKey: fallbackIdempotencyKey(tenantId, outboxId),
     automationId: link.automationId,

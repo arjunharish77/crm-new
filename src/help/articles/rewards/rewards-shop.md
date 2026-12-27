@@ -39,6 +39,10 @@ Requests wait on the **Payouts** page, in the tab **Reward redemptions**.
 
 ## Common questions
 
+### Why does it say Waiting for a target to close?
+
+Some of your points come from [a target](rewards/targets) whose week or month is still running. You can spend them when it is over.
+
 ### Can I take a request back?
 
 Not yourself. Ask your admin to decline it. Your points then come back.

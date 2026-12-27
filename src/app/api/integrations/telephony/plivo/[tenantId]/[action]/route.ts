@@ -1,5 +1,6 @@
 import { redactForLog } from "@/lib/log-redaction";
 import { after, NextResponse } from "next/server";
+import { runInWorkspace } from "@/lib/db/tenant-context";
 import {
   findPlivoCall,
   inboundPlivoTarget,
@@ -68,6 +69,12 @@ export async function POST(request: Request, context: { params: Promise<{ tenant
   if (!(PLIVO_CALLBACK_ACTIONS as readonly string[]).includes(action)) return new Response("Not found", { status: 404 });
   if (!TENANT_ID.test(tenantId)) return forbidden();
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) return new Response("Payload too large", { status: 413 });
+  // Plivo has no signed-in user: the address names the workspace, and the signature is checked with that workspace's
+  // own token before anything is changed. What runs after the answer (later) stays in the same workspace.
+  return runInWorkspace(tenantId, () => plivoCallback(request, tenantId, action));
+}
+
+async function plivoCallback(request: Request, tenantId: string, action: string) {
   try {
     const body = await request.text();
     if (Buffer.byteLength(body) > MAX_BODY_BYTES) return new Response("Payload too large", { status: 413 });

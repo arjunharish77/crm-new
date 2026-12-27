@@ -26,7 +26,7 @@ export const DATE_HELP = "a date (2026-12-26), or @today, @yesterday, @this_week
 
 const OPERATORS = [
   "equals", "not_equals", "in", "not_in", "contains", "not_contains", "starts_with", "ends_with", "is_empty", "is_not_empty",
-  "before", "after", "between", "greater_than", "less_than", "greater_than_or_equal", "less_than_or_equal", "includes_any", "includes_all",
+  "before", "after", "between", "in_last_days", "not_in_last_days", "greater_than", "less_than", "greater_than_or_equal", "less_than_or_equal", "includes_any", "includes_all",
 ] as const;
 
 const scalar = z.union([z.string().max(200), z.number(), z.boolean()]);
@@ -34,7 +34,7 @@ export const filtersInput = {
   filters: z.array(z.strictObject({
     field: z.string().regex(/^[A-Za-z0-9_.-]{1,120}$/),
     operator: z.enum(OPERATORS).default("equals"),
-    value: z.union([scalar, z.array(scalar).max(100)]).optional().describe(`Leave out for is_empty and is_not_empty. Dates: ${DATE_HELP}. People: "@me", "@myteam" or a user's id.`),
+    value: z.union([scalar, z.array(scalar).max(100)]).optional().describe(`Leave out for is_empty and is_not_empty. Dates: ${DATE_HELP}. in_last_days and not_in_last_days take a number of days; not_in_last_days also finds records with no date. People: "@me", "@myteam" or a user's id.`),
   })).max(20).optional().describe("Conditions on the record's fields; describe_fields lists them"),
   match: z.enum(["all", "any"]).default("all").describe("Whether every condition must be true, or any of them"),
 };

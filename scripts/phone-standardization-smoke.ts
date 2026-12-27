@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
 import { createLeadForTenant, updateLeadForTenant, previewImportForTenant, processImportJob } from "../src/lib/server/crm";
 import { createFormForTenant, submitPublicForm, getPublicForm, updateFormForTenant } from "../src/lib/repositories/forms-postgres";
-import { suppressPhoneNumberForTenant, isPhoneSuppressed } from "../src/lib/server/communications";
+import { blockNumber } from "../src/lib/server/blocked-numbers";
+import { isPhoneSuppressed } from "../src/lib/server/communications";
 import { getInboundCallerContextForTenant } from "../src/lib/server/inbound-caller-context";
 import { createExternalIntegrationForTenant, previewExternalIntegrationPush } from "../src/lib/repositories/external-integrations-postgres";
 import { createTenantScopedUser } from "../src/lib/repositories/auth-admin-postgres";
@@ -53,7 +54,7 @@ async function main() {
     const usa = await createLeadForTenant(actors[0], { name: "US international", phone: "+1-2025550123" });
     equal((await getInboundCallerContextForTenant(actors[0], "+1 202 555 0123")).leadMatches.map(row => row.id), [usa.id]);
     equal((await getInboundCallerContextForTenant(actors[0], "+91 20 2555 0123")).leadMatches.map(row => row.id), [india.id]);
-    await suppressPhoneNumberForTenant(actors[0], "+91 - 98765 43210");
+    await blockNumber(actors[0], "PHONE", { number: "+91 - 98765 43210" });
     equal(await isPhoneSuppressed(actors[0].tenantId, "+919876543210"), true);
     equal(await isPhoneSuppressed(actors[0].tenantId, "9876543210"), true);
     equal(await isPhoneSuppressed(actors[1].tenantId, "+919876543210"), false);

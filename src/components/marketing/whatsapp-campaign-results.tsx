@@ -15,14 +15,14 @@ import { useAbortableRequest, isAbortError } from "@/hooks/use-abortable-request
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { formatCount } from "@/lib/display/format";
-import { RECIPIENT_FILTER_LABELS, type CampaignResults, type RecipientFilter } from "@/lib/whatsapp/campaigns";
+import { RECIPIENT_FILTER_LABELS, recordWord, type CampaignRecords, type CampaignResults, type RecipientFilter } from "@/lib/whatsapp/campaigns";
 
 // The results of a WhatsApp campaign sent through the workspace's own account (owner decision W11): the
 // figures, read from the campaign's chat messages as Meta reports on them, the reasons grouped in plain
-// words, and the recipients a page at a time with a link to each lead.
+// words, and the recipients a page at a time with a link to each lead or opportunity.
 
 type Recipient = {
-    id: string; leadId: string | null; name: string; phone: string | null; phoneHidden: boolean; label: string; tone: "neutral" | "info" | "success" | "warning" | "danger"; note: string | null;
+    id: string; leadId: string | null; opportunityId?: string | null; name: string; /** The opportunity's title. */ title?: string | null; phone: string | null; phoneHidden: boolean; label: string; tone: "neutral" | "info" | "success" | "warning" | "danger"; note: string | null;
     replied: boolean; sentAt: string | null; deliveredAt: string | null; readAt: string | null;
 };
 type RecipientPage = { total: number; page: number; pageSize: number; recipients: Recipient[] };
@@ -41,7 +41,7 @@ function Reasons({ title, reasons }: { title: string; reasons: Array<{ reason: s
     );
 }
 
-export function WhatsAppCampaignResults({ campaignId, results, refreshKey }: { campaignId: string; results: CampaignResults; /** Changes when the campaign was read again: the list follows. */ refreshKey: unknown }) {
+export function WhatsAppCampaignResults({ campaignId, records, results, refreshKey }: { campaignId: string; /** What the campaign goes to. */ records: CampaignRecords; results: CampaignResults; /** Changes when the campaign was read again: the list follows. */ refreshKey: unknown }) {
     const [filter, setFilter] = useState<RecipientFilter>("ALL");
     const [page, setPage] = useState(1);
     const [data, setData] = useState<RecipientPage | null>(null);
@@ -71,6 +71,8 @@ export function WhatsAppCampaignResults({ campaignId, results, refreshKey }: { c
         NOT_DELIVERED: results.notDelivered + results.notConfirmed, LEFT_OUT: results.leftOut,
     };
     const quickFilters = (Object.keys(RECIPIENT_FILTER_LABELS) as RecipientFilter[]).filter((value) => value === "ALL" || value === filter || counts[value] > 0).map((value) => ({ value, label: RECIPIENT_FILTER_LABELS[value], count: counts[value] }));
+    const recordName = records === "OPPORTUNITIES" ? "Opportunity" : "Lead";
+    const hrefOf = (recipient: Recipient) => (recipient.opportunityId ? `/dashboard/opportunities/${encodeURIComponent(recipient.opportunityId)}` : recipient.leadId ? `/dashboard/leads/${encodeURIComponent(recipient.leadId)}` : null);
     const total = data?.total ?? 0;
     const range = pageRange(total, PAGE_SIZE, page - 1);
     const paging = { ...range, previous: () => setPage((current) => Math.max(1, current - 1)), next: () => setPage((current) => current + 1) };
@@ -83,10 +85,10 @@ export function WhatsAppCampaignResults({ campaignId, results, refreshKey }: { c
             {results.notDeliveredReasons.length || results.leftOutReasons.length ? (
                 <div className="grid gap-4 rounded-xl border bg-card p-4 md:grid-cols-2">
                     <Reasons title="Why some were not delivered" reasons={results.notDeliveredReasons} />
-                    <Reasons title="Why some leads were left out" reasons={results.leftOutReasons} />
+                    <Reasons title={`Why some ${recordWord(records, false)} were left out`} reasons={results.leftOutReasons} />
                 </div>
             ) : null}
-            <Section title="Recipients" description="Sent, delivered and read follow what WhatsApp reports. Replied means the lead wrote back in the week after.">
+            <Section title="Recipients" description="Sent, delivered and read follow what WhatsApp reports. Replied means the person wrote back in the week after.">
                 <ListToolbar quickFilters={quickFilters} quickFilter={filter} onQuickFilterChange={(value) => { setFilter(value); setPage(1); }} />
                 {failed ? <ErrorState title="Can't load the recipients" description="Check your connection and try again." onRetry={load} />
                     : !data ? <Skeleton className="h-64 rounded-xl" />
@@ -95,20 +97,23 @@ export function WhatsAppCampaignResults({ campaignId, results, refreshKey }: { c
                                 <div className="overflow-hidden rounded-xl border bg-card">
                                     <Table data-phone-cards>
                                         <TableHeader>
-                                            <TableRow><TableHead>Lead</TableHead><TableHead>Phone</TableHead><TableHead>Status</TableHead><TableHead>Sent</TableHead><TableHead>Delivered</TableHead><TableHead>Read</TableHead></TableRow>
+                                            <TableRow><TableHead>{recordName}</TableHead><TableHead>Phone</TableHead><TableHead>Status</TableHead><TableHead>Sent</TableHead><TableHead>Delivered</TableHead><TableHead>Read</TableHead></TableRow>
                                         </TableHeader>
                                         <TableBody autoPage={false}>
-                                            {data.recipients.map((recipient) => (
+                                            {data.recipients.map((recipient) => { const href = hrefOf(recipient); return (
                                                 <TableRow key={recipient.id}>
-                                                    <TableCell data-label="Lead" className="max-w-64">
-                                                        <span className="flex min-w-0 items-center gap-1.5">
-                                                            {recipient.leadId ? <Link href={`/dashboard/leads/${encodeURIComponent(recipient.leadId)}`} className="min-w-0 truncate rounded-sm font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title={recipient.name}>{recipient.name}</Link>
-                                                                : <span className="min-w-0 truncate text-muted-foreground" title={recipient.name}>{recipient.name}</span>}
-                                                            {recipient.replied ? <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground"><MessageCircleReply className="size-3.5" aria-hidden />Replied</span> : null}
-                                                        </span>
+                                                    <TableCell data-label={recordName} className="md:max-w-64">
+                                                        <div className="min-w-0 max-md:text-right">
+                                                            <span className="flex min-w-0 items-center gap-1.5 max-md:justify-end">
+                                                                {href ? <Link href={href} className="min-w-0 truncate rounded-sm font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title={recipient.name}>{recipient.name}</Link>
+                                                                    : <span className="min-w-0 truncate text-muted-foreground" title={recipient.name}>{recipient.name}</span>}
+                                                                {recipient.replied ? <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground"><MessageCircleReply className="size-3.5" aria-hidden />Replied</span> : null}
+                                                            </span>
+                                                            {recipient.title ? <span className="block min-w-0 truncate text-xs text-muted-foreground" title={recipient.title}>{recipient.title}</span> : null}
+                                                        </div>
                                                     </TableCell>
                                                     <TableCell data-label="Phone" className="whitespace-nowrap tabular-nums">{recipient.phone ?? (recipient.phoneHidden ? <span className="text-muted-foreground">Hidden</span> : "—")}</TableCell>
-                                                    <TableCell data-label="Status" className="max-w-80">
+                                                    <TableCell data-label="Status" className="md:max-w-80">
                                                         <span className="flex min-w-0 items-center gap-2">
                                                             <StatusBadge tone={recipient.tone} label={recipient.label} className="shrink-0" />
                                                             {recipient.note ? <span className="min-w-0 truncate text-xs text-muted-foreground" title={recipient.note}>{recipient.note}</span> : null}
@@ -118,7 +123,7 @@ export function WhatsAppCampaignResults({ campaignId, results, refreshKey }: { c
                                                     <TableCell data-label="Delivered" className="whitespace-nowrap">{recipient.deliveredAt ? formatWorkspaceDateTime(recipient.deliveredAt) : "—"}</TableCell>
                                                     <TableCell data-label="Read" className="whitespace-nowrap">{recipient.readAt ? formatWorkspaceDateTime(recipient.readAt) : "—"}</TableCell>
                                                 </TableRow>
-                                            ))}
+                                            ); })}
                                         </TableBody>
                                     </Table>
                                 </div>

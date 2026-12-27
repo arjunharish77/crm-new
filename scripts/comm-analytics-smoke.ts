@@ -466,6 +466,14 @@ async function serviceChecks(db: Client, mode: "owner" | "restricted") {
   await rollups.processDirtyBuckets({});
   assert.deepEqual(await snapshot(), baseline, `${label}: replays and re-marks change nothing (idempotent)`);
 
+  // Every message changed at one moment (one statement), more than fit in a batch: the job still gets past them.
+  await db.query(`update "CommunicationOutbox" set "updatedAt" = date_trunc('milliseconds', clock_timestamp()) + interval '321 microseconds' where "tenantId" = $1`, [w.a]);
+  let rounds = 0;
+  while ((await rollups.markChangedMessages({ limit: 2 })).scanned === 2) assert.ok(++rounds < 20, `${label}: the job reads the same messages for ever`);
+  assert.ok(rounds >= 3, `${label}: several batches were needed`);
+  await rollups.processDirtyBuckets({});
+  assert.deepEqual(await snapshot(), baseline, `${label}: and the numbers stay the same`);
+
   // Backfill: wipe the workspace's rollups and dimension snapshots, rebuild.
   await db.query(`delete from "CommunicationRollupHourly" where "tenantId" = $1`, [w.a]);
   await db.query(`delete from "CommunicationRollupDaily" where "tenantId" = $1`, [w.a]);

@@ -10,9 +10,11 @@ import { ErrorState } from "@/components/common/error-state";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
+import { CLOSED_LEAD, CLOSED_OPPORTUNITY } from "@/lib/closed-links";
 import { toast } from "sonner";
 import { PhoneCall, SkipForward } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { campaignRecordHref } from "@/lib/call-campaign-link";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -25,14 +27,18 @@ type CampaignRecord = {
     id: string;
     name?: string;
     title?: string;
+    leadName?: string | null;
     phone?: string | null;
     phoneHidden?: boolean;
     lead?: { phone?: string | null; phoneHidden?: boolean };
+    /** An opportunity whose lead this person can't open: it is called without showing the number. */
+    closedLead?: { canBeCalled: boolean };
 };
 
 type NextCall = {
     member: { id: string; leadId: string | null; opportunityId: string | null; attempts: number };
-    record: CampaignRecord;
+    /** null: a lead or opportunity this person can't open; it is called without showing the number. */
+    record: CampaignRecord | null;
 } | null;
 
 function CallCampaignWorkspacePageContent() {
@@ -80,12 +86,8 @@ function CallCampaignWorkspacePageContent() {
         call(phone, { leadId: current.member.leadId ?? undefined, opportunityId: current.member.opportunityId ?? undefined, label: current.record?.name || current.record?.title || null, track: false });
     };
 
-    const recordLabel = current?.record?.name || current?.record?.title || "Unknown record";
-    const recordHref = current?.member.leadId
-        ? `/dashboard/leads/${current.member.leadId}`
-        : current?.member.opportunityId
-            ? `/dashboard/opportunities/${current.member.opportunityId}`
-            : null;
+    const recordLabel = current?.record?.name || current?.record?.leadName || current?.record?.title || (current?.member.leadId ? CLOSED_LEAD : CLOSED_OPPORTUNITY);
+    const recordHref = current ? campaignRecordHref(campaignId, current.member) : null;
 
     return (
         <div className={cn(PAGE_NARROW, "space-y-4")}>
@@ -122,7 +124,7 @@ function CallCampaignWorkspacePageContent() {
                         )}
                         <Badge variant="outline">Attempt {current.member.attempts}</Badge>
                     </div>
-                    <p className="text-sm text-muted-foreground">{(current.record?.phone || current.record?.lead?.phone) ? <PhoneText value={current.record?.phone || current.record?.lead?.phone} /> : (current.record?.phoneHidden || current.record?.lead?.phoneHidden) ? "Phone number hidden" : "No phone on record"}</p>
+                    <p className="text-sm text-muted-foreground">{(current.record?.phone || current.record?.lead?.phone) ? <PhoneText value={current.record?.phone || current.record?.lead?.phone} /> : (!current.record || current.record.phoneHidden || current.record.lead?.phoneHidden || current.record.closedLead?.canBeCalled) ? "Phone number hidden" : "No phone on record"}</p>
                     <div className="mt-3 flex flex-wrap gap-2">
                         <Button disabled={calling} onClick={placeCall}>
                             <PhoneCall className="size-4" />

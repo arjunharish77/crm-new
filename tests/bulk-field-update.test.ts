@@ -183,8 +183,8 @@ describe("where it is wired", () => {
     const source = read("src/lib/server/bulk-field-update.ts");
     expect(source).toMatch(/updateLeadForTenant\(user as never, id, payload, options\)/);
     expect(source).toMatch(/updateOpportunityForTenant\(user as never, id, payload, options\)/);
-    // Held to answer 32 (a parent dropdown changed alone), and quiet only when the run is.
-    expect(source).toMatch(/const options = \{ holdPairs: true, \.\.\.\(quiet \? \{ quiet: true \} : \{\}\) \}/);
+    // Held to answer 32 (a parent dropdown changed alone) and, for a stage, to its rules; quiet only when the run is.
+    expect(source).toMatch(/const options = \{ holdPairs: true, \.\.\.\(quiet \? \{ quiet: true \} : \{\}\), \.\.\.\(undo \|\| ref\.input !== "STAGE" \? \{\} : \{ stageRules: true \}\) \}/);
     expect(source).not.toMatch(/update "(Lead|Opportunity)"|insert into "CustomFieldValue"|delete from/i);
   });
 });
@@ -200,9 +200,9 @@ describe("a dropdown other dropdowns depend on (owner's answer 32)", () => {
   });
   it("the preview looks for it on every record, an emptied parent included, and the update is asked to hold the pair", () => {
     const source = read("src/lib/server/bulk-field-update.ts");
-    expect(source).toMatch(/ruleProblem: change && open \? await types\.ruleProblem/);
+    expect(source).toMatch(/ruleProblem: change && open \? stageProblem\(row\) \?\? await types\.ruleProblem/);
     expect(source).toMatch(/leftBehindChoices\(\{ fields: type\.fields, next: \{ \[name\]: blank\(value\) \? null : value \}/);
-    expect(source).toMatch(/error\.leftBehind\.length \? "CHILD_LEFT_BEHIND" : "FIELD_RULE"/);
+    expect(source).toMatch(/error\.leftBehind\.length \? "CHILD_LEFT_BEHIND" : ref\.input === "STAGE" \? "STAGE_FIELDS" : "FIELD_RULE"/);
   });
 });
 

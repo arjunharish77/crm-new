@@ -149,6 +149,7 @@ export function CustomReportBuilder({ selectedReport, reportId: routeReportId }:
     const [preview, setPreview] = useState<ReportRowsResult | null>(null);
     const [running, setRunning] = useState(false);
     const [previewError, setPreviewError] = useState<string | null>(null);
+    const [previewClosed, setPreviewClosed] = useState(false);
     // The settings the shown rows came from; other settings load them again.
     const [previewKey, setPreviewKey] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
@@ -318,29 +319,31 @@ export function CustomReportBuilder({ selectedReport, reportId: routeReportId }:
         setFields((current) => [...current, { object, field, label: fieldRefLabel({ object, field }) }]);
     };
 
+    // Someone who can only view the report isn't sent its filters, so the server runs the saved one for them.
+    const request = JSON.stringify(viewOnly ? { reportId: editingReportId } : definition);
     const runPreview = async () => {
-        const key = JSON.stringify(definition);
         setTab("preview");
-        setPreviewKey(key);
+        setPreviewKey(request);
         setRunning(true);
         setPreviewError(null);
+        setPreviewClosed(false);
         try {
-            const result = await apiFetch<ReportRowsResult>("/reports/query", { method: "POST", body: JSON.stringify(definition) });
+            const result = await apiFetch<ReportRowsResult>("/reports/query", { method: "POST", body: request });
             setPreview(result);
         } catch (error: any) {
             setPreviewError(error?.message || "The rows could not be loaded.");
+            setPreviewClosed(error?.status === 403);
         } finally {
             setRunning(false);
         }
     };
 
     // The rows are up to date whenever they are on screen.
-    const definitionKey = JSON.stringify(definition);
     const readyToRun = tab === "preview" && !loadingCatalog && routeLoad === "done" && (!routeReportId || !!editingReportId) && fields.length > 0;
     useEffect(() => {
-        if (readyToRun && !running && definitionKey !== previewKey) void runPreview();
+        if (readyToRun && !running && request !== previewKey) void runPreview();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [readyToRun, running, definitionKey, previewKey]);
+    }, [readyToRun, running, request, previewKey]);
 
     const draftKey = JSON.stringify({ definition, name: name.trim(), shared: sharedWithEveryone });
     const hasUnsavedDraft = savedDraftKey !== null && savedDraftKey !== draftKey;
@@ -480,7 +483,7 @@ export function CustomReportBuilder({ selectedReport, reportId: routeReportId }:
                     {!viewOnly && editingReportId && (hasUnsavedDraft || saveError) ? <Button variant="outline" onClick={saveReport} disabled={saving || !!missing}>{saving ? "Saving…" : "Save draft"}</Button> : null}
                     {/* The same governed export as the Saved reports list (export rules, approval, audit,
                         rate limit). It exports the published version. */}
-                    {live && mayExportReport(user, { config: { queryDefinition: reportState.published } }) ? <QueueExportButton moduleName="REPORTS" filters={{ reportKind: "CUSTOM", customReportId: editingReportId }} label={reportState.hasDraft || hasUnsavedDraft ? "Export published version" : "Export"} /> : null}
+                    {live && !previewClosed && mayExportReport(user, { config: { queryDefinition: reportState.published } }) ? <QueueExportButton moduleName="REPORTS" filters={{ reportKind: "CUSTOM", customReportId: editingReportId }} label={reportState.hasDraft || hasUnsavedDraft ? "Export published version" : "Export"} /> : null}
                 </>}
                 menuItems={[
                     ...(live && !viewOnly ? [{ label: "Version history", onSelect: () => setHistoryOpen(true) }] : []),
@@ -597,7 +600,7 @@ export function CustomReportBuilder({ selectedReport, reportId: routeReportId }:
 
                 <TabsContent value="preview">
                     {fields.length === 0 ? <EmptyState title="No columns yet" description="Add a column to see rows." />
-                        : previewError ? <ErrorState description={previewError} onRetry={runPreview} />
+                        : previewError ? <ErrorState kind={previewClosed ? "permission" : "error"} description={previewError} onRetry={previewClosed ? undefined : runPreview} />
                             : running || !preview ? <Skeleton className="h-60 rounded-xl" />
                                 : preview.rows.length === 0 ? <EmptyState kind="no-match" title="No matching records" description="Try fewer filters." />
                                     : <ReportRows result={preview} title={name.trim() || "Report rows"} action={<Button variant="ghost" size="sm" onClick={runPreview}><Play className="size-4" />Run again</Button>} />}
@@ -617,5 +620,6 @@ function orderDirections(field: string) {
 function smartViewModuleForReportRoot(root: ReportRoot) {
     if (root === "lead") return "LEADS";
     if (root === "opportunity") return "OPPORTUNITIES";
+    if (root === "target") return null; // there are no views of them
     return "ACTIVITIES";
 }

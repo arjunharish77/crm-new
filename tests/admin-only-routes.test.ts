@@ -10,12 +10,12 @@ const ADMIN_ONLY: Record<string, string[]> = {
   "teams": ["POST"], "teams/[id]": ["PATCH", "DELETE"], "teams/[id]/members": ["POST"], "teams/[id]/members/[userId]": ["DELETE"],
   "sales-groups": ["POST"], "sales-groups/[id]": ["PATCH", "DELETE"], "sales-groups/[id]/members": ["POST"], "sales-groups/[id]/members/[userId]": ["DELETE"],
   "activity-types": ["POST"], "activity-types/[id]": ["PATCH", "DELETE"],
-  "custom-fields": ["POST"], "custom-fields/[id]": ["PATCH", "DELETE"],
+  "custom-fields": ["POST"], "custom-fields/[id]": ["PATCH", "DELETE"], "custom-fields/[id]/usage": ["GET"],
   "type-custom-fields": ["POST"], "type-custom-fields/[id]": ["PATCH", "DELETE"], "type-custom-fields/reorder/[id]": ["PUT"],
   "lead-scoring/rules": ["POST"], "lead-scoring/rules/[id]": ["PATCH", "DELETE"], "lead-scoring/recompute-all": ["POST"],
-  "integrations/csv/jobs": ["POST"], "integrations/csv/jobs/[id]/approve": ["POST"], "integrations/csv/jobs/[id]/reject": ["POST"], "integrations/csv/jobs/[id]/cancel": ["POST"],
+  "integrations/csv/jobs": ["POST"], "integrations/csv/jobs/[id]/approve": ["POST"], "integrations/csv/jobs/[id]/reject": ["POST"], "integrations/csv/jobs/[id]/cancel": ["POST"], "integrations/csv/jobs/[id]/undo": ["GET", "POST"],
   "integrations/csv/preview": ["POST"], "integrations/csv/templates": ["POST"], "integrations/csv/templates/[id]": ["DELETE"],
-  "integrations/telephony/suppress": ["POST"], "integrations/telephony/suppress/[id]": ["DELETE"],
+  "communications/blocked-numbers": ["POST"], "communications/blocked-numbers/[id]/lift": ["POST"],
   "exports/[id]/approve": ["POST"], "exports/[id]/reject": ["POST"], "exports/sensitive-fields": ["POST"], "exports/sensitive-fields/[id]": ["DELETE"],
   "automation-v2/process-due": ["POST"],
   "opportunity-types/[id]/stages": ["GET", "POST"], "opportunity-types/[id]/stages/[stageId]": ["PATCH", "DELETE"], "opportunity-types/[id]/stages/reorder": ["PUT"],
@@ -31,6 +31,10 @@ const ADMIN_ONLY: Record<string, string[]> = {
   "settings/general": ["PATCH"],
   "catalog/[entity]": ["POST"], "catalog/[entity]/[id]": ["PATCH", "DELETE"],
   "catalog/programs": ["POST"], "catalog/programs/[id]": ["PATCH", "DELETE"],
+  // Read only by Settings › Integrations › Connection health (27 Dec 2026): it answered anyone who was signed in.
+  "settings/integrations/health": ["GET"],
+  // Names everything set up with a team, a playbook, an app … (27 Dec 2026).
+  "settings/used-by": ["GET"],
   "lead-scoring/self-learning/settings": ["PUT"], "lead-scoring/self-learning/feature-catalog": ["PUT", "POST"],
 };
 

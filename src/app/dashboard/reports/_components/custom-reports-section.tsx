@@ -194,19 +194,19 @@ export const mayExportReport = (user: unknown, report: any) => {
 
 function ReportPreviewDialog({ report, onClose }: { report: any; onClose: () => void }) {
     const [result, setResult] = useState<ReportRowsResult | null>(null);
-    const [error, setError] = useState<string | null>(null);
+    const [error, setError] = useState<{ text: string; closed: boolean } | null>(null);
     const [attempt, setAttempt] = useState(0);
     useEffect(() => {
         let current = true;
-        apiFetch<ReportRowsResult>("/reports/query", { method: "POST", body: JSON.stringify({ ...previewDefinition(report), limit: PREVIEW_ROWS }) })
+        apiFetch<ReportRowsResult>("/reports/query", { method: "POST", body: JSON.stringify({ ...(Number(report.currentVersion ?? 0) > 0 ? { reportId: report.id } : previewDefinition(report)), limit: PREVIEW_ROWS }) })
             .then((data) => { if (current) setResult(data); })
-            .catch((failure: any) => { if (current) setError(failure?.message || "The rows could not be loaded."); });
+            .catch((failure: any) => { if (current) setError({ text: failure?.message || "The rows could not be loaded.", closed: failure?.status === 403 }); });
         return () => { current = false; };
     }, [report, attempt]);
     return (
         <StandardDialog open onClose={onClose} title={report.name} maxWidth="md" subtitle={`${savedReportRecords(report)}. The first ${PREVIEW_ROWS} rows.`}
             actions={<><Button variant="ghost" onClick={onClose}>Close</Button><Button asChild><Link href={`/dashboard/reports/custom/${report.id}`}>Open report</Link></Button></>}>
-            {error ? <ErrorState description={error} onRetry={() => { setError(null); setAttempt((value) => value + 1); }} />
+            {error ? <ErrorState kind={error.closed ? "permission" : "error"} description={error.text} onRetry={error.closed ? undefined : () => { setError(null); setAttempt((value) => value + 1); }} />
                 : !result ? <Skeleton className="h-60 rounded-xl" />
                     : result.rows.length === 0 ? <EmptyState variant="inline" title="No matching records" />
                         : <ReportRows result={result} title={report.name} />}

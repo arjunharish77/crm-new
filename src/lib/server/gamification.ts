@@ -2,8 +2,10 @@ import { archiveItemForTenant } from "@/lib/server/archive-items";
 import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/entitlements";
 import { randomUUID } from "crypto";
 import { createAuditLog, automationConditionMatches } from "@/lib/server/crm";
+import { conditionTimeZone } from "@/lib/server/date-format";
 import { userMatchesTargetingConfig, type ParticipantConfig } from "@/lib/server/partner-access";
 import { query, queryOne, jsonbParam, type Queryable } from "@/lib/db/query";
+import { withTransaction } from "@/lib/db/transaction";
 import { bestEffort } from "@/lib/db/transaction-safety";
 import { createUserNotification } from "@/lib/server/notifications";
 import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
@@ -321,10 +323,11 @@ export async function resolveMatchingGamificationRules(
      where "tenantId" = $1 and "triggerEventType" = $2 and "isActive" = true and "deletedAt" is null`,
     [tenantId, params.triggerEventType],
   );
+  const timeZone = await conditionTimeZone(tenantId, rules.map((rule: any) => rule.conditions));
   return rules.filter(
     (rule: any) =>
       ruleMatchesAudience(rule, params.isPartnerUser) &&
-      automationConditionMatches(params.record, (rule.conditions ?? {}) as Record<string, unknown>)
+      automationConditionMatches(params.record, (rule.conditions ?? {}) as Record<string, unknown>, timeZone)
   );
 }
 
@@ -617,9 +620,24 @@ export async function listGamificationPointsLedgerForUser(user: TenantUser, targ
   );
 }
 
+/**
+ * What a person has, and what of it they can redeem. Points a target gave are theirs at once but can be redeemed
+ * only when its week or month has closed, as they go again if the number drops before that (owner, 27 Dec 2026).
+ */
+export async function getPointsSummaryForUser(user: TenantUser, targetUserId: string, client?: Queryable): Promise<{ balance: number; redeemable: number; waiting: number }> {
+  if (!user.tenantId) return { balance: 0, redeemable: 0, waiting: 0 };
+  const row = await queryOne<{ balance: number; waiting: number }>(
+    `select coalesce(sum(l.points), 0)::int as balance, coalesce(sum(l.points) filter (where g.id is not null), 0)::int as waiting
+       from "GamificationPointsLedger" l
+       left join "TargetRewardGiven" g on l."sourceEntityType" = 'TARGET_STEP' and g.id = l."sourceEntityId" and g."tenantId" = l."tenantId" and g."releasedAt" is null
+      where l."tenantId" = $1 and l."userId" = $2`, [user.tenantId, targetUserId], client);
+  const balance = Number(row?.balance ?? 0);
+  const waiting = Number(row?.waiting ?? 0);
+  return { balance, waiting, redeemable: Math.max(0, balance - waiting) };
+}
+
 export async function getPointsBalanceForUser(user: TenantUser, targetUserId: string) {
-  const entries = await listGamificationPointsLedgerForUser(user, targetUserId);
-  return entries.reduce((sum: number, entry: any) => sum + entry.points, 0);
+  return (await getPointsSummaryForUser(user, targetUserId)).balance;
 }
 
 function normalizeCatalogItem(item: any, index: number): RedemptionCatalogItem | null {
@@ -693,46 +711,51 @@ export async function requestGamificationRedemption(user: TenantUser, input: Gam
   if (!(await isUserIncludedInGamification(user, user.id))) throw new Error("USER_NOT_IN_GAMIFICATION_PARTICIPANTS");
 
   const catalogItem = await resolveRedemptionCatalogItem(user, input);
-  const balance = await getPointsBalanceForUser(user, user.id);
-  if (balance < catalogItem.pointsCost) throw new Error("INSUFFICIENT_POINTS");
-
   const now = new Date().toISOString();
-  const redemption = await queryOne<any>(
-    `insert into "GamificationRedemption"
-      (id, "tenantId", "userId", "redemptionType", "pointsRedeemed", "monetaryAmount",
-       "thirdPartyProvider", "thirdPartyReference", status, "catalogItemKey", "rewardName",
-       notes, "createdAt", "updatedAt")
-     values ($1, $2, $3, $4, $5, $6, $7, null, 'REQUESTED', $8, $9, $10, $11, $11)
-     returning id, "tenantId", "userId", "redemptionType", "pointsRedeemed", "monetaryAmount",
-               "thirdPartyProvider", "thirdPartyReference", status, "catalogItemKey", "rewardName",
-               notes, "failureReason", "reviewedBy", "reviewedAt", "createdAt", "updatedAt"`,
-    [
-      randomUUID(),
-      user.tenantId,
-      user.id,
-      catalogItem.rewardType,
-      catalogItem.pointsCost,
-      catalogItem.monetaryAmount ?? input.monetaryAmount ?? null,
-      catalogItem.thirdPartyProvider ?? input.thirdPartyProvider ?? null,
-      catalogItem.key ?? null,
-      catalogItem.name,
-      input.notes || null,
-      now,
-    ],
-  );
-  if (!redemption) throw new Error("GAMIFICATION_REDEMPTION_INSERT_FAILED");
+  // Checked and spent in one go, one request at a time per person: two at once could spend the same points twice.
+  return withTransaction(user as any, async (tx) => {
+    await tx.query("select pg_advisory_xact_lock(hashtext($1))", [`redeem:${user.tenantId}:${user.id}`]);
+    const { redeemable, waiting } = await getPointsSummaryForUser(user, user.id, tx);
+    if (redeemable < catalogItem.pointsCost) throw new Error(redeemable + waiting >= catalogItem.pointsCost ? "POINTS_WAITING_FOR_TARGET" : "INSUFFICIENT_POINTS");
 
-  await writeGamificationPointsLedgerEntry(user, {
-    userId: user.id,
-    points: -catalogItem.pointsCost,
-    entryType: "REDEEMED",
-    sourceEntityType: "GAMIFICATION_REDEMPTION",
-    sourceEntityId: redemption.id,
-    redemptionId: redemption.id,
+    const redemption = await queryOne<any>(
+      `insert into "GamificationRedemption"
+        (id, "tenantId", "userId", "redemptionType", "pointsRedeemed", "monetaryAmount",
+         "thirdPartyProvider", "thirdPartyReference", status, "catalogItemKey", "rewardName",
+         notes, "createdAt", "updatedAt")
+       values ($1, $2, $3, $4, $5, $6, $7, null, 'REQUESTED', $8, $9, $10, $11, $11)
+       returning id, "tenantId", "userId", "redemptionType", "pointsRedeemed", "monetaryAmount",
+                 "thirdPartyProvider", "thirdPartyReference", status, "catalogItemKey", "rewardName",
+                 notes, "failureReason", "reviewedBy", "reviewedAt", "createdAt", "updatedAt"`,
+      [
+        randomUUID(),
+        user.tenantId,
+        user.id,
+        catalogItem.rewardType,
+        catalogItem.pointsCost,
+        catalogItem.monetaryAmount ?? input.monetaryAmount ?? null,
+        catalogItem.thirdPartyProvider ?? input.thirdPartyProvider ?? null,
+        catalogItem.key ?? null,
+        catalogItem.name,
+        input.notes || null,
+        now,
+      ],
+      tx,
+    );
+    if (!redemption) throw new Error("GAMIFICATION_REDEMPTION_INSERT_FAILED");
+
+    await writeGamificationPointsLedgerEntry(user, {
+      userId: user.id,
+      points: -catalogItem.pointsCost,
+      entryType: "REDEEMED",
+      sourceEntityType: "GAMIFICATION_REDEMPTION",
+      sourceEntityId: redemption.id,
+      redemptionId: redemption.id,
+    }, tx);
+
+    await createAuditLog(user as any, "CREATE", "GAMIFICATION_REDEMPTION", redemption.id, null, redemption, null, tx);
+    return redemption;
   });
-
-  await createAuditLog(user as any, "CREATE", "GAMIFICATION_REDEMPTION", redemption.id, null, redemption, null);
-  return redemption;
 }
 
 export async function updateGamificationRedemptionStatus(

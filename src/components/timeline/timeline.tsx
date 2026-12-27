@@ -7,6 +7,7 @@ import { NamedIcon } from "@/components/common/named-icon";
 import { formatWorkspaceDate, formatWorkspaceDateTime, formatWorkspaceRelativeTime, formatWorkspaceTime, parseWorkspaceDate } from "@/lib/date-format";
 import { cn } from "@/lib/utils";
 import { statusDisplay } from "@/lib/display/status";
+import { personName } from "@/lib/person-name";
 
 export type TimelineNote = { id: string; content: string; createdAt: string; author?: { name?: string | null; email?: string | null } | null };
 
@@ -154,7 +155,7 @@ export function Timeline({ activities, notes = [], context, emptyMessage = "Call
                                         <span className="text-xs tabular-nums text-muted-foreground" title={formatWorkspaceDateTime(item.at)}>{formatWorkspaceTime(item.at)}</span>
                                     </div>
                                     <p className="whitespace-pre-wrap break-words text-sm">{item.note.content}</p>
-                                    {item.note.author ? <p className="text-xs text-muted-foreground">{item.note.author.name || item.note.author.email}</p> : null}
+                                    {item.note.author ? <p className="text-xs text-muted-foreground">{personName(item.note.author, "Someone")}</p> : null}
                                 </div>
                             </li>
                         ) : (() => {
@@ -195,7 +196,7 @@ export function Timeline({ activities, notes = [], context, emptyMessage = "Call
                                             </div>
                                             {activity.notes ? <p className="whitespace-pre-wrap break-words text-sm">{activity.notes}</p> : null}
                                             <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
-                                                {activity.user ? <span>{activity.user.name || activity.user.email}</span> : null}
+                                                {activity.user ? <span>{personName(activity.user, "Someone")}</span> : null}
                                                 {otherLead ? <span>Lead: {otherLead.name}</span> : null}
                                                 {otherOpportunity ? <span>Opportunity: {otherOpportunity.title}</span> : null}
                                                 {expandedFields.length > 0 || auditEvents.length > 0 ? (
@@ -224,7 +225,7 @@ export function Timeline({ activities, notes = [], context, emptyMessage = "Call
                                                     ) : null}
                                                     {auditEvents.map((event) => (
                                                         <div key={event.id} className="text-xs text-muted-foreground">
-                                                            <span className="font-medium text-foreground">Changed by {event.user?.name || event.user?.email || "someone"}</span> · {formatWorkspaceRelativeTime(event.createdAt)}
+                                                            <span className="font-medium text-foreground">Changed by {personName(event.user, "someone")}</span> · {formatWorkspaceRelativeTime(event.createdAt)}
                                                             <ul className="mt-0.5 space-y-0.5">
                                                                 {activityChangedFields(event).map((change) => (
                                                                     <li key={`${event.id}-${change.field}`}>{activityFieldLabel(change.field)}: {formatAuditActivityValue(change.before, change.field, event)} → {formatAuditActivityValue(change.after, change.field, event)}</li>

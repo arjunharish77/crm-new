@@ -1,5 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { matchesCombo, comboLabel, isTypingContext, resolveShortcutMatch, type ShortcutDefinition } from "@/lib/keyboard-shortcuts";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { matchesCombo, comboLabel, isBehindWindow, isTypingContext, resolveShortcutMatch, type ShortcutDefinition } from "@/lib/keyboard-shortcuts";
 
 function fakeEvent(overrides: Partial<{ key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }>) {
   return { key: "", metaKey: false, ctrlKey: false, shiftKey: false, ...overrides } as KeyboardEvent;
@@ -142,5 +142,19 @@ describe("resolveShortcutMatch", () => {
 
   it("returns null for an empty shortcut list", () => {
     expect(resolveShortcutMatch([], fakeEvent({ key: "r" }), false)).toBeNull();
+  });
+});
+
+describe("isBehindWindow", () => {
+  class FakeElement { constructor(private inside: boolean) {} closest() { return this.inside ? this : null; } }
+  const page = (locked: boolean) => { vi.stubGlobal("Element", FakeElement); vi.stubGlobal("document", { body: { hasAttribute: (name: string) => locked && name === "data-scroll-locked" } }); };
+  const at = (inside: boolean) => ({ target: new FakeElement(inside) as unknown as EventTarget });
+  afterAll(() => { vi.unstubAllGlobals(); });
+
+  it("leaves the page's letters alone while a window or menu is open", () => {
+    page(false);
+    expect([isBehindWindow(at(false)), isBehindWindow(at(true)), isBehindWindow({ target: null })]).toEqual([false, true, false]);
+    page(true);
+    expect(isBehindWindow(at(false))).toBe(true);
   });
 });

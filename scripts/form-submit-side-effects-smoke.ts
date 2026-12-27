@@ -17,7 +17,8 @@ import { randomUUID } from "crypto";
 import pg from "pg";
 import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
-import { createFormForTenant, submitPublicForm, updateFormForTenant } from "../src/lib/repositories/forms-postgres";
+import { createFormForTenant, getFormSubmissionsForTenant, submitPublicForm, updateFormForTenant } from "../src/lib/repositories/forms-postgres";
+import { listAttributionTouchesForRecord } from "../src/lib/server/marketing-journeys";
 import { createAutomationForTenant } from "../src/lib/repositories/automations-postgres";
 import { createAssignmentRuleForTenant } from "../src/lib/server/admin-modules";
 
@@ -74,6 +75,8 @@ async function main() {
           { id: "name", type: "TEXT", label: "Name", mapping: "lead.name" },
           { id: "email", type: "EMAIL", label: "Email", mapping: "lead.email" },
           { id: "followup", type: "TEXT", label: "Follow-up", mapping: "task.title", sourceModule: "task" },
+          { id: "due", type: "DATE", label: "When", mapping: "task.dueAt", sourceModule: "task" },
+          { id: "remind", type: "TEXT", label: "Remind", mapping: "task.reminderAt", sourceModule: "task" },
         ],
       },
     });
@@ -84,7 +87,9 @@ async function main() {
         "lead.name": `Applicant ${n}`,
         "lead.email": `applicant${n}.${tenantId.slice(0, 6)}@smoke.invalid`,
         "task.title": `Form follow-up ${n}`,
-        _metadata: { url: "https://crm.example/f/form", referrer: "https://www.college.example/mba?email=someone@smoke.invalid" },
+        "task.dueAt": "2027-03-05",
+        "task.reminderAt": "2027-03-05T10:00",
+        _metadata: { url: "https://crm.example/f/form", referrer: "https://www.college.example/mba?email=someone@smoke.invalid&utm_campaign=june&gclid=click-1" },
       }, { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Mobile/15E148" });
       return { result, ms: Date.now() - started };
     };
@@ -104,13 +109,20 @@ async function main() {
       [tenantId, first.result.leadId],
     )).rows;
     check(runs.length === 1 && runs[0].status === "COMPLETED", "the automation run is recorded as COMPLETED, not FAILED");
+    // 27 Dec 2026: the answers are the workspace's time (India here), whatever zone the server runs in.
+    const when = (await q(`select to_char("dueAt" at time zone 'UTC', 'YYYY-MM-DD HH24:MI') as due, to_char("reminderAt" at time zone 'UTC', 'YYYY-MM-DD HH24:MI') as remind from "Task" where "tenantId" = $1 and title = 'Form follow-up 1'`, [tenantId])).rows[0];
+    check(when.due === "2027-03-05 18:29" && when.remind === "2027-03-05 04:30", `a day alone is due by its end, a time is the workspace's: ${JSON.stringify(when)}`);
     const formTask = (await q(`select "ownerId" from "Task" where "tenantId" = $1 and "leadId" = $2 and title = 'Form follow-up 1'`, [tenantId, first.result.leadId])).rows;
     check(formTask.length === 1 && formTask[0].ownerId === owner1, "the form's own task is owned by the rep assigned in the same transaction");
 
     // The visit: the kind of device and the page, nothing that identifies the person (owner, 23 Dec 2026).
     const kept = (await q(`select "userAgent", referrer, "ipAddress", data::text as data from "FormSubmission" where "leadId" = $1`, [first.result.leadId])).rows;
     check(kept.length === 1 && kept[0].userAgent === "phone" && kept[0].referrer === "college.example/mba" && kept[0].ipAddress === null, "the submission keeps the kind of device and the page without its search part");
-    check(!/_metadata|someone@smoke/.test(kept[0].data), "and the page's own details aren't kept with the answers");
+    const touches = await listAttributionTouchesForRecord(admin as any, "LEAD", first.result.leadId);
+    check(touches.length === 1 && touches[0].source === "google" && touches[0].medium === "cpc" && touches[0].campaign === "june" && touches[0].formName === "Smoke admissions" && touches[0].first === true, "the advert is in the lead's marketing history, with the form's name, as the first one");
+    const listed = (await getFormSubmissionsForTenant(admin as any, form.id, 20, 0)).submissions.find((item: any) => item.leadId === first.result.leadId);
+    check(listed?.cameFrom === "google · cpc · june" && listed?.page === "college.example/mba" && !JSON.stringify(listed).includes("click-1"), "and in the form's submissions, without the click's own id");
+    check(!/_metadata|someone@smoke|click-1/.test(kept[0].data), "and the page's own details aren't kept with the answers");
 
     const second = await submit(2);
     check(second.ms < 10_000, `the second submission finished in ${second.ms} ms`);

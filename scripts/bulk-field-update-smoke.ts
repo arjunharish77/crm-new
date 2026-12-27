@@ -272,7 +272,7 @@ async function main() {
     const deal = async (id: string) => (await q(`select "stageId", priority, amount::float8 as amount, "expectedCloseDate" from "Opportunity" where id = $1`, [id])).rows[0];
     equal([(await choices(admin, "OPPORTUNITY")).map((choice) => choice.key), (await choices(admin, "OPPORTUNITY", typeA)).map((choice) => choice.key)],
       [["priority", "amount", "expectedCloseDate", "customFields.campus"], ["stageId", "priority", "amount", "expectedCloseDate", "customFields.campus", "customFields.hostel"]], "with all types shown there is no Stage and no field of one type; with one type there are both");
-    equal((await choices(admin, "OPPORTUNITY", typeA)).find((choice) => choice.key === "stageId")?.options, [{ value: aNew, label: "Enquiry", closed: false }, { value: aWon, label: "Enrolled", closed: true }], "Stage offers that type's stages and says which close the opportunity");
+    equal((await choices(admin, "OPPORTUNITY", typeA)).find((choice) => choice.key === "stageId")?.options, [{ value: aNew, label: "Enquiry", closed: false, reasons: [] }, { value: aWon, label: "Enrolled", closed: true, reasons: [] }], "Stage offers that type's stages and says which close the opportunity");
     const stagePreview = await preview(admin, { module: "OPPORTUNITY", field: "stageId", value: aWon, selection: { ids: [o1, o2, o3] } });
     equal([stagePreview.change, stagePreview.valueLabel, groups(stagePreview.refused)], [2, "Enrolled", [["STAGE_OF_OTHER_TYPE", 1, ["Merit grant"]]]], "a stage is refused for an opportunity of another type");
     const stageRun = await apply(admin, { module: "OPPORTUNITY", field: "stageId", value: aWon, ids: [o1, o2, o3], note: "Fee paid" });

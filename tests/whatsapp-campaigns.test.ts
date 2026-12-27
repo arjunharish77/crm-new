@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   audienceCheck, CAMPAIGN_PACE, campaignHoldMessage, canTestCampaign, FAILURES_BEFORE_HOLD, campaignMessageKey, campaignPace, campaignResults, feedRoom, frequencyCaps, holdFromQueue, LEFT_OUT, leftOutReason, legacyStats, messageCampaign,
-  messageCampaignTest, overFrequencyLimit, recipientStatus, sendablePhone, sendDelaySeconds, sendingTime, SLOWED_MESSAGES_BEFORE_HOLD, TEST_REFUSALS, TEST_SEND_NOTE, TEST_SENDS_A_DAY, whatsAppCampaignRoute, WhatsAppCampaignError, type LeadFacts, type ResultGroup,
+  messageCampaignTest, overFrequencyLimit, recipientStatus, sendablePhone, sendDelaySeconds, sendingTime, SLOWED_MESSAGES_BEFORE_HOLD, TEST_REFUSALS, TEST_SEND_NOTE, TEST_SENDS_A_DAY, testSendNote, whatsAppCampaignRoute, WhatsAppCampaignError, type LeadFacts, type ResultGroup,
 } from "@/lib/whatsapp/campaigns";
 import { metaErrorCode, sendErrorMessage } from "@/lib/whatsapp/rules";
 
@@ -217,7 +217,7 @@ describe("one frequency limit per lead across both WhatsApp routes (owner's answ
     expect(account).toContain(`await leadMarketingCounts(tenantId, ids, "WHATSAPP", tx)`);
     expect(account).not.toMatch(/from "CommunicationOutbox"/);
     const cap = older.slice(older.indexOf("async function checkFatigueCap("), older.indexOf("export async function getFatigueSettingsForTenant"));
-    expect(cap).toContain(`if (entityType === "LEAD") {`);
+    expect(cap).toContain(`if (entityType === "LEAD" || entityType === "OPPORTUNITY") {`);
     expect(cap).toContain(`await leadMarketingCounts(tenantId, [entityId], channel, client)`);
     expect(cap).toContain(`DAILY_CAP: have.day, WEEKLY_CAP: have.week, MONTHLY_CAP: have.month, CHANNEL_DAILY_CAP: have.channelDay`);
     // People's own chat messages are answers: never counted (and so a test send isn't either).
@@ -285,7 +285,7 @@ describe("a test send to one of my leads (owner's answer 13)", () => {
     expect(test).toContain(`if (!canTestCampaign(now)) throw new WhatsAppCampaignError("WHATSAPP_CAMPAIGN_TEST_LAUNCHED");`);
     expect(test).toContain(`if (tests >= TEST_SENDS_A_DAY) throw new WhatsAppCampaignError("WHATSAPP_CAMPAIGN_TEST_LIMIT");`);
     // The campaign's defaults for this lead, by the campaign's own check (no frequency limit: a test isn't counted either).
-    expect(test).toContain(`await checkLeads(tx, { tenantId, numberId: loaded.number.id, template: loaded.template, caps: null, campaignId: null }, [lead], new Map());`);
+    expect(test).toContain(`await checkLeads(tx, { tenantId, numberId: loaded.number.id, template: loaded.template, caps: null, campaignId: null }, [opportunity ? opportunitySubject({ ...opportunity, lead }) : leadSubject(lead)], new Map());`);
     expect(test).toContain(`if (loaded.unmatched.length) throw new WhatsAppCampaignError("WHATSAPP_CAMPAIGN_BLANKS");`);
     // A new chat only from a number this person's team may use (W16); stored by the chat's own function as a person's message.
     expect(test).toContain(`if (!chat) await numberForNewChat(tx, user as WhatsAppUser, tenantId, loaded.number.id);`);
@@ -310,10 +310,11 @@ describe("a test send to one of my leads (owner's answer 13)", () => {
     expect(TEST_SEND_NOTE).toContain("the lead still gets the campaign when it is launched");
     expect(/[0-9]/.test(TEST_SEND_NOTE)).toBe(false);
     const page = read("src/components/marketing/message-campaign-page.tsx");
-    expect(page).toContain(`<Section title="Send a test to one of my leads">`);
+    expect(page).toContain("<Section title={`Send a test to one of my ${recordWord(records, false)}`}>");
     expect(page).toContain(`<RecordPicker id="campaign-test-lead"`);
-    expect(page).toContain(`body: JSON.stringify({ leadId: testLead.id, requestKey: testKey(testLead.id) })`);
-    expect(page).toContain(`description: TEST_SEND_NOTE, confirmLabel: "Send test"`);
+    expect(page).toContain(`body: JSON.stringify({ [records === "OPPORTUNITIES" ? "opportunityId" : "leadId"]: testLead.id, requestKey: testKey(testLead.id) })`);
+    expect(page).toContain(`description: testSendNote(records), confirmLabel: "Send test"`);
+    expect(testSendNote("LEADS")).toBe(TEST_SEND_NOTE);
   });
   it("shows in the chat and on the Activity tab as a test of the campaign", () => {
     expect(read("src/components/whatsapp/message-bubble.tsx")).toContain("ours && message.campaignTest ? `Test of campaign: ${message.campaignTest}` : null");
@@ -325,10 +326,10 @@ describe("a test send to one of my leads (owner's answer 13)", () => {
   it("the route takes a lead for an account campaign and still a typed-in recipient for the older routes", () => {
     const route = read("src/app/api/marketing/campaigns/[id]/test-send/route.ts");
     expect(route).toContain(`const user = await requireTenantAdmin(request);`);
-    expect(route).toContain(`if (!body?.recipient && !leadId) return badRequest("Test recipient is required");`);
+    expect(route).toContain(`if (!body?.recipient && !leadId && !opportunityId) return badRequest("Test recipient is required");`);
     expect(route).toContain(`if (error instanceof WhatsAppError) return userMessage(error.userMessage, error.status);`);
     const engine = read("src/lib/server/marketing-communications.ts");
-    expect(engine).toContain(`if (!leadId) throw new WhatsAppCampaignError("WHATSAPP_CAMPAIGN_NO_TEST");`);
+    expect(engine).toContain(`if (!leadId) throw new WhatsAppCampaignError("WHATSAPP_CAMPAIGN_NO_TEST", campaignRecords(campaign));`);
     expect(engine).toContain(`return sendWhatsAppCampaignTest(user, campaign, leadId, requestKey ?? null);`);
   });
 });

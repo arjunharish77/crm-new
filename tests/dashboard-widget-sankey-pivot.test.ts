@@ -56,6 +56,13 @@ describe("getDashboardWidgetDataForTenant -- SANKEY and PIVOT", () => {
       ]));
     });
 
+    it.each([["SANKEY", {}], ["FUNNEL", {}], ["BAR", { module: "OPPORTUNITIES" }]])("isn't shown to somebody from whom the stage is hidden (%s)", async (type, config) => {
+      getDashboardWidgetForTenantMock.mockResolvedValue({ id: "w1", type, config });
+      const noStage = { ...user, permissionTemplates: [{ permissions: { fieldPermissions: { opportunity: { stageId: "hidden" } } } }] };
+      await expect(getDashboardWidgetDataForTenant(noStage as any, "w1")).rejects.toMatchObject({ userMessage: "This shows the stages of opportunities, which your role can't see." });
+      expect(queryMock).not.toHaveBeenCalled();
+    });
+
     it("falls back to Unknown/Unassigned for opportunities with no resolvable lead source or stage", async () => {
       getDashboardWidgetForTenantMock.mockResolvedValue({ id: "w1", type: "SANKEY", config: {} });
       queryMock.mockResolvedValue([{ source: "Unknown", stage: "Unassigned", value: 1, lastAt: "2026-10-20T10:00:00Z" }]);

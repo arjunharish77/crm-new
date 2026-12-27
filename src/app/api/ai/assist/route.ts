@@ -43,7 +43,7 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "MODULE_DISABLED:PREDICTIVE_SCORING") return forbidden("Model scoring is switched off.");
-    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("AI Copilot module is disabled for this tenant");
+    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("AI Copilot is not enabled for this workspace");
     if (error instanceof AiProviderError) return badRequest(error.message);
     return serverError("AI assistant action failed", error);
   }

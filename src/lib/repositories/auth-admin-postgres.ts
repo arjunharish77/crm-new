@@ -6,9 +6,10 @@ import bcrypt from "bcryptjs";
 import { randomUUID } from "crypto";
 import { query, queryOne, execute, queryAsSystem, queryOneAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
 import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
-import { AdminChangeRefusedError, keepAnAdmin, OWN_ACCOUNT_MESSAGE, roleInUse } from "@/lib/server/admin-guard";
+import { AdminChangeRefusedError, keepAnAdmin, OWN_ACCOUNT_MESSAGE, roleInUse, templateInUse } from "@/lib/server/admin-guard";
 import { assertSeatAvailable, evaluateSeatUsageThresholds, lockTenantSeats, UsageLimitError } from "@/lib/server/usage-limits";
 import { withUserManagementContext, type UserManagementActor } from "@/lib/server/user-management-context";
+import { writeAuditRow } from "@/lib/server/audit-write";
 import { writePlatformAuditRow } from "@/lib/server/platform-audit";
 import { seedDefaultLeadStatuses } from "@/lib/repositories/lead-statuses-postgres";
 import { tenantPhoneColumns } from "@/lib/server/phone";
@@ -583,8 +584,8 @@ export async function updateTenantScopedUser(tenantId: string, userId: string, i
         if (changesSeat) await lockTenantSeats(tx, tenantId);
         await assertUserReferencesBelongToTenant(tenantId, input, tx, userId);
         if (input.phone !== undefined) Object.assign(patch, await tenantPhoneColumns(tenantId, input.phone, tx));
-        const previous = (await tx.query<{ roleId: string | null; status: string | null; deletedAt: string | null }>(
-          'select "roleId", status, "deletedAt" from "User" where "tenantId"::text = $1 and id::text = $2 for update',
+        const previous = (await tx.query<{ name: string | null; teamId: string | null; roleId: string | null; status: string | null; deletedAt: string | null }>(
+          'select name, "teamId", "roleId", status, "deletedAt" from "User" where "tenantId"::text = $1 and id::text = $2 for update',
           [tenantId, userId],
         )).rows[0];
         if (previous && changesSeat) {
@@ -596,7 +597,17 @@ export async function updateTenantScopedUser(tenantId: string, userId: string, i
           });
         }
         const save = () => updateReturning("User", patch, 'where "tenantId"::text = $1 and id::text = $2', [tenantId, userId], returning, tx);
-        return changesSeat ? keepAnAdmin(tx, tenantId, save) : save();
+        const saved: any = await (changesSeat ? keepAnAdmin(tx, tenantId, save) : save());
+        // The main team decides which records someone sees, so a change of it is on record. Not for the
+        // command-line scripts, where nobody is signed in.
+        const team = (id: unknown) => (id ? String(id) : null);
+        if (context.id && previous && input.teamId !== undefined && team(previous.teamId) !== team(saved.teamId)) {
+          await writeAuditRow({ ...actor, id: context.id, tenantId }, {
+            action: "MAIN_TEAM_CHANGED", entityType: "USER", entityId: userId,
+            before: { name: previous.name, teamId: team(previous.teamId) }, after: { name: saved.name, teamId: team(saved.teamId) },
+          }, tx);
+        }
+        return saved;
       });
       if (changesSeat) {
         if (unit) unit.afterCommit.push(() => evaluateSeatUsageThresholds(tenantId).catch(() => undefined));
@@ -716,7 +727,11 @@ export async function updatePermissionTemplateForTenant(tenantId: string, templa
 }
 
 export async function deletePermissionTemplateForTenant(tenantId: string, templateId: string) {
-  await execute('delete from "PermissionTemplate" where "tenantId" = $1 and id = $2', [tenantId, templateId]);
+  await withTransaction({ tenantId } as AppUserContext, async (tx) => {
+    const reason = await templateInUse(tx, tenantId, templateId);
+    if (reason) throw new AdminChangeRefusedError(reason);
+    await execute('delete from "PermissionTemplate" where "tenantId" = $1 and id = $2', [tenantId, templateId], tx);
+  });
 }
 
 // WP07 (F04): CROSS_TENANT_ADMIN, disposition B -- genuinely reads across every tenant at once

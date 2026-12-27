@@ -1,6 +1,7 @@
 "use client";
 
 import { automationRunStatusLabel, describeAutomationRunError, describeWebhookDelivery } from "@/lib/automation-run-errors";
+import { afterDayNote } from "@/lib/after-day-note";
 import { stepName } from "@/components/automations/trigger-types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,7 +20,7 @@ import type { AutomationBuilder } from "./use-automation-builder";
 
 // The builder's side panel (Designer, History and Steps tabs), moved here from page.tsx unchanged.
 export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
-    const { activePanel, nodes, selectedNode, setAddAfterNodeId, triggerType, setTriggerType, getAvailableTriggerTypes, tabValue, setTabValue, executions, activityTypes, opportunityTypes, triggerOpportunityTypeId, setTriggerOpportunityTypeId, triggerActivityTypeId, setTriggerActivityTypeId, triggerAppId, setTriggerAppId, triggerIncludeSuspected, setTriggerIncludeSuspected, triggerEventName, setTriggerEventName, availableAutomationApps, maxExecutionsPerRecord, setMaxExecutionsPerRecord, maxStepsPerRun, setMaxStepsPerRun, exitConditionLogic, setExitConditionLogic, exitConditions, onNodeClick, addNode, stepOutline, focusStep, updateExitCondition, addExitCondition, removeExitCondition, triggerScope, isOpportunityScopedTrigger, isActivityScopedTrigger, allConditionFields, fieldOptionsForValue } = s;
+    const { activePanel, nodes, selectedNode, setAddAfterNodeId, triggerType, setTriggerType, getAvailableTriggerTypes, tabValue, setTabValue, executions, activityTypes, opportunityTypes, triggerOpportunityTypeId, setTriggerOpportunityTypeId, triggerActivityTypeId, setTriggerActivityTypeId, triggerAppId, setTriggerAppId, triggerIncludeSuspected, setTriggerIncludeSuspected, triggerEventName, setTriggerEventName, availableAutomationApps, maxExecutionsPerRecord, setMaxExecutionsPerRecord, maxStepsPerRun, setMaxStepsPerRun, currentValues, setCurrentValues, currentValuesOffered, exitConditionLogic, setExitConditionLogic, exitConditions, onNodeClick, addNode, stepOutline, focusStep, updateExitCondition, addExitCondition, removeExitCondition, triggerScope, isOpportunityScopedTrigger, isActivityScopedTrigger, allConditionFields, fieldMetaForValue, fieldOptionsForValue } = s;
     return (
         <>
                 {/* Sidebar - Node Palette & Config */}
@@ -123,6 +124,18 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                             )}
                                         </div>
                                     )}
+                                    {/* An application's automations always use them. */}
+                                    {currentValuesOffered && triggerScope !== "application" && (
+                                        <div className="space-y-1.5 rounded-lg border p-3">
+                                            <div className="flex items-center justify-between gap-3">
+                                                <Label htmlFor="automation-current-values">Use up-to-date details</Label>
+                                                <Switch id="automation-current-values" aria-describedby="automation-current-values-help" checked={currentValues} onCheckedChange={(checked) => setCurrentValues(checked === true)} />
+                                            </div>
+                                            <p id="automation-current-values-help" className="text-xs leading-5 text-muted-foreground">
+                                                Conditions and messages read the lead and the opportunity as they are at that moment, with your own fields. An email without a &ldquo;To&rdquo; goes to the lead. Check the steps before you turn this on: messages that weren&apos;t sent until now may start going out.
+                                            </p>
+                                        </div>
+                                    )}
                                     {triggerScope === "app_event" && (
                                         <>
                                             <div className="space-y-1.5">
@@ -215,6 +228,7 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                             {exitConditions.map((condition, index) => {
                                                 const options = fieldOptionsForValue(condition.field);
                                                 const valueDisabled = ['contains_data', 'not_contains_data'].includes(condition.operator || 'equals');
+                                                const dayNote = afterDayNote(condition, fieldMetaForValue(condition.field)?.type);
                                                 return (
                                                     <div key={index} className="grid gap-2 rounded-md border bg-background p-2">
                                                         <Select value={condition.field || ""} onValueChange={(value) => updateExitCondition(index, { field: value, value: "" })}>
@@ -261,6 +275,7 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                                             <Button variant="ghost" size="icon-sm" onClick={() => removeExitCondition(index)} aria-label="Remove exit condition">
                                                                 <Trash2 className="size-4" />
                                                             </Button>
+                                                            {dayNote ? <p className="col-span-full text-xs text-muted-foreground">{dayNote}</p> : null}
                                                         </div>
                                                     </div>
                                                 );

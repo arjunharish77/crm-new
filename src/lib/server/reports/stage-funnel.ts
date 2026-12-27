@@ -1,6 +1,7 @@
 import { query } from "@/lib/db/query";
 import { fieldPermissionMap } from "@/lib/server/field-permissions";
 import { NO_REPORT_FILTERS, scopedRecordsSql, type ReportFilters } from "@/lib/server/report-scope";
+import { deniedTypeIds } from "@/lib/template-actions";
 
 // Pipeline by stage as a real funnel: how many deals ever REACHED each stage, from the stage
 // history, not how many sit there today. Each opportunity type has its own stages, so stages with
@@ -142,5 +143,7 @@ export async function loadStageFunnel(user: ReportUser, filters: ReportFilters =
   const visible = deals.map((deal) => (fieldPermissionMap(user as any, "opportunities", deal.opportunityTypeId).amount === "hidden" ? { ...deal, amount: null } : deal));
   // An archived stage shows only when one of these deals is or was in it.
   const used = new Set([...deals.map((deal) => deal.stageId), ...history.flatMap((entry) => [entry.fromStageId, entry.toStageId])]);
-  return { ...calculateStageFunnel(visible, stages.filter((stage) => !stage.archivedAt || used.has(stage.id)), history), opportunityTypes };
+  // The list to pick a type from leaves out the ones closed to this person.
+  const hidden = new Set(deniedTypeIds(user as any, "opportunities", "view"));
+  return { ...calculateStageFunnel(visible, stages.filter((stage) => !stage.archivedAt || used.has(stage.id)), history), opportunityTypes: opportunityTypes.filter((type) => !hidden.has(type.id)) };
 }

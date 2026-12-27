@@ -4,7 +4,7 @@ summary: See who filled in a form, open their lead, and check spam and duplicate
 for: Everyone with access to Forms
 order: 30
 screens: /dashboard/forms/[formId]
-keywords: responses, entries, form data, export csv, spam score, conversion, form report, form analytics
+keywords: responses, entries, form data, export csv, spam score, conversion, form report, form analytics, came from, advert, utm
 related: marketing/forms, marketing/build-form, sales/duplicate-leads, reports/exports
 module: Forms
 ---
@@ -14,6 +14,8 @@ Each time someone sends a form, you get one line in its **Submissions**.
 2. Open **Submissions**.
    ![The answers to a form](marketing-form-submissions)
 3. Press the name under **Lead** to open that student.
+
+**Came from** shows the advert or campaign that brought the person, and under it the web page. It stays empty when the link had no campaign tags. See [which advert a student came from](marketing/forms).
 
 ## What the statuses mean
 

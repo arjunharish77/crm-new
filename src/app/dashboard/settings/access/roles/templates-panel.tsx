@@ -20,9 +20,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { moveRadio } from "@/components/common/page-tabs";
 import { cn } from "@/lib/utils";
-import { useConfirm } from "@/components/common/dialogs-provider";
+import { useConfirmDelete } from "@/components/common/used-by-note";
 import { humanizeEnum } from "@/lib/display/status";
 import { TEMPLATE_BASE_FIELDS, TEMPLATE_FIELD_RULES_HELP } from "@/lib/template-fields";
+import { differs, UnsavedGuard } from "../../components/unsaved-guard";
 
 type FieldAccess = "editable" | "readonly" | "hidden";
 type ActionKey = "view" | "create" | "edit" | "delete" | "import" | "export";
@@ -80,7 +81,7 @@ function normalizePermissions(value: unknown): TemplatePermissions {
 }
 
 export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
-    const confirm = useConfirm();
+    const confirmDelete = useConfirmDelete();
     const [templates, setTemplates] = useState<PermissionTemplate[]>([]);
     const [opportunityTypes, setOpportunityTypes] = useState<any[]>([]);
     const [activityTypes, setActivityTypes] = useState<any[]>([]);
@@ -94,6 +95,9 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
     const [description, setDescription] = useState("");
     const [isActive, setIsActive] = useState(true);
     const [permissions, setPermissions] = useState<TemplatePermissions>(defaultPermissions());
+    // What the window opened with, to ask before typed changes are thrown away.
+    const [opened, setOpened] = useState<unknown>(null);
+    const [saving, setSaving] = useState(false);
     const [selectedScope, setSelectedScope] = useState("lead");
     const [fieldSearch, setFieldSearch] = useState("");
 
@@ -154,6 +158,7 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
         setDescription("");
         setIsActive(true);
         setPermissions(defaultPermissions());
+        setOpened({ name: "", description: "", isActive: true, permissions: defaultPermissions() });
         setSelectedScope("lead");
         setFieldSearch("");
         setDialogOpen(true);
@@ -165,6 +170,7 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
         setDescription(template.description ?? "");
         setIsActive(template.isActive);
         setPermissions(normalizePermissions(template.permissions));
+        setOpened({ name: template.name, description: template.description ?? "", isActive: template.isActive, permissions: normalizePermissions(template.permissions) });
         setSelectedScope("lead");
         setFieldSearch("");
         setDialogOpen(true);
@@ -202,6 +208,7 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
             return;
         }
         const payload = { name: name.trim(), description, isActive, permissions };
+        setSaving(true);
         try {
             if (editing) {
                 const result = await apiFetch<{ pendingApproval?: boolean }>(`/permission-templates/${editing.id}`, { method: "PATCH", body: JSON.stringify(payload) });
@@ -214,11 +221,13 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
             loadData();
         } catch (error: any) {
             toast.error(error.message || "Failed to save permission template");
+        } finally {
+            setSaving(false);
         }
     };
 
     const handleDelete = async (template: PermissionTemplate) => {
-        if (!(await confirm({ title: `Delete ${template.name}?`, confirmLabel: "Delete template", destructive: true }))) return;
+        if (!(await confirmDelete("permissionTemplate", template.id, { title: `Delete ${template.name}?`, confirmLabel: "Delete template" }, "Give them another template, or none, first. What this template hides would show to them again.", `${template.name} can't be deleted yet`))) return;
         try {
             await apiFetch(`/permission-templates/${template.id}`, { method: "DELETE" });
             toast.success("Permission template deleted");
@@ -280,11 +289,12 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
                 maxWidth="md"
                 actions={
                     <>
-                        <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-                        <Button onClick={handleSave}>Save template</Button>
+                        <Button variant="outline" onClick={() => setDialogOpen(false)} disabled={saving}>Cancel</Button>
+                        <Button onClick={handleSave} isLoading={saving} disabled={saving}>Save template</Button>
                     </>
                 }
             >
+                <UnsavedGuard dirty={differs({ name, description, isActive, permissions }, opened)} pending={saving} />
                 <div className="space-y-3">
                     <div className="grid gap-3 sm:grid-cols-2">
                         <div className="space-y-2">

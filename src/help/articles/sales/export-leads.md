@@ -27,7 +27,7 @@ The CRM makes the file while you go on working. Press **Your exports** to find i
 | **Current page** | Only the rows you see now |
 | **All matching this view** | Every lead that fits your filters |
 
-You never get more than you may see yourself. The same button is on **Opportunities**.
+You never get more than you may see yourself. The same button is on **Opportunities**. That file has the name, phone and email of each student too.
 
 > Important: a file with names and phone numbers is personal data. Don't send it around, and delete it when you are done.
 

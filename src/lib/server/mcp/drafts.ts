@@ -5,7 +5,7 @@ import { extractTemplateTokens, isSystemPlaceholder, type TemplateVariable } fro
 import { queryOne } from "@/lib/db/query";
 import { appBaseUrlString } from "@/lib/app-url";
 import { CommGateError } from "@/lib/server/comm-gates";
-import { CAMPAIGN_ERROR_MESSAGES, CampaignServiceError, createCampaign, getCampaign, updateCampaign } from "@/lib/server/communication-campaigns";
+import { campaignErrorMessage, CampaignServiceError, createCampaign, getCampaign, updateCampaign } from "@/lib/server/communication-campaigns";
 import {
   createTemplate, getTemplateVariableCatalogue, getTemplateVersion, listApprovedTemplateVersions, listTemplateCatalogue, readApprovedTemplateVersion, TEMPLATE_ERROR_MESSAGES, TemplateCatalogueError, updateDraftVersion,
 } from "@/lib/server/communication-template-catalogue";
@@ -58,7 +58,7 @@ async function inWords<T>(work: () => Promise<T>): Promise<T> {
     }
     if (error instanceof CampaignServiceError) {
       if (["CAMPAIGN_NOT_FOUND", "FORBIDDEN"].includes(error.code)) throw new Error(error.code);
-      throw new ToolError(CAMPAIGN_ERROR_MESSAGES[error.code]);
+      throw new ToolError(campaignErrorMessage(error));
     }
     if (error instanceof CommGateError) throw error.code === "FORBIDDEN" ? new Error("FORBIDDEN") : new ToolError("Email campaigns can't be used in this workspace just now: they are switched off, or paused.");
     throw error;
@@ -249,6 +249,6 @@ export async function saveCampaignDraft({ reader, writer }: People, input: Campa
   if (!Object.keys(change).length) throw new ToolError("Say what to change.");
 
   // The lock number is the one read above, so a campaign somebody submitted in between is refused, not reopened.
-  const saved = await inWords(() => (current ? updateCampaign(writer as never, current.id, { ...change, expectedLockVersion: current.lockVersion }) : createCampaign(writer as never, change)));
+  const saved = await inWords(() => (current ? updateCampaign(writer as never, current.id, { ...change, expectedLockVersion: current.lockVersion }, { anyTemplate: true }) : createCampaign(writer as never, change, { anyTemplate: true })));
   return saved.campaign.id;
 }

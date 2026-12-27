@@ -712,7 +712,7 @@ async function exerciseCrud(user, opportunityType) {
   }, [200], "update custom report");
 
   const schedule = await api(user, "POST", "/api/reports/schedules", {
-    reportKey: "funnel-by-stage",
+    reportKey: "funnel_conversion_by_stage",
     recipients: [user.email],
     frequency: "WEEKLY",
     dayOfWeek: 1,

@@ -64,6 +64,14 @@ describe("a window that replaced a form in the page asks before typed text is th
     expect(read(`${SETTINGS}/messaging/sending-limits/page.tsx`)).toContain("<UnsavedGuard dirty={differs(editingWindow.value,");
   });
 
+  it("the permission template window asks before typed changes are lost, and is held while it saves", () => {
+    const panel = read(`${SETTINGS}/access/roles/templates-panel.tsx`);
+    expect(panel).toContain("<UnsavedGuard dirty={differs({ name, description, isActive, permissions }, opened)} pending={saving} />");
+    // Both ways into the window note what it opened with, or an untouched window would ask.
+    expect(panel.match(/setOpened\(\{ name: [^\n]*permissions: /g)).toHaveLength(2);
+    expect(panel).toContain("<Button onClick={handleSave} isLoading={saving} disabled={saving}>Save template</Button>");
+  });
+
   it("every service desk window says whether it holds unsaved input", () => {
     const shared = read(`${SETTINGS}/service/desk/desk-shared.tsx`);
     expect(shared).toContain("<UnsavedGuard dirty={dirty} pending={saving} />");
@@ -148,7 +156,7 @@ describe("Integrations › Imports and Email › Senders", () => {
     expect(imports).toContain("imports.length === 0 && sectionState.imports === 'loading' ? (");
     // The stand-in rows are decided before the empty list is.
     expect(imports.indexOf("sectionState.imports === 'loading'")).toBeLessThan(imports.indexOf('title="No imports yet"'));
-    expect(imports).toContain("<TableSkeleton rows={4} columns={7} hasToolbar={false} />");
+    expect(imports).toContain("<TableSkeleton rows={4} columns={10} hasToolbar={false} />");
   });
 
   it("admins see Senders you can use again, like everyone else", () => {

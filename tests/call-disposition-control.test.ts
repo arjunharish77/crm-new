@@ -138,7 +138,7 @@ describe("logging a disposition", () => {
     expect(activity[1]).toMatchObject({ typeId: "type-cd", leadId: "lead-1" });
     expect(activity[1].notes).toContain("Outcome: Interested > Wants fee details");
     expect(activity[1].notes).toContain("Course: MBA");
-    expect(activity[2]).toEqual({ system: true });
+    expect(activity[2]).toEqual({ system: true, linksChecked: true });
     // A system action (21 Dec 2026): the CRM's own actor, not limited by the agent's template or field rules.
     expect(leadsRepo.updateLeadForTenant).toHaveBeenCalledWith({ id: "user-1", tenantId: "tenant-a", changeSource: { kind: "SYSTEM", id: "disposition-1", label: "Call disposition" } }, "lead-1", { status: "INTERESTED", customFields: { course: "MBA" } });
     expect(result.mapping.lead).toBe("updated");
@@ -205,7 +205,7 @@ describe("review fixes (21 Dec 2026)", () => {
   });
 
   it("added date-and-time answers are sent as an exact moment", () => {
-    expect(read("src/components/telephony/log-call-outcome-dialog.tsx")).toContain('field.type === "DATETIME" ? new Date(String(values[field.key])).toISOString()');
+    expect(read("src/components/telephony/log-call-outcome-dialog.tsx")).toContain('field.type === "DATETIME" ? workspaceDateTimeInputToIso(String(values[field.key]))');
   });
 
   it("click-to-call says 'can't be called back' only for a call-back", () => {

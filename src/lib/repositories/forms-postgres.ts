@@ -1,6 +1,6 @@
 import { createObjectDefinition } from "@/lib/repositories/object-definitions";
 import { redactForLog } from "@/lib/log-redaction";
-import { cleanUtmParams } from "@/lib/form-utm";
+import { campaignTags, campaignWords, cleanUtmParams } from "@/lib/form-utm";
 import { loadActiveLeadScoringRules, refreshLeadRuleScore, ruleScoreForLead } from "@/lib/server/lead-rule-score";
 import { normalizeFormRedirectUrl, safeFormRedirectUrl } from "@/lib/forms/redirect-url";
 import { csvQuotedCell } from "@/lib/csv-safe";
@@ -20,8 +20,9 @@ import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
 import { enqueueWebhookEvent } from "@/lib/server/webhook-outbox";
 import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { withTransaction } from "@/lib/db/transaction";
+import { teamIdsOfUser } from "@/lib/server/team-lists";
 import { bestEffort } from "@/lib/db/transaction-safety";
-import { formatExportDateValue, getTenantTimeZone } from "@/lib/server/date-format";
+import { formatExportDateValue, getTenantTimeZone, momentOfAnswer } from "@/lib/server/date-format";
 import { checkRateLimit } from "@/lib/server/rate-limit";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
 import { distributeRecord } from "@/lib/server/distribution-engine";
@@ -32,7 +33,7 @@ import { duplicateFieldSql, duplicateRuleKey, formLeadIdentity } from "@/lib/lea
 import { logFormSubmissionOnLead } from "@/lib/repositories/activities-postgres";
 import { writeAuditRow } from "@/lib/server/audit-write";
 import type { ChangeSource } from "@/lib/change-source";
-import { maskFormAnswers, maskLinkedLead } from "@/lib/server/record-privacy";
+import { isFieldHidden, maskFormAnswers, maskLinkedLead } from "@/lib/server/record-privacy";
 import { linkedRecordScope, seesOnlySomeRecords } from "@/lib/server/linked-record-scope";
 import { andWhere } from "@/lib/server/report-scope";
 
@@ -218,13 +219,12 @@ export async function listAvailableFormsForPlacement(user: TenantUser, placement
     return [];
   }
   const forms = await listFormsForTenant(user);
-  const [salesGroupRows, teamRows, userRecord] = await Promise.all([
+  const [salesGroupRows, teamIds, userRecord] = await Promise.all([
     query<any>('select "groupId" from "SalesGroupMember" where "tenantId" = $1 and "userId" = $2', [user.tenantId, user.id]),
-    query<any>('select "teamId" from "TeamMember" where "tenantId" = $1 and "userId" = $2', [user.tenantId, user.id]),
+    teamIdsOfUser(user.tenantId, user.id),
     queryOne<any>('select id, email, name, "roleId", "managerId", skills from "User" where "tenantId" = $1 and id = $2 limit 1', [user.tenantId, user.id]),
   ]);
   const salesGroupIds = new Set(salesGroupRows.map((item) => item.groupId));
-  const teamIds = new Set(teamRows.map((item) => item.teamId));
   const currentUser = { ...(userRecord ?? {}), id: user.id, tenantId: user.tenantId };
 
   const visibilityAllows = (config: any, modeKey = "visibilityMode") => {
@@ -680,8 +680,8 @@ type FormSubmissionWrite = {
   // Signed-in fills only: whether the user may open a lead found by the answers' email. A lead they
   // can't open counts as no match. Public submissions leave it out (the form's own email match).
   canOpenLead?: (leadId: string) => Promise<boolean>;
-  // Public submissions only: the kind of device, and the page the person came from.
-  visit?: { device: VisitDevice | null; from: string | null };
+  // Public submissions only: the kind of device, the page the person came from, and the campaign tags of the link.
+  visit?: { device: VisitDevice | null; from: string | null; tags: Record<string, string> };
 };
 
 // What reaches writeFormSubmission is the published form's answers, checked with the rules the
@@ -937,7 +937,7 @@ async function writeFormSubmission(input: FormSubmissionWrite) {
       : {
           id: null as string | null,
           warning: Object.keys(moduleData.opportunity).length
-            ? "Opportunities is disabled for this tenant; opportunity data on this form was not saved."
+            ? "Opportunities is not enabled for this workspace, so the opportunity details on this form were not saved."
             : undefined,
         };
     opportunityId = opportunityResult.id;
@@ -962,7 +962,7 @@ async function writeFormSubmission(input: FormSubmissionWrite) {
     unit,
   });
 
-  const utmParams = cleanUtmParams(payload);
+  const utmParams = input.visit?.tags ?? cleanUtmParams(payload);
   await insertReturning("FormSubmission", {
     id: randomUUID(),
     tenantId,
@@ -988,9 +988,9 @@ async function writeFormSubmission(input: FormSubmissionWrite) {
     afterCommit.push(() => recordAttributionTouch(user, {
       recordType: "LEAD",
       recordId: touchLeadId,
-      source: typeof utmParams.utm_source === "string" ? utmParams.utm_source : null,
-      medium: typeof utmParams.utm_medium === "string" ? utmParams.utm_medium : null,
-      campaign: typeof utmParams.utm_campaign === "string" ? utmParams.utm_campaign : null,
+      source: utmParams.utm_source ?? null,
+      medium: utmParams.utm_medium ?? null,
+      campaign: utmParams.utm_campaign ?? null,
       channel: "FORM_SUBMISSION",
       metadata: { formId: form.id },
     }));
@@ -1052,7 +1052,7 @@ export async function submitPublicForm(identifier: string, payload: Record<strin
   const answers = await validatedFormAnswers(form, payload, tenantId, opportunityModuleEnabled);
 
   const page = payload._metadata && typeof payload._metadata === "object" ? (payload._metadata as Record<string, unknown>) : {};
-  const visit = { device: visitDevice(meta.userAgent, page.touch === true), from: visitedFrom(page.referrer, page.url) };
+  const visit = { device: visitDevice(meta.userAgent, page.touch === true), from: visitedFrom(page.referrer, page.url), tags: campaignTags([page.url, page.referrer], payload) };
 
   const afterCommit: CreateUnitOfWork["afterCommit"] = [];
   const submitted = await withTransaction({ id: "public-form", tenantId }, async (client) => {
@@ -1185,6 +1185,12 @@ async function createOpportunityFromFormModule(input: {
   return { id: opportunity.id as string };
 }
 
+// "When should we call?" is answered in the workspace's own time (27 Dec 2026). A day without a time:
+// something due then is due by the end of it, a reminder comes at 9 in the morning.
+async function answeredMoment(tenantId: string, value: unknown, dayTime: string, client: Queryable) {
+  return value ? momentOfAnswer(value, await getTenantTimeZone(tenantId, client), dayTime) : null;
+}
+
 async function createActivityFromFormModule(input: {
   source: ChangeSource;
   tenantId: string;
@@ -1227,7 +1233,7 @@ async function createActivityFromFormModule(input: {
     opportunityId: input.opportunityId,
     outcome: input.data.outcome ?? null,
     notes: input.data.notes ?? input.data.description ?? null,
-    dueAt: input.data.dueAt ?? null,
+    dueAt: await answeredMoment(input.tenantId, input.data.dueAt, "23:59", client),
     completedAt: null,
     slaStatus: "PENDING",
     slaTarget: null,
@@ -1279,8 +1285,8 @@ async function upsertTaskFromFormModule(input: {
     leadId: input.leadId,
     opportunityId: input.opportunityId,
     activityId: input.activityId,
-    dueAt: input.data.dueAt ?? null,
-    reminderAt: input.data.reminderAt ?? null,
+    dueAt: await answeredMoment(input.tenantId, input.data.dueAt, "23:59", client),
+    reminderAt: await answeredMoment(input.tenantId, input.data.reminderAt, "09:00", client),
     completedAt: input.data.status === "COMPLETED" ? now : null,
     completedBy: null,
     metadata: { source: "FORM" },
@@ -1347,7 +1353,7 @@ export async function getFormSubmissionsForTenant(user: TenantUser, formId: stri
     values,
   );
   const rows = await query<any>(
-    `select item.id, item."createdAt", item.status, item."spamScore", item.data, item."leadId", item."isDuplicate", item."duplicateLeadId"
+    `select item.id, item."createdAt", item.status, item."spamScore", item.data, item."leadId", item."isDuplicate", item."duplicateLeadId", item."utmParams", item.referrer as page
      from "FormSubmission" item
      where item."formId" = $1 and item.${tenant.sql}${scope}
      order by item."createdAt" desc, item.id
@@ -1372,9 +1378,13 @@ export async function getFormSubmissionsForTenant(user: TenantUser, formId: stri
     if (target) for (const key of [field.mapping, field.label, field.id, field.key]) if (key) fieldByKey.set(String(key), target);
   }
   const fieldOf = (key: string) => fieldByKey.get(key) ?? (key.startsWith("lead.") ? key.slice(5).replace(/^customFields\./, "") : null);
+  // Where the person came from: nothing for someone who can't see where leads come from.
+  const sourceHidden = isFieldHidden(user as any, "leads", "source");
   return {
-    submissions: rows.map((item) => ({
+    submissions: rows.map(({ utmParams, page, ...item }) => ({
       ...item,
+      cameFrom: sourceHidden ? null : campaignWords(utmParams) || null,
+      page: sourceHidden ? null : page ?? null,
       data: item.data && typeof item.data === "object" ? maskFormAnswers(user as any, item.data, fieldOf) : item.data,
       lead: item.leadId ? maskLinkedLead(user as any, leadMap.get(item.leadId) ?? null) : null,
     })),
@@ -1393,7 +1403,7 @@ export async function exportFormSubmissionsForTenant(user: TenantUser, formId: s
     rows.push(...page.submissions);
     if (page.submissions.length < 100) break;
   }
-  const headers = ["id", "createdAt", "status", "spamScore", "leadName", "leadEmail", "data"];
+  const headers = ["id", "createdAt", "status", "spamScore", "leadName", "leadEmail", "data", "cameFrom", "page"];
   return [
     headers.join(","),
     ...rows.map((item: any) =>
@@ -1405,6 +1415,8 @@ export async function exportFormSubmissionsForTenant(user: TenantUser, formId: s
         item.lead?.name ?? "",
         item.lead?.email ?? "",
         JSON.stringify(item.data),
+        item.cameFrom ?? "",
+        item.page ?? "",
       ]
         .map(csvQuotedCell)
         .join(",")

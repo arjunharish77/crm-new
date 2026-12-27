@@ -44,6 +44,7 @@ export const MUTABLE_NOTIFICATION_CATEGORIES: Array<{ value: string; label: stri
     { value: "APPLICATIONS", label: "Application document reminders" },
     { value: "VIEWS", label: "Activity on shared views" },
     { value: "NBA", label: "Recommended actions waiting for approval" },
+    { value: "TARGETS", label: "Targets I reached" },
     { value: "INTEGRATIONS", label: "Integration and webhook failures" },
     { value: "MARKETING", label: "Marketing journey alerts" },
     { value: "REPORTS", label: "Scheduled report failures" },

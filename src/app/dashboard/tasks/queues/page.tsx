@@ -24,8 +24,8 @@ import { plural } from "@/lib/bulk-selection";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { Inbox, Scale, Timer, TriangleAlert, UserCheck, UserMinus } from "lucide-react";
 
-type Team = { id: string; name: string; leadId: string | null };
-type UserOption = { id: string; name?: string | null; email?: string | null; teamId?: string | null };
+type Team = { id: string; name: string; leadId: string | null; members?: Array<{ userId: string }> };
+type UserOption = { id: string; name?: string | null; email?: string | null };
 type QueueHealth = {
     teamId: string;
     teamName: string;
@@ -108,7 +108,8 @@ export default function TaskQueuesPage() {
     const selectedTeam = teams.find((team) => team.id === selectedQueueId) ?? null;
     const recordAccess = user?.role && typeof user.role === "object" ? (user.role as any).permissions?.recordAccess : null;
     const isSupervisor = recordAccess === "ALL" || recordAccess === "TEAM" || (!!selectedTeam?.leadId && selectedTeam.leadId === user?.id);
-    const teamMembers = users.filter((member) => member.teamId && selectedQueueId && String(member.teamId) === String(selectedQueueId));
+    const memberIds = new Set(selectedTeam?.members?.map((member) => member.userId));
+    const teamMembers = users.filter((person) => memberIds.has(person.id));
 
     const claim = async (taskId: string) => {
         try {

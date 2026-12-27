@@ -27,6 +27,7 @@
 
 | Item | Status | Release |
 |---|---|---|
+| **The assistant says why it didn't answer (27 Dec 2026):** off, no provider, no credits, too slow, not reachable, out of room (raise Max tokens), empty answer. `src/lib/server/ai-assistant.ts`, `src/app/api/ai` | locally tested | not released |
 | Predictive scoring models (versioned, promotion/rollback, logistic regression, background recompute), ml-service | deployed | Jul–Aug 2026 |
 | AI assistant live with Groq (six lead actions, drafts, NL reports verified 11–12 Sep) | deployed | Sep 2026 |
 | AI key encryption | deployed | 28 Oct 2026 |

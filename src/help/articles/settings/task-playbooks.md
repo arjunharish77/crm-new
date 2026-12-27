@@ -42,7 +42,7 @@ Yes. Press **Usage** in its row.
 
 ### What happens when I delete a playbook?
 
-The tasks it made stay. The playbook itself can't be brought back. If you only want to stop it for a while, turn off **Playbook enabled**.
+The tasks it made stay. An automation that uses the playbook makes no tasks any more; the window names it before you confirm. The playbook itself can't be brought back. If you only want to stop it for a while, turn off **Playbook enabled**.
 
 ### Who can use a playbook, and who can make one?
 

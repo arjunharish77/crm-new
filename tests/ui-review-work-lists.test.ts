@@ -3,10 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/api", () => ({ apiFetch: vi.fn() }));
 import { emptyBoxesText } from "@/components/call-center/empty-boxes";
-import { taskTimingLabel } from "@/components/tasks/task-overdue";
+import { taskDueSegment, taskTimingLabel } from "@/components/tasks/task-overdue";
 import { getSmartViewFields, getSmartViewQuickActions } from "@/components/views/smart-view-fields";
+import { applySmartViewFilters } from "@/components/views/smart-view-filtering";
 import { cardPillColumn, filterSummary, viewCellKind } from "@/components/views/view-display";
 import { WORKING_ROW_ACTIONS } from "@/components/views/view-row-actions";
+import { saveDisplaySettings } from "@/lib/date-format";
 import type { FilterCondition } from "@/types/filters";
 
 // UI review 23 Dec 2026, P7 (tasks), P9 (views), P10 (lists), P11 (call center).
@@ -21,6 +23,36 @@ describe("tasks: one red label", () => {
     expect(taskTimingLabel({ status: "TODO", dueAt: future, slaStatus: "BREACHED" }, now)).toBe("Past target time");
     expect(taskTimingLabel({ status: "TODO", dueAt: future }, now)).toBeNull();
     expect(taskTimingLabel({ status: "COMPLETED", dueAt: past, slaStatus: "BREACHED" }, now)).toBeNull();
+  });
+});
+
+describe("a view's task tab: Overdue, Today, Upcoming, Completed", () => {
+  it("counts and lists open work only, so a cancelled or completed task is never overdue", () => {
+    const tasks = ["OPEN", "IN_PROGRESS", "COMPLETED", "CANCELLED", "cancelled"].map((status) => ({ status, dueAt: past }));
+    const overdue = applySmartViewFilters(tasks.map((task) => ({ ...task, due: taskDueSegment(task, now) })), { logic: "AND", conditions: [{ id: "1", field: "due", operator: "equals", value: "overdue" }] });
+    expect(overdue.map((task) => task.status)).toEqual(["OPEN", "IN_PROGRESS"]);
+    expect(taskDueSegment({ status: "COMPLETED", dueAt: past }, now)).toBe("completed");
+    expect(taskDueSegment({ status: "OPEN", dueAt: "2026-12-26T10:00:00Z" }, now)).toBe("upcoming");
+    expect(taskDueSegment({ status: "CANCELLED", dueAt: "2026-12-26T10:00:00Z" }, now)).toBe("");
+    expect(taskDueSegment({ status: "OPEN", dueAt: null }, now)).toBe("");
+  });
+
+  it("goes by the workspace's day, not the browser's", () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal("window", Object.assign(new EventTarget(), {
+      localStorage: { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => void data.set(key, value), removeItem: (key: string) => void data.delete(key) },
+    }));
+    vi.useFakeTimers({ now });
+    try {
+      saveDisplaySettings({ timezone: "Pacific/Auckland" }); // 11 at night there: its day ends at 11:00 UTC
+      expect(taskDueSegment({ status: "OPEN", dueAt: "2026-12-23T10:30:00Z" })).toBe("today");
+      expect(taskDueSegment({ status: "OPEN", dueAt: "2026-12-23T11:30:00Z" })).toBe("upcoming");
+      const createdToday = (rows: Array<{ createdAt: string }>) => applySmartViewFilters(rows, { logic: "AND", conditions: [{ id: "1", field: "createdAt", operator: "equals", value: "__DATE_TODAY__" }] }).map((row) => row.createdAt);
+      expect(createdToday([{ createdAt: "2026-12-22T10:30:00Z" }, { createdAt: "2026-12-22T11:30:00Z" }, { createdAt: "2026-12-23T09:00:00Z" }])).toEqual(["2026-12-22T11:30:00Z", "2026-12-23T09:00:00Z"]);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });
 

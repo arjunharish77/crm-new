@@ -20,7 +20,7 @@ const DAY_COUNTS = new Set<DesignOperator>(["in_last_days", "not_in_last_days", 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const isDay = (value: unknown) => typeof value === "string" && DAY.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
 
-const choicesOf = (options: unknown) => (Array.isArray(options) ? options : [])
+export const choicesOf = (options: unknown) => (Array.isArray(options) ? options : [])
   .map((option) => (option && typeof option === "object" ? (option as any).value ?? (option as any).label : option)).filter((option) => typeof option === "string" || typeof option === "number").map(String);
 
 type Checker = { user: any; names: NameLists; catalogs: Map<DesignRecords, FieldCatalog>; problems: string[] };

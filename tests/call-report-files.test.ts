@@ -68,6 +68,14 @@ describe("export approval for the call and disposition logs", () => {
     expect(await sensitiveColumnsForExport("t", "REPORTS", inbuilt("call_log"))).toEqual(["Name"]);
   });
 
+  it("a file of opportunities needs the approval an admin set for the name, phone and email of leads", async () => {
+    // The database gives the opportunities' own rules and those two of the leads.
+    db.query.mockImplementation(async (sql: string) => (String(sql).includes('"ExportSensitiveFieldRule"') ? [{ fieldKey: "phone" }] : []));
+    expect(await sensitiveColumnsForExport("t", "OPPORTUNITIES")).toEqual(["phone"]);
+    const [sql] = db.query.mock.calls.find(([text]) => String(text).includes('"ExportSensitiveFieldRule"'))!;
+    expect(sql).toContain(`"moduleName" = 'LEADS' and lower("fieldKey") in ('name', 'phone', 'email')`);
+  });
+
   it("reports that list no lead, and rules about other lead fields, are as before", async () => {
     rules(["LEADS", "phone"]);
     for (const key of ["counsellor_day_summary", "rep_performance", "disposition_summary"]) expect(await sensitiveColumnsForExport("t", "REPORTS", inbuilt(key, { from: "2026-12-01" })), key).toEqual([]);

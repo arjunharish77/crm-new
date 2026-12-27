@@ -372,7 +372,22 @@ describe("cases-postgres", () => {
 
     expect(updated?.reopenedCount).toBe(1);
     expect(updated?.closedAt).toBeNull();
+    expect(updated?.resolvedAt).toBeNull();
     expect(runAutomationsForEventMock).toHaveBeenCalledWith(TENANT_USER, "CASE_REOPENED", "CASE", "case-1", expect.anything());
+  });
+
+  it("closing a reopened case sets a new solved time, also when it kept the old one, and closed to closed keeps it", async () => {
+    seedBaseConfig();
+    const old = "2026-01-01T00:00:00.000Z";
+    state.cases.push({ id: "case-1", tenantId: "tenant-1", statusId: "status-open", reopenedCount: 1, resolvedAt: old, closedAt: null });
+    state.caseStatuses.push({ ...state.caseStatuses.find((status) => status.id === "status-closed"), id: "status-closed-2" });
+
+    const { updateCaseForTenant } = await import("@/lib/repositories/cases-postgres");
+    const closed = await updateCaseForTenant(TENANT_USER, "case-1", { statusId: "status-closed" });
+    expect(closed?.resolvedAt).not.toBe(old);
+    const solvedAt = closed?.resolvedAt;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect((await updateCaseForTenant(TENANT_USER, "case-1", { statusId: "status-closed-2" }))?.resolvedAt).toBe(solvedAt);
   });
 
   it("fires CASE_UPDATED (not a status event) for a non-status field edit", async () => {
@@ -399,6 +414,19 @@ describe("cases-postgres", () => {
 
     await addCommentToCase(TENANT_USER, "case-1", { body: "Second reply", isInternal: false });
     expect(state.cases[0].firstRespondedAt).toBe(firstStamp);
+  });
+
+  it("the requester's message, an automation and an AI agent never set the first reply; a person, also through their AI app, does", async () => {
+    state.cases.push({ id: "case-1", tenantId: "tenant-1", firstRespondedAt: null });
+    const { addCommentToCase } = await import("@/lib/repositories/cases-postgres");
+    const add = (user: object) => addCommentToCase(user as any, "case-1", { body: "Hello", isInternal: false });
+
+    await add({ id: "system", tenantId: "tenant-1" });
+    await add({ ...TENANT_USER, changeSource: { kind: "AUTOMATION", id: "a1" } });
+    await add({ ...TENANT_USER, changeSource: { kind: "AI_AGENT", id: "g1" } });
+    expect(state.cases[0].firstRespondedAt).toBeNull();
+    await add({ ...TENANT_USER, changeSource: { kind: "AI_APP", id: "c1" } });
+    expect(state.cases[0].firstRespondedAt).toBeTruthy();
   });
 
   it("assignCaseToUser requires a reason and a real target user, logs the actor, and notifies the previous owner", async () => {

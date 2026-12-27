@@ -38,7 +38,7 @@ vi.mock("@/lib/server/inbuilt-reports", () => inbuiltReportsMocks);
 
 import { computeNextRun, createReportScheduleForTenant, nextRunAfter, processDueReportSchedules, retryFailedReportSchedules, getReportDeliveryDownload, updateReportScheduleForTenant } from "@/lib/repositories/report-schedules-postgres";
 import { ReportScheduleError } from "@/lib/server/reports/calls/email";
-import { scheduleApprovalKey } from "@/lib/server/report-schedule-approvals";
+import { approvalFingerprint } from "@/lib/server/report-schedule-approvals";
 
 function scheduleRow(overrides: Record<string, unknown> = {}) {
   return {
@@ -304,7 +304,7 @@ describe("processDueReportSchedules", () => {
   });
 
   it("an approved schedule hands its approved columns to the export; a changed one doesn't", async () => {
-    const key = await scheduleApprovalKey(scheduleRow() as any);
+    const { key } = await approvalFingerprint(scheduleRow() as any);
     const approved = { key, columns: ["phone"], by: "admin-1", at: "2026-01-01T00:00:00.000Z" };
     for (const [change, third] of [[{}, { scheduleId: "sched-1", columns: ["phone"] }], [{ frequency: "DAILY" }, undefined], [{ reportKey: "funnel_conversion_by_stage" }, undefined]] as const) {
       exportsMocks.createExportRequestForUser.mockReset().mockResolvedValueOnce({ id: "exp-3", status: "COMPLETED" });
@@ -465,6 +465,12 @@ describe("when a schedule runs next", () => {
       dbMocks.claim.mockReset().mockResolvedValue({ id: "sched-1" });
       dbMocks.execute.mockReset().mockResolvedValue(undefined);
       authMocks.getCurrentUserById.mockReset().mockResolvedValue(null); // nothing is sent: only the claim matters here
+    });
+
+    it("a schedule for a report that isn't there is refused when it is made, not at every run", async () => {
+      const make = (reportKey: string) => createReportScheduleForTenant(owner, { reportKey, recipients: ["user1@x.com"], frequency: "WEEKLY", dayOfWeek: 1 });
+      await expect(make("lead-funnel")).rejects.toMatchObject({ userMessage: "There is no report with this key." });
+      expect(dbMocks.queryOne.mock.calls.some(([sql]) => String(sql).includes('insert into "ReportSchedule"'))).toBe(false);
     });
 
     it("a new weekly schedule made at 01:00 on a Monday in India first runs the next Monday", async () => {

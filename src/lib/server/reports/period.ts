@@ -23,7 +23,7 @@ export function reportPeriod(
   fixed: { from: string; to: string } | null = null,
   note: string | null = null,
 ): ReportPeriod {
-  const ignoredFilters: ReportPeriod["ignoredFilters"] = [];
+  const ignoredFilters: ReportPeriod["ignoredFilters"] = [...(filters.ignored ?? [])];
   if ((filters.from || filters.to) && !supported.dates) ignoredFilters.push("dates");
   if (filters.ownerIds && !supported.owner) ignoredFilters.push("owner");
   if (filters.teamId && !supported.team) ignoredFilters.push("team");

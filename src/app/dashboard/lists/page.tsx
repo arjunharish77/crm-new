@@ -17,6 +17,7 @@ import { useListActions } from "@/components/lists/use-list-actions";
 import { RowActionsMenu } from "@/components/communications/shared/row-actions-menu";
 import { PAGE_WIDE } from "@/components/layout/page-width";
 import { plural } from "@/lib/bulk-selection";
+import { NEXT_TASK_OPTIONS } from "@/lib/next-task";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -38,6 +39,8 @@ const LEAD_FILTER_FIELDS: FilterField[] = [
     { label: "Source", key: "source", type: "text" },
     { label: "Score", key: "score", type: "number" },
     { label: "Created", key: "createdAt", type: "date" },
+    { label: "Last activity", key: "lastActivityAt", type: "date" },
+    { label: "Next task", key: "nextTaskState", type: "select", options: NEXT_TASK_OPTIONS },
     { label: "Tags", key: "tags", type: "tags" },
 ];
 

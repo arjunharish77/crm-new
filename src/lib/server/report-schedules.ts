@@ -23,17 +23,22 @@ type ScheduleInput = {
   isActive?: boolean;
 };
 
+// Older schedules keep a copy of the saved report's definition. Its filters aren't for everyone who may
+// schedule the report, and no screen needs them.
+const withoutDefinition = <T>(schedule: T): T =>
+  schedule && String((schedule as any).reportKey ?? "").startsWith("custom:") ? { ...schedule, queryDefinition: null } : schedule;
+
 export async function listReportSchedulesForTenant(user: TenantUser) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  return pgReportSchedules.listReportSchedulesForTenant(user);
+  return (await pgReportSchedules.listReportSchedulesForTenant(user)).map(withoutDefinition);
 }
 
 export async function createReportScheduleForTenant(user: TenantUser, input: ScheduleInput) {
-  return pgReportSchedules.createReportScheduleForTenant(user, input);
+  return withoutDefinition(await pgReportSchedules.createReportScheduleForTenant(user, input));
 }
 
 export async function updateReportScheduleForTenant(user: TenantUser, id: string, input: ScheduleInput) {
-  return pgReportSchedules.updateReportScheduleForTenant(user, id, input);
+  return withoutDefinition(await pgReportSchedules.updateReportScheduleForTenant(user, id, input));
 }
 
 export async function deleteReportScheduleForTenant(user: TenantUser, id: string) {

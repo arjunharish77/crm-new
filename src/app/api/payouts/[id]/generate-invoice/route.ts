@@ -40,7 +40,7 @@ export async function POST(
       return badRequest("Configure your company GST details in Payout Settings before generating invoices");
     }
     if (error instanceof Error && error.message === "PARTNER_SELF_INVOICE_DISABLED") {
-      return badRequest("Partner self-invoicing is disabled for this tenant");
+      return badRequest("Partners can't make their own invoices in this workspace. An admin can allow it in the payout settings.");
     }
     return serverError("Failed to generate invoice", error);
   }

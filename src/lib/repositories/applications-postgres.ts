@@ -1,3 +1,4 @@
+import { errorDetail, logEvent } from '@/lib/server/logger';
 import { createHash, randomUUID } from 'crypto';
 import { z } from 'zod';
 import { query, queryOne, execute, type Queryable } from '@/lib/db/query';
@@ -9,17 +10,21 @@ import { reportsTo } from '@/lib/server/reporting-line';
 import { applyLinkedRecordClause } from '@/lib/server/case-access';
 import { canUseApplications, type ApplicationActor } from '@/lib/application-access';
 import { pickApplicationOwner, type ApplicationImplied } from '@/lib/application-defaults';
-import { applicationRuleSchema, defaultApplicationRule, formatApplicationNumber } from '@/lib/application-numbering';
+import { applicationRuleSchema, defaultApplicationRule, formatApplicationNumber, type ApplicationNumberRule } from '@/lib/application-numbering';
 import { escapeLike } from '@/lib/query-filters';
 import { searchableName } from '@/lib/server/list-filters';
+import { closeLinkedColumns, contactLeadSql } from '@/lib/server/open-links';
 import { isFieldHidden, maskLinkedColumns, maskLinkedLead } from '@/lib/server/record-privacy';
 import { auditMetadataFor, userIdForWrite, type ChangeSource } from '@/lib/change-source';
+import { redactForLog } from '@/lib/log-redaction';
+import { NO_OWNER } from '@/lib/application-list';
 
 export class ApplicationError extends Error {
     constructor(public status: number, message: string) { super(message); }
 }
 const id = z.string().trim().min(1).max(100);
 export const createApplicationSchema = z.object({ leadId: id, programId: id, stageId: id, courseId: id.nullable().default(null), intakeId: id.nullable().default(null), opportunityId: id.nullable().default(null), requestKey: z.string().uuid() });
+const applicationOwnerSchema = z.object({ ownerId: id, expectedOwnerId: id.nullable().optional(), reason: z.string().trim().max(2000).optional() });
 export async function assertApplicationAccess(user: ApplicationActor, action: 'read' | 'create' | 'update' | 'manage') {
     if (!canUseApplications(user, action)) throw new ApplicationError(403, 'You do not have permission to access this application action.');
     await assertModuleEnabled(user.tenantId, 'PRODUCT_CATALOG');
@@ -34,7 +39,8 @@ function appScope(user: ApplicationActor, values: unknown[], clauses: string[]) 
         clauses.push(`(a."ownerId" = $${actor} or a."ownerId" in (select id from "User" where "tenantId"=$1 and "teamId"::text=$${values.length})${reports})`);
     } else clauses.push(`(a."ownerId"=$${actor}${reports})`);
 }
-const selectApplication = `select a.id, a."applicationNumber", a."leadId", a."opportunityId", a."programId", a."courseId", a."intakeId", a."stageId", a."ownerId", a."createdAt", l.name as "applicantName", p.name as "programName", u.name as "universityName", s.name as "stageName", c.name as "courseName", i.name as "intakeName", o.name as "ownerName", opp.title as "opportunityTitle", opp."opportunityTypeId"
+const selectApplication = `select a.id, a."applicationNumber", a."leadId", a."opportunityId", a."programId", a."courseId", a."intakeId", a."stageId", a."ownerId", a."createdAt", l.name as "applicantName", p.name as "programName", u.name as "universityName", s.name as "stageName", c.name as "courseName", i.name as "intakeName", o.name as "ownerName", opp.title as "opportunityTitle", opp."opportunityTypeId",
+ case when s."isWon" then 'WON' when s."isClosed" then 'CLOSED' else 'OPEN' end as "stageState"
  from "Application" a join "Program" p on p.id=a."programId" and p."tenantId"=a."tenantId"
  join "University" u on u.id=p."universityId" and u."tenantId"=a."tenantId"
  join "ApplicationStage" s on s.id=a."stageId" and s."tenantId"=a."tenantId"
@@ -46,11 +52,16 @@ const selectApplication = `select a.id, a."applicationNumber", a."leadId", a."op
 export async function getApplication(user: ApplicationActor, applicationId: string, tx?: Queryable) {
     await assertApplicationAccess(user, 'read');
     const record = await findApplication(user, applicationId, tx);
-    return record && visibleApplications(user, [record])[0];
+    return record && (await visibleApplications(user, [record]))[0];
 }
-/** The applicant's name and the opportunity's title follow the field rules of those records (23 Dec 2026). */
-function visibleApplications<T extends Record<string, any>>(user: ApplicationActor, rows: T[]): T[] {
-    return maskLinkedColumns(user as any, rows, { lead: { applicantName: 'name' }, opportunity: { opportunityTitle: 'title' }, opportunityType: 'opportunityTypeId' });
+/**
+ * The applicant's name and the opportunity's title follow the field rules of those records (23 Dec 2026). A lead or
+ * opportunity this person can't open isn't named: the row says `leadClosed` / `opportunityClosed` (27 Dec 2026).
+ * The applicant still is where they have an opportunity of that lead.
+ */
+async function visibleApplications<T extends Record<string, any>>(user: ApplicationActor, rows: T[]): Promise<T[]> {
+    const open = await closeLinkedColumns(user as any, rows, { lead: ['applicantName'], opportunity: ['opportunityTitle'] });
+    return maskLinkedColumns(user as any, open, { lead: { applicantName: 'name' }, opportunity: { opportunityTitle: 'title' }, opportunityType: 'opportunityTypeId' });
 }
 // Authorization is checked before opening create transactions; avoid acquiring another
 // pool connection while a transaction holds locks under concurrent submissions.
@@ -73,37 +84,144 @@ const requiredDocument = (condition: string) => `exists (select 1 from "Applicat
 // NEEDED: a required document is missing, rejected or expired. TO_REVIEW: one is uploaded and waits for a review. COMPLETE: all are verified, or none is required.
 const documentFilters = { NEEDED: requiredDocument(`in ('MISSING','REJECTED','EXPIRED')`), TO_REVIEW: requiredDocument(`= 'PENDING'`), COMPLETE: `not ${requiredDocument(`<> 'VERIFIED'`)}` } as const;
 export type ApplicationListOptions = {
-    leadId?: string | null; opportunityId?: string | null; limit?: number; onlyOpenLeads?: boolean;
-    stageId?: string | null; programId?: string | null; ownerId?: string | null; state?: 'OPEN' | 'CLOSED' | null; documents?: keyof typeof documentFilters | null;
+    leadId?: string | null; opportunityId?: string | null; limit?: number;
+    /** `stageName`: every programme has its own stages, so a list over all of them is filtered by the name. `ownerId` "none": nobody. */
+    stageId?: string | null; stageName?: string | null; programId?: string | null; ownerId?: string | null; state?: 'OPEN' | 'CLOSED' | null; documents?: keyof typeof documentFilters | null;
 };
-/** `onlyOpenLeads`: an applicant is found and named only where this person can open the lead. `leadId` / `opportunityId`: that record's applications, with those of records merged into it. */
+/** An applicant is found and named only where this person can open the lead. `leadId` / `opportunityId`: that record's applications, with those of records merged into it. */
 export async function listApplications(user: ApplicationActor, search: string, page: number, options: ApplicationListOptions = {}) {
     await assertApplicationAccess(user, 'read');
-    const values: unknown[] = [user.tenantId, `%${escapeLike(search.slice(0, 150))}%`];
-    const nameHidden = isFieldHidden(user as any, 'leads', 'name');
-    const openLead: string[] = [];
-    if (options.onlyOpenLeads && !nameHidden) addOpenLeadClause(openLead, values, user, 'l');
-    const byName = nameHidden ? '' : ` or (${[`${searchableName(user as any, 'l.name')} ilike $2`, ...openLead].join(' and ')})`;
-    const clauses = ['a."tenantId"=$1', `(a."applicationNumber" ilike $2${byName} or p.name ilike $2)`]; appScope(user, values, clauses);
-    if (options.leadId) applyLinkedRecordClause(clauses, values, user, 1, 'LEAD', options.leadId, 'a."leadId"');
-    if (options.opportunityId) applyLinkedRecordClause(clauses, values, user, 1, 'OPPORTUNITY', options.opportunityId, 'a."opportunityId"');
-    for (const [column, value] of [['stageId', options.stageId], ['programId', options.programId], ['ownerId', options.ownerId]] as const) {
-        if (value) { values.push(value); clauses.push(`a."${column}"=$${values.length}`); }
-    }
-    if (options.state) clauses.push(`${options.state === 'OPEN' ? 'not ' : ''}(s."isClosed" or s."isWon")`);
-    if (options.documents) clauses.push(documentFilters[options.documents]);
+    const { where, values } = listWhere(user, search, options);
     const limit = Math.min(200, Math.max(1, Math.floor(options.limit || 25)));
-    const where = clauses.join(' and ');
     const count = await queryOne<{ total: string }>(`select count(*)::text as total from (${selectApplication} where ${where}) x`, values);
     values.push(limit, (Math.max(1, page) - 1) * limit);
     const data = await query<any>(`${selectApplication} where ${where} order by a."createdAt" desc,a.id desc limit $${values.length - 1} offset $${values.length}`, values);
-    if (options.onlyOpenLeads && data.length) {
-        const leadValues: unknown[] = [user.tenantId, data.map((row) => row.leadId)]; const leadClauses = ['l."tenantId"=$1', 'l.id=any($2::text[])']; addOpenLeadClause(leadClauses, leadValues, user, 'l');
-        const open = new Set((await query<{ id: string }>(`select l.id from "Lead" l where ${leadClauses.join(' and ')}`, leadValues)).map((row) => row.id));
-        for (const row of data) if (!open.has(row.leadId)) row.applicantName = null;
-    }
-    return { data: visibleApplications(user, data), total: Number(count?.total ?? 0), page, limit };
+    return { data: await visibleApplications(user, data), total: Number(count?.total ?? 0), page, limit };
 }
+const MOST_IDS = 2000;
+/** The ids of everything the list's filters match, for "Select all". */
+export async function applicationIds(user: ApplicationActor, search: string, options: ApplicationListOptions = {}): Promise<{ ids: string[]; truncated: boolean; cap: number }> {
+    await assertApplicationAccess(user, 'read');
+    const { where, values } = listWhere(user, search, options);
+    const rows = await query<{ id: string }>(`${selectApplication} where ${where} order by a."createdAt" desc,a.id desc limit ${MOST_IDS + 1}`, values);
+    return { ids: rows.slice(0, MOST_IDS).map(row => row.id), truncated: rows.length > MOST_IDS, cap: MOST_IDS };
+}
+function listWhere(user: ApplicationActor, search: string, options: ApplicationListOptions) {
+    const values: unknown[] = [user.tenantId, `%${escapeLike(search.slice(0, 150))}%`];
+    const nameHidden = isFieldHidden(user as any, 'leads', 'name');
+    const mayHaveName = nameHidden ? null : contactLeadSql(user as any, values, 'l');
+    const byName = nameHidden ? '' : ` or (${searchableName(user as any, 'l.name')} ilike $2${mayHaveName ? ` and ${mayHaveName}` : ''})`;
+    const clauses = ['a."tenantId"=$1', `(a."applicationNumber" ilike $2${byName} or p.name ilike $2)`]; appScope(user, values, clauses);
+    if (options.leadId) applyLinkedRecordClause(clauses, values, user, 1, 'LEAD', options.leadId, 'a."leadId"');
+    if (options.opportunityId) applyLinkedRecordClause(clauses, values, user, 1, 'OPPORTUNITY', options.opportunityId, 'a."opportunityId"');
+    for (const [column, value] of [['stageId', options.stageId], ['programId', options.programId], ['ownerId', options.ownerId === NO_OWNER ? null : options.ownerId]] as const) {
+        if (value) { values.push(value); clauses.push(`a."${column}"=$${values.length}`); }
+    }
+    if (options.ownerId === NO_OWNER) clauses.push('a."ownerId" is null');
+    if (options.stageName) { values.push(options.stageName); clauses.push(`s.name=$${values.length}`); }
+    if (options.state) clauses.push(`${options.state === 'OPEN' ? 'not ' : ''}(s."isClosed" or s."isWon")`);
+    if (options.documents) clauses.push(documentFilters[options.documents]);
+    return { where: clauses.join(' and '), values };
+}
+/** An application as automations see it: names beside the ids, the kind of stage, and how many required documents aren't verified. */
+export async function applicationForAutomation(tenantId: string, applicationId: string, tx?: Queryable): Promise<Record<string, unknown> | null> {
+    const row = await queryOne<any>(`${selectApplication} where a."tenantId"=$1 and a.id=$2`, [tenantId, applicationId], tx);
+    if (!row) return null;
+    const more = await queryOne<{ documentsLeft: number }>(`select (select count(*)::int from "ApplicationChecklist" c ${checklistDocument('a.id')} where c."tenantId"=a."tenantId" and c."programId"=a."programId" and c."isActive" and c."isRequired" and (${documentStatus}) <> 'VERIFIED') as "documentsLeft"
+        from "Application" a where a."tenantId"=$1 and a.id=$2`, [tenantId, applicationId], tx);
+    return { ...row, ...more };
+}
+export type ApplicationEvent = 'APPLICATION_CREATED' | 'APPLICATION_STAGE_CHANGED' | 'APPLICATION_DOCUMENT_UPLOADED' | 'APPLICATION_DOCUMENT_REVIEWED';
+// Starts the automations that wait for this. Called once the change is saved; nothing here can undo or fail it.
+async function startAutomations(user: ApplicationActor, event: ApplicationEvent, applicationId: string, about: Record<string, unknown> = {}) {
+    if (!user.tenantId) return;
+    try {
+        if (!await queryOne(`select 1 as found from "AutomationV2" where "tenantId"=$1 and "isActive" and "deletedAt" is null and "publishedVersion">0 and trigger->>'type'=$2 limit 1`, [user.tenantId, event])) return;
+        const record = await applicationForAutomation(user.tenantId, applicationId);
+        if (!record) return;
+        const { runAutomationsForEvent } = await import('@/lib/repositories/automations-postgres');
+        await runAutomationsForEvent(user, event, 'APPLICATION', applicationId, { ...record, ...about });
+    } catch (error) {
+        console.error(JSON.stringify({ ts: new Date().toISOString(), level: 'error', msg: 'APPLICATION_AUTOMATIONS_FAILED', event, error: redactForLog(error instanceof Error ? error.message : String(error)) }));
+    }
+}
+/**
+ * Gives an application to somebody else. For people who manage applications; the new owner must be able to open
+ * applications, or nobody would work on it. The lead and the opportunity keep their own owners.
+ */
+export async function changeApplicationOwner(user: ApplicationActor, applicationId: string, raw: unknown) {
+    await assertApplicationAccess(user, 'read'); await assertApplicationAccess(user, 'manage');
+    const input = applicationOwnerSchema.parse(raw);
+    await assertCanOwnApplications(user, input.ownerId);
+    const given = await giveApplication(user, applicationId, input);
+    if (given.changed) await tellNewOwner(user, input.ownerId, 'An application is yours now', given.about, { entityType: 'APPLICATION', entityId: applicationId, applicationId });
+    return { ownerId: input.ownerId };
+}
+async function assertCanOwnApplications(user: ApplicationActor, ownerId: string) {
+    const { getActingUserById } = await import('@/lib/server/acting-user');
+    const target = await getActingUserById(ownerId);
+    if (!target || target.tenantId !== user.tenantId) throw new ApplicationError(400, 'Choose an active person of this workspace.');
+    if (!canUseApplications(target, 'read')) throw new ApplicationError(400, 'This person has no access to applications. Change their role first, or choose somebody else.');
+}
+async function giveApplication(user: ApplicationActor, applicationId: string, input: z.infer<typeof applicationOwnerSchema>): Promise<{ changed: boolean; about: string }> {
+    return withTransaction({ id: user.id, tenantId: user.tenantId }, async tx => {
+        const application = await findApplication(user, applicationId, tx, true);
+        if (!application) throw new ApplicationError(404, 'Application not found.');
+        const about = `${application.applicationNumber}, ${application.programName}`;
+        if (application.ownerId === input.ownerId) return { changed: false, about };
+        if (input.expectedOwnerId !== undefined && (application.ownerId ?? null) !== input.expectedOwnerId) throw new ApplicationError(409, 'The owner changed since you opened this application. Refresh before trying again.');
+        await execute(`update "Application" set "ownerId"=$3,"updatedAt"=now() where id=$1 and "tenantId"=$2`, [applicationId, user.tenantId, input.ownerId], tx);
+        await execute(`insert into "AuditLog" (id,"tenantId","userId",action,"entityType","entityId",before,after,metadata,"createdAt") values ($1,$2,$3,'UPDATE','APPLICATION',$4,$5,$6,$7,now())`, [randomUUID(), user.tenantId, user.id, applicationId, JSON.stringify({ ownerId: application.ownerId }), JSON.stringify({ ownerId: input.ownerId }), JSON.stringify({ ...(input.reason ? { reason: input.reason } : {}), ...madeWith(user) })], tx);
+        if ((await queryOne<{ status: string }>(`select status from "User" where id=$1 and "tenantId"=$2`, [input.ownerId, user.tenantId], tx))?.status !== 'ACTIVE') throw new ApplicationError(400, 'Choose an active person of this workspace.');
+        return { changed: true, about };
+    });
+}
+async function tellNewOwner(user: ApplicationActor, ownerId: string, title: string, message: string, about: Record<string, unknown>) {
+    if (ownerId === user.id) return;
+    await execute(`insert into "Notification" (id,"tenantId","userId",title,message,data,category,"isRead","createdAt")
+        select $1,$2,u.id,$4,$5,$6,'APPLICATIONS',false,now() from "User" u where u.id=$3 and u."tenantId"=$2 and not coalesce(u.preferences#>'{notifications,mutedCategories}' @> '["APPLICATIONS"]'::jsonb,false)`,
+        [randomUUID(), user.tenantId, ownerId, title, message, JSON.stringify({ ...about, type: 'APPLICATION_OWNER' })]);
+}
+const bulkSchema = z.object({ ids: z.array(id).min(1).max(100), ownerId: id.optional(), stageName: z.string().trim().min(1).max(200).optional(), reason: z.string().trim().max(2000).optional() })
+    .refine(value => Boolean(value.ownerId) !== Boolean(value.stageName), 'Choose a new owner or a new stage.')
+    .refine(value => !value.stageName || (value.reason ?? '').length >= 3, 'Explain why this stage is changing (at least 3 characters).');
+export type BulkApplicationResult = { changed: number; same: number; refused: Array<{ id: string; number: string | null; reason: string }> };
+/**
+ * A new owner, or another stage, for several applications. Each one is changed by itself with all the rules that hold
+ * when it is changed alone; one that is refused doesn't stop the others. The stage is given by name: each program has
+ * its own stages. The new owner is told once.
+ */
+export async function changeApplications(user: ApplicationActor, raw: unknown): Promise<BulkApplicationResult> {
+    const input = bulkSchema.parse(raw);
+    await assertApplicationAccess(user, 'read'); await assertApplicationAccess(user, input.ownerId ? 'manage' : 'update');
+    if (input.ownerId) await assertCanOwnApplications(user, input.ownerId);
+    const result: BulkApplicationResult = { changed: 0, same: 0, refused: [] };
+    for (const applicationId of new Set(input.ids)) {
+        let number: string | null = null;
+        try {
+            const application = await findApplication(user, applicationId);
+            if (!application) throw new ApplicationError(404, 'This application isn’t there any more, or isn’t open to you.');
+            number = application.applicationNumber;
+            if (input.ownerId) {
+                const given = await giveApplication(user, applicationId, { ownerId: input.ownerId, reason: input.reason });
+                result[given.changed ? 'changed' : 'same']++;
+                continue;
+            }
+            const stage = await stageByName(user.tenantId!, application.programId, input.stageName!);
+            if (!stage) throw new ApplicationError(400, `${application.programName} has no stage called “${input.stageName}”.`);
+            if (stage === application.stageId) { result.same++; continue; }
+            await transitionApplication(user, applicationId, { expectedStageId: application.stageId, stageId: stage, reason: input.reason ?? '' });
+            result.changed++;
+        } catch (error) {
+            // The ones before it are saved, so whatever happens to one is answered for that one.
+            if (!(error instanceof ApplicationError)) { logEvent('error', 'application_bulk_change_failed', { applicationId, error: errorDetail(error) }); result.refused.push({ id: applicationId, number, reason: 'Something went wrong with this one. Try it again.' }); continue; }
+            result.refused.push({ id: applicationId, number, reason: error.message });
+        }
+    }
+    if (input.ownerId && result.changed) await tellNewOwner(user, input.ownerId, result.changed === 1 ? 'An application is yours now' : `${result.changed} applications are yours now`, 'Open Applications and choose “Mine” to see them.', { event: 'APPLICATIONS_GIVEN' });
+    return result;
+}
+const stageByName = async (tenantId: string, programId: string, name: string, tx?: Queryable) => (await queryOne<{ id: string }>(`select id from "ApplicationStage" where "tenantId"=$1 and "programId"=$2 and lower(trim(name))=lower(trim($3)) order by (name=$3) desc limit 1`, [tenantId, programId, name], tx))?.id;
 /** The required documents that aren't verified, for applications this person was just shown by listApplications. */
 export async function outstandingApplicationDocuments(user: ApplicationActor, applicationIds: string[]) {
     if (!applicationIds.length) return [];
@@ -111,11 +229,13 @@ export async function outstandingApplicationDocuments(user: ApplicationActor, ap
 }
 export async function applicationOptions(user: ApplicationActor, search: string, programId: string | null, leadId: string | null, opportunityId: string | null = null) {
     await assertApplicationAccess(user, 'read');
-    const values: unknown[] = [user.tenantId, `%${search.slice(0, 100)}%`, leadId];
+    const values: unknown[] = [user.tenantId, `%${escapeLike(search.slice(0, 100))}%`, leadId];
+    // Found and sorted as this person sees it: without a number or address hidden from them.
+    const shownName = searchableName(user as any, 'l.name');
     const nameHidden = isFieldHidden(user as any, 'leads', 'name');
     // A hidden name can't be searched, so only the record the form was opened from is offered.
-    const clauses = ['l."tenantId"=$1', nameHidden ? '($2::text is null or l.id=$3)' : '(l.name ilike $2 or l.id=$3)']; applyRecordScopeClause(clauses, values, user, 'LEAD', 1, 'l');
-    const leadRows = await query<any>(`select l.id,l.name from "Lead" l where ${clauses.join(' and ')} order by (l.id=$3) desc nulls last,l.name,l.id limit 50`, values);
+    const clauses = ['l."tenantId"=$1', nameHidden ? '($2::text is null or l.id=$3)' : `(${shownName} ilike $2 or l.id=$3)`]; applyRecordScopeClause(clauses, values, user, 'LEAD', 1, 'l');
+    const leadRows = await query<any>(`select l.id,l.name from "Lead" l where ${clauses.join(' and ')} order by (l.id=$3) desc nulls last,${shownName},l.id limit 50`, values);
     const leads = leadRows.map((row) => maskLinkedLead(user as any, row));
     const programs = await query(`select p.id,p.name,u.id as "universityId",u.name as "universityName" from "Program" p join "University" u on u.id=p."universityId" and u."tenantId"=p."tenantId" where p."tenantId"=$1 and p."isActive" and u."isActive" order by u.name,p.name`, [user.tenantId]);
     const stages = programId ? await query(`select id,name from "ApplicationStage" where "tenantId"=$1 and "programId"=$2 and not "isClosed" and not "isWon" and not "requiresVerifiedDocuments" and not "requiresEligibility" order by "order",name`, [user.tenantId, programId]) : [];
@@ -143,11 +263,20 @@ const madeWith = (user: ApplicationActor) => auditMetadataFor(user as { changeSo
 async function audit(user: ApplicationActor, type: string, entityId: string, after: unknown, tx: Queryable) {
     await execute(`insert into "AuditLog" (id,"tenantId","userId",action,"entityType","entityId",after,metadata,"createdAt") values ($1,$2,$3,'CREATE',$4,$5,$6,$7,now())`, [randomUUID(),user.tenantId,user.id,type,entityId,JSON.stringify(after),madeWith(user)], tx);
 }
+/** The numbering rule an application gets: the most exact one that fits it, else the standard one. */
+export async function applicationNumberRule(tenantId: string, about: { universityId: string; opportunityTypeId: string | null; intakeId: string | null }, tx?: Queryable): Promise<ApplicationNumberRule> {
+    const configured = await queryOne<any>(`select * from "ApplicationNumberRule" where "tenantId"=$1 and ("universityId" is null or "universityId"=$2) and ("opportunityTypeId" is null or "opportunityTypeId"=$3) and ("intakeId" is null or "intakeId"=$4) order by (("universityId" is not null)::int+("opportunityTypeId" is not null)::int+("intakeId" is not null)::int) desc,("intakeId" is not null) desc,("opportunityTypeId" is not null) desc,id limit 1`,[tenantId,about.universityId,about.opportunityTypeId,about.intakeId],tx);
+    return configured ? applicationRuleSchema.parse(configured) : defaultApplicationRule;
+}
+/** Every form a number of this workspace can have. */
+export async function applicationNumberFormats(tenantId: string, tx?: Queryable): Promise<ApplicationNumberRule[]> {
+    return [...(await query<any>('select * from "ApplicationNumberRule" where "tenantId"=$1', [tenantId], tx)).map(rule => applicationRuleSchema.parse(rule)), defaultApplicationRule];
+}
 export async function createApplication(user: ApplicationActor, raw: unknown) {
     await assertApplicationAccess(user, 'create'); await assertApplicationAccess(user, 'read');
     const input = createApplicationSchema.parse(raw);
     const hash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
-    return withTransaction({ id: user.id, tenantId: user.tenantId }, async tx => {
+    const saved = await withTransaction({ id: user.id, tenantId: user.tenantId }, async tx => {
         await query('select pg_advisory_xact_lock(hashtextextended($1,0))', [`application:${user.tenantId}:${user.id}:${input.requestKey}`], tx);
         const prior = await queryOne<{ id: string; requestHash: string }>(`select id,"requestHash" from "Application" where "tenantId"=$1 and "createdBy"=$2 and "requestKey"=$3`, [user.tenantId,user.id,input.requestKey],tx);
         if (prior) {
@@ -172,8 +301,7 @@ export async function createApplication(user: ApplicationActor, raw: unknown) {
             if (!opportunity) throw new ApplicationError(400,'Select an accessible opportunity linked to this applicant and program.');
             opportunityTypeId=opportunity.opportunityTypeId; opportunityOwnerId=opportunity.ownerId;
         }
-        const configured = await queryOne<any>(`select * from "ApplicationNumberRule" where "tenantId"=$1 and ("universityId" is null or "universityId"=$2) and ("opportunityTypeId" is null or "opportunityTypeId"=$3) and ("intakeId" is null or "intakeId"=$4) order by (("universityId" is not null)::int+("opportunityTypeId" is not null)::int+("intakeId" is not null)::int) desc,("intakeId" is not null) desc,("opportunityTypeId" is not null) desc,id limit 1`,[user.tenantId,program.universityId,opportunityTypeId,input.intakeId],tx);
-        const rule = configured ? applicationRuleSchema.parse(configured) : defaultApplicationRule;
+        const rule = await applicationNumberRule(user.tenantId!, { universityId: program.universityId, opportunityTypeId, intakeId: input.intakeId }, tx);
         let applicationNumber = '';
         for (let attempt=0;attempt<100;attempt++) {
             const sequence=await queryOne<{ value: string }>(`insert into "ApplicationNumberCounter" ("tenantId",value) values ($1,1) on conflict ("tenantId") do update set value="ApplicationNumberCounter".value+1 returning value::text`,[user.tenantId],tx);
@@ -196,6 +324,8 @@ export async function createApplication(user: ApplicationActor, raw: unknown) {
         await audit(user,'APPLICATION',applicationId,{applicationNumber,programId:input.programId,ownerId},tx);
         return { record: await findApplication(user,applicationId,tx), replayed: false };
     });
+    if (!saved.replayed) await startAutomations(user, 'APPLICATION_CREATED', saved.record.id);
+    return { ...saved, record: (await visibleApplications(user, [saved.record]))[0] };
 }
 export async function numberingSettings(user: ApplicationActor) {
     await assertApplicationAccess(user,'manage');
@@ -249,11 +379,37 @@ export async function transitionApplication(user: ApplicationActor, applicationI
     await assertApplicationAccess(user, 'read');
     await assertApplicationAccess(user, 'update');
     const input = applicationTransitionSchema.parse(raw);
-    return withTransaction({ id:user.id, tenantId:user.tenantId }, async tx => {
+    const { application, from } = await withTransaction({ id:user.id, tenantId:user.tenantId }, tx => moveApplication(user, applicationId, input, tx));
+    if (from) await startAutomations(user, 'APPLICATION_STAGE_CHANGED', applicationId, { fromStageId: from.id, fromStageName: from.name });
+    return application;
+}
+/**
+ * An automation's "Change application stage" step, in its run's transaction. The stage's own rules hold (documents,
+ * eligibility); a refusal comes back as words. The stage is given by name: each programme has its own stages. It starts no other automation, like the step for opportunities.
+ */
+export async function moveApplicationForAutomation(actor: { id: string; tenantId: string; changeSource?: ChangeSource | null }, applicationId: string, stageName: string, tx: Queryable): Promise<{ refused: string } | { stageId: string }> {
+    const { isModuleEnabledForTenant } = await import('@/lib/server/module-entitlements');
+    if (!await isModuleEnabledForTenant(actor.tenantId, 'PRODUCT_CATALOG', tx)) return { refused: 'applications are switched off for this workspace' };
+    // Only admins publish automations, so the step acts with an admin's rights.
+    const user = { ...actor, isTenantAdmin: true } as ApplicationActor;
+    const now = await queryOne<{ stageId: string; programId: string }>(`select "stageId","programId" from "Application" where id=$1 and "tenantId"=$2 for update`, [applicationId, actor.tenantId], tx);
+    if (!now) return { refused: 'the application no longer exists' };
+    const stageId = await stageByName(actor.tenantId, now.programId, stageName, tx);
+    if (!stageId) return { refused: `its program has no stage called “${stageName}”` };
+    if (now.stageId === stageId) return { refused: 'the application is already in this stage' };
+    try {
+        await moveApplication(user, applicationId, { expectedStageId: now.stageId, stageId, reason: 'Moved by an automation' }, tx);
+        return { stageId };
+    } catch (error) {
+        if (!(error instanceof ApplicationError)) throw error;
+        return { refused: error.message.replace(/\.$/, '').replace(/^./, letter => letter.toLowerCase()) };
+    }
+}
+async function moveApplication(user: ApplicationActor, applicationId: string, input: z.infer<typeof applicationTransitionSchema>, tx: Queryable): Promise<{ application: any; from: { id: string; name: string } | null }> {
         const application = await findApplication(user, applicationId, tx, true);
         if (!application) throw new ApplicationError(404, 'Application not found.');
         // A retry after a committed response must not add another history/audit event.
-        if (application.stageId === input.stageId) return application;
+        if (application.stageId === input.stageId) return { application, from: null };
         if (application.stageId !== input.expectedStageId) throw new ApplicationError(409, 'The stage changed since you opened this application. Refresh before trying again.');
         const stages = await query<any>(`select id,"isClosed","isWon","requiresVerifiedDocuments","requiresEligibility" from "ApplicationStage" where "tenantId"=$1 and "programId"=$2 and id in ($3,$4) for share`, [user.tenantId,application.programId,application.stageId,input.stageId],tx);
         const target = stages.find(stage=>stage.id===input.stageId);
@@ -271,8 +427,7 @@ export async function transitionApplication(user: ApplicationActor, applicationI
         await execute(`update "Application" set "stageId"=$3,"updatedAt"=now() where id=$1 and "tenantId"=$2`, [applicationId,user.tenantId,input.stageId],tx);
         await execute(`insert into "ApplicationStageHistory" (id,"tenantId","applicationId","fromStageId","toStageId","changedById",notes) values ($1,$2,$3,$4,$5,$6,$7)`, [randomUUID(),user.tenantId,applicationId,application.stageId,input.stageId,userIdForWrite(user),input.reason],tx);
         await execute(`insert into "AuditLog" (id,"tenantId","userId",action,"entityType","entityId",before,after,metadata,"createdAt") values ($1,$2,$3,'UPDATE','APPLICATION',$4,$5,$6,$7,now())`, [randomUUID(),user.tenantId,user.id,applicationId,JSON.stringify({stageId:application.stageId}),JSON.stringify({stageId:input.stageId}),JSON.stringify({reason:input.reason,...madeWith(user)})],tx);
-        return { ...application, stageId:input.stageId };
-    });
+        return { application: { ...application, stageId:input.stageId }, from: { id: application.stageId, name: application.stageName } };
 }
 
 export async function uploadApplicationDocument(user:ApplicationActor, applicationId:string, raw:unknown, data:Buffer) {
@@ -286,23 +441,26 @@ export async function uploadApplicationDocument(user:ApplicationActor, applicati
     const {writePrivateFile,deletePrivateFile}=await import('@/lib/storage/file-storage');
     let storageKey:string|null=null;
     try {
-        return await withTransaction({id:user.id,tenantId:user.tenantId},async tx=>{
+        const saved=await withTransaction({id:user.id,tenantId:user.tenantId},async tx=>{
             const application=await findApplication(user,applicationId,tx,true);
             if(!application)throw new ApplicationError(404,'Application not found.');
             const previous=await queryOne<any>(`select d.id,d.name,d."checklistItemId",f.checksum from "ApplicationDocument" d join "FileObject" f on f.id=d."fileObjectId" and f."tenantId"=d."tenantId" where d."tenantId"=$1 and d."applicationId"=$2 and d."uploadedById"=$3 and d."uploadRequestKey"=$4`,[user.tenantId,applicationId,user.id,input.requestKey],tx);
             if(previous){
                 if(previous.checksum!==checksum||previous.name!==input.filename||previous.checklistItemId!==input.checklistItemId)throw new ApplicationError(409,'This upload request was already used for a different file. Select the file again.');
-                return {id:previous.id};
+                return {id:previous.id as string,requirement:null};
             }
-            if(!await queryOne(`select id from "ApplicationChecklist" where id=$1 and "tenantId"=$2 and "programId"=$3 and "isActive"`,[input.checklistItemId,user.tenantId,application.programId],tx))throw new ApplicationError(400,'Choose an active checklist requirement for this program.');
+            const requirement=await queryOne<{name:string}>(`select name from "ApplicationChecklist" where id=$1 and "tenantId"=$2 and "programId"=$3 and "isActive"`,[input.checklistItemId,user.tenantId,application.programId],tx);
+            if(!requirement)throw new ApplicationError(400,'Choose an active checklist requirement for this program.');
             const documentId=randomUUID(),fileId=randomUUID();
             storageKey=`applications/${fileId}`;
             const file=await writePrivateFile(storageKey,data,{bucket:'application-documents',contentType});
             await execute(`insert into "FileObject" (id,"tenantId","storageDriver",bucket,"storageKey","originalFilename","contentType","byteSize",checksum,"entityType","entityId",visibility,metadata,"createdBy","createdAt","updatedAt") values ($1,$2,$3,$4,$5,$6,$7,$8,$9,'APPLICATION_DOCUMENT',$10,'PRIVATE',$11,$12,now(),now())`,[fileId,user.tenantId,file.driver,file.bucket,file.storageKey,input.filename,contentType,file.byteSize,file.checksum,documentId,JSON.stringify({scanEngine:'none-configured'}),user.id],tx);
             await execute(`insert into "ApplicationDocument" (id,"tenantId","applicationId","checklistItemId",name,"fileStoragePath","fileObjectId","uploadedById","uploadRequestKey","uploadStatus","uploadedAt","createdAt") values ($1,$2,$3,$4,$5,$6,$7,$8,$9,'UPLOADED',clock_timestamp(),clock_timestamp())`,[documentId,user.tenantId,applicationId,input.checklistItemId,input.filename,file.storageKey,fileId,user.id,input.requestKey],tx);
             await audit(user,'APPLICATION_DOCUMENT',documentId,{applicationId,checklistItemId:input.checklistItemId,filename:input.filename},tx);
-            return {id:documentId};
+            return {id:documentId,requirement:requirement.name};
         });
+        if(saved.requirement)await startAutomations(user,'APPLICATION_DOCUMENT_UPLOADED',applicationId,{documentName:saved.requirement,documentStatus:'PENDING'});
+        return {id:saved.id};
     } catch(error) {
         // Do not delete a committed file after an ambiguous connection failure.
         if(storageKey)try{const linked=await queryOne(`select id from "FileObject" where "tenantId"=$1 and "storageKey"=$2`,[user.tenantId,storageKey]);if(!linked)await deletePrivateFile(storageKey);}catch{/* Retain unconfirmed files for reconciliation. */}
@@ -314,7 +472,7 @@ export async function reviewApplicationDocument(user:ApplicationActor, applicati
     await assertApplicationAccess(user,'read');await assertApplicationAccess(user,'manage');
     const {applicationReviewSchema}=await import('@/lib/application-document-input');
     const input=applicationReviewSchema.parse(raw);
-    return withTransaction({id:user.id,tenantId:user.tenantId},async tx=>{
+    const {requirement,...reviewed}=await withTransaction({id:user.id,tenantId:user.tenantId},async tx=>{
         const application=await findApplication(user,applicationId,tx,true);
         if(!application)throw new ApplicationError(404,'Application not found.');
         const document=await queryOne<any>(`select d.* from "ApplicationDocument" d join "FileObject" f on f.id=d."fileObjectId" and f."tenantId"=d."tenantId" and f."entityType"='APPLICATION_DOCUMENT' and f."entityId"=d.id where d.id=$1 and d."tenantId"=$2 and d."applicationId"=$3 and d."uploadStatus"='UPLOADED'`,[documentId,user.tenantId,applicationId],tx);
@@ -324,8 +482,11 @@ export async function reviewApplicationDocument(user:ApplicationActor, applicati
         if(latest?.id!==documentId)throw new ApplicationError(409,'A newer replacement was uploaded. Review the latest document.');
         await execute(`update "ApplicationDocument" set "verificationStatus"=$4,"rejectionReason"=$5,comments=$6,"expiryDate"=$7,"reviewerId"=$8,"verifiedAt"=case when $4='VERIFIED' then now() else null end,"reviewVersion"="reviewVersion"+1,"updatedAt"=now() where id=$1 and "tenantId"=$2 and "applicationId"=$3`,[documentId,user.tenantId,applicationId,input.status,input.status==='REJECTED'?input.rejectionReason:null,input.comments,input.expiryDate,user.id],tx);
         await execute(`insert into "AuditLog" (id,"tenantId","userId",action,"entityType","entityId",before,after,"createdAt") values ($1,$2,$3,'UPDATE','APPLICATION_DOCUMENT',$4,$5,$6,now())`,[randomUUID(),user.tenantId,user.id,documentId,JSON.stringify({verificationStatus:document.verificationStatus,reviewVersion:document.reviewVersion}),JSON.stringify(input)],tx);
-        return {id:documentId,reviewVersion:input.version+1};
+        const requirement=await queryOne<{name:string}>(`select name from "ApplicationChecklist" where id=$1 and "tenantId"=$2`,[document.checklistItemId,user.tenantId],tx);
+        return {id:documentId,reviewVersion:input.version+1,requirement:requirement?.name??document.name};
     });
+    await startAutomations(user,'APPLICATION_DOCUMENT_REVIEWED',applicationId,{documentName:requirement,documentStatus:input.status,rejectionReason:input.status==='REJECTED'?input.rejectionReason:null});
+    return reviewed;
 }
 
 export async function downloadApplicationDocument(user:ApplicationActor, applicationId:string, documentId:string) {

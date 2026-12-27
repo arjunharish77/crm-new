@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ColumnDef } from "@tanstack/react-table";
-import { AudioLines, BarChart3 as AnalyticsIcon, BellOff, Eye, Filter as FilterIcon, History, Kanban as KanbanIcon, List as ListIcon, MoreHorizontal, Pencil, PencilLine, Trash2, UserCog } from "lucide-react";
+import { AudioLines, BarChart3 as AnalyticsIcon, BellOff, Eye, Filter as FilterIcon, History, Kanban as KanbanIcon, List as ListIcon, Mail, MoreHorizontal, Pencil, PencilLine, Phone, Trash2, UserCog } from "lucide-react";
 import { CallWithVoiceBotDialog, useVoiceBotCalling } from "@/components/voice-bots/call-with-voice-bot";
 import { Opportunity, OpportunityType } from "@/types/opportunities";
 import { PaginatedResponse } from "@/types/common";
@@ -34,8 +34,9 @@ import { BulkContactFlagsDialog } from "@/components/leads/bulk-contact-flags-di
 import { SegmentedControl } from "@/components/common/page-tabs";
 import { StatusBadge } from "@/components/common/status-badge";
 import { EmptyState } from "@/components/common/empty-state";
-import { useAskText, useConfirm } from "@/components/common/dialogs-provider";
+import { useConfirm } from "@/components/common/dialogs-provider";
 import { KanbanBoard } from "@/components/opportunities/kanban-board";
+import { useStageMove } from "@/components/opportunities/stage-move-dialog";
 import dynamic from "next/dynamic";
 import { NbaCountChip } from "@/components/next-best-action/nba-count-chip";
 import { FeatureGate, useModuleEnabled } from "@/components/auth/feature-gate";
@@ -58,9 +59,17 @@ import { formatWorkspaceDate, isPastDate } from "@/lib/date-format";
 import { formatCount, formatMoney } from "@/lib/display/format";
 import { withoutModelScoreFields } from "@/lib/display/score";
 import { statusDisplay } from "@/lib/display/status";
+import { STAGE_OVERDUE_OPTIONS } from "@/lib/stage-rules";
+import { NEXT_TASK_OPTIONS } from "@/lib/next-task";
+import { pickableTypes } from "@/lib/type-choices";
 import { cn } from "@/lib/utils";
 import { CreateOpportunityDialog } from "./create-opportunity-dialog";
 import { EditOpportunityDialog } from "./edit-opportunity-dialog";
+import { PhoneText } from "@/components/common/phone-text";
+import { WhatsAppMenuItem } from "@/components/leads/whatsapp-menu-item";
+import { useClickToCall } from "@/hooks/use-click-to-call";
+import { useEmailComposer } from "@/components/communications/composer/use-email-composer";
+import { EmailComposerDialog } from "@/components/communications/composer/email-composer-dialog";
 import { boardTypeToOpen } from "@/components/opportunities/board-type";
 
 // Stage charts load only when someone opens them (round-2 plan P4).
@@ -76,7 +85,7 @@ const VIEWS = ["all", "OPEN", "WON", "LOST"] as const;
 type View = (typeof VIEWS)[number];
 type Mode = "LIST" | "KANBAN" | "ANALYTICS";
 const SORTABLE = ["title", "amount", "stage", "priority", "owner", "expectedCloseDate", "createdAt"];
-const DEFAULT_HIDDEN = { pendingNbaCount: false, createdAt: false };
+const DEFAULT_HIDDEN = { leadName: false, phone: false, email: false, pendingNbaCount: false, createdAt: false };
 
 const BAND_DOT: Record<string, string> = {
     success: "bg-status-success-foreground", warning: "bg-status-warning-foreground", danger: "bg-status-danger-foreground",
@@ -89,7 +98,7 @@ const BAND_DOT: Record<string, string> = {
 export default function OpportunitiesPage() {
     const router = useRouter();
     const confirm = useConfirm();
-    const askText = useAskText();
+    const [stageMoveDialog, askStageMove] = useStageMove();
     const nextFetchSignal = useAbortableRequest();
     const nextCountSignal = useAbortableRequest();
     // Buttons the person can't use are hidden (role module level + permission template actions, per type).
@@ -139,6 +148,17 @@ export default function OpportunitiesPage() {
     const [bulkAssignReason, setBulkAssignReason] = useState("");
     const [bulkBusy, setBulkBusy] = useState(false);
     const [opportunityToEdit, setOpportunityToEdit] = useState<Opportunity | null>(null);
+    const telephonyEnabled = useModuleEnabled("TELEPHONY");
+    const { call: placeClickToCall } = useClickToCall();
+    const callOpportunity = (opportunity: Opportunity) => void placeClickToCall(opportunity.phone || null, { ...(opportunity.lead ? { leadId: opportunity.leadId } : {}), opportunityId: opportunity.id, label: opportunity.leadName || opportunity.title });
+    const [emailTarget, setEmailTarget] = useState<{ opportunity: Opportunity; at: number } | null>(null);
+    const listComposer = useEmailComposer("OPPORTUNITY", emailTarget?.opportunity.id ?? null, emailTarget?.opportunity.email ?? null);
+    useEffect(() => {
+        if (!emailTarget) return;
+        listComposer.openComposer().then((reason) => { if (reason) toast.error(reason); });
+        // Once per click (the composer itself changes as it loads).
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [emailTarget?.at]);
 
     const filtersWithView = useCallback((viewValue: View) => {
         const groups = parseGroups(urlFilters);
@@ -278,7 +298,7 @@ export default function OpportunitiesPage() {
     const allStages = useMemo(() => opportunityTypes.flatMap((type: any) => type.stages ?? []), [opportunityTypes]);
     // The type picked in the toolbar narrows the checks; "All types" uses the module-wide setting.
     const scopeTypeId = selectedTypeId !== "ALL" ? selectedTypeId : null;
-    const canCreate = opportunityTypes.length ? opportunityTypes.some((type) => can("opportunities", "create", type.id)) : can("opportunities", "create");
+    const canCreate = opportunityTypes.length ? pickableTypes(opportunityTypes).some((type) => can("opportunities", "create", type.id)) : can("opportunities", "create");
     const canExportAny = useCanAnyType("opportunities", "export");
     const canExport = scopeTypeId ? can("opportunities", "export", scopeTypeId) : canExportAny;
     const canDelete = can("opportunities", "delete", scopeTypeId);
@@ -291,22 +311,13 @@ export default function OpportunitiesPage() {
         const stage = allStages.find((item: any) => item.id === stageId);
         if (!opportunity || !stage || opportunity.stageId === stageId) return;
         if (!can("opportunities", "edit", opportunity.opportunityTypeId)) { toast.error("You can't change this opportunity's stage."); return; }
-        let stageChangeNote: string | undefined;
-        if (stage.isClosed) {
-            const reason = await askText({
-                title: `Mark as ${stage.label || stage.name}`,
-                description: opportunity.title,
-                label: stage.isWon ? "What won it?" : "Why was it lost?",
-                confirmLabel: `Mark ${(stage.label || stage.name).toLowerCase()}`,
-                required: true,
-            });
-            if (reason === null) return;
-            stageChangeNote = reason;
-        }
+        const answer = await askStageMove(opportunity, stage);
+        if (answer === null) return;
         const previous = opportunity.stageId;
-        setData((current) => current.map((item) => (item.id === id ? { ...item, stageId, stage } : item)));
+        setData((current) => current.map((item) => (item.id === id ? { ...item, stageId, stage, stageSince: new Date().toISOString() } : item)));
         try {
-            await apiFetch(`/opportunities/${id}`, { method: 'PATCH', body: JSON.stringify({ stageId, stageChangeNote }) });
+            if (answer === "plain") await apiFetch(`/opportunities/${id}`, { method: 'PATCH', body: JSON.stringify({ stageId }) });
+            else fetchData(); // Filled in on the way: the amount, a date or a custom field.
             fetchCounts();
             toast.success(`${opportunity.title}: ${stage.label || stage.name}`, {
                 duration: 6000,
@@ -338,9 +349,22 @@ export default function OpportunitiesPage() {
                     <Link href={`/dashboard/opportunities/${row.original.id}`} onClick={(event) => event.stopPropagation()} className="block truncate font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                         {row.original.title}
                     </Link>
-                    {row.original.lead?.name ? <span className="block truncate text-xs text-muted-foreground">{row.original.lead.name}</span> : null}
+                    {row.original.leadName ? <span className="block truncate text-xs text-muted-foreground">{row.original.leadName}</span> : null}
                 </div>
             ),
+        },
+        // The student's name, phone and email are its own (owner, 27 Dec 2026): in the column picker.
+        {
+            accessorKey: 'leadName', id: "leadName", header: 'Lead name', size: 180,
+            cell: ({ row }) => row.original.leadName ? <span className="block max-w-56 truncate" title={row.original.leadName}>{row.original.leadName}</span> : <span className="text-muted-foreground">{row.original.leadNameHidden ? "Hidden" : "—"}</span>,
+        },
+        {
+            accessorKey: 'phone', id: "phone", header: 'Phone', size: 164,
+            cell: ({ row }) => row.original.phone ? <span className={cn("tabular-nums", row.original.phoneReviewReason && "text-status-warning-foreground")}><PhoneText value={row.original.phone} /></span> : <span className="text-muted-foreground">{row.original.phoneHidden ? "Hidden" : "—"}</span>,
+        },
+        {
+            accessorKey: 'email', id: "email", header: 'Email', size: 200,
+            cell: ({ row }) => row.original.email ? <span className="block max-w-56 truncate" title={row.original.email}>{row.original.email}</span> : <span className="text-muted-foreground">{row.original.emailHidden ? "Hidden" : "—"}</span>,
         },
         {
             accessorKey: 'amount', id: "amount", meta: { label: "Value" }, header: () => <span className="block text-right">Value</span>, enableSorting: true, size: 120,
@@ -404,6 +428,9 @@ export default function OpportunitiesPage() {
 
     const filterFields = useMemo<FilterField[]>(() => withoutModelScoreFields([
         { key: "title", label: "Title", type: "text" },
+        { key: "leadName", label: "Lead name", type: "text" },
+        { key: "phone", label: "Phone", type: "text" },
+        { key: "email", label: "Email", type: "text" },
         { key: "amount", label: "Value", type: "number" },
         { key: "priority", label: "Priority", type: "select", options: [{ label: "Low", value: "LOW" }, { label: "Medium", value: "MEDIUM" }, { label: "High", value: "HIGH" }] },
         { key: "stageId", label: "Stage", type: "select", options: (selectedType?.stages ?? allStages).map((stage: any) => ({ label: stage.label || stage.name, value: stage.id })) },
@@ -415,6 +442,10 @@ export default function OpportunitiesPage() {
         { key: "ownerId", label: "Owner", type: "user", options: users.map((u) => ({ label: u.name || u.email, value: u.id })) },
         ...(teamFilterOn ? [{ key: OWNER_TEAM_FIELD, label: "Owner's team", type: "select" as const, options: teams.map((team) => ({ label: team.name, value: team.id })) }] : []),
         { key: "createdAt", label: "Created", type: "date" },
+        { key: "lastActivityAt", label: "Last activity", type: "date" },
+        { key: "nextTaskState", label: "Next task", type: "select", options: NEXT_TASK_OPTIONS },
+        { key: "stageSince", label: "In its stage since", type: "date" },
+        { key: "stageOverdue", label: "Over its stage's time limit", type: "select", options: STAGE_OVERDUE_OPTIONS },
         { key: "tags", label: "Tags", type: "tags" },
         ...customFieldFilterFields(customFieldDefinitions),
     ], modelScoringOn), [selectedType, allStages, users, teamFilterOn, teams, customFieldDefinitions, modelScoringOn]);
@@ -428,6 +459,8 @@ export default function OpportunitiesPage() {
             if (field === OWNER_TEAM_FIELD) return teams.find((team) => team.id === value)?.name ?? "a team";
             if (field === "opportunityTypeId") return opportunityTypes.find((type) => type.id === value)?.name ?? "a type";
             if (field === "stageCategory") return ({ OPEN: "Open", WON: "Won", LOST: "Lost" } as Record<string, string>)[String(value)] ?? String(value ?? "");
+            if (field === "stageOverdue") return value === "YES" ? "Yes" : "No";
+            if (field === "nextTaskState") return NEXT_TASK_OPTIONS.find((option) => option.value === value)?.label ?? "";
             if (field === "priority") return statusDisplay("priority", value).label;
             return String(value ?? "");
         },
@@ -594,7 +627,10 @@ export default function OpportunitiesPage() {
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent align="end">
                                         {can("opportunities", "edit", opportunity.opportunityTypeId) ? <DropdownMenuItem onSelect={() => setOpportunityToEdit(opportunity)}><Pencil className="size-4" />Edit</DropdownMenuItem> : null}
-                                        {opportunity.leadId ? <DropdownMenuItem asChild><Link href={`/dashboard/leads/${opportunity.leadId}`}>Open lead</Link></DropdownMenuItem> : null}
+                                        {telephonyEnabled && !opportunity.phoneReviewReason && (opportunity.phone || opportunity.phoneHidden) ? <DropdownMenuItem onSelect={() => callOpportunity(opportunity)}><Phone className="size-4" />Call</DropdownMenuItem> : null}
+                                        <DropdownMenuItem onSelect={() => setEmailTarget({ opportunity, at: Date.now() })}><Mail className="size-4" />Send email</DropdownMenuItem>
+                                        {opportunity.leadId ? <WhatsAppMenuItem lead={{ ...opportunity, id: opportunity.leadId }} opportunityId={opportunity.id} /> : null}
+                                        {opportunity.lead ? <DropdownMenuItem asChild><Link href={`/dashboard/leads/${opportunity.leadId}`}>Open lead</Link></DropdownMenuItem> : null}
                                     </DropdownMenuContent>
                                 </DropdownMenu>
                             </>
@@ -605,7 +641,7 @@ export default function OpportunitiesPage() {
                                     <span className="min-w-0 truncate font-medium">{opportunity.title}</span>
                                     <span className="shrink-0 tabular-nums">{formatMoney(opportunity.amount ?? 0)}</span>
                                 </div>
-                                <div className="truncate text-sm text-muted-foreground">{[opportunity.lead?.name, (opportunity.stage as any)?.name].filter(Boolean).join(" · ")}</div>
+                                <div className="truncate text-sm text-muted-foreground">{[opportunity.leadName, (opportunity.stage as any)?.name].filter(Boolean).join(" · ")}</div>
                                 <div className="text-xs text-muted-foreground">{opportunity.ownerName ?? "Unassigned"}{opportunity.expectedCloseDate ? ` · closes ${formatWorkspaceDate(opportunity.expectedCloseDate)}` : ""}</div>
                             </div>
                         )}
@@ -635,6 +671,7 @@ export default function OpportunitiesPage() {
                     <OpportunityStageAnalytics />
                 )}
 
+                {stageMoveDialog}
                 <SelectionBar
                     count={selectedCount}
                     totalMatching={totalItems}
@@ -709,6 +746,7 @@ export default function OpportunitiesPage() {
                     </div>
                 </StandardDialog>
 
+                <EmailComposerDialog composer={listComposer} recordLabel={emailTarget?.opportunity.leadName || emailTarget?.opportunity.title || "Opportunity"} onSent={fetchData} />
                 {opportunityToEdit && (
                     <EditOpportunityDialog open={!!opportunityToEdit} onOpenChange={(open) => { if (!open) setOpportunityToEdit(null); }} opportunity={opportunityToEdit} onSuccess={() => { setOpportunityToEdit(null); fetchData(); }} />
                 )}

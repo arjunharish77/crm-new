@@ -1,3 +1,4 @@
+import { backgroundStep } from "@/lib/server/background-step";
 import { createObjectDefinition } from "@/lib/repositories/object-definitions";
 import { redactForLog } from "@/lib/log-redaction";
 import { formatPhone, formatPhonePayload, isPhoneFormat } from "@/lib/phone";
@@ -27,7 +28,7 @@ import { execute, query, queryOne, jsonbParam, queryAsSystem, queryOneAsSystem, 
 import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
 import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
 import { bestEffort } from "@/lib/db/transaction-safety";
-import { getTenantTimeZone, normalizeTenantTimeZone } from "@/lib/server/date-format";
+import { conditionTimeZone, getTenantTimeZone, isBeforeOrAfter, isOnDay, isValidTimeZone, isWallClockText, normalizeTenantTimeZone, parseInWorkspaceZone } from "@/lib/server/date-format";
 import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/entitlements";
 import { checkRateLimit, checkRateLimitWithAlert } from "@/lib/server/rate-limit";
 import { resolveLeadStatusForWrite } from "@/lib/repositories/lead-statuses-postgres";
@@ -35,6 +36,7 @@ import { assertWorkflowLeadStatusesKnown } from "@/lib/server/automation-status-
 import { loadCustomFieldValues, saveCustomFieldValues, type CustomFieldObject } from "@/lib/repositories/custom-field-values-postgres";
 import { writeAuditRow } from "@/lib/server/audit-write";
 import { normalizePhoneConditionValues } from "@/lib/phone-filters";
+import { automationOwnerId, currentValuesOf, messageRecordOf, usesCurrentValues, withCurrentValues } from "@/lib/server/automation-current-values";
 import { refreshLeadRuleScore } from "@/lib/server/lead-rule-score";
 import { cleanSource, type ChangeSource } from "@/lib/change-source";
 import { automationChangeSource } from "@/lib/server/change-source-lookup";
@@ -135,7 +137,14 @@ async function createAuditLog(user: TenantUser, action: string, entityType: stri
   await writeAuditRow(user, { action, entityType, entityId, before, after, diff }, client);
 }
 
-function valueAtPath(record: Record<string, unknown>, field: string) {
+function valueAtParts(record: Record<string, unknown>, parts: string[]) {
+  return parts.reduce<unknown>((current, key) => {
+    if (!current || typeof current !== "object") return undefined;
+    return Object.hasOwn(current, key) ? (current as Record<string, unknown>)[key] : undefined;
+  }, record);
+}
+
+function valueAtPath(record: Record<string, unknown>, field: string): unknown {
   const scoringAliases: Record<string, string> = {
     scoreBand: "predictiveScore.scoreBand",
     scoreValue: "predictiveScore.conversionProbability",
@@ -150,23 +159,32 @@ function valueAtPath(record: Record<string, unknown>, field: string) {
   };
   const parts = field.split(".");
   if (parts.length > 1) {
+    // "lead.source" of an opportunity, or a custom field: read from the record as it is now, when the run has it.
+    const now = parts[0] === "lead" || parts[0] === "opportunity" ? currentValuesOf(record) : null;
+    if (now) {
+      const rest = parts.slice(1).join(".");
+      const current = now[parts[0] as "lead" | "opportunity"];
+      const value = current ? valueAtPath(current, rest) : undefined;
+      if (value !== undefined) return value;
+      // What only the event brings (a score). A record that has no lead or no opportunity has no value for its
+      // fields: its own field of the same name (an application's "stageName") doesn't stand in for it.
+      return now.own === parts[0] ? valueAtPath(record, rest) : valueAtParts(record, parts);
+    }
     const scoped = parts[0].toUpperCase();
-    if (!record[parts[0]] && ["LEAD", "OPPORTUNITY", "ACTIVITY", "TASK", "COMMUNICATION"].includes(scoped)) {
+    if (!record[parts[0]] && ["LEAD", "OPPORTUNITY", "ACTIVITY", "TASK", "COMMUNICATION", "APPLICATION"].includes(scoped)) {
       return valueAtPath(record, parts.slice(1).join("."));
     }
   }
   if (Object.hasOwn(scoringAliases, field)) return valueAtPath(record, scoringAliases[field]);
-  return field.split(".").reduce<unknown>((current, key) => {
-    if (!current || typeof current !== "object") return undefined;
-    return Object.hasOwn(current, key) ? (current as Record<string, unknown>)[key] : undefined;
-  }, record);
+  return valueAtParts(record, field.split("."));
 }
 
-export function automationConditionMatches(record: Record<string, unknown>, nodeData: Record<string, unknown>): boolean {
+/** `timeZone`: conditionTimeZone's answer for these conditions; a "before" or "after" a day needs it. */
+export function automationConditionMatches(record: Record<string, unknown>, nodeData: Record<string, unknown>, timeZone = "UTC"): boolean {
   const conditions = Array.isArray(nodeData.conditions) ? nodeData.conditions : [];
   if (conditions.length > 0) {
     const logic = String(nodeData.conditionLogic ?? nodeData.logic ?? "AND").toUpperCase();
-    const checks = conditions.map((condition) => automationConditionMatches(record, condition as Record<string, unknown>));
+    const checks = conditions.map((condition) => automationConditionMatches(record, condition as Record<string, unknown>, timeZone));
     return logic === "OR" ? checks.some(Boolean) : checks.every(Boolean);
   }
   const actual = valueAtPath(record, String(nodeData.field ?? ""));
@@ -178,18 +196,21 @@ export function automationConditionMatches(record: Record<string, unknown>, node
   if (operator === "not_contains_data") return actual === undefined || actual === null || String(actual).length === 0;
   if ((operator === "equals" || operator === "in") && expectedValues.length > 0) return expectedValues.includes(String(actual ?? ""));
   if ((operator === "not_equals" || operator === "not_in") && expectedValues.length > 0) return !expectedValues.includes(String(actual ?? ""));
+  const onDay = operator === "equals" || operator === "not_equals" ? isOnDay(actual, expected, timeZone) : null;
+  if (onDay !== null) return operator === "equals" ? onDay : !onDay;
   if (operator === "not_equals") return String(actual ?? "") !== String(expected ?? "");
   if (operator === "contains") return String(actual ?? "").toLowerCase().includes(String(expected ?? "").toLowerCase());
   if (operator === "greater_than") return Number(actual) > Number(expected);
   if (operator === "less_than") return Number(actual) < Number(expected);
   if (operator === "greater_than_or_equal") return Number(actual) >= Number(expected);
   if (operator === "less_than_or_equal") return Number(actual) <= Number(expected);
-  if (operator === "before") return new Date(String(actual)).getTime() < new Date(String(expected)).getTime();
-  if (operator === "after") return new Date(String(actual)).getTime() > new Date(String(expected)).getTime();
+  if (operator === "before" || operator === "after") return isBeforeOrAfter(actual, operator, expected, timeZone);
   return String(actual ?? "").toLowerCase() === String(expected ?? "").toLowerCase();
 }
 
-function automationBranchLabelForNode(record: Record<string, unknown>, nodeData: Record<string, unknown>, edgeCount = 0, splitKey?: string) {
+const variantName = (split: Record<string, unknown> | undefined, index: number) => String(split?.label ?? `Variant ${index + 1}`).trim().toLowerCase();
+
+function automationBranchLabelForNode(record: Record<string, unknown>, nodeData: Record<string, unknown>, edgeCount = 0, splitKey?: string, timeZone = "UTC") {
   const nodeType = String(nodeData.type ?? "");
   if (nodeType === "split_test") {
     if (edgeCount <= 0) return null;
@@ -203,15 +224,14 @@ function automationBranchLabelForNode(record: Record<string, unknown>, nodeData:
       for (let index = 0; index < splits.length; index += 1) {
         const split = splits[index];
         cumulative += Math.max(0, Number(split.percentage ?? 0));
-        if (roll < cumulative) return String(split.label ?? `Variant ${index + 1}`).toLowerCase();
+        if (roll < cumulative) return variantName(split, index);
       }
-      const last = splits[splits.length - 1];
-      return String(last?.label ?? `Variant ${splits.length}`).toLowerCase();
+      return variantName(splits[splits.length - 1], splits.length - 1);
     }
     return `__index:${splitTestIndex(key, edgeCount)}`;
   }
   if (nodeType === "multi_if_else") {
-    if (automationConditionMatches(record, nodeData)) return "if 1";
+    if (automationConditionMatches(record, nodeData, timeZone)) return "if 1";
     const branchSource = nodeData.branches ?? nodeData.branchesJson;
     let branches: Array<Record<string, unknown>> = [];
     if (Array.isArray(branchSource)) branches = branchSource as Array<Record<string, unknown>>;
@@ -223,28 +243,45 @@ function automationBranchLabelForNode(record: Record<string, unknown>, nodeData:
         branches = [];
       }
     }
-    const matchedIndex = branches.findIndex((branch) => automationConditionMatches(record, branch));
+    const matchedIndex = branches.findIndex((branch) => automationConditionMatches(record, branch, timeZone));
     return matchedIndex >= 0 ? `else if ${matchedIndex + 1}` : "else";
   }
-  return automationConditionMatches(record, nodeData) ? "yes" : "no";
+  return automationConditionMatches(record, nodeData, timeZone) ? "yes" : "no";
 }
 
-function automationNextEdges(edges: any[], nodeId: string, record: Record<string, unknown>, nodeData: Record<string, unknown>, splitKey?: string) {
+// The names the builder gives the paths of a condition.
+const BRANCH_NAME = /^(yes|no|true|false|if \d+|else|else if \d+)$/;
+
+export function automationNextEdges(edges: any[], nodeId: string, record: Record<string, unknown>, nodeData: Record<string, unknown>, splitKey?: string, timeZone = "UTC") {
   const nextEdges = edges.filter((edge) => edge.source === nodeId);
   const nodeType = String(nodeData.type ?? "");
   if (!["condition", "if_else", "compare", "multi_if_else", "split_test"].includes(nodeType)) return nextEdges;
-  const branchLabel = automationBranchLabelForNode(record, nodeData, nextEdges.length, splitKey);
+  const branchLabel = automationBranchLabelForNode(record, nodeData, nextEdges.length, splitKey, timeZone);
   if (branchLabel?.startsWith("__index:")) {
     const index = Number(branchLabel.replace("__index:", ""));
     return nextEdges[index] ? [nextEdges[index]] : [];
   }
+  const labelOf = (edge: any) => String(edge.label ?? edge.sourceHandle ?? "").trim().toLowerCase();
   const preferred = nextEdges.filter((edge) => {
-    const label = String(edge.label ?? edge.sourceHandle ?? "").toLowerCase();
+    const label = labelOf(edge);
     if (!branchLabel) return false;
+    if (branchLabel === "yes") return label === "yes" || label === "true";
+    if (branchLabel === "no") return label === "no" || label === "false";
     if (branchLabel === "else") return label === "else" || label === "no" || label === "false";
     return label === branchLabel;
   });
-  return preferred.length ? preferred : nextEdges;
+  if (preferred.length) return preferred;
+  // The path was removed in the builder. The run ends here: following the paths that are left would treat somebody
+  // who doesn't match as if they did, or put them on every variant of a split test (found 27 Dec 2026).
+  if (nodeType === "split_test") {
+    // A variant renamed after its path was drawn keeps its place.
+    const splits = Array.isArray(nodeData.splits) ? nodeData.splits as Array<Record<string, unknown>> : [];
+    const names = splits.map(variantName);
+    const place = nextEdges[names.indexOf(branchLabel ?? "")];
+    return place && !names.includes(labelOf(place)) ? [place] : [];
+  }
+  // Paths without a branch name (automations made outside the builder) are followed whatever the answer.
+  return nextEdges.filter((edge) => !BRANCH_NAME.test(labelOf(edge)));
 }
 
 // Reads the wall-clock date/time parts a UTC instant corresponds to in a given IANA zone --
@@ -274,9 +311,21 @@ function zonedPartsToUtc(year: number, month: number, day: number, hour: number,
   return new Date(guessMs - (reinterpretedMs - guessMs));
 }
 
-async function automationDelayDate(nodeData: Record<string, unknown>, tenantId: string | null) {
-  const exactRunAt = nodeData.runAt ? new Date(String(nodeData.runAt)) : null;
-  if (exactRunAt && !Number.isNaN(exactRunAt.getTime()) && exactRunAt.getTime() > Date.now()) return exactRunAt;
+// A date and time set in a step ("Due at", "Reminder at", a date-time field of an update step) is
+// typed in a box that knows no time zone: it is the workspace's own time. Read by the database it
+// was UTC, so a task due at 10:00 was due at 15:30 in India (found 27 Dec 2026). Anything that isn't
+// such a text goes on unchanged, so a wrong value still fails the step as before.
+async function stepTime(tenantId: string | null, value: unknown, client?: Queryable): Promise<unknown> {
+  if (!isWallClockText(value)) return value;
+  return parseInWorkspaceZone(value, await getTenantTimeZone(tenantId, client))?.toISOString() ?? value;
+}
+
+export async function automationDelayDate(nodeData: Record<string, unknown>, tenantId: string | null) {
+  // "Resume at" is in the zone the step names, else the workspace's.
+  const exactRunAt = nodeData.runAt
+    ? parseInWorkspaceZone(nodeData.runAt, isValidTimeZone(nodeData.timezone) ? nodeData.timezone : await getTenantTimeZone(tenantId))
+    : null;
+  if (exactRunAt && exactRunAt.getTime() > Date.now()) return exactRunAt;
   const duration = Math.max(1, Number(nodeData.duration ?? 1));
   const unit = String(nodeData.unit ?? "hours");
   const multiplier = unit === "days" ? 24 * 60 * 60 * 1000 : unit === "minutes" ? 60 * 1000 : 60 * 60 * 1000;
@@ -336,7 +385,7 @@ async function automationWaitUntilActivitySatisfied(
   return !!row?.id;
 }
 
-function triggerMatches(trigger: Record<string, unknown>, eventType: string, record: Record<string, unknown>) {
+function triggerMatches(trigger: Record<string, unknown>, eventType: string, record: Record<string, unknown>, timeZone: string) {
   if (String(trigger.type ?? "MANUAL") !== eventType) return false;
   if (trigger.opportunityTypeId && String(record.opportunityTypeId ?? "") !== String(trigger.opportunityTypeId)) return false;
   if (trigger.activityTypeId && String(record.typeId ?? "") !== String(trigger.activityTypeId)) return false;
@@ -348,7 +397,7 @@ function triggerMatches(trigger: Record<string, unknown>, eventType: string, rec
     if (trigger.eventName && String(record.eventName ?? "") !== String(trigger.eventName)) return false;
   }
   const conditions = Array.isArray(trigger.conditions) ? trigger.conditions : [];
-  return conditions.every((condition) => automationConditionMatches(record, condition as Record<string, unknown>));
+  return conditions.every((condition) => automationConditionMatches(record, condition as Record<string, unknown>, timeZone));
 }
 
 async function updateTable(table: AutomationWritableTable, tenantId: string | null, id: string, patch: Record<string, unknown>, client?: Queryable) {
@@ -442,6 +491,9 @@ export async function auditedRecordUpdate(
 ) {
   const { user, client } = ctx;
   if (!user.tenantId) return [];
+  // Date-time columns (dueAt, reminderAt, slaTarget, ...): see stepTime.
+  patch = { ...patch };
+  for (const key of Object.keys(patch)) if (/(?:At|Date|Target)$/.test(key)) patch[key] = await stepTime(user.tenantId, patch[key], client);
   // NO KEY UPDATE serialises writers like FOR UPDATE but doesn't block the key-share lock a
   // foreign-key insert (list member, case) takes on the lead.
   const read = (lock: boolean) =>
@@ -518,6 +570,19 @@ function isStepDeferral(value: unknown): value is StepDeferral {
   return !!value && typeof value === "object" && (value as Record<string, unknown>)[STEP_DEFERRAL] === true && typeof (value as Record<string, unknown>).until === "string";
 }
 
+// A step that had nothing to do, or whose target is gone, doesn't stop the run; the run history says why.
+const STEP_DID_NOTHING = "__automationStepDidNothing" as const;
+const didNothing = (reason: string) => ({ [STEP_DID_NOTHING]: reason });
+const reasonForNothing = (value: unknown): string | null => {
+  const reason = value && typeof value === "object" ? (value as Record<string, unknown>)[STEP_DID_NOTHING] : null;
+  return typeof reason === "string" ? reason : null;
+};
+const NO_LEAD = "the record has no lead";
+const NO_OPPORTUNITY = "the record has no opportunity";
+const NOT_A_CASE = "this step only works on a case";
+const NOTHING_TO_CHANGE = "the step doesn't say what to change";
+const LIST_REFUSED = "the list no longer exists, or it fills itself by its filters";
+
 export class AutomationTemplateStepInvalidError extends Error {
   readonly nodeId: string;
   readonly problem: TemplateStepProblem;
@@ -557,10 +622,24 @@ export type SendStepMessage = {
  * the step has nothing to send (no recipient, no text). Also used to rebuild a delayed fallback from the
  * automation version when it fires (automation-engagement.ts), so no message text is stored for it.
  */
+// {{application.…}} in the messages of an automation that an application started.
+function applicationTokens(record: Record<string, unknown>) {
+  const of = (key: string) => String(record[key] ?? "");
+  return {
+    "application.number": of("applicationNumber"), "application.stage": of("stageName"), "application.program": of("programName"),
+    "application.university": of("universityName"), "application.course": of("courseName"), "application.intake": of("intakeName"),
+    "application.document": of("documentName"), "application.rejectionReason": of("rejectionReason"),
+  };
+}
+
 export async function buildSendStepMessage(user: TenantUser, entityType: string, record: Record<string, unknown>, nodeData: Record<string, unknown>, client?: Queryable): Promise<SendStepMessage | null> {
   const type = String(nodeData.type ?? "send_email");
   const channel = String(nodeData.channel ?? "EMAIL").toUpperCase();
-  const recipient = String(nodeData.to ?? (channel === "EMAIL" ? record.email : record.phone) ?? "").trim();
+  const current = currentValuesOf(record);
+  const address = (of: string, typed: unknown) => String(current
+    ? String(typed ?? "").trim() || ((of === "EMAIL" ? current.lead?.email : current.lead?.phone) ?? "")
+    : typed ?? (of === "EMAIL" ? record.email : record.phone) ?? "").trim();
+  const recipient = address(channel, nodeData.to);
   const rawBody = String(nodeData.message ?? nodeData.body ?? "").trim();
   const templateId = sendStepTemplateId(nodeData);
   if (!["EMAIL", "WHATSAPP", "SMS"].includes(channel) || !recipient || (!rawBody && !templateId)) return null;
@@ -575,15 +654,16 @@ export async function buildSendStepMessage(user: TenantUser, entityType: string,
   }
   // Merge the lead's and owner's values into the step text; only the phone tokens and the four
   // text tokens below resolve, everything else stays literal. Email is sent as text/plain, so bodies are not escaped.
-  const lead = (entityType === "LEAD" ? record : (record.lead as Record<string, any> | null | undefined)) ?? null;
-  const opportunity = entityType === "OPPORTUNITY" ? record : null;
-  const ownerId = (lead as Record<string, any> | null)?.ownerId ?? (opportunity as Record<string, any> | null)?.ownerId;
+  const lead = (current?.lead as Record<string, any> | null | undefined) ?? (entityType === "LEAD" ? record : (record.lead as Record<string, any> | null | undefined)) ?? null;
+  const opportunity = current?.opportunity ?? (entityType === "OPPORTUNITY" ? record : null);
+  const ownerId = automationOwnerId(entityType, record, lead, opportunity);
   const ownerName = ownerId && user.tenantId
     ? (await queryOne<{ name: string | null }>('select name from "User" where "tenantId" = $1 and id = $2', [user.tenantId, ownerId], client))?.name ?? ""
     : "";
   const mergeTokens: Record<string, unknown> = {
-    ...(user.tenantId ? await recordPhoneTokens(user.tenantId, { lead, opportunity }, { client }) : {}),
+    ...(user.tenantId ? await recordPhoneTokens(user.tenantId, { lead, opportunity, ownerId }, { client }) : {}),
     "lead.name": lead?.name ?? "", "lead.email": lead?.email ?? "", "lead.company": lead?.company ?? "", "owner.name": ownerName,
+    ...(entityType === "APPLICATION" ? applicationTokens(record) : {}),
   };
   // Tokens outside the known set stay as typed rather than vanishing.
   const mergeText = (text: string, escape: "html" | "header" | "none") => {
@@ -596,16 +676,16 @@ export async function buildSendStepMessage(user: TenantUser, entityType: string,
   // A subject is plain text: values keep their characters, only line breaks are removed.
   const mergeSubject = (text: string) => mergeText(text, "header");
 
-  // Which fields those texts show. The owner is the lead's, or the opportunity's when the lead has none.
+  // Which fields those texts show. The owner may be the opportunity's.
   const fieldsIn = (...texts: unknown[]) => mergedTokenFields(texts.map((text) => (text ? String(text) : "")), mergeTokens)
-    .map((source) => (source.startsWith("owner.") && !(lead as Record<string, any> | null)?.ownerId ? "opportunity.ownerId" : source));
+    .map((source) => (source.startsWith("owner.") && entityType !== "APPLICATION" && opportunity?.ownerId ? "opportunity.ownerId" : source));
 
   // Channel fallback/throttle (gap checklist Module 8, item 8), configured per node --
   // journeys have no single canonical "campaign row" the way MarketingCampaign steps do,
   // so this node resolves and embeds the controls directly on the outbox row instead.
   const fallbackChannel = String(nodeData.fallbackChannel ?? "").toUpperCase();
   const fallbackCondition = String(nodeData.fallbackCondition ?? "BLOCKED_OR_FAILED");
-  const fallbackRecipient = String(nodeData.fallbackTo ?? (fallbackChannel === "EMAIL" ? record.email : record.phone) ?? "").trim();
+  const fallbackRecipient = address(fallbackChannel, nodeData.fallbackTo);
   const fallback =
     ["EMAIL", "WHATSAPP", "SMS"].includes(fallbackChannel) && fallbackRecipient && nodeData.fallbackMessage
       ? {
@@ -688,10 +768,11 @@ async function executeAutomationAction(
     const updates = Array.isArray(nodeData.updates) ? nodeData.updates as Array<Record<string, unknown>> : nodeData.field ? [{ field: nodeData.field, value: nodeData.value }] : [];
     const table: AutomationRecordTable = type === "update_opportunity" ? "Opportunity" : type === "update_lead" ? "Lead" : entityType === "OPPORTUNITY" ? "Opportunity" : "Lead";
     // The lead of a non-lead record (an opportunity's, an activity's or a task's lead).
+    // And the opportunity of an activity, a task or an application.
     const targetId = table === "Lead"
       ? entityType === "LEAD" ? entityId : String(record.leadId ?? "")
-      : entityId;
-    if (!targetId) return;
+      : entityType === "OPPORTUNITY" ? entityId : String(record.opportunityId ?? "");
+    if (!targetId) return didNothing(table === "Lead" ? NO_LEAD : NO_OPPORTUNITY);
     await applyAutomationFieldUpdates(user, table, targetId, updates, automationId, client);
     // Scores are rules only: a field the rules read may have changed.
     if (table === "Lead") await refreshLeadRuleScore(user.tenantId, targetId, client);
@@ -701,14 +782,14 @@ async function executeAutomationAction(
   if (type === "distribute_lead" || type === "distribute_opportunity") {
     const target = type === "distribute_lead" ? "LEAD" : "OPPORTUNITY";
     const targetId = entityType === target ? entityId : String((target === "LEAD" ? record.leadId : record.opportunityId) ?? "");
-    if (!targetId || !user.tenantId) return;
+    if (!targetId || !user.tenantId) return didNothing(target === "LEAD" ? NO_LEAD : NO_OPPORTUNITY);
     // The current row, so rules see changes made by earlier steps of this run.
     const current = await queryOne<Record<string, unknown>>(
       `select * from ${target === "LEAD" ? '"Lead"' : '"Opportunity"'} where id = $1 and "tenantId" = $2 limit 1`,
       [targetId, user.tenantId],
       client,
     );
-    if (!current) return;
+    if (!current) return didNothing("the record no longer exists");
     // Dynamic import: distribution-engine.ts imports this file.
     const { distributeRecord } = await import("@/lib/server/distribution-engine");
     // Shares the run's transaction (a second connection would wait on row locks this run holds)
@@ -719,14 +800,14 @@ async function executeAutomationAction(
 
   if (type === "calculate_commission") {
     const opportunityId = entityType === "OPPORTUNITY" ? entityId : String(record.opportunityId ?? "");
-    if (!opportunityId || !user.tenantId) return;
+    if (!opportunityId || !user.tenantId) return didNothing(NO_OPPORTUNITY);
     // The current row: amount, owner and stage as earlier steps of this run left them.
     const opportunity = await queryOne<Record<string, any>>(
       'select * from "Opportunity" where id = $1 and "tenantId" = $2 limit 1',
       [opportunityId, user.tenantId],
       client,
     );
-    if (!opportunity) return;
+    if (!opportunity) return didNothing("the opportunity no longer exists");
     // Dynamic import: commission.ts imports crm.ts, which imports this file.
     const { calculateAndRecordCommissionForOpportunity } = await import("@/lib/server/commission");
     const actor = await resolveAutomationActor(user, automationId, client);
@@ -763,20 +844,21 @@ async function executeAutomationAction(
 
   if (type === "clear_field") {
     const field = String(nodeData.field ?? "");
-    if (!field) return;
+    if (!field) return didNothing("no field is chosen in the step");
     const table: AutomationRecordTable = field.startsWith("opportunity.") ? "Opportunity" : field.startsWith("activity.") ? "Activity" : "Lead";
     const targetId = table === "Opportunity"
       ? entityType === "OPPORTUNITY" ? entityId : String(record.opportunityId ?? "")
       : table === "Activity"
         ? entityType === "ACTIVITY" ? entityId : String(record.activityId ?? "")
         : entityType === "LEAD" ? entityId : String(record.leadId ?? "");
-    if (targetId) await applyAutomationFieldUpdates(user, table, targetId, [{ field, value: null }], automationId, client);
+    if (!targetId) return didNothing(table === "Opportunity" ? NO_OPPORTUNITY : table === "Activity" ? "the record has no activity" : NO_LEAD);
+    await applyAutomationFieldUpdates(user, table, targetId, [{ field, value: null }], automationId, client);
     return;
   }
 
   if (type === "create_activity" || type === "add_activity") {
     const typeId = nodeData.activityTypeId ?? nodeData.typeId;
-    if (!typeId) return;
+    if (!typeId) return didNothing("no activity type is chosen in the step");
     // System activity types (calls, sent messages, voice bots) are logged by the CRM only.
     const activityType = await queryOne<{ isSystem: boolean }>(`select "isSystem" from "ActivityType" where id = $1 and "tenantId" = $2`, [typeId, user.tenantId], client);
     if (activityType?.isSystem) throw new Error("ACTIVITY_TYPE_SYSTEM");
@@ -791,10 +873,10 @@ async function executeAutomationAction(
         await getObjectId(user, "activity", client),
         typeId,
         entityType === "LEAD" ? entityId : record.leadId ?? null,
-        entityType === "OPPORTUNITY" ? entityId : null,
+        entityType === "OPPORTUNITY" ? entityId : record.opportunityId ?? null,
         nodeData.outcome ?? null,
         nodeData.notes ?? nodeData.subject ?? null,
-        nodeData.dueAt ?? null,
+        await stepTime(user.tenantId, nodeData.dueAt || null, client),
         (await resolveAutomationActor(user, automationId, client)).id,
         now,
         cleanSource(user.changeSource),
@@ -806,24 +888,40 @@ async function executeAutomationAction(
 
   if (type === "assign_owner") {
     const ownerId = String(nodeData.ownerId ?? "");
-    if (!ownerId) return;
+    if (!ownerId) return didNothing("no person is chosen in the step");
     const target = String(nodeData.target ?? "current");
     const table = target === "opportunity" || (target === "current" && entityType === "OPPORTUNITY") ? "Opportunity" : "Lead";
     const targetId = table === "Opportunity" ? entityType === "OPPORTUNITY" ? entityId : String(record.opportunityId ?? "") : entityType === "LEAD" ? entityId : String(record.leadId ?? "");
-    if (targetId) await auditedRecordUpdate({ user, automationId, client }, table, targetId, { ownerId });
+    if (!targetId) return didNothing(table === "Opportunity" ? NO_OPPORTUNITY : NO_LEAD);
+    await auditedRecordUpdate({ user, automationId, client }, table, targetId, { ownerId });
     return;
   }
 
   if (type === "change_stage") {
     const stageId = String(nodeData.stageId ?? "");
     const targetId = entityType === "OPPORTUNITY" ? entityId : String(record.opportunityId ?? "");
-    if (stageId && targetId) await auditedRecordUpdate({ user, automationId, client }, "Opportunity", targetId, { stageId });
+    if (!stageId) return didNothing("no stage is chosen in the step");
+    if (!targetId) return didNothing(NO_OPPORTUNITY);
+    await auditedRecordUpdate({ user, automationId, client }, "Opportunity", targetId, { stageId });
     return;
+  }
+
+  if (type === "change_application_stage") {
+    const stageName = String(nodeData.stageName ?? "").trim();
+    if (entityType !== "APPLICATION" || !user.tenantId) return didNothing("this step only works on an application");
+    if (!stageName) return didNothing("no stage is chosen in the step");
+    const { applicationForAutomation, moveApplicationForAutomation } = await import("@/lib/repositories/applications-postgres");
+    const actor = await resolveAutomationActor(user, automationId, client);
+    const moved = await moveApplicationForAutomation({ id: actor.id, tenantId: user.tenantId, changeSource: user.changeSource }, entityId, stageName, client as Queryable);
+    if ("refused" in moved) return didNothing(moved.refused);
+    // Later steps of this run see the new stage.
+    Object.assign(record, await applicationForAutomation(user.tenantId, entityId, client));
+    return `Moved to ${String(record.stageName)}`;
   }
 
   if (type === "share_opportunity" || type === "stop_share_opportunity") {
     const targetId = entityType === "OPPORTUNITY" ? entityId : String(record.opportunityId ?? "");
-    if (!targetId || !user.tenantId) return;
+    if (!targetId || !user.tenantId) return didNothing(NO_OPPORTUNITY);
     const requestedUserIds = Array.isArray(nodeData.sharedUserIds) ? (nodeData.sharedUserIds as string[]).filter(Boolean) : [];
     const requestedTeamIds = Array.isArray(nodeData.sharedTeamIds) ? (nodeData.sharedTeamIds as string[]).filter(Boolean) : [];
     const existing = await queryOne<any>(
@@ -865,7 +963,8 @@ async function executeAutomationAction(
 
   if (type === "add_opportunity") {
     const leadId = entityType === "LEAD" ? entityId : String(record.leadId ?? "");
-    if (!leadId || !nodeData.opportunityTypeId) return;
+    if (!leadId) return didNothing(NO_LEAD);
+    if (!nodeData.opportunityTypeId) return didNothing("no opportunity type is chosen in the step");
     // B19: an opportunity needs a stage (the column is required, so this step used to fail every
     // run). Use the step's stage when it is one of this type's open stages, else the type's first.
     const stage = await queryOne<{ id: string }>(
@@ -902,7 +1001,8 @@ async function executeAutomationAction(
   if (type === "tag_lead" || type === "star_lead" || type === "remove_tag") {
     const targetId = entityType === "LEAD" ? entityId : String(record.leadId ?? "");
     const tagValue = type === "star_lead" ? "STARRED" : String(nodeData.value ?? "").trim();
-    if (!targetId || !tagValue) return;
+    if (!targetId) return didNothing(NO_LEAD);
+    if (!tagValue) return didNothing("no tag is written in the step");
     const row = await queryOne<any>(
       `select tags from "Lead" where id = $1 and ${user.tenantId ? '"tenantId" = $2' : '"tenantId" is null'} limit 1`,
       user.tenantId ? [targetId, user.tenantId] : [targetId],
@@ -926,7 +1026,8 @@ async function executeAutomationAction(
   // widget branch already use.
   if (type === "add_to_list" || type === "remove_from_list") {
     const leadId = entityType === "LEAD" ? entityId : String(record.leadId ?? "");
-    if (!nodeData.listId || !leadId || !user.tenantId) return;
+    if (!nodeData.listId) return didNothing("no list is chosen in the step");
+    if (!leadId || !user.tenantId) return didNothing(NO_LEAD);
     const listId = String(nodeData.listId);
     // In a run: same connection and transaction as the lead writes (a second connection waits on
     // the row lock the run holds). Automations the add triggers start after the run commits.
@@ -939,21 +1040,23 @@ async function executeAutomationAction(
           if (ids.length) await createAuditLog(user, "UPDATE", "LEAD_LIST", listId, null, null, { addedLeadIds: ids }, c as never);
           return ids;
         });
-        if (added?.length) afterCommit.push(() => runAutomationsForEvent(user, "LEAD_ADDED_TO_LIST", "LEAD", leadId, { id: leadId, leadId, listId }).then(() => undefined));
+        if (!added) return didNothing(LIST_REFUSED);
+        if (!added.length) return didNothing("the lead is in the list already");
+        if (added.length) afterCommit.push(() => runAutomationsForEvent(user, "LEAD_ADDED_TO_LIST", "LEAD", leadId, { id: leadId, leadId, listId }).then(() => undefined));
       } else {
-        await bestEffort(client, "automation_list_remove", async (c) => {
+        const removed = await bestEffort(client, "automation_list_remove", async (c) => {
           await removeOnClient(user, listId, leadId, c);
           await createAuditLog(user, "UPDATE", "LEAD_LIST", listId, null, null, { removedLeadId: leadId }, c as never);
+          return true;
         });
+        if (!removed) return didNothing(LIST_REFUSED);
       }
       return;
     }
     const { addLeadsToLeadListForTenant, removeLeadFromLeadListForTenant } = await import("@/lib/server/crm");
     if (type === "add_to_list") {
-      await addLeadsToLeadListForTenant(user, String(nodeData.listId), [leadId]).catch(() => undefined);
-    } else {
-      await removeLeadFromLeadListForTenant(user, String(nodeData.listId), leadId).catch(() => undefined);
-    }
+      if (!(await addLeadsToLeadListForTenant(user, String(nodeData.listId), [leadId]).then(() => true, () => false))) return didNothing(LIST_REFUSED);
+    } else if (!(await removeLeadFromLeadListForTenant(user, String(nodeData.listId), leadId).then(() => true, () => false))) return didNothing(LIST_REFUSED);
     return;
   }
 
@@ -984,8 +1087,8 @@ async function executeAutomationAction(
         opportunityId,
         activityId,
         caseId,
-        nodeData.dueAt ?? null,
-        nodeData.reminderAt ?? null,
+        await stepTime(user.tenantId, nodeData.dueAt || null, client),
+        await stepTime(user.tenantId, nodeData.reminderAt || null, client),
         { source: "AUTOMATION", entityType, entityId },
         now,
       ],
@@ -996,23 +1099,23 @@ async function executeAutomationAction(
 
   if (type === "apply_task_playbook") {
     const playbookId = String(nodeData.playbookId ?? "");
-    if (!playbookId) return;
+    if (!playbookId) return didNothing("no task playbook is chosen in the step");
     const leadId = entityType === "LEAD" ? entityId : String(record.leadId ?? "") || null;
     const opportunityId = entityType === "OPPORTUNITY" ? entityId : String(record.opportunityId ?? "") || null;
-    if (!leadId && !opportunityId) return;
+    if (!leadId && !opportunityId) return didNothing("the record has no lead or opportunity");
 
     const playbook = await queryOne<any>(
       'select id from "TaskPlaybook" where "tenantId" = $1 and id = $2 and "isActive" = true limit 1',
       [user.tenantId, playbookId],
       client,
     );
-    if (!playbook) return;
+    if (!playbook) return didNothing("the task playbook was deleted or is turned off");
     const items = await query<any>(
       'select id, title, description, priority, "dueInDays", "assignToRecordOwner" from "TaskPlaybookItem" where "tenantId" = $1 and "playbookId" = $2 order by "itemOrder" asc',
       [user.tenantId, playbookId],
       client,
     );
-    if (!items.length) return;
+    if (!items.length) return didNothing("the task playbook has no tasks");
 
     let recordOwnerId: string | null = null;
     if (opportunityId) {
@@ -1064,7 +1167,7 @@ async function executeAutomationAction(
 
   if (["update_task", "assign_task", "reschedule_task", "complete_task"].includes(type)) {
     const targetId = entityType === "TASK" ? entityId : String(record.taskId ?? "");
-    if (!targetId) return;
+    if (!targetId) return didNothing("the record has no task");
     const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
     if (type === "assign_task" && nodeData.ownerId) patch.ownerId = nodeData.ownerId;
     if (type === "reschedule_task") {
@@ -1082,13 +1185,16 @@ async function executeAutomationAction(
         if (["title", "description", "status", "priority", "ownerId", "dueAt", "reminderAt"].includes(field)) patch[field] = update.value ?? null;
       }
     }
-    if (Object.keys(patch).length > 1) await auditedRecordUpdate({ user, automationId, client }, "Task", targetId, patch);
+    if (Object.keys(patch).length <= 1) return didNothing(NOTHING_TO_CHANGE);
+    await auditedRecordUpdate({ user, automationId, client }, "Task", targetId, patch);
     return;
   }
 
   if (type === "send_email") {
     const message = await buildSendStepMessage(user, entityType, record, nodeData, client);
-    if (!message) return;
+    if (!message) return didNothing(currentValuesOf(record) || nodeData.to
+      ? "there is no address to send it to, or no message"
+      : "there is no address to send it to, or no message. Turn on “Use up-to-date details” in this automation to use the lead's own address");
     // Routed through the same consent/suppression checks every other send path uses
     // (queueCommunicationForTenant) instead of a raw insert -- this node previously
     // inserted 'QUEUED' unconditionally, so an automation (including every Marketing
@@ -1106,8 +1212,7 @@ async function executeAutomationAction(
         mergedFields: message.mergedFields,
         sourceType: "AUTOMATION",
         sourceId: entityId,
-        entityType,
-        entityId,
+        ...messageRecordOf(entityType, entityId, record),
         payload: { automationNode: nodeData.label ?? type, sourceRecord: record },
         // The node's message is written in the builder with no record values merged in.
         expandSnippets: true,
@@ -1164,20 +1269,20 @@ async function executeAutomationAction(
     // Only meaningful for a case-triggered automation acting on its own triggering case --
     // there's no "related case" concept the way Opportunity has a parent Lead, so unlike
     // assign_owner this has no target/current-record picker.
-    if (entityType !== "CASE") return;
+    if (entityType !== "CASE") return didNothing(NOT_A_CASE);
     // Dynamic import avoids a top-level circular import: cases-postgres.ts already imports
     // runAutomationsForEvent from this same file (same reasoning as the send_email node's
     // import of communications.ts).
     const cases = await import("@/lib/repositories/cases-postgres");
     if (type === "assign_case") {
       const ownerId = String(nodeData.ownerId ?? "");
-      if (!ownerId) return;
+      if (!ownerId) return didNothing("no person is chosen in the step");
       const reason = String(nodeData.reason ?? "").trim() || "Assigned by automation";
       await cases.assignCaseToUser(user, entityId, { newOwnerId: ownerId, reason });
       return;
     }
     const body = String(nodeData.body ?? "").trim();
-    if (!body) return;
+    if (!body) return didNothing("no comment is written in the step");
     await cases.addCommentToCase(user, entityId, { body, isInternal: nodeData.isInternal !== false });
     return;
   }
@@ -1209,19 +1314,19 @@ async function executeAutomationAction(
   }
 
   if (type === "update_case") {
-    if (entityType !== "CASE") return;
+    if (entityType !== "CASE") return didNothing(NOT_A_CASE);
     const cases = await import("@/lib/repositories/cases-postgres");
     const patch: Record<string, unknown> = {};
     for (const key of ["subject", "description", "typeId", "priorityId", "queueId"] as const) {
       if (nodeData[key] !== undefined && nodeData[key] !== "") patch[key] = nodeData[key];
     }
-    if (Object.keys(patch).length === 0) return;
+    if (Object.keys(patch).length === 0) return didNothing(NOTHING_TO_CHANGE);
     await cases.updateCaseForTenant(user, entityId, patch);
     return;
   }
 
   if (type === "close_case" || type === "reopen_case") {
-    if (entityType !== "CASE") return;
+    if (entityType !== "CASE") return didNothing(NOT_A_CASE);
     const cases = await import("@/lib/repositories/cases-postgres");
     const statuses = await query<{ id: string; isClosedStatus: boolean }>(
       'select id, "isClosedStatus" from "CaseStatus" where "tenantId" = $1 order by "order" asc',
@@ -1229,18 +1334,18 @@ async function executeAutomationAction(
       client,
     );
     const target = type === "close_case" ? statuses.find((s) => s.isClosedStatus) : statuses.find((s) => !s.isClosedStatus);
-    if (!target) return;
+    if (!target) return didNothing(type === "close_case" ? "no case status counts as closed" : "no case status counts as open");
     await cases.updateCaseForTenant(user, entityId, { statusId: target.id });
     return;
   }
 
   if (type === "escalate_case") {
-    if (entityType !== "CASE") return;
+    if (entityType !== "CASE") return didNothing(NOT_A_CASE);
     const caseRow = await queryOne<any>('select * from "Case" where "tenantId" = $1 and id = $2', [user.tenantId, entityId], client);
-    if (!caseRow?.ownerId) return;
+    if (!caseRow?.ownerId) return didNothing("the case has no owner");
     const owner = await queryOne<{ managerId: string | null }>('select "managerId" from "User" where id = $1', [caseRow.ownerId], client);
     const escalateToId = String(nodeData.escalateToId ?? "") || owner?.managerId;
-    if (!escalateToId) return;
+    if (!escalateToId) return didNothing("nobody is chosen in the step, and the owner of the case has no manager");
     await execute('update "Case" set "escalatedAt" = $1, "escalatedToId" = $2 where "tenantId" = $3 and id = $4', [new Date().toISOString(), escalateToId, user.tenantId, entityId], client);
     const { createUserNotification } = await import("@/lib/server/notifications");
     await createUserNotification({
@@ -1253,28 +1358,29 @@ async function executeAutomationAction(
   }
 
   if (type === "send_case_acknowledgement" || type === "send_case_response") {
-    if (entityType !== "CASE") return;
+    if (entityType !== "CASE") return didNothing(NOT_A_CASE);
     const caseRow = await queryOne<any>('select * from "Case" where "tenantId" = $1 and id = $2', [user.tenantId, entityId], client);
-    if (!caseRow) return;
+    if (!caseRow) return didNothing("the case no longer exists");
     const channel = String(nodeData.channel ?? "EMAIL") as "EMAIL" | "WHATSAPP" | "SMS";
     const recipient = channel === "EMAIL" ? caseRow.requesterEmail : caseRow.requesterPhone;
-    if (!recipient) return;
+    if (!recipient) return didNothing(channel === "EMAIL" ? "the case has no email address" : "the case has no phone number");
     const body = String(nodeData.body ?? "").trim() || (type === "send_case_acknowledgement"
       ? `We've received your request "${caseRow.subject}" (Case #${caseRow.caseNumber}) and will get back to you shortly.`
       : `Update on Case #${caseRow.caseNumber}: ${caseRow.subject}`);
     const { queueCommunicationForTenant } = await import("@/lib/server/communications");
     // Best effort: a failed acknowledgement never fails the case automation, and the savepoint
     // keeps its failure from aborting the run's transaction.
-    await bestEffort(client, "case_automation_message", (c) => queueCommunicationForTenant(user, {
+    const queued = await bestEffort(client, "case_automation_message", (c) => queueCommunicationForTenant(user, {
       channel, recipient, subject: `Case #${caseRow.caseNumber}: ${caseRow.subject}`, body,
       sourceType: type === "send_case_acknowledgement" ? "CASE_AUTO_ACK" : "CASE_AUTOMATION_RESPONSE",
       sourceId: entityId, entityType: "CASE", entityId, mergedFields: [],
     }, c));
+    if (!queued) return didNothing("the message couldn't be sent");
     return;
   }
 
   if (type === "pause_case_sla" || type === "resume_case_sla") {
-    if (entityType !== "CASE") return;
+    if (entityType !== "CASE") return didNothing(NOT_A_CASE);
     const cases = await import("@/lib/repositories/cases-postgres");
     if (type === "pause_case_sla") await cases.pauseCaseSla(user, entityId);
     else await cases.resumeCaseSla(user, entityId);
@@ -1282,18 +1388,19 @@ async function executeAutomationAction(
   }
 
   if (type === "apply_case_macro") {
-    if (entityType !== "CASE") return;
+    if (entityType !== "CASE") return didNothing(NOT_A_CASE);
     const macroId = String(nodeData.macroId ?? "");
-    if (!macroId) return;
+    if (!macroId) return didNothing("no macro is chosen in the step");
     const { applyCaseMacro } = await import("@/lib/repositories/case-macros-postgres");
-    await applyCaseMacro(user, entityId, macroId).catch(() => undefined);
+    const refused = await applyCaseMacro(user, entityId, macroId).then(() => null, (error) => (error instanceof Error ? error.message : ""));
+    if (refused !== null) return didNothing(({ CASE_MACRO_NOT_FOUND: "the macro no longer exists", CASE_MACRO_INACTIVE: "the macro is turned off", CASE_MACRO_NOT_PERMITTED: "the macro isn't open to the person the automation works as" } as Record<string, string>)[refused] ?? "the macro couldn't be used");
     return;
   }
 
   if (type === "add_case_to_queue") {
-    if (entityType !== "CASE") return;
+    if (entityType !== "CASE") return didNothing(NOT_A_CASE);
     const queueId = String(nodeData.queueId ?? "");
-    if (!queueId) return;
+    if (!queueId) return didNothing("no queue is chosen in the step");
     const cases = await import("@/lib/repositories/cases-postgres");
     await cases.updateCaseForTenant(user, entityId, { queueId });
     return;
@@ -1323,7 +1430,7 @@ async function executeAutomationAction(
   // can't pause): the call is made in place -- still safeOutboundFetch, still at most 10 s -- and
   // a failure stops the run without rolling back the earlier steps (AutomationRunStoppedError).
   if (type === "webhook") {
-    if (!String(nodeData.url ?? "").trim()) return;
+    if (!String(nodeData.url ?? "").trim()) return didNothing("no address is written in the step");
     const payload = await buildAutomationWebhookPayload(user, entityType, entityId, record, nodeData, client);
     // "Send in the background": the delivery row is written on the run's transaction (nothing is
     // sent if the run rolls back); the outbox worker sends it after commit and retries. The run
@@ -1349,10 +1456,12 @@ async function executeAutomationAction(
   // would have here (a record value containing a `"` or `\` could otherwise corrupt the
   // outbound JSON body).
   if (type === "call_app_action") {
-    if (!nodeData.appId || !nodeData.actionKey || !user.tenantId) return;
+    if (!nodeData.appId || !nodeData.actionKey || !user.tenantId) return didNothing("no app action is chosen in the step");
     const rawInput = (nodeData.input && typeof nodeData.input === "object" ? nodeData.input : {}) as Record<string, unknown>;
     const resolvedInput: Record<string, unknown> = {};
-    const phoneTokens = await recordPhoneTokens(user.tenantId, { lead: entityType === "LEAD" ? record : (record.lead as Record<string, any> | null | undefined) ?? null, opportunity: entityType === "OPPORTUNITY" ? record : null }, { defaultFormat: isPhoneFormat(nodeData.phoneFormat) ? nodeData.phoneFormat : "DASHED", client });
+    const lead = currentValuesOf(record)?.lead ?? (entityType === "LEAD" ? record : (record.lead as Record<string, any> | null | undefined) ?? null);
+    const opportunity = currentValuesOf(record)?.opportunity ?? (entityType === "OPPORTUNITY" ? record : null);
+    const phoneTokens = await recordPhoneTokens(user.tenantId, { lead, opportunity, ownerId: automationOwnerId(entityType, record, lead, opportunity) }, { defaultFormat: isPhoneFormat(nodeData.phoneFormat) ? nodeData.phoneFormat : "DASHED", client });
     for (const [key, value] of Object.entries(rawInput)) {
       const match = typeof value === "string" ? value.match(/^\{\{\s*(.+?)\s*\}\}$/) : null;
       const path = match?.[1];
@@ -1368,26 +1477,35 @@ async function executeAutomationAction(
     // createAuditLog from crm.ts, which itself imports this file (same pattern crm.ts's own
     // NBA-widget branch uses to reach back into next-best-action.ts).
     const { invokeAppAction } = await import("@/lib/repositories/marketplace-postgres");
-    await invokeAppAction(user, String(nodeData.appId), String(nodeData.actionKey), resolvedInput, automationId).catch(() => undefined);
-    return;
+    const answer = await invokeAppAction(user, String(nodeData.appId), String(nodeData.actionKey), resolvedInput, automationId).catch(() => null);
+    if (!answer) return "The app couldn't be asked";
+    if (answer.status !== "FAILED") return "The app answered";
+    const refusal = String(answer.errorMessage ?? "");
+    // Refused before the app was asked, or by the app itself.
+    if (refusal === "App is not installed for this workspace") return didNothing("the app isn't installed any more");
+    if (refusal === "This app has not been granted automations write access") return didNothing("the app may not be used by automations");
+    if (refusal.startsWith("App has no webhook URL")) return didNothing("the app is suspended, or has no address");
+    if (refusal.startsWith("Unknown or inactive action")) return didNothing("the app no longer has this action");
+    if (refusal.startsWith("Missing required input")) return didNothing(`the app needs a value that is empty: ${refusal.slice(refusal.indexOf(":") + 1).trim().slice(0, 150)}`);
+    return `The app didn't do it: ${refusal.slice(0, 150)}`;
   }
 
   if (type === "run_automation") {
     const targetId = String(nodeData.targetAutomationId ?? "");
-    if (!targetId || !user.tenantId) return;
+    if (!targetId || !user.tenantId) return didNothing("no automation is chosen in the step");
     // Cycle guard: visitedAutomationIds carries every automation already running in this
     // call chain (seeded with the top-level automation's own id in executeAutomationWorkflow,
     // extended here before recursing). A->B->A silently no-ops on the repeat visit rather
     // than recursing until the stack blows up -- matches this file's existing convention of
     // quietly skipping an action when its target can't be resolved (see share_opportunity,
     // clear_field, change_stage above) rather than throwing and failing the whole execution.
-    if (visitedAutomationIds?.has(targetId)) return;
+    if (visitedAutomationIds?.has(targetId)) return didNothing("that automation is running already");
     const targetAutomation = await queryOne<any>(
       'select id, name, trigger, workflow, "isActive" from "AutomationV2" where id = $1 and "tenantId" = $2 and "deletedAt" is null and "isActive" = true',
       [targetId, user.tenantId],
       client,
     );
-    if (!targetAutomation) return;
+    if (!targetAutomation) return didNothing("that automation was deleted or is turned off");
     const nextVisited = new Set(visitedAutomationIds ?? []);
     nextVisited.add(targetId);
     const startedAt = new Date().toISOString();
@@ -1476,7 +1594,8 @@ async function attachLatestLeadActivity(user: TenantUser, entityType: string, en
     [user.tenantId, leadId],
     client,
   );
-  return { ...record, leadActivity: latest ?? null };
+  // Added in place (the caller made its own copy): a copy would lose the hidden current values.
+  return Object.assign(record, { leadActivity: latest ?? null });
 }
 
 export async function executeAutomationWorkflow(
@@ -1493,16 +1612,21 @@ export async function executeAutomationWorkflow(
   // this automation or journey, not by the user it runs under.
   user = { ...user, changeSource: (await automationChangeSource(user.tenantId, automation, options.client)) ?? user.changeSource ?? null };
   const run: AutomationRunRef = options.run ?? { executionId: null, idempotencyBase: randomUUID() };
+  // Started by another automation, the record may carry that one's values: this one's own setting decides.
+  record = user.tenantId && usesCurrentValues(entityType, automation.workflow)
+    ? await withCurrentValues(user.tenantId, entityType, entityId, record, options.client)
+    : { ...record };
   record = await attachLatestLeadActivity(user, entityType, entityId, record, options.client);
   // Typed phone values in conditions are converted once, so every evaluator below sees stored-format values.
   const workflow = normalizePhoneConditionValues(automation.workflow ?? {}, await getTenantPhoneCountry(user.tenantId, options.client)) as { nodes?: any[]; edges?: any[]; config?: Record<string, unknown> };
   const nodes = Array.isArray(workflow.nodes) ? workflow.nodes : [];
   const edges = Array.isArray(workflow.edges) ? workflow.edges : [];
   const config = (workflow.config ?? {}) as Record<string, unknown>;
+  const timeZone = await conditionTimeZone(user.tenantId, workflow, options.client);
   const exitConditions = Array.isArray(config.exitConditions) ? config.exitConditions : [];
   const exitLogic = String(config.exitConditionLogic ?? "OR").toUpperCase();
   if (exitConditions.length > 0) {
-    const checks = exitConditions.map((condition) => automationConditionMatches(record, condition as Record<string, unknown>));
+    const checks = exitConditions.map((condition) => automationConditionMatches(record, condition as Record<string, unknown>, timeZone));
     const shouldExit = exitLogic === "AND" ? checks.every(Boolean) : checks.some(Boolean);
     if (shouldExit) {
       return [{
@@ -1545,7 +1669,8 @@ export async function executeAutomationWorkflow(
     const stepLog: Record<string, unknown> = {
       node: node.id,
       type: nodeType,
-      action: nodeData.label ?? nodeType,
+      // The first step's own label is the trigger it was made with, not the one chosen since.
+      action: (nodeType === "trigger" ? (automation.trigger as Record<string, unknown> | undefined)?.type : null) ?? nodeData.label ?? nodeType,
       status: "COMPLETED",
       timestamp: new Date().toISOString(),
     };
@@ -1556,8 +1681,8 @@ export async function executeAutomationWorkflow(
       stepLog.reason = nodeData.reason ?? null;
     } else if (branchTypes.includes(nodeType)) {
       const splitKey = splitTestKey({ automationId: automation.id ?? null, entityType, entityId, nodeId: node.id });
-      const nextEdges = automationNextEdges(edges, node.id, record, nodeData, splitKey);
-      stepLog.result = automationBranchLabelForNode(record, nodeData, edges.filter((edge) => edge.source === node.id).length, splitKey);
+      const nextEdges = automationNextEdges(edges, node.id, record, nodeData, splitKey, timeZone);
+      stepLog.result = automationBranchLabelForNode(record, nodeData, edges.filter((edge) => edge.source === node.id).length, splitKey, timeZone);
       queue.push(...nextEdges.map((edge) => edge.target));
     } else if (nodeType === WAIT_FOR_ENGAGEMENT_NODE) {
       // P3 WP-3N "wait for engagement": waits until the record opens / clicks an email this automation sent
@@ -1585,7 +1710,7 @@ export async function executeAutomationWorkflow(
         }
       }
     } else if (["delay", "wait", "wait_until_activity"].includes(nodeType)) {
-      const nextNodeIds = automationNextEdges(edges, node.id, record, nodeData).map((edge) => edge.target);
+      const nextNodeIds = automationNextEdges(edges, node.id, record, nodeData, undefined, timeZone).map((edge) => edge.target);
       if (nodeType === "wait_until_activity" && mode === "LIVE") {
         const satisfied = await automationWaitUntilActivitySatisfied(user, entityType, entityId, record, nodeData, options.client);
         stepLog.result = satisfied;
@@ -1609,7 +1734,7 @@ export async function executeAutomationWorkflow(
         queue.push(...resumeNodeIds);
       }
     } else if (nodeType === "call_with_voice_bot") {
-      const nextNodeIds = automationNextEdges(edges, node.id, record, nodeData).map((edge) => edge.target);
+      const nextNodeIds = automationNextEdges(edges, node.id, record, nodeData, undefined, timeZone).map((edge) => edge.target);
       if (mode === "LIVE" && user.tenantId) {
         const started = await startVoiceBotCallStep(user, automation, entityType, entityId, record, nodeData, nextNodeIds, node.id, options.client);
         stepLog.result = started.reason ? `Not called (${started.reason})` : "Call queued";
@@ -1628,7 +1753,7 @@ export async function executeAutomationWorkflow(
       // open; the remaining queue and this step's next steps continue if the call succeeds.
       stepLog.status = "CALLING";
       log.push(stepLog);
-      const nextNodeIds = automationNextEdges(edges, node.id, record, nodeData).map((edge) => edge.target);
+      const nextNodeIds = automationNextEdges(edges, node.id, record, nodeData, undefined, timeZone).map((edge) => edge.target);
       options.segment.pause = { nodeId: node.id, nodeData, resumeNodeIds: [...new Set([...queue, ...nextNodeIds])], remainingNodeIds: [...new Set(queue)] };
       return log;
     } else {
@@ -1646,7 +1771,11 @@ export async function executeAutomationWorkflow(
             log.push(stepLog);
             continue;
           }
-          if (outcome !== undefined) stepLog.result = outcome;
+          const nothing = reasonForNothing(outcome);
+          if (nothing) {
+            stepLog.status = "SKIPPED";
+            stepLog.result = nothing;
+          } else if (outcome !== undefined) stepLog.result = outcome;
         } catch (error) {
           // The run fails; its step log shows how far it got and which step failed.
           stepLog.status = "FAILED";
@@ -1655,7 +1784,7 @@ export async function executeAutomationWorkflow(
           throw Object.assign(error instanceof Error ? error : new Error(String(error)), { automationLog: log });
         }
       }
-      queue.push(...automationNextEdges(edges, node.id, record, nodeData).map((edge) => edge.target));
+      queue.push(...automationNextEdges(edges, node.id, record, nodeData, undefined, timeZone).map((edge) => edge.target));
     }
 
     log.push(stepLog);
@@ -1713,7 +1842,7 @@ export const AUTOMATION_RETIRED_STEP_TYPES: ReadonlySet<string> = new Set(["incr
 export const AUTOMATION_NODE_TYPES: ReadonlySet<string> = new Set([
   "trigger", "condition", "if_else", "multi_if_else", "compare", "branch", "split_test", "wait", "delay", "wait_until_activity", WAIT_FOR_ENGAGEMENT_NODE, "stop",
   "update_lead", "update_opportunity", "update_activity", "update_field", "clear_field", "add_activity", "create_activity", "add_opportunity",
-  "distribute_lead", "distribute_opportunity", "assign_owner", "change_stage", "share_opportunity", "stop_share_opportunity",
+  "distribute_lead", "distribute_opportunity", "assign_owner", "change_stage", "change_application_stage", "share_opportunity", "stop_share_opportunity",
   "calculate_commission", "award_points", "evaluate_badges", "tag_lead", "remove_tag", "add_to_list", "remove_from_list", "star_lead",
   "create_task", "apply_task_playbook", "update_task", "assign_task", "reschedule_task", "complete_task",
   "notify_user", "send_email", WHATSAPP_STEP, "webhook", "run_automation", "call_app_action", "call_with_voice_bot",
@@ -2192,7 +2321,7 @@ export async function listAutomationExecutionsForTenant(user: TenantUser, automa
 
 export async function loadAutomationTestRecord(user: TenantUser, entityType: string, entityId: string) {
   const type = entityType.toUpperCase();
-  const table = type === "OPPORTUNITY" ? "Opportunity" : type === "ACTIVITY" ? "Activity" : "Lead";
+  const table = type === "OPPORTUNITY" ? "Opportunity" : type === "ACTIVITY" ? "Activity" : type === "APPLICATION" ? "Application" : "Lead";
   const tenant = tenantWhere(user, 2);
   return (await queryOne<any>(`select * from "${table}" where id = $1 and ${tenant.sql} limit 1`, [entityId, ...tenant.values])) ?? { id: entityId };
 }
@@ -2424,7 +2553,8 @@ async function matchingAutomations(tenantId: string, eventType: string, record: 
     [tenantId],
   );
   const country = await getTenantPhoneCountry(tenantId);
-  return automations.filter((automation) => triggerMatches(normalizePhoneConditionValues((automation.trigger ?? {}) as Record<string, unknown>, country), eventType, record));
+  const timeZone = await conditionTimeZone(tenantId, automations.map((automation) => automation.trigger));
+  return automations.filter((automation) => triggerMatches(normalizePhoneConditionValues((automation.trigger ?? {}) as Record<string, unknown>, country), eventType, record, timeZone));
 }
 
 // The per-automation workflow-safety cap (maxExecutionsPerRecord). A queued run is waiting for its
@@ -2442,6 +2572,10 @@ async function recordRunCapReached(tenantId: string, automation: any, entityType
 }
 
 export async function runAutomationsForEvent(user: TenantUser, eventType: string, entityType: string, entityId: string, record: Record<string, unknown>) {
+  return backgroundStep("automations for an event", () => startAutomationsForEvent(user, eventType, entityType, entityId, record), { eventType, entityType, entityId });
+}
+
+async function startAutomationsForEvent(user: TenantUser, eventType: string, entityType: string, entityId: string, record: Record<string, unknown>) {
   if (!user.tenantId) return [];
   // Every call site is a fire-and-forget `.catch(() => undefined)` from another repository's
   // own mutation (leads, opportunities, forms, distribution, cases, etc.) -- a thrown error
@@ -2506,7 +2640,8 @@ export async function findTriggeredAutomations(client: Queryable, tenantId: stri
   );
   if (!automations.length) return [];
   const country = await getTenantPhoneCountry(tenantId, client);
-  return automations.filter((automation) => triggerMatches(normalizePhoneConditionValues((automation.trigger ?? {}) as Record<string, unknown>, country), eventType, record));
+  const timeZone = await conditionTimeZone(tenantId, automations.map((automation) => automation.trigger), client);
+  return automations.filter((automation) => triggerMatches(normalizePhoneConditionValues((automation.trigger ?? {}) as Record<string, unknown>, country), eventType, record, timeZone));
 }
 
 /**

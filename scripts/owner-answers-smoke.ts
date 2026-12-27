@@ -153,12 +153,18 @@ async function main() {
     await assert.rejects(() => as(otherAgent, () => recordCallCampaignAttemptOutcome(otherAgent, withAgent.a, { disposed: true })), (error: any) => error?.message === "CALL_CAMPAIGN_MEMBER_FORBIDDEN"); checks++;
     equal(await memberRow(withAgent.a), { status: "QUEUED", assignedTo: agent.id }, "the member writer itself refuses too");
 
+    // An outcome about another record can't close the campaign call (27 Dec 2026).
+    const otherLead = await logOutcome(agent, { leadId: leads.b, campaignMemberId: withAgent.a });
+    equal([otherLead.status, otherLead.body?.message, otherLead.body?.code], [400, CAMPAIGN_MEMBER_MESSAGES.CALL_CAMPAIGN_MEMBER_OTHER_RECORD, "USER_MESSAGE"], "an outcome that names another lead than the campaign member's is refused");
+    equal([await outcomes(), await memberRow(withAgent.a)], [outcomesBefore + 1, { status: "QUEUED", assignedTo: agent.id }], "nothing is saved on the other lead, and the campaign call stays open");
+
     // The agent, the managers above them, an admin.
     equal([(await logOutcome(agent, { leadId: leads.a, campaignMemberId: withAgent.a })).status, (await memberRow(withAgent.a)).status], [200, "COMPLETED"], "the agent the member is with logs its outcome");
     equal([(await logOutcome(manager, { leadId: leads.b, campaignMemberId: withAgent.b })).status, (await memberRow(withAgent.b)).status], [200, "COMPLETED"], "so does the agent's manager");
     equal([(await logOutcome(topManager, { leadId: leads.c, campaignMemberId: withAgent.c })).status, (await memberRow(withAgent.c)).status], [200, "COMPLETED"], "and the manager's manager");
     equal([(await logOutcome(admin, { leadId: leads.d, campaignMemberId: withAgent.d })).status, (await memberRow(withAgent.d)).status], [200, "COMPLETED"], "and a workspace admin");
-    equal((await logOutcome(agent, { leadId: leads.e, campaignMemberId: withAgent.e })).status, 200, "an agent never needs a manager for their own member");
+    const unnamed = await logOutcome(agent, { campaignMemberId: withAgent.e });
+    equal([unnamed.status, unnamed.body?.leadId], [200, leads.e], "an agent never needs a manager for their own member, and an outcome that names no record is the member's lead's");
 
     // Another workspace, an id nobody has, nobody signed in.
     const foreign = await logOutcome(stranger, { campaignMemberId: withAgent.e, dispositionOutcomeId: outcomeId });
@@ -214,11 +220,11 @@ async function main() {
     near(usedRow.cost, 0.12, "and its real cost");
     near((await spend()).day.settledUsd, 0.12, "which the limit counts (it counted nothing for a failed request before)");
     const unused = await reserve(0.3, { day: 1 });
-    await settle(unused, { status: "FAILED", ...failedRequestCost("NONE", unused.reservedUsd, price), latencyMs: 5, errorMessage: "Could not reach the configured AI provider." });
+    await settle(unused, { status: "FAILED", ...failedRequestCost("NONE", unused.reservedUsd, price), latencyMs: 5, errorMessage: "The AI provider can't be reached." });
     equal([(await usageRow(unused.id)).cost, (await usageRow(unused.id)).status], [null, "FAILED"], "a failure that never reached the provider gives the amount back");
     const unknown = await reserve(0.3, { day: 1 });
-    await settle(unknown, { status: "FAILED", ...failedRequestCost("UNKNOWN", unknown.reservedUsd, price), latencyMs: 30_000, errorMessage: "AI provider request timed out." });
-    equal([(await usageRow(unknown.id)).cost, (await usageRow(unknown.id)).errorMessage], [0.3, "AI provider request timed out."], "a timeout keeps the amount set aside: nobody can know what it cost");
+    await settle(unknown, { status: "FAILED", ...failedRequestCost("UNKNOWN", unknown.reservedUsd, price), latencyMs: 30_000, errorMessage: "The AI provider took too long to answer. Try again." });
+    equal([(await usageRow(unknown.id)).cost, (await usageRow(unknown.id)).errorMessage], [0.3, "The AI provider took too long to answer. Try again."], "a timeout keeps the amount set aside: nobody can know what it cost");
     const worked = await reserve(0.3, { day: 1 });
     await settle(worked, { status: "SUCCESS", tokensIn: 1000, tokensOut: 500, costUsd: price(1000, 500), latencyMs: 800 });
     equal(await usageRow(worked.id), { status: "SUCCESS", errorMessage: null, tokensIn: 1000, tokensOut: 500, cost: 0.007, latencyMs: 800 }, "a request that worked is settled to its real cost");
@@ -299,8 +305,8 @@ async function main() {
     const testRows = async () => (await q(`select "userId", module, status, "errorMessage", "estimatedCostUsd"::float8 as cost from "AiUsageLog" where "tenantId" = $1 order by "createdAt", id`, [tenantId])).rows;
     equal([(await testConnection(agent)).status, (await testRows()).length], [403, 0], "only a workspace admin can test the connection, and a refused person leaves no row");
     const unreachable = await testConnection(admin);
-    equal([unreachable.status, unreachable.body], [200, { ok: false, message: "Could not reach the configured AI provider." }], "a provider that can't be reached is a failed test");
-    equal(await testRows(), [{ userId: admin.id, module: "CONNECTION_TEST", status: "FAILED", errorMessage: "Could not reach the configured AI provider.", cost: null }], "it has its row in the usage log, as a test, and gave back what was set aside");
+    equal([unreachable.status, unreachable.body], [200, { ok: false, message: "The AI provider can't be reached." }], "a provider that can't be reached is a failed test");
+    equal(await testRows(), [{ userId: admin.id, module: "CONNECTION_TEST", status: "FAILED", errorMessage: "The AI provider can't be reached.", cost: null }], "it has its row in the usage log, as a test, and gave back what was set aside");
     // Today's limit is used up.
     const spent = await reserve(1, {});
     await settle(spent, { status: "SUCCESS", tokensIn: 1, tokensOut: 1, costUsd: 1, latencyMs: 1 });
@@ -315,7 +321,7 @@ async function main() {
     const withTests: any = await as(admin, () => getAiUsageDashboard(admin));
     equal([withTests.recent.filter((row: any) => row.module === "CONNECTION_TEST").map((row: any) => row.status), withTests.budget.refusedToday], [["BLOCKED_BUDGET", "BLOCKED_BUDGET", "FAILED"], 2], "Usage and cost lists the tests, newest first, and counts the refused ones");
     await q(`update "AiProviderSettings" set "dailySpendLimitUsd" = 2 where "tenantId" = $1`, [tenantId]);
-    equal((await testConnection(admin)).body.message, "Could not reach the configured AI provider.", "once the limit is raised the test is tried again");
+    equal((await testConnection(admin)).body.message, "The AI provider can't be reached.", "once the limit is raised the test is tried again");
     // Nothing set up: nothing to send, nothing to count.
     const rowsBefore = (await testRows()).length;
     await q(`update "AiProviderSettings" set enabled = false where "tenantId" = $1`, [tenantId]);

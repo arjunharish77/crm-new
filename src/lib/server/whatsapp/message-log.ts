@@ -7,8 +7,8 @@ import { isLeadPhoneHiddenFor } from "@/lib/server/field-permissions";
 import { getTenantPhoneSettings } from "@/lib/server/phone";
 import { isFieldHidden } from "@/lib/server/record-privacy";
 import { visiblePeople } from "@/lib/server/reports/people";
-import { inTenant, requireWhatsApp, WhatsAppError, type WhatsAppUser } from "@/lib/server/whatsapp/access";
-import { addChatSearch, toChatMessage, type MessageRow } from "@/lib/server/whatsapp/conversations";
+import { closedLeads, inTenant, leadOpenSql, opensEveryLead, requireWhatsApp, usesLeads, WhatsAppError, type ClosedLeads, type WhatsAppUser } from "@/lib/server/whatsapp/access";
+import { addChatSearch, closedLeadFields, nameInChat, toChatMessage, type MessageRow } from "@/lib/server/whatsapp/conversations";
 import { inboxScopeSql } from "@/lib/server/whatsapp/inbox";
 import { opportunityTypeSql } from "@/lib/server/whatsapp/shown-message";
 import { CAMPAIGN_ID_SQL, parseWhatsAppFilters, PERSON_SQL, SOURCE_SQL, type WhatsAppFilters } from "@/lib/server/whatsapp/report-scope";
@@ -24,8 +24,8 @@ import { sendErrorMessage } from "@/lib/whatsapp/rules";
 // newest first.
 //
 // Who sees what is the chat's own rule (chatScopeSql, through inboxScopeSql): a message is listed only
-// for someone who may open its chat. So a counsellor sees the chats of their own leads and of leads shared
-// with them, a manager also their team's and the people below them, a role that sees every lead also the
+// for someone who may open its chat. So a counsellor sees the chats of their own leads and opportunities and
+// of those shared with them (with the lead itself closed, linked to the opportunity), a manager also their team's and the people below them, a role that sees every lead also the
 // chats that aren't leads yet, and a partner login only its own leads' chats when the workspace lets
 // partners use WhatsApp at all (requireWhatsApp). A hidden phone number is never returned and can't be
 // found by typing its digits (addChatSearch, the chat list's own search).
@@ -72,8 +72,6 @@ const CHAT_SET_LIMIT = 2000;
 function build(user: WhatsAppUser, tenantId: string, filters: LogFilters, timeZone: string): Built {
   const values: unknown[] = [tenantId];
   const add = (value: unknown, type = "text") => { values.push(value); return `$${values.length}::${type}`; };
-  const hidePhone = isLeadPhoneHiddenFor(user as never);
-  const nameHidden = isFieldHidden(user as never, "leads", "name");
   const ownerHidden = isFieldHidden(user as never, "leads", "ownerId");
 
   const chats: string[] = [`c."tenantId" = $1`];
@@ -82,7 +80,7 @@ function build(user: WhatsAppUser, tenantId: string, filters: LogFilters, timeZo
   if (filters.numberId) chats.push(`c."numberId" = ${add(filters.numberId)}`);
   if (filters.connectionId) chats.push(`c."numberId" in (select n.id from public."WhatsAppNumber" n where n."tenantId" = $1 and n."connectionId" = ${add(filters.connectionId)})`);
   if (filters.leadId) chats.push(`ld.id = ${add(filters.leadId)}`);
-  addChatSearch(chats, values, filters.search, hidePhone, nameHidden);
+  addChatSearch(chats, values, user, filters.search);
   // Everything bound so far belongs to the chats; the statement that only names chats takes exactly these.
   const chatValues = [...values];
 
@@ -99,7 +97,8 @@ function build(user: WhatsAppUser, tenantId: string, filters: LogFilters, timeZo
     // The team of whoever the message belongs to: its sender, or for the rest the owner of the chat's lead.
     // Someone who may not see who owns a lead can narrow by the sender's team only.
     const team = `(select member.id from "User" member where member."tenantId" = $1 and member."teamId"::text = ${add(filters.teamId)})`;
-    where.push(ownerHidden ? `(m.source = 'USER' and m."sentBy" in ${team})` : `${PERSON_SQL} in ${team}`);
+    const bySender = `(m.source = 'USER' and m."sentBy" in ${team})`;
+    where.push(ownerHidden ? bySender : opensEveryLead(user) ? `${PERSON_SQL} in ${team}` : `(${bySender} or (${leadOpenSql(user, values)} and ${PERSON_SQL} in ${team}))`);
   }
 
   const narrowChats = !!scope || !!filters.search || !!filters.leadId;
@@ -126,7 +125,7 @@ async function narrowed(tx: Queryable, built: Built): Promise<Built> {
 type Listed = MessageRow & {
   conversationId: string; createdAt: Date; updatedAt: Date; sentAt: Date | null; pricing: { category?: string | null; billable?: boolean } | null;
   leadId: string | null; leadName: string | null; contactPhone: string | null; contactName: string | null; contactUsername: string | null;
-  numberPhone: string; numberName: string | null; cursorAt: string;
+  numberPhone: string; numberName: string | null; cursorAt: string; leadOpen?: boolean;
 };
 
 const DETAIL_COLUMNS = `m.id, m."conversationId", m.direction, m.kind, m.body, m.media, m."templateSnapshot", m."replyToProviderId", m."providerMessageId", m.status, m."errorCode", m.source, sender.name as "senderName",
@@ -138,8 +137,9 @@ const DETAIL_FROM = `public."WhatsAppMessage" m join public."WhatsAppConversatio
 type Shown = { hidePhone: boolean; nameHidden: boolean; format: Parameters<typeof displayPhone>[1] };
 
 /** One message as the log shows it to this person: no hidden number, no hidden name, text as the chat would show it. */
-function logRow(user: WhatsAppUser, row: Listed, shown: Shown): LogRow & { message: ChatMessage } {
-  const message = toChatMessage(user, row, row.leadName);
+function logRow(user: WhatsAppUser, row: Listed, shown: Shown, closedById: ClosedLeads): LogRow & { message: ChatMessage } {
+  const closed = row.leadId ? closedById.get(row.leadId) : undefined;
+  const message = toChatMessage(user, row, row.leadName, closed);
   const phone = row.contactPhone && !shown.hidePhone ? displayPhone(row.contactPhone, shown.format) : null;
   const campaign = row.direction === "OUT" ? messageCampaign(row.templateSnapshot) : null;
   const source = sourceOf({ direction: row.direction, source: row.source, campaign });
@@ -148,8 +148,8 @@ function logRow(user: WhatsAppUser, row: Listed, shown: Shown): LogRow & { messa
   return {
     id: row.id, at: iso(row.occurredAt)!, direction: row.direction,
     who: {
-      leadId: row.leadId,
-      name: shown.nameHidden ? phone || "Name hidden" : row.leadName || row.contactName || (row.contactUsername ? `@${row.contactUsername}` : phone) || "Unknown customer",
+      leadId: row.leadId, ...closedLeadFields(user, closed),
+      name: shown.nameHidden ? phone || "Name hidden" : nameInChat(user, row.leadName) || nameInChat(user, row.contactName) || (row.contactUsername ? `@${row.contactUsername}` : phone) || "Unknown customer",
       phone, phoneHidden: !!row.contactPhone && shown.hidePhone,
     },
     number: { phone: row.numberPhone, name: row.numberName },
@@ -167,7 +167,7 @@ async function shownFor(tx: Queryable, user: WhatsAppUser, tenantId: string): Pr
   return { hidePhone: isLeadPhoneHiddenFor(user as never), nameHidden: isFieldHidden(user as never, "leads", "name"), format: settings.phoneDisplayFormat };
 }
 
-async function readRows(tx: Queryable, built: Built, cursor: [string, string] | null, limit: number): Promise<Listed[]> {
+async function readRows(tx: Queryable, user: WhatsAppUser, built: Built, cursor: [string, string] | null, limit: number): Promise<Listed[]> {
   const values = [...built.values];
   const where = [...built.where];
   if (cursor) {
@@ -177,8 +177,9 @@ async function readRows(tx: Queryable, built: Built, cursor: [string, string] | 
   // The page is picked first, by ids, and only its rows get names and text.
   const page = (await tx.query<{ id: string }>(`select m.id from ${built.from} where ${where.join(" and ")} order by m."occurredAt" desc, m.id desc limit ${Math.trunc(limit)}`, values)).rows;
   if (!page.length) return [];
+  const shown: unknown[] = [built.tenantId, page.map((row) => row.id)];
   return (await tx.query<Listed>(
-    `select ${DETAIL_COLUMNS} from ${DETAIL_FROM} where m."tenantId" = $1 and m.id = any($2::text[]) order by m."occurredAt" desc, m.id desc`, [built.tenantId, page.map((row) => row.id)])).rows;
+    `select ${DETAIL_COLUMNS}, ${leadOpenSql(user, shown)} as "leadOpen" from ${DETAIL_FROM} where m."tenantId" = $1 and m.id = any($2::text[]) order by m."occurredAt" desc, m.id desc`, shown)).rows;
 }
 
 /** One page, newest first. `after` is where the page before it ended. The total is counted for the first page only, up to LOG_COUNT_LIMIT. */
@@ -190,9 +191,10 @@ export async function listMessageLog(user: WhatsAppUser, params: URLSearchParams
   return inTenant(user, async (tx) => {
     const tenantId = await requireWhatsApp(tx, user, "read");
     const built = await narrowed(tx, build(user, tenantId, filters, await getTenantTimeZone(tenantId, tx)));
-    const rows = await readRows(tx, built, cursor, limit + 1);
+    const rows = await readRows(tx, user, built, cursor, limit + 1);
     const shown = await shownFor(tx, user, tenantId);
     const page = rows.slice(0, limit);
+    const closed = await closedLeads(tx, user, page);
     const last = page.at(-1);
     let total = -1;
     if (!cursor) {
@@ -203,7 +205,7 @@ export async function listMessageLog(user: WhatsAppUser, params: URLSearchParams
       }
     }
     return {
-      rows: page.map((row) => { const { message: _message, ...entry } = logRow(user, row, shown); return entry; }),
+      rows: page.map((row) => { const { message: _message, ...entry } = logRow(user, row, shown, closed); return entry; }),
       next: rows.length > limit && last ? JSON.stringify([last.cursorAt, last.id]) : null,
       total: Math.min(total, LOG_COUNT_LIMIT), totalIsCapped: total > LOG_COUNT_LIMIT,
     };
@@ -217,11 +219,11 @@ export async function getMessageLogEntry(user: WhatsAppUser, id: string): Promis
     const tenantId = await requireWhatsApp(tx, user, "read");
     const values: unknown[] = [tenantId];
     const scope = inboxScopeSql(user, values);
-    values.push(id);
-    const row = (await tx.query<Listed>(`select ${DETAIL_COLUMNS} from ${DETAIL_FROM} where m."tenantId" = $1 and m.id = $${values.length}${scope ? ` and ${scope}` : ""}`, values)).rows[0];
+    const idParam = values.push(id);
+    const row = (await tx.query<Listed>(`select ${DETAIL_COLUMNS}, ${leadOpenSql(user, values)} as "leadOpen" from ${DETAIL_FROM} where m."tenantId" = $1 and m.id = $${idParam}${scope ? ` and ${scope}` : ""}`, values)).rows[0];
     // Not there, or in a chat this person may not open: the same answer for both.
     if (!row) throw new WhatsAppError("NOT_FOUND");
-    const entry = logRow(user, row, await shownFor(tx, user, tenantId));
+    const entry = logRow(user, row, await shownFor(tx, user, tenantId), await closedLeads(tx, user, [row]));
     const iso = (value: Date | string | null) => (value ? new Date(value).toISOString() : null);
     const ours = row.direction === "OUT";
     const failed = row.status === "FAILED";
@@ -244,7 +246,7 @@ export async function getMessageLogEntry(user: WhatsAppUser, id: string): Promis
 }
 
 /** Partner logins never export; everyone else needs Export for leads, because the file lists leads and their numbers. */
-export const mayExportLog = (user: WhatsAppUser) => !isPartnerUser(user as never) && templateAllows(user as never, "leads", "export");
+export const mayExportLog = (user: WhatsAppUser) => !isPartnerUser(user as never) && usesLeads(user, "read") && templateAllows(user as never, "leads", "export");
 
 /** What the filters offer. People and teams only as far as this person may see them. */
 export async function messageLogOptions(user: WhatsAppUser): Promise<LogOptions> {
@@ -277,16 +279,19 @@ export async function messageLogFileRows(user: WhatsAppUser, params: URLSearchPa
   const BLOCK = 1000;
   return inTenant(user, async (tx) => {
     const tenantId = await requireWhatsApp(tx, user, "read");
+    // The file lists leads: reading chats through opportunities isn't enough for it.
+    if (!usesLeads(user, "read")) throw new WhatsAppError("NOT_ALLOWED");
     const shown = await shownFor(tx, user, tenantId);
     const built = await narrowed(tx, build(user, tenantId, filters, await getTenantTimeZone(tenantId, tx)));
     const out: Record<string, unknown>[] = [];
     let cursor: [string, string] | null = null;
     // Ticked rows are found among the newest matches; a file of ticked rows never needs more than a few pages.
     while (out.length < most) {
-      const rows: Listed[] = await readRows(tx, built, cursor, BLOCK);
+      const rows: Listed[] = await readRows(tx, user, built, cursor, BLOCK);
+      const closed = await closedLeads(tx, user, rows);
       for (const row of rows) {
         if (chosen && !chosen.has(row.id)) continue;
-        const entry = logRow(user, row, shown);
+        const entry = logRow(user, row, shown, closed);
         const failed = row.status === "FAILED";
         out.push({
           Time: row.occurredAt, Direction: entry.direction === "OUT" ? "Sent" : "Received", Lead: entry.who.name, ...(shown.hidePhone ? {} : { Number: entry.who.phone }),

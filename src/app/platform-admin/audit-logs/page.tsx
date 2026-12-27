@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { apiFetch } from '@/lib/api';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { formatWorkspaceDateTime } from '@/lib/date-format';
+import { formatWorkspaceDateTime, workspaceDateInputToIso, workspaceDateTimeInputToIso } from '@/lib/date-format';
 import { channelLabel, countOf, PLATFORM_ACTION_LABELS, plainStatus, platformActionLabel } from '@/lib/display/labels';
 import { auditTypeLabel, fieldLabel } from '@/lib/display/audit';
 import { StatusBadge } from '@/components/common/status-badge';
@@ -94,8 +94,9 @@ export default function PlatformAuditPage() {
             if (tenantId) params.set('targetTenantId', tenantId);
             if (actor) params.set('actorUserId', actor.id);
             if (outcome) params.set('outcome', outcome);
-            if (from) params.set('from', new Date(`${from}T00:00:00`).toISOString());
-            if (to) params.set('to', new Date(`${to}T23:59:59.999`).toISOString());
+            if (from) params.set('from', workspaceDateInputToIso(from) ?? '');
+            // Through the last moment of the chosen day.
+            if (to) params.set('to', workspaceDateTimeInputToIso(`${to}T23:59`)!.replace(/:00\.000Z$/, ':59.999Z'));
             if (cursor) params.set('cursor', cursor);
             const response = await apiFetch(`/platform-admin/audit?${params.toString()}`);
             if (version !== requestVersion.current) return;

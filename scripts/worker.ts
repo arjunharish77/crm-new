@@ -6,7 +6,8 @@ import { processDueAutomationJobs, processImportJob } from "@/lib/server/crm";
 import { processDueTaskReminders, processOverdueTaskAutomations, processTaskReminderEscalations, processTaskSlaBreaches } from "@/lib/server/tasks";
 import { processDueReportRollupRefreshes, processPendingReportRefreshJobs } from "@/lib/server/report-rollups";
 import { processDueReportSchedules, retryFailedReportSchedules } from "@/lib/server/report-schedules";
-import { processCommunicationOutbox } from "@/lib/server/communications";
+import { refreshAllTargets } from "@/lib/server/targets/refresh";
+import { drainCommunicationOutbox } from "@/lib/server/communications";
 import { processExportRequest, processExpiredExportFiles } from "@/lib/server/exports";
 import { recoverStaleTransfers } from "@/lib/server/transfer-recovery";
 import { recomputeLeadScoresForTenant } from "@/lib/server/admin-modules";
@@ -17,8 +18,8 @@ import { processDueNextBestActionRefresh } from "@/lib/server/next-best-action";
 import { processDueJourneyEnrollmentRefresh, alertDegradedJourneys } from "@/lib/server/marketing-journeys";
 import { processDueCampaignLaunches } from "@/lib/server/marketing-communications";
 import { runScheduledDataQualityScan } from "@/lib/server/inbuilt-reports";
-import { processWebhookOutbox } from "@/lib/server/webhook-outbox";
-import { processAppEventDeliveries } from "@/lib/server/marketplace-events";
+import { drainWebhookOutbox } from "@/lib/server/webhook-outbox";
+import { drainAppEventDeliveries } from "@/lib/server/marketplace-events";
 import { processDueAppSyncs } from "@/lib/server/marketplace-sync";
 import { expireCallRecordings } from "@/lib/server/call-recordings";
 import { processDueDataRetentionEnforcement } from "@/lib/server/retention";
@@ -73,6 +74,7 @@ import {
   DEFAULT_TENANT_FAIRNESS_MAX_CONCURRENT,
   type JobQueueClass,
 } from "@/lib/server/job-registry";
+import { createTickGuard } from "@/lib/server/tick-guard";
 import { withTenantFairness } from "@/lib/server/job-fairness";
 import { recordJobDeadLetter } from "@/lib/server/job-dead-letter";
 
@@ -118,14 +120,14 @@ async function fetchWaitingFiles() {
 
 const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   // realtime
-  "communications.processDue": () => processCommunicationOutbox(50),
+  "communications.processDue": () => drainCommunicationOutbox(),
   "communications.projectProviderEvents": () => projectProviderEvents({ limit: 500, timeBudgetMs: 4_500, unmatchedWindowMs: commUnmatchedWindowMs() }),
   "communications.expirePlatformIntents": () => expireCommIntents({ limit: 200 }),
   "communications.syncMessageTimelines": () => syncMessageTimelines({ limit: 200 }),
   "whatsapp.sendDue": () => sendDueMessages({ limit: 50 }),
   "whatsapp.processEvents": () => processWebhookEvents({ limit: 100 }),
   "whatsapp.fetchFiles": () => fetchWaitingFiles(),
-  "webhooks.processOutbox": () => processWebhookOutbox(25),
+  "webhooks.processOutbox": () => drainWebhookOutbox(),
   "tasks.processReminders": () => processDueTaskReminders(),
   "tasks.processReminderEscalations": () => processTaskReminderEscalations(),
   "tasks.processSlaBreaches": () => processTaskSlaBreaches(),
@@ -140,7 +142,7 @@ const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   "marketing.continueCampaignLaunches": () => processDueCampaignLaunches(),
   "journeys.alertDegraded": () => alertDegradedJourneys(100),
   "dataQuality.processScheduledScan": () => runScheduledDataQualityScan(25),
-  "marketplace.processAppDeliveries": () => processAppEventDeliveries(25),
+  "marketplace.processAppDeliveries": () => drainAppEventDeliveries(),
   "marketplace.processAppSyncs": () => processDueAppSyncs(25),
   "telephony.expireRecordings": () => expireCallRecordings(100),
   "retention.enforce": () => processDueDataRetentionEnforcement(25),
@@ -180,6 +182,7 @@ const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   "metrics.computeGrainSnapshots": () => computeDueMetricGrainSnapshots(200),
   // heavy: each is its own bounded scan across tenants, so the per-tenant fairness wrapper only
   // applies to the dynamically enqueued exports.process and imports.process (processHeavyJob).
+  "targets.refresh": () => refreshAllTargets(),
   "reports.processRollups": () => processPendingReportRefreshJobs(25),
   "reports.processRollupSchedule": () => processDueReportRollupRefreshes(50),
   "reports.processSchedules": () => processDueReportSchedules(),
@@ -191,6 +194,7 @@ const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
 
 // A recurring tick that runs longer than this is reported as failed (the next tick still runs).
 const RECURRING_TICK_TIMEOUT_MS = 10 * 60_000;
+const guardTick = createTickGuard(3 * RECURRING_TICK_TIMEOUT_MS);
 
 function withTimeout<T>(work: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -203,7 +207,8 @@ function withTimeout<T>(work: Promise<T>, ms: number, label: string): Promise<T>
 function runRecurring(name: string) {
   const processor = RECURRING_PROCESSORS[name];
   if (!processor) return null;
-  return withTimeout(processor(), RECURRING_TICK_TIMEOUT_MS, name);
+  // The timeout only reports; the work goes on behind it. So the guard waits for the work itself.
+  return withTimeout(guardTick(name, processor), RECURRING_TICK_TIMEOUT_MS, name);
 }
 
 function repeatMs() {

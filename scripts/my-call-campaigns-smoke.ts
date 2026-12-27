@@ -54,6 +54,10 @@ async function main() {
     const teamAgent = await makeUser(tenantId, roleId, "OWN", teamId);
     const otherAgent = await makeUser(tenantId, roleId, "OWN", null);
     const supervisor = await makeUser(tenantId, roleId, "TEAM", null);
+    const otherTeamId = randomUUID();
+    await q(`insert into "Team" (id, "tenantId", name) values ($1, $2, 'Other team')`, [otherTeamId, tenantId]);
+    const addedAgent = await makeUser(tenantId, roleId, "OWN", otherTeamId);
+    await q(`insert into "TeamMember" (id, "tenantId", "teamId", "userId") values ($1, $2, $3, $4)`, [randomUUID(), tenantId, teamId, addedAgent.id]);
 
     const open = await campaign(tenantId, "A open campaign", "ACTIVE", null);
     const teamOnly = await campaign(tenantId, "B team campaign", "ACTIVE", teamId);
@@ -74,6 +78,8 @@ async function main() {
     const names = async (user: any) => (await as(user, () => listMyCallCampaigns(user))).map((row: any) => row.name).join(" | ");
     check(await names(teamAgent) === "A open campaign | B team campaign", "a team member sees open campaigns and their team's");
     check(await names(otherAgent) === "A open campaign", "someone outside the team sees only campaigns with no team");
+    check(await names(addedAgent) === "A open campaign | B team campaign", "someone added on the team's page sees its campaigns, whatever their main team");
+    check(await as(addedAgent, () => getNextCampaignCallForAgent(addedAgent, teamOnly)) === null, "and may take its calls (none are waiting)");
     check(await names(supervisor) === "A open campaign | B team campaign", "a supervisor sees team campaigns too");
     check(!(await names(teamAgent)).includes("draft") && !(await names(teamAgent)).includes("paused"), "only active campaigns are listed");
     check(!(await names(teamAgent)).includes("Other workspace"), "another workspace's campaigns never appear");

@@ -23,6 +23,7 @@ import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { formatReportDay } from "@/lib/report-format";
 import { tableExportRequest } from "@/lib/table-export-keys";
+import { chatRecordHref } from "@/lib/whatsapp/chat-types";
 import { DIRECTIONS, LOG_COUNT_LIMIT, LOG_PAGE_SIZES, SOURCE_KEYS, SOURCES, STATUS_GROUP_KEYS, STATUS_GROUPS, type LogOption, type LogOptions, type LogPage, type LogRow } from "@/lib/whatsapp/reports";
 
 // Communications › WhatsApp log (owner decision W17, 25 Dec 2026): every WhatsApp message in and out,
@@ -147,11 +148,12 @@ function Log({ options }: { options: LogOptions }) {
         {
             id: "who", header: "Lead or number", size: 210, cell: ({ row }) => {
                 const { who } = row.original;
+                const record = chatRecordHref(who);
                 const second = who.phone && who.phone !== who.name ? who.phone : who.phoneHidden ? "Number hidden" : "";
                 return (
                     <span className="flex min-w-0 items-baseline gap-1.5" title={[who.name, second].filter(Boolean).join(" · ")}>
-                        {who.leadId
-                            ? <Link href={`/dashboard/leads/${encodeURIComponent(who.leadId)}`} onClick={(event) => event.stopPropagation()} className="min-w-0 truncate rounded-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{who.name}</Link>
+                        {record
+                            ? <Link href={record} onClick={(event) => event.stopPropagation()} className="min-w-0 truncate rounded-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{who.name}</Link>
                             : <span className="min-w-0 truncate font-medium">{who.name}</span>}
                         {second ? <span className="shrink-0 text-xs text-muted-foreground">{second}</span> : null}
                     </span>

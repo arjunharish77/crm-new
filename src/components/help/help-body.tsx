@@ -148,6 +148,8 @@ function Block({ block, names }: { block: HelpBlock; names: Names }) {
         </div>
       );
     }
+    case "code":
+      return <pre tabIndex={0} role="region" aria-label="Example" className="overflow-x-auto rounded-lg border bg-muted px-3 py-2.5 text-[13px] leading-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring print:whitespace-pre-wrap"><code>{block.text}</code></pre>;
     case "table":
       return (
         <div className="overflow-x-auto rounded-lg border" tabIndex={0} role="region" aria-label="Table">

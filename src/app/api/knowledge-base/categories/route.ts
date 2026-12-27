@@ -24,7 +24,7 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
-    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Service Desk module is disabled for this tenant");
+    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Service desk is not enabled for this workspace");
     if (error instanceof Error && error.message === "KB_CATEGORY_NAME_REQUIRED") return badRequest("Enter a category name");
     if (error instanceof Error && error.message === "KB_CATEGORY_NAME_TAKEN") return NextResponse.json({ message: "A category with that name already exists" }, { status: 409 });
     if (error instanceof Error && error.message === "KB_CATEGORY_PARENT_INVALID") return badRequest("Choose a parent category from this workspace");

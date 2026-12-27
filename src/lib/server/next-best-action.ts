@@ -3,6 +3,7 @@ import { archiveItemForTenant } from "@/lib/server/archive-items";
 import { assertModuleEnabled, assertTenantModule, isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { randomUUID } from "crypto";
 import { createAuditLog, automationConditionMatches } from "@/lib/server/crm";
+import { conditionTimeZone } from "@/lib/server/date-format";
 import { query, queryOne, execute, jsonbParam, queryAsSystem } from "@/lib/db/query";
 import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { getLeadForTenant, updateLeadForTenant } from "@/lib/repositories/leads-postgres";
@@ -13,6 +14,7 @@ import { createActivityForTenant } from "@/lib/repositories/activities-postgres"
 import { addLeadsToLeadListForTenant } from "@/lib/repositories/lead-lists-postgres";
 import { createUserNotification } from "@/lib/server/notifications";
 import { scoreNbaCandidatesBatchViaMlService, type MlNbaScoreResult } from "@/lib/server/ml-service-client";
+import { personName } from "@/lib/person-name";
 
 type TenantUser = {
   id: string;
@@ -58,9 +60,9 @@ function normalizeConditionGroup(value: unknown): NbaConditionGroup {
   return { conditions: [], conditionLogic: "AND" };
 }
 
-function conditionGroupMatches(record: Record<string, unknown>, group: NbaConditionGroup): boolean {
+function conditionGroupMatches(record: Record<string, unknown>, group: NbaConditionGroup, timeZone: string): boolean {
   if (!group.conditions.length) return true;
-  return automationConditionMatches(record, { conditions: group.conditions, conditionLogic: group.conditionLogic ?? "AND" });
+  return automationConditionMatches(record, { conditions: group.conditions, conditionLogic: group.conditionLogic ?? "AND" }, timeZone);
 }
 
 export type NextBestActionStrategyInput = {
@@ -429,7 +431,7 @@ export async function generateRecommendationsForRecord(user: TenantUser, recordT
   // Empty suppression conditions mean "none configured" -> never suppressed, the
   // opposite default from eligibility conditions (empty -> always eligible), so this
   // can't reuse conditionGroupMatches' shared empty-group default as-is.
-  const suppressed = suppressionGroup.conditions.length > 0 && conditionGroupMatches(record, suppressionGroup);
+  const suppressed = suppressionGroup.conditions.length > 0 && conditionGroupMatches(record, suppressionGroup, await conditionTimeZone(user.tenantId, suppressionGroup));
 
   if (suppressed) {
     await execute(
@@ -475,6 +477,7 @@ export async function generateRecommendationsForRecord(user: TenantUser, recordT
   const ownerId = record.ownerId ?? null;
   const openCount = ownerId ? await getOwnerOpenRecordCount(user.tenantId, ownerId) : 0;
 
+  const rulesTimeZone = await conditionTimeZone(user.tenantId, rules.map((rule: any) => rule.eligibilityConditions));
   const eligibility: Array<{ rule: any; eligible: boolean; suppressedReason?: string }> = rules.map((rule: any) => {
     if (alreadyPendingRuleIds.has(rule.id)) {
       return { rule, eligible: false, suppressedReason: "A recommendation from this rule is already pending for this record" };
@@ -482,7 +485,7 @@ export async function generateRecommendationsForRecord(user: TenantUser, recordT
     if (recentRuleIds.has(rule.id)) {
       return { rule, eligible: false, suppressedReason: `Within the ${strategy.cooldownHours}h cooldown window for this rule` };
     }
-    if (!conditionGroupMatches(record, normalizeConditionGroup(rule.eligibilityConditions))) {
+    if (!conditionGroupMatches(record, normalizeConditionGroup(rule.eligibilityConditions), rulesTimeZone)) {
       return { rule, eligible: false, suppressedReason: "Eligibility conditions did not match" };
     }
     return { rule, eligible: true };
@@ -928,7 +931,7 @@ export async function listPendingApprovalsForManager(user: TenantUser) {
       return {
         ...row,
         recordName: (record as any)?.name ?? (record as any)?.title ?? "Unknown record",
-        ownerName: owner?.name ?? owner?.email ?? "Unknown owner",
+        ownerName: personName(owner, "Unknown owner"),
       };
     }),
   );

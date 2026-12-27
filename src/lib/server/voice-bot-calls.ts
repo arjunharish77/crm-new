@@ -1,13 +1,16 @@
+import { canUseModule } from "@/lib/module-access";
 import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
 import { randomUUID, createHmac, timingSafeEqual } from "crypto";
 import { execute, executeAsSystem, query, queryAsSystem, queryOne, queryOneAsSystem } from "@/lib/db/query";
+import { runInWorkspace } from "@/lib/db/tenant-context";
 import type { VoiceBotConfig } from "@/lib/voice-bot-config";
-import { getTenantTimeZone, zonedWallClockParts, zonedWallClockToUTC } from "@/lib/server/date-format";
+import { getTenantTimeZone, parseInWorkspaceZone, zonedWallClockParts, zonedWallClockToUTC } from "@/lib/server/date-format";
 import {
     escapeXml, getActivePlivoConfig, normalizePhone, plivoAgentPhoneForUser, plivoCallbackUrl, plivoCountryCode, plivoCredentials, plivoDialXml,
     plivoHangupXml, plivoRingTimeout, publicPlivoBaseUrl, syncPlivoEvent, type PlivoConfig,
 } from "@/lib/server/plivo";
 import { loadAgentLimits } from "@/lib/server/agent-limits";
+import { inTeamsSql } from "@/lib/server/team-lists";
 import { checkTelephonyComplianceForCall, recordTelephonyCallEvent } from "@/lib/server/telephony-webhook";
 import { createCallSession, issueCallStreamUrl } from "@/lib/server/voice-bot-sessions";
 import { loadVoiceBotForSession } from "@/lib/server/voice-bots";
@@ -135,14 +138,16 @@ type QueueTarget = { leadId?: string | null; opportunityId?: string | null };
 async function recordPhone(user: TenantUser, target: QueueTarget) {
     const { getLeadForTenant } = await import("@/lib/repositories/leads-postgres");
     const { getOpportunityForTenant } = await import("@/lib/repositories/opportunities-postgres");
+    // The role's level for the module is asked here; the record's own functions apply the record access.
+    const reads = (moduleKey: "leads" | "opportunities") => canUseModule(user as any, moduleKey, "read");
     if (target.opportunityId) {
-        const opportunity: any = await getOpportunityForTenant(user as any, target.opportunityId).catch(() => null);
+        const opportunity: any = reads("opportunities") ? await getOpportunityForTenant(user as any, target.opportunityId).catch(() => null) : null;
         if (!opportunity) return null;
         const lead: any = opportunity.leadId ? await getLeadForTenant(user as any, opportunity.leadId).catch(() => null) : null;
         return { leadId: lead?.id ?? opportunity.leadId ?? null, opportunityId: opportunity.id, phone: lead?.phone ?? opportunity.phone ?? null, ownerId: opportunity.ownerId ?? lead?.ownerId ?? null };
     }
     if (target.leadId) {
-        const lead: any = await getLeadForTenant(user as any, target.leadId).catch(() => null);
+        const lead: any = reads("leads") ? await getLeadForTenant(user as any, target.leadId).catch(() => null) : null;
         if (!lead || lead.mergedIntoId) return null;
         return { leadId: lead.id, opportunityId: null, phone: lead.phone ?? null, ownerId: lead.ownerId ?? null };
     }
@@ -240,39 +245,44 @@ export async function dispatchVoiceBotCalls(options: { tenantId?: string; place?
         `select distinct "tenantId" from "VoiceBotCall" where status = 'QUEUED' and "notBefore" <= now()`, [],
     );
     let placed = 0;
-    for (const { tenantId } of tenants) {
-        // With Voice bots switched off for the workspace, its calls stay queued (paused) until it's back on.
-        if (!(await voiceBotsOnFor(tenantId))) continue;
-        const active = Number((await queryOneAsSystem<{ count: number }>(`select count(*)::int as count from "VoiceBotCall" where "tenantId" = $1 and status = any($2)`, [tenantId, ACTIVE]))?.count ?? 0);
-        let slots = MAX_ACTIVE_CALLS_PER_WORKSPACE - active;
-        if (slots <= 0) continue;
-        const due = await queryAsSystem<CallRow>(
-            `select ${CALL_COLUMNS} from "VoiceBotCall" where "tenantId" = $1 and status = 'QUEUED' and "notBefore" <= now() order by priority, "notBefore", "createdAt" limit $2`,
-            [tenantId, slots * 4],
-        );
-        const timeZone = await getTenantTimeZone(tenantId);
-        const holidays = await holidaySet(tenantId);
-        for (const call of due) {
-            if (slots <= 0) break;
-            const claimed = await queryOneAsSystem<{ id: string }>(`update "VoiceBotCall" set status = 'DIALING', "updatedAt" = now() where id = $1 and status = 'QUEUED' returning id`, [call.id]);
-            if (!claimed) continue;
-            const decision = await checkBeforeDialling(call, timeZone, holidays);
-            if (decision.action === "block") {
-                await blockCall(call, decision.reason);
-                continue;
-            }
-            if (decision.action === "wait") {
-                await deferCall(call, decision.until);
-                continue;
-            }
-            slots--;
-            placed++;
-            await (options.place ?? placeVoiceBotCall)(call).catch(async (error) => {
-                await executeAsSystem(`update "VoiceBotCall" set status = 'FAILED', error = $2, "endedAt" = now(), "updatedAt" = now() where id = $1`, [call.id, String(error instanceof Error ? error.message : error).slice(0, 300)]);
-            });
-        }
-    }
+    // The worker has no signed-in user: each workspace's calls are placed as that workspace.
+    for (const { tenantId } of tenants) placed += await runInWorkspace(tenantId, () => dispatchForWorkspace(tenantId, options.place ?? placeVoiceBotCall));
     return { placed };
+}
+
+async function dispatchForWorkspace(tenantId: string, place: (call: CallRow) => Promise<void>) {
+    // With Voice bots switched off for the workspace, its calls stay queued (paused) until it's back on.
+    if (!(await voiceBotsOnFor(tenantId))) return 0;
+    const active = Number((await queryOneAsSystem<{ count: number }>(`select count(*)::int as count from "VoiceBotCall" where "tenantId" = $1 and status = any($2)`, [tenantId, ACTIVE]))?.count ?? 0);
+    let slots = MAX_ACTIVE_CALLS_PER_WORKSPACE - active;
+    if (slots <= 0) return 0;
+    let placed = 0;
+    const due = await queryAsSystem<CallRow>(
+        `select ${CALL_COLUMNS} from "VoiceBotCall" where "tenantId" = $1 and status = 'QUEUED' and "notBefore" <= now() order by priority, "notBefore", "createdAt" limit $2`,
+        [tenantId, slots * 4],
+    );
+    const timeZone = await getTenantTimeZone(tenantId);
+    const holidays = await holidaySet(tenantId);
+    for (const call of due) {
+        if (slots <= 0) break;
+        const claimed = await queryOneAsSystem<{ id: string }>(`update "VoiceBotCall" set status = 'DIALING', "updatedAt" = now() where id = $1 and status = 'QUEUED' returning id`, [call.id]);
+        if (!claimed) continue;
+        const decision = await checkBeforeDialling(call, timeZone, holidays);
+        if (decision.action === "block") {
+            await blockCall(call, decision.reason);
+            continue;
+        }
+        if (decision.action === "wait") {
+            await deferCall(call, decision.until);
+            continue;
+        }
+        slots--;
+        placed++;
+        await place(call).catch(async (error) => {
+            await executeAsSystem(`update "VoiceBotCall" set status = 'FAILED', error = $2, "endedAt" = now(), "updatedAt" = now() where id = $1`, [call.id, String(error instanceof Error ? error.message : error).slice(0, 300)]);
+        });
+    }
+    return placed;
 }
 
 type Decision = { action: "place" } | { action: "wait"; until: Date } | { action: "block"; reason: string };
@@ -484,12 +494,12 @@ async function transferTargets(tenantId: string, config: PlivoConfig, call: Call
     }
     if (teamId) {
         const agents = await queryAsSystem<{ id: string; phone: string | null; name: string | null }>(
-            `select u.id, u.phone, u.name from "TeamMember" tm join "User" u on u.id = tm."userId" and u."tenantId" = tm."tenantId"
+            `select u.id, u.phone, u.name from "User" u
              join "AgentAvailability" a on a."userId" = u.id and a."tenantId" = u."tenantId" and a.status = 'ONLINE'
-             where tm."tenantId" = $1 and tm."teamId"::text = $2 and u."deletedAt" is null and coalesce(u.status, 'ACTIVE') = 'ACTIVE'
+             where u."tenantId" = $1 and ${inTeamsSql("u", "$1", "$2")} and u."deletedAt" is null and coalesce(u.status, 'ACTIVE') = 'ACTIVE'
              order by (select count(*) from "TelephonyCallLog" c where c."tenantId" = u."tenantId" and c."agentId" = u.id and c."startedAt" >= now() - interval '1 day'), u.name
              limit 50`,
-            [tenantId, teamId],
+            [tenantId, [teamId]],
         );
         for (const agent of agents) {
             const phone = plivoAgentPhoneForUser(config, agent.id, agent.phone);
@@ -507,6 +517,11 @@ export async function requestVoiceBotTransfer(sessionId: string, input: { reason
         `select "tenantId", status, kind, "voiceBotCallId" from "VoiceBotSession" where id = $1`, [sessionId],
     );
     if (!session || session.status !== "ACTIVE" || session.kind !== "CALL" || !session.voiceBotCallId) return null;
+    const { tenantId, voiceBotCallId } = session;
+    return runInWorkspace(tenantId, () => transferCall({ tenantId, voiceBotCallId }, input));
+}
+
+async function transferCall(session: { tenantId: string; voiceBotCallId: string }, input: { reason?: unknown; transcript?: unknown }) {
     const call = await findVoiceBotCall(session.tenantId, session.voiceBotCallId);
     if (!call?.plivoCallUuid) return { ok: false, reason: "call_not_found" };
     const bot = await queryOneAsSystem<{ name: string; config: VoiceBotConfig }>(`select name, config from "VoiceBot" where id = $1`, [call.botId]);
@@ -784,7 +799,8 @@ export async function processVoiceBotCall(tenantId: string, callId: string) {
     );
     if (!call) return null;
     try {
-        return await processClaimedCall(call);
+        // Started by Plivo, the bot service or the worker, with nobody signed in.
+        return await runInWorkspace(tenantId, () => processClaimedCall(call));
     } catch (error) {
         await executeAsSystem(`update "VoiceBotCall" set error = $2, "updatedAt" = now() where id = $1`, [call.id, `After-call processing failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300)]);
         throw error;
@@ -864,7 +880,7 @@ async function processClaimedCall(claimed: CallRow) {
     const needsCallback = !!callbackEvent || transferStatus === "NO_ANSWER" || transferStatus === "NO_ONE" || events.some((event) => event.type === "transfer_failed");
     if (needsCallback && actor && (call.leadId || call.opportunityId)) {
         const { createTaskForTenant } = await import("@/lib/server/tasks");
-        const parsed = summary?.callbackAt ? new Date(summary.callbackAt) : null;
+        const parsed = summary?.callbackAt ? parseInWorkspaceZone(summary.callbackAt, await getTenantTimeZone(call.tenantId)) : null;
         const dueAt = parsed && !Number.isNaN(parsed.getTime()) && parsed.getTime() > Date.now() ? parsed : new Date(Date.now() + 30 * 60_000);
         const task = await createTaskForTenant(actor as any, {
             title: callbackEvent ? `Call back (asked the voice bot): ${callbackEvent.detail?.when ?? "soon"}` : "Call back: the caller wanted to talk to someone",
@@ -1063,7 +1079,7 @@ async function recordPhoneAsSystem(tenantId: string, target: QueueTarget) {
 export async function queueVoiceBotCallAsSystem(tenantId: string, botId: string, target: QueueTarget, options: { trigger: CallTrigger; startedBy?: string | null; automationQueueId?: string | null; campaignMemberId?: string | null }) {
     const bot = await queryOneAsSystem<{ status: string; archivedAt: string | null }>(`select status, "archivedAt" from "VoiceBot" where "tenantId" = $1 and id = $2`, [tenantId, botId]);
     if (!bot) return { callId: null, reason: "BOT_ARCHIVED" };
-    const plivo = await getActivePlivoConfig(tenantId).catch(() => null);
+    const plivo = await runInWorkspace(tenantId, () => getActivePlivoConfig(tenantId)).catch(() => null);
     const record = await recordPhoneAsSystem(tenantId, target);
     const phone = record?.phone ? normalizePhone(record.phone, plivoCountryCode(plivo)) : null;
     let reason: string | null = bot.archivedAt ? "BOT_ARCHIVED" : bot.status === "DRAFT" ? "BOT_NOT_LIVE" : !record ? "RECORD_GONE" : !phone ? "NO_PHONE" : null;

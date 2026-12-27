@@ -17,10 +17,11 @@ import { reportFilePath } from "@/lib/report-file-path";
 import { assertAccountActiveForDownload } from "@/lib/server/file-download-guards";
 import { createAuditLog } from "@/lib/server/crm";
 import { createUserNotification } from "@/lib/server/notifications";
-import { approvedColumns, endChangedApproval, scheduleApprovalKey, waitForApproval, withdrawScheduleRequest, type FileApproval } from "@/lib/server/report-schedule-approvals";
+import { approvalFingerprint, approvedColumns, endChangedApproval, waitForApproval, waitingStands, withdrawScheduleRequest, type FileApproval } from "@/lib/server/report-schedule-approvals";
 import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { getActingUserById } from "@/lib/server/acting-user";
 import { REPORT_ACCESS_DENIED, REPORT_ACCESS_MESSAGE, assertReportAccess } from "@/lib/server/reports/access";
+import { REPORT_USES_HIDDEN_FIELD } from "@/lib/server/report-hidden-filters";
 
 // The CRM's own address, for the links in report emails. They all lead to pages that ask for sign-in.
 function getAppBaseUrl() {
@@ -41,6 +42,13 @@ type TenantUser = {
 // for the schedule's owner each time it is sent, because their role may have changed since.
 // Saved reports (custom:), email reports and campaign reports keep their own access rules, and so
 // does a schedule that only carries a saved query.
+/** A schedule for a report that isn't there would fail at every run; it is refused when it is made. */
+function assertKnownReport(input: { reportKey?: string | null; queryDefinition?: unknown }) {
+  const key = String(input.reportKey ?? "");
+  if (input.queryDefinition || key.startsWith("custom:") || isExportableReport(key) || inbuiltReportOption(key)) return;
+  throw new ReportScheduleError("There is no report with this key.");
+}
+
 export function assertScheduleAccess(user: TenantUser, schedule: { reportKey?: string | null; queryDefinition?: unknown }) {
   const reportKey = String(schedule.reportKey ?? "");
   if (/^(custom:|email_|comm_campaign_)/.test(reportKey)) return;
@@ -76,7 +84,7 @@ const SCHEDULE_COLUMNS =
 // retries). Errors that retrying can't fix (a governance gate, a config/schema mismatch) are
 // excluded so a schedule doesn't burn its retry budget on something that will never succeed.
 const REPORT_RETRY_BACKOFF_MINUTES = [1, 5, 30, 120, 720]; // 1m, 5m, 30m, 2h, 12h
-const NON_RETRYABLE_ERRORS = new Set(["UNKNOWN_REPORT_KEY", REPORT_ACCESS_DENIED]);
+const NON_RETRYABLE_ERRORS = new Set(["UNKNOWN_REPORT_KEY", REPORT_ACCESS_DENIED, REPORT_USES_HIDDEN_FIELD]);
 
 function isRetryableGenerationError(error: string | null | undefined): boolean {
   if (!error) return true;
@@ -100,6 +108,7 @@ export async function createReportScheduleForTenant(user: TenantUser, input: Sch
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   if (!input.reportKey) throw new Error("REPORT_KEY_REQUIRED");
+  assertKnownReport(input);
   assertScheduleAccess(user, input);
   const recipients = normalizeRecipients(input.recipients, user.email);
   if (recipients.length === 0) throw new Error("RECIPIENTS_REQUIRED");
@@ -152,6 +161,7 @@ export async function updateReportScheduleForTenant(user: TenantUser, id: string
       recipients: input.recipients === undefined ? saved.recipients ?? [] : normalizeRecipients(input.recipients, user.email),
     });
   }
+  if (input.reportKey !== undefined) assertKnownReport(input);
   const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
   if (input.reportKey !== undefined) patch.reportKey = input.reportKey;
   if (input.queryDefinition !== undefined) patch.queryDefinition = input.queryDefinition;
@@ -360,15 +370,18 @@ export function computeNextRun(frequency: string, dayOfWeek?: number | null, day
 }
 
 async function renderScheduledReport(user: TenantUser & { role?: any }, reportKey: string, queryDefinition?: Record<string, unknown> | null) {
-  if (queryDefinition?.root && Array.isArray((queryDefinition as any).fields)) {
+  const runs = async (definition: any) => {
     const { executeReportQueryForTenant } = await import("@/lib/server/reporting-query");
-    return executeReportQueryForTenant(user, queryDefinition as any);
-  }
+    return executeReportQueryForTenant(user, definition);
+  };
+  const canRun = (definition: any) => !!definition?.root && Array.isArray(definition.fields);
+  if (canRun(queryDefinition)) return runs(queryDefinition);
 
   if (reportKey.startsWith("custom:")) {
-    // Only that its owner can still open it; the page works it out.
-    if (!(await getCustomReportForTenant(user, reportKey.slice("custom:".length)))) throw new Error("CUSTOM_REPORT_NOT_FOUND");
-    return null;
+    // That its owner can still open it, and, from the report builder, that it still works. The page shows the rest.
+    const report = await getCustomReportForTenant(user, reportKey.slice("custom:".length));
+    if (!report) throw new Error("CUSTOM_REPORT_NOT_FOUND");
+    return canRun(report.config?.queryDefinition) ? runs(report.config.queryDefinition) : null;
   }
 
   // Opens the report for one day, as its own screen and file do: enough to show that it still
@@ -490,7 +503,7 @@ export async function sendApprovedReportFiles(now = new Date()) {
     );
     if (!claimed) continue;
     const status = await runWithTenantContext({ tenantId: schedule.tenantId, userId: null, roleId: null }, async () => {
-      const stands = schedule.isActive && !!(await loadScheduleOwner(schedule)) && (await isFeatureEnabledForTenant(schedule.tenantId, "advancedReporting")) && waiting.key === await scheduleApprovalKey(schedule);
+      const stands = schedule.isActive && !!(await loadScheduleOwner(schedule)) && (await isFeatureEnabledForTenant(schedule.tenantId, "advancedReporting")) && waitingStands(await approvalFingerprint(schedule), waiting);
       if (!stands) {
         await execute(`update "ReportSchedule" set "lastStatus" = null where id = $1 and "lastStatus" = 'WAITING_APPROVAL'`, [schedule.id]);
         return null;
@@ -540,8 +553,8 @@ async function createDelivery(user: TenantUser, schedule: any, now: Date, sentAt
       );
     }
     let exportRequest;
-    const approvalKey = await scheduleApprovalKey(schedule);
-    const approved = approvedColumns(schedule, approvalKey);
+    const fingerprint = await approvalFingerprint(schedule);
+    const approved = approvedColumns(schedule, fingerprint);
     try {
       exportRequest = await createExportRequestForUser(user, {
         moduleName: "REPORTS",
@@ -558,7 +571,7 @@ async function createDelivery(user: TenantUser, schedule: any, now: Date, sentAt
     }
     // Not a failure: sendApprovedReportFiles emails it once an admin has approved it.
     if (exportRequest?.status === "PENDING_APPROVAL") {
-      await waitForApproval(schedule, { exportRequestId: exportRequest.id, key: approvalKey, runAt: sentAt, reportName: name });
+      await waitForApproval(schedule, { exportRequestId: exportRequest.id, fingerprint, runAt: sentAt, reportName: name });
       return { id: null, status: "WAITING_APPROVAL", error: null };
     }
     if (exportRequest?.status !== "COMPLETED") {

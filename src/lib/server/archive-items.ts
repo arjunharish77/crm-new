@@ -21,12 +21,17 @@ type ArchiveKind = {
   scope?: string;
   // "owner": the item's creator or an admin may archive, restore or delete it; "admin": admins only.
   access: "owner" | "admin";
+  // A fixed SQL condition on `t`: items kept for their creator only, which an admin doesn't get either.
+  personal?: string;
   // Fixed SQL; true when something still points at the item and it must not be removed for good.
   inUse?: string;
 };
 
 export const ARCHIVE_KINDS = {
-  "saved-view": { table: "CustomReport", entityType: "SAVED_VIEW", noun: "view", scope: `"chartType" = 'SAVED_VIEW'`, access: "owner" },
+  "saved-view": {
+    table: "CustomReport", entityType: "SAVED_VIEW", noun: "view", scope: `"chartType" = 'SAVED_VIEW'`, access: "owner",
+    personal: `coalesce(t.config->>'scope', case when t."isPublic" then 'SHARED' else 'PRIVATE' end) = 'PRIVATE'`,
+  },
   "custom-report": { table: "CustomReport", entityType: "CUSTOM_REPORT", noun: "report", scope: `"chartType" is distinct from 'SAVED_VIEW'`, access: "owner" },
   "assignment-rule": { table: "AssignmentRule", entityType: "ASSIGNMENT_RULE", noun: "assignment rule", access: "admin" },
   "assignment-rule-set": { table: "DistributionRuleSet", entityType: "DISTRIBUTION_RULE_SET", noun: "rule set", access: "admin" },
@@ -62,9 +67,9 @@ function kindWhere(user: TenantUser, kind: ArchiveKind, values: unknown[]) {
   values.push(user.tenantId);
   const clauses = [`t."tenantId" = $${values.length}`];
   if (kind.scope) clauses.push(kind.scope.replace(/"chartType"/g, 't."chartType"'));
-  if (kind.access === "owner" && !isAdmin(user)) {
+  if (kind.access === "owner" && (!isAdmin(user) || kind.personal)) {
     values.push(user.id);
-    clauses.push(`t."createdBy" = $${values.length}`);
+    clauses.push(isAdmin(user) ? `(t."createdBy" = $${values.length} or not (${kind.personal}))` : `t."createdBy" = $${values.length}`);
   }
   return clauses.join(" and ");
 }

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { workspaceDateTimeInputToIso } from "@/lib/date-format";
 import { pickDispositionGroup, suggestDispositionOutcome } from "@/lib/telephony-call-status";
 import {
     dispositionFormFields,
@@ -145,9 +146,9 @@ export function LogCallOutcomeDialog({
         }
         const shown = (key: string) => visibleFields.some((field) => field.key === key);
         const builtIn = (key: string) => (shown(key) && !isBlank(values[key]) ? values[key] : null);
-        // Date-and-time answers are sent as an exact moment (the browser knows the agent's time zone; the
-        // server would read "2026-12-21T10:00" in its own), like the callback time.
-        const fieldValues = Object.fromEntries(visibleFields.filter((field) => !field.builtIn && !isBlank(values[field.key])).map((field) => [field.key, field.type === "DATETIME" ? new Date(String(values[field.key])).toISOString() : values[field.key]]));
+        // Date-and-time answers are sent as an exact moment in the workspace's time zone, as every
+        // screen shows them (not the zone of the agent's computer), like the callback time.
+        const fieldValues = Object.fromEntries(visibleFields.filter((field) => !field.builtIn && !isBlank(values[field.key])).map((field) => [field.key, field.type === "DATETIME" ? workspaceDateTimeInputToIso(String(values[field.key])) : values[field.key]]));
         setSaving(true);
         try {
             const result = await apiFetch<{ mapping?: { lead: string; opportunity: string; notes: string[] } }>("/call-dispositions", {
@@ -159,7 +160,7 @@ export function LogCallOutcomeDialog({
                     dispositionOutcomeId: (selectedSub ?? selectedOutcome).id,
                     interestLevel: builtIn("interestLevel"),
                     nextAction: builtIn("nextAction"),
-                    callbackAt: builtIn("callbackAt") ? new Date(String(values.callbackAt)).toISOString() : null,
+                    callbackAt: builtIn("callbackAt") ? workspaceDateTimeInputToIso(String(values.callbackAt)) : null,
                     reasonLost: builtIn("reasonLost"),
                     notes: builtIn("notes"),
                     fieldValues,

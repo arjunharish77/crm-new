@@ -1,7 +1,7 @@
 import { canUseModule } from "@/lib/module-access";
 import { HIDDEN_NAME, hideLeadInText, isFieldHidden } from "@/lib/server/record-privacy";
-import type { WhatsAppUser } from "@/lib/server/whatsapp/access";
-import { hiddenSources } from "@/lib/server/whatsapp/blanks";
+import type { ClosedLead, WhatsAppUser } from "@/lib/server/whatsapp/access";
+import { closedLeadSources, hiddenSources } from "@/lib/server/whatsapp/blanks";
 import { messageCampaignTest } from "@/lib/whatsapp/campaigns";
 import { blankSources, hiddenBlanksOf, messageForViewer, valuesForViewer } from "@/lib/whatsapp/hidden-merge";
 import { shownTemplate, type ShownTemplate } from "@/lib/whatsapp/templates";
@@ -15,6 +15,8 @@ import { shownTemplate, type ShownTemplate } from "@/lib/whatsapp/templates";
 //    every record page enforces with: `isFieldHidden`, `isLeadPhoneHiddenFor`, and for an opportunity's
 //    field the permissions of that opportunity's type. A permission template applies to whoever has it,
 //    workspace admins included.
+//    `closed`: the reader has the chat through an opportunity and can't open its lead; the lead's own fields
+//    (not the student's name, phone and email), its owner's and those of an opportunity they can't open are then hidden too.
 // 2. On top of that, by pattern, as before: phone numbers and email addresses in any text, and the lead's
 //    name (`shownText`), which also covers what a person typed.
 
@@ -61,14 +63,17 @@ function sourcesHiddenFrom(user: WhatsAppUser, sources: Iterable<string>, opport
 }
 
 /** The blanks of this message whose value this person may not see. Empty for a message that isn't a template, and for one from before sources were kept. */
-export function hiddenBlanksFor(user: WhatsAppUser, row: Pick<StoredMessage, "templateSnapshot" | "source" | "opportunityTypeId">): Set<string> {
+export function hiddenBlanksFor(user: WhatsAppUser, row: Pick<StoredMessage, "templateSnapshot" | "source" | "opportunityTypeId">, closed?: ClosedLead): Set<string> {
   if (!row.templateSnapshot) return new Set();
   const filledBySystem = systemFilled(row);
   const sources = blankSources(row.templateSnapshot, filledBySystem);
   // A person's own message always keeps the opportunity it was about. A campaign's and an automation's may
   // not say which one they read, so there a missing id proves nothing.
-  const noOpportunity = !filledBySystem && !(row.templateSnapshot as { opportunityId?: unknown }).opportunityId;
-  return hiddenBlanksOf(sources, sourcesHiddenFrom(user, Object.values(sources), row.opportunityTypeId, noOpportunity));
+  const about = (row.templateSnapshot as { opportunityId?: string | null }).opportunityId ?? null;
+  const noOpportunity = !filledBySystem && !about;
+  const hidden = sourcesHiddenFrom(user, Object.values(sources), row.opportunityTypeId, noOpportunity);
+  if (closed) for (const source of closedLeadSources(Object.values(sources), noOpportunity || (!!about && closed.opportunityIds.has(about)))) hidden.add(source);
+  return hiddenBlanksOf(sources, hidden);
 }
 
 /**
@@ -76,8 +81,8 @@ export function hiddenBlanksFor(user: WhatsAppUser, row: Pick<StoredMessage, "te
  * part was hidden (the chat says so under the message). The real value of a hidden blank is not in the
  * result at all.
  */
-export function shownMessage(user: WhatsAppUser, row: StoredMessage, leadName: string | null | undefined): { body: string | null; template: ShownTemplate | null; hiddenPart: boolean } {
-  const viewed = messageForViewer(row.body, row.templateSnapshot, hiddenBlanksFor(user, row));
+export function shownMessage(user: WhatsAppUser, row: StoredMessage, leadName: string | null | undefined, closed?: ClosedLead): { body: string | null; template: ShownTemplate | null; hiddenPart: boolean } {
+  const viewed = messageForViewer(row.body, row.templateSnapshot, hiddenBlanksFor(user, row, closed));
   return { body: shownText(user, viewed.body, leadName), template: shownTemplate(viewed.snapshot, (text) => shownText(user, text, leadName)), hiddenPart: viewed.hiddenPart };
 }
 

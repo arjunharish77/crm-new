@@ -381,7 +381,7 @@ describe("Batch C: approval from the builder uses the existing API (TB-17)", () 
     expect(approvalOptions({ ...base, version: null })).toMatchObject({ actions: [] });
     expect(approvalOptions({ ...base, version: { approvalStatus: "DRAFT", createdBy: "user_me" } }).actions).toEqual(["submit"]);
     expect(approvalOptions({ ...base, dirty: true, version: { approvalStatus: "DRAFT", createdBy: "user_me" } })).toEqual({ actions: [], note: "Save your changes, then submit this version for approval." });
-    expect(approvalOptions({ ...base, version: { approvalStatus: "REJECTED", createdBy: "x" } }).actions).toEqual(["submit"]);
+    expect(approvalOptions({ ...base, version: { approvalStatus: "REJECTED", createdBy: "x" } })).toEqual({ actions: [], note: "Rejected, so it can't be sent. Correct it and save (that makes a new version), then submit that one." });
     expect(approvalOptions({ ...base, version: { approvalStatus: "PENDING_APPROVAL", createdBy: "someone_else" } }).actions).toEqual(["approve", "reject"]);
     // The author can't approve their own version while approval is required (server: TEMPLATE_SELF_APPROVAL).
     expect(approvalOptions({ ...base, version: { approvalStatus: "PENDING_APPROVAL", createdBy: "user_me" } }).actions).toEqual(["reject"]);

@@ -10,7 +10,8 @@ export type ConfirmRequest = {
     title: string;
     description?: string;
     body?: React.ReactNode;
-    confirmLabel: string;
+    /** Left out: there is nothing to confirm, and the window only has a Close button. */
+    confirmLabel?: string;
     cancelLabel?: string;
     destructive?: boolean;
     // Irreversible actions (UI/UX plan decision 31): the confirm button stays disabled until the
@@ -58,10 +59,12 @@ export function useConfirmDialog(): [React.ReactNode, (request: ConfirmRequest) 
             maxWidth="xs"
             actions={
                 <>
-                    <Button variant="outline" onClick={() => finish(false)}>{pending?.cancelLabel ?? "Cancel"}</Button>
-                    <Button variant={pending?.destructive ? "destructive" : "default"} disabled={!typedOk} onClick={() => finish(true)}>
-                        {pending?.confirmLabel}
-                    </Button>
+                    <Button variant="outline" onClick={() => finish(false)}>{pending?.cancelLabel ?? (pending?.confirmLabel ? "Cancel" : "Close")}</Button>
+                    {pending?.confirmLabel ? (
+                        <Button variant={pending.destructive ? "destructive" : "default"} disabled={!typedOk} onClick={() => finish(true)}>
+                            {pending.confirmLabel}
+                        </Button>
+                    ) : null}
                 </>
             }
         >

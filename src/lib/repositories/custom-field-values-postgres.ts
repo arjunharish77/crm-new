@@ -3,7 +3,7 @@ import { checkRecordValues, describeFieldRuleErrors, fieldRuleKind, FieldRuleErr
 import { matchOptionValue, matchOptionValues, type FieldOption } from "@/lib/option-match";
 import { execute, query, type Queryable } from "@/lib/db/query";
 import { DEFAULT_PHONE_COUNTRY, phoneForStorage, type CountryCode } from "@/lib/phone";
-import { getTenantTimeZone } from "@/lib/server/date-format";
+import { getTenantTimeZone, isWallClockText, parseInWorkspaceZone } from "@/lib/server/date-format";
 import { fieldRuleColumnsSql } from "@/lib/server/field-rule-columns";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 
@@ -54,7 +54,7 @@ function optionSpelling(definition: FieldDefinitionRow, value: unknown): unknown
   return value;
 }
 
-export function toStoredValue(type: string, value: unknown, options: { phoneCountry?: CountryCode } = {}): StoredValue | null {
+export function toStoredValue(type: string, value: unknown, options: { phoneCountry?: CountryCode; timeZone?: string } = {}): StoredValue | null {
   if (value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0)) return null;
   switch (String(type).toUpperCase()) {
     case "NUMBER":
@@ -70,8 +70,13 @@ export function toStoredValue(type: string, value: unknown, options: { phoneCoun
       return { ...EMPTY, valueBoolean: value === true || value === "true" || value === 1 || value === "1" };
     case "DATE":
     case "DATETIME": {
-      const date = new Date(String(value));
-      if (Number.isNaN(date.getTime())) throw new Error("CUSTOM_FIELD_VALUE_INVALID");
+      // A time without a zone (an import, the API, an automation's step) is the workspace's time. A
+      // Date field is a day: a time sent with it is dropped, or an evening became the next day.
+      const wallClock = isWallClockText(value);
+      const dayOnly = String(type).toUpperCase() === "DATE" && wallClock;
+      const date = wallClock && (dayOnly || options.timeZone) ? parseInWorkspaceZone(value, dayOnly ? "UTC" : options.timeZone!) : new Date(String(value));
+      if (dayOnly && date) date.setUTCHours(0, 0, 0, 0);
+      if (!date || Number.isNaN(date.getTime())) throw new Error("CUSTOM_FIELD_VALUE_INVALID");
       return { ...EMPTY, valueDate: date.toISOString() };
     }
     case "MULTI_SELECT":
@@ -96,7 +101,7 @@ function fromStoredValue(row: StoredValue) {
  * as a full time, a phone as E.164); null for an empty one. Throws as a save does for a value of the
  * wrong kind. For telling "already has this value" without writing (the bulk field update preview).
  */
-export function customValueAsStored(definition: { type: string; options: unknown }, value: unknown, options: { phoneCountry?: CountryCode } = {}): unknown {
+export function customValueAsStored(definition: { type: string; options: unknown }, value: unknown, options: { phoneCountry?: CountryCode; timeZone?: string } = {}): unknown {
   const stored = toStoredValue(definition.type, optionSpelling(definition as FieldDefinitionRow, value), options);
   if (!stored) return null;
   // A multi-select is written as JSON text and read back as the list.
@@ -107,12 +112,12 @@ type Pending = { definition: FieldDefinitionRow; stored: StoredValue | null };
 
 // The values of a write that are custom fields of the record, each in the column it is stored in.
 // A value of the wrong kind throws, or with `skipInvalid` is left out.
-function pendingWrites(definitions: FieldDefinitionRow[], values: Record<string, unknown>, options: { phoneCountry?: CountryCode; skipInvalid?: boolean }): Pending[] {
+function pendingWrites(definitions: FieldDefinitionRow[], values: Record<string, unknown>, options: { phoneCountry?: CountryCode; timeZone?: string; skipInvalid?: boolean }): Pending[] {
   const pending: Pending[] = [];
   for (const definition of definitions) {
     if (!(definition.key in values)) continue;
     try {
-      pending.push({ definition, stored: toStoredValue(definition.type, optionSpelling(definition, values[definition.key]), { phoneCountry: options.phoneCountry }) });
+      pending.push({ definition, stored: toStoredValue(definition.type, optionSpelling(definition, values[definition.key]), { phoneCountry: options.phoneCountry, timeZone: options.timeZone }) });
     } catch (error) {
       if (options.skipInvalid) continue;
       throw error;
@@ -198,8 +203,10 @@ export async function saveCustomFieldValues(
   const definitions = await listCustomFieldDefinitions(tenantId, object, entityTypeId, client);
   const needsCountry = definitions.some((definition) => String(definition.type).toUpperCase() === "PHONE" && definition.key in values);
   const phoneCountry = needsCountry ? await getTenantPhoneCountry(tenantId, client) : undefined;
+  const needsZone = definitions.some((definition) => String(definition.type).toUpperCase() === "DATETIME" && isWallClockText(values[definition.key]));
+  const timeZone = needsZone ? await getTenantTimeZone(tenantId, client) : undefined;
   const saved: string[] = [];
-  let pending = pendingWrites(definitions, values, { phoneCountry, skipInvalid: options.skipInvalid });
+  let pending = pendingWrites(definitions, values, { phoneCountry, timeZone, skipInvalid: options.skipInvalid });
   const refusal = await brokenRules(tenantId, object, recordId, definitions, pending, values, options.rules, client);
   if (refusal) {
     if (!options.skipInvalid) throw new FieldRuleError(refusal.errors, describeFieldRuleErrors(definitions, refusal.errors), refusal.leftBehind.map((item) => item.parentKey));
@@ -258,7 +265,7 @@ export function checkCustomFieldWrite(input: {
   now?: Date;
 }): { refusal: CustomFieldRefusal | null; after: Record<string, unknown> } {
   const values = input.values && typeof input.values === "object" ? input.values : {};
-  const pending = pendingWrites(input.definitions, values, { phoneCountry: input.phoneCountry });
+  const pending = pendingWrites(input.definitions, values, { phoneCountry: input.phoneCountry, timeZone: input.timeZone });
   const refusal = heldToRules(input.definitions, pending, input.mode)
     ? refusalOf(input.definitions, pending, values, input.current, input.mode, { now: input.now ?? new Date(), timeZone: input.timeZone })
     : null;
@@ -274,7 +281,7 @@ export function checkCustomFieldWrite(input: {
 /** What checkCustomFieldWrite needs from the workspace for these fields, each read only when a field calls for it. */
 export async function customFieldCheckContext(tenantId: string, definitions: CustomFieldDefinition[], client?: Queryable): Promise<{ phoneCountry?: CountryCode; timeZone?: string }> {
   const phone = definitions.some((definition) => String(definition.type).toUpperCase() === "PHONE");
-  const dated = definitions.some((definition) => !!definition.ruleConfig && fieldRuleKind(definition.type) === "date");
+  const dated = definitions.some((definition) => String(definition.type).toUpperCase() === "DATETIME" || (!!definition.ruleConfig && fieldRuleKind(definition.type) === "date"));
   return {
     phoneCountry: phone ? await getTenantPhoneCountry(tenantId, client) : undefined,
     timeZone: dated ? await getTenantTimeZone(tenantId, client) : undefined,

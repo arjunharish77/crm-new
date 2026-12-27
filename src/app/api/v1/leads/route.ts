@@ -1,5 +1,6 @@
 import { apiLeadCreate, validIdempotencyKey } from "@/lib/server/create-records";
 import { NextResponse } from "next/server";
+import { leadListQuery } from "@/lib/server/api-list-query";
 import { buildApiKeyWriteActor, ApiKeyAuthenticationError, runApiKeyRequest, hasApiKeyPermission } from "@/lib/server/api-keys";
 import { createLeadForTenant, listLeadsForTenant } from "@/lib/server/crm";
 import { apiKeyAuthErrorResponse, badRequest, conflict, forbidden, serverError } from "@/lib/server/http";
@@ -22,9 +23,9 @@ export async function GET(request: Request) {
       if (!hasApiKeyPermission(apiKey.permissions, "leads", "read")) {
         return forbidden("This API key does not have permission to read leads");
       }
-      const page = Number(url.searchParams.get("page") ?? "1");
-      const limit = Number(url.searchParams.get("limit") ?? "25");
-      const result = await listLeadsForTenant({ id: apiKey.id, tenantId }, page, limit);
+      const asked = await leadListQuery(tenantId, url.searchParams);
+      if ("refused" in asked) return badRequest(asked.refused);
+      const result = await listLeadsForTenant({ id: apiKey.id, tenantId }, asked.page, asked.limit, null, asked.options);
       return NextResponse.json(result);
     });
   } catch (error) {

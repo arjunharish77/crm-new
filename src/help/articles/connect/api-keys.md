@@ -6,7 +6,7 @@ order: 40
 screens: /dashboard/settings/security/api-keys
 module: API access
 keywords: api key, developer, token, rotate, revoke, ip allowlist, rate limit
-related: connect/integrations, connect/webhooks, settings/admin-approvals
+related: connect/api-reference, connect/webhooks, settings/admin-approvals
 ---
 With the API, another program can read and add records in your CRM. It needs a key, which works like a password. For example: your website asks whether a student is already a lead.
 
@@ -20,7 +20,9 @@ With the API, another program can read and add records in your CRM. It needs a k
 6. Set the **Rate limit** and an end date under **Expires**.
    ![The New API key window](settings-api-key-new)
 7. Press **Create key**.
-8. Copy the secret now. It is shown only once.
+8. Copy the key ID and the secret now. The secret is shown only once.
+
+Give your developer the page [API reference for developers](connect/api-reference). It has every address, field and example.
 
 > Important: A key isn't limited to one person's records. Whoever has it can read everything of the kinds you allowed. Give it as little as possible, and one key to each system.
 

@@ -166,9 +166,11 @@ export default function PartnersPage() {
                                         <TableCell className="max-w-[20rem] whitespace-normal">
                                             <Link href={`/dashboard/settings/access/partners/${partner.id}`} className="break-words font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{partner.legalBusinessName}</Link>
                                         </TableCell>
-                                        <TableCell data-label="Main contact" className="max-w-[20rem] whitespace-normal">
-                                            <span className="break-words">{partner.user?.name || "—"}</span>
-                                            {partner.user?.email ? <span className="block break-all text-xs text-muted-foreground">{partner.user.email}</span> : null}
+                                        <TableCell data-label="Main contact" className="whitespace-normal md:max-w-[20rem]">
+                                            <div className="min-w-0 max-md:text-right">
+                                              <span className="break-words">{partner.user?.name || "—"}</span>
+                                              {partner.user?.email ? <span className="block break-all text-xs text-muted-foreground">{partner.user.email}</span> : null}
+                                            </div>
                                         </TableCell>
                                         <TableCell data-label="Tax">{partner.gstin ? "GST registered" : "Not registered"}</TableCell>
                                         <TableCell data-label="Status"><StatusBadge tone={partner.status === "ACTIVE" ? "success" : "neutral"} label={plainStatus(partner.status)} /></TableCell>

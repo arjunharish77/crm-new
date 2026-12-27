@@ -71,6 +71,7 @@ const AREA_WORDS: Record<string, string> = {
     exports: "exports",
     imports: "imports",
     scoring: "lead scoring",
+    targets: "progress on targets",
 };
 
 /** The first parts of job names that have words above (a test checks every job in the registry has one). */

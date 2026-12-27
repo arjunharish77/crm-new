@@ -61,6 +61,10 @@ export const TRIGGER_TYPES = [
     { value: "CASE_SLA_BREACHED", label: "Case SLA breached", scope: "case" },
     { value: "CASE_SATISFACTION_SUBMITTED", label: "Case satisfaction submitted", scope: "case" },
     { value: "CASE_MERGED", label: "Case merged", scope: "case" },
+    { value: "APPLICATION_CREATED", label: "New application", scope: "application" },
+    { value: "APPLICATION_STAGE_CHANGED", label: "Application stage changed", scope: "application" },
+    { value: "APPLICATION_DOCUMENT_UPLOADED", label: "Application document uploaded", scope: "application" },
+    { value: "APPLICATION_DOCUMENT_REVIEWED", label: "Application document reviewed", scope: "application" },
     // Gap checklist Module 16's app event bus, "triggers" half -- an installed app calling
     // POST /api/v1/apps/automation-events fires this, optionally narrowed to one specific app
     // and/or event name via the App/Event Name fields below (triggerMatches' APP_EVENT branch

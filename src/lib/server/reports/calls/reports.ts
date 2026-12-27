@@ -19,7 +19,7 @@ async function people(env: CallEnv, ids: Iterable<string>) {
   const wanted = [...new Set(ids)].filter(Boolean);
   if (!wanted.length) return new Map<string, { name: string; teamId: string | null; team: string | null }>();
   const rows = await query<any>(
-    `select member.id, coalesce(nullif(btrim(member.name), ''), member.email) as name, member."teamId"::text as "teamId", team.name as team
+    `select member.id, coalesce(nullif(btrim(member.name), ''), 'No name') as name, member."teamId"::text as "teamId", team.name as team
      from "User" member left join "Team" team on team.id = member."teamId" and team."tenantId" = member."tenantId"
      where member."tenantId" = $1 and member.id = any($2::text[])`,
     [env.tenantId, wanted],

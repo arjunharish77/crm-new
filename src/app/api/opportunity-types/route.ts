@@ -8,12 +8,13 @@ import {
 } from "@/lib/server/admin-modules";
 import { listOpportunityTypesForTenant } from "@/lib/server/crm";
 import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { nameableTypes } from "@/lib/template-actions";
 
 export async function GET(request: Request) {
   try {
     const user = await requireCurrentUser(request);
     // Use crm.ts version which handles null tenantId for platform admins
-    const types = await listOpportunityTypesForTenant(user);
+    const types = nameableTypes(user, "opportunities", await listOpportunityTypesForTenant(user));
     // How much each type holds, for the settings cards. Workspace-wide totals, so admins only.
     if (!user.tenantId || !(user.isTenantAdmin || user.isPlatformAdmin)) return NextResponse.json(types);
     const usage = await getOpportunityTypeUsageForTenant(user);

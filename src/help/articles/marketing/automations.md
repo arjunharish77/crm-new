@@ -38,6 +38,7 @@ Everyone with access to automations can switch one off. Only workspace admins ca
 - Send a welcome email after a new enquiry.
 - Send a WhatsApp template when a student moves to a new stage.
 - Give a lead to another person when a task is overdue.
+- Tell a student which document was rejected, and why.
 
 ## Common questions
 

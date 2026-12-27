@@ -44,7 +44,8 @@ The message says why:
 - the lead is marked **Do not Call**, or opted out of calls;
 - the number is on the do-not-call list;
 - it is quiet hours, the time when your workspace doesn't call;
-- calling is switched off in the settings.
+- calling is switched off in the settings;
+- you don't have access to that lead. You can still call the student from an opportunity you may open, and leads of a call campaign you work in.
 
 ### My phone doesn't ring. Why?
 

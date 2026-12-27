@@ -5,7 +5,7 @@
  * schedule. Temporary tenants, removed afterwards. Run: tsx scripts/report-schedule-approval-smoke.ts
  */
 import { createRequire } from "module";
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { getPool } from "../src/lib/db/pool";
@@ -81,7 +81,7 @@ async function main() {
     const run = async (id: string) => {
       day += 1;
       const at = new Date(Date.UTC(2000, 0, day, 6));
-      await q(`update "ReportSchedule" set "nextRunAt" = $2 where id = $1`, [id, new Date(at.getTime() - 3_600_000).toISOString()]);
+      await q(`update "ReportSchedule" set "nextRunAt" = case when id = $1 then $2::timestamptz else now() end where "tenantId" = $3`, [id, new Date(at.getTime() - 3_600_000).toISOString(), tenantId]);
       const result = await inWorkspace(() => processDueReportSchedules(at));
       return result.processed.find((item) => item.scheduleId === id)?.status ?? "NOT RUN";
     };
@@ -169,6 +169,64 @@ async function main() {
     await q(`update "CustomReport" set name = 'Renamed' where id = $1`, [report]);
     await decide(admin, await requestOf(saved), "APPROVE");
     equal(!!(await row(saved)).fileApproval.approved, true, "a new name changes nothing");
+
+    // ---- A saved report that draws from a view (27 Dec 2026) ---------------------------------------------------------------
+    const fifth = await person("fifth", staffRole);
+    const view = randomUUID(), fromView = randomUUID();
+    const tab = (value: string, more: object = {}) => ({ id: "t1", name: "Mine", module: "LEADS", columns: ["name"], filters: { logic: "AND", conditions: [{ id: randomUUID(), field: "status", operator: "equals", value }] }, ...more });
+    const setView = (tabs: object[], name = "Hot leads") => q(`update "CustomReport" set config = $2, name = $3, "updatedAt" = now() where id = $1`, [view, JSON.stringify({ tabs }), name]);
+    await q(`insert into "CustomReport" (id, "tenantId", name, module, config, "chartType", "isPublic", "currentVersion", "createdBy", "createdAt", "updatedAt") values ($1, $2, 'Hot leads', 'LEADS', $3, 'SAVED_VIEW', true, 1, $4, now(), now())`, [view, tenantId, JSON.stringify({ tabs: [tab("NEW")] }), admin.id]);
+    await q(`insert into "CustomReport" (id, "tenantId", name, module, config, "chartType", "isPublic", "currentVersion", "createdBy", "createdAt", "updatedAt") values ($1, $2, 'From a view', 'LEADS', $3, 'TABLE', false, 1, $4, now(), now())`,
+      [fromView, tenantId, JSON.stringify({ queryDefinition: { root: "lead", savedViewId: view, fields: [{ object: "lead", field: "name" }, { object: "lead", field: "phone" }] } }), fifth.id]);
+    const viewed = (await make(fifth, { reportKey: `custom:${fromView}` })).id as string;
+    const approveViewed = async () => { await decide(admin, await requestOf(viewed), "APPROVE"); await processExportRequest(await requestOf(viewed)); await sendApprovedReportFiles(); };
+    equal(await run(viewed), "WAITING_APPROVAL", "a report on a view waits");
+    const viewAsk = await requestOf(viewed);
+    await setView([tab("CONTACTED")]);
+    await refuses(() => decide(admin, viewAsk, "APPROVE"), "REPORT_SCHEDULE_CHANGED", "the view was edited meanwhile: it can't be approved unseen");
+    equal(await run(viewed), "WAITING_APPROVAL", "the next run asks about the view as it is now");
+    await approveViewed();
+    equal([await run(viewed), await emails(fifth)], ["SENT", 2], "approved once, it goes out");
+    await setView([tab("CONTACTED", { name: "Renamed tab", columns: ["name", "email"], sort: { field: "name", order: "asc" } }), tab("NEW", { module: "TASKS" })], "Renamed view");
+    equal(await run(viewed), "SENT", "a new name, other columns or another tab of the view change nothing in the file");
+    await setView([tab("LOST")]);
+    equal([await run(viewed), await emails(fifth), (await as(admin, listApprovedSchedules)).some((entry) => entry.id === viewed)], ["WAITING_APPROVAL", 3, false], "other leads would go out: it asks again");
+    await setView([]);
+    equal(await run(viewed), "WAITING_APPROVAL", "the same when the view's conditions are taken off");
+    await setView([tab("LOST")]);
+    await run(viewed);
+    await approveViewed();
+
+    // Approved before the view counted: its key stands until the view is changed after the approval.
+    const older = (await q(`select s."userId", s."reportKey", s.recipients, r.content from "ReportSchedule" s, (select jsonb_build_array(module, config, "chartType")::text as content from "CustomReport" where id = $2) r where s.id = $1`, [viewed, fromView]))[0];
+    const olderKey = createHash("sha256").update(JSON.stringify([older.userId, older.reportKey, older.content, null, older.recipients, "CSV", "DAILY", null, null])).digest("hex");
+    const approveBefore = (ago: string) => q(`update "ReportSchedule" set "fileApproval" = jsonb_build_object('approved', jsonb_build_object('key', $2::text, 'columns', '["phone", "email"]'::jsonb, 'by', $3::text, 'at', to_char((now() - $4::interval) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))) where id = $1`, [viewed, olderKey, admin.id, ago]);
+    await q(`update "CustomReport" set "updatedAt" = now() - interval '3 days' where id = $1`, [view]);
+    await approveBefore("1 day");
+    const before = await emails(fifth);
+    equal([await run(viewed), await emails(fifth), (await as(admin, listApprovedSchedules)).some((entry) => entry.id === viewed)], ["SENT", before + 1, true], "an approval from before goes on, and stays in the admins' list");
+    await as(fifth, (user) => updateReportScheduleForTenant(user, viewed, { isActive: true, nextRunAt: "2000-01-20T06:00:00Z" }));
+    equal(!!(await row(viewed)).fileApproval.approved, true, "saving the schedule keeps it");
+    await setView([tab("NEW")]);
+    equal(await run(viewed), "WAITING_APPROVAL", "until the view is changed");
+    await approveViewed();
+    equal((await row(viewed)).fileApproval.approved.key === olderKey, false, "the next approval is of the new kind");
+    // One that was asked about before, and is decided after (another owner, because of the ten files an hour).
+    const sixth = await person("sixth", staffRole);
+    await q(`update "CustomReport" set "updatedAt" = now() - interval '3 days' where id = $1`, [view]);
+    await q(`update "CustomReport" set "isPublic" = true where id = $1`, [fromView]);
+    const asked = (await make(sixth, { reportKey: `custom:${fromView}` })).id as string;
+    const askedKey = createHash("sha256").update(JSON.stringify([sixth.id, older.reportKey, older.content, null, [sixth.email], "CSV", "DAILY", null, null])).digest("hex");
+    const askBefore = () => q(`update "ReportSchedule" set "fileApproval" = jsonb_set(jsonb_set("fileApproval", '{waiting,key}', to_jsonb($2::text)), '{waiting,runAt}', to_jsonb($3::text)) where id = $1`, [asked, askedKey, new Date(Date.now() - 86_400_000).toISOString()]);
+    await run(asked);
+    await askBefore();
+    const askedSoFar = await told(admin, "REPORT_SCHEDULE_APPROVAL");
+    equal([await run(asked), await told(admin, "REPORT_SCHEDULE_APPROVAL")], ["WAITING_APPROVAL", askedSoFar], "an ask from before is replaced without telling the admins again");
+    await askBefore();
+    await decide(admin, await requestOf(asked), "APPROVE");
+    await processExportRequest(await requestOf(asked));
+    await sendApprovedReportFiles();
+    equal(await emails(sixth), 1, "and can still be approved and sent");
 
     // ---- The file couldn't be made, a deleted schedule, a new owner -----------------------------------------------------
     const failing = (await make(third)).id as string;

@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AgentMappingTable } from "@/app/dashboard/settings/integrations/phone-system/agent-mapping-table";
 import { ProviderCard } from "@/app/dashboard/settings/integrations/phone-system/provider-card";
 import { NumbersAgentsTab } from "@/app/dashboard/settings/integrations/phone-system/numbers-agents-tab";
@@ -9,8 +9,11 @@ import { CallUpdatesTab } from "@/app/dashboard/settings/integrations/phone-syst
 import { AgentPanelPopupTab } from "@/app/dashboard/settings/integrations/phone-system/agent-panel-popup-tab";
 import { TeamsTab } from "@/app/dashboard/settings/integrations/phone-system/teams-tab";
 import { TestTab } from "@/app/dashboard/settings/integrations/phone-system/test-tab";
+import { DialogsProvider } from "@/components/common/dialogs-provider";
 import type { PhoneSystemTabProps } from "@/app/dashboard/settings/integrations/phone-system/tab-props";
 import { draftFromServer, type TelephonyDraft } from "@/app/dashboard/settings/integrations/phone-system/telephony-draft";
+
+vi.mock("@/providers/auth-provider", () => ({ useAuth: () => ({ user: { isTenantAdmin: true } }) }));
 
 // No DOM test environment: static markup is enough to check labels, columns and which fields show.
 const users = [{ id: "u1", name: "Asha", email: "asha@example.com" }, { id: "u2", name: "Ravi", email: "ravi@example.com" }];
@@ -19,7 +22,7 @@ const table = (props: Record<string, unknown>) => renderToStaticMarkup(createEle
 const noop = () => {};
 const tabProps = (draft: TelephonyDraft, settings: Record<string, unknown> = {}): PhoneSystemTabProps => ({
   draft, onChange: noop, providerKind: draft.providerKind ?? "plivo", savedDraft: draft, hasUnsavedChanges: false, tenantId: "tenant-1",
-  settings: { workspaceUsers: users, workspaceUsersError: false, teams: [{ id: "t1", name: "Sales" }], doNotCallList: [], newDoNotCallNumber: "", setNewDoNotCallNumber: noop, handleAddDoNotCallNumber: noop, handleRemoveDoNotCallNumber: noop, ...settings } as never,
+  settings: { workspaceUsers: users, workspaceUsersError: false, teams: [{ id: "t1", name: "Sales" }], ...settings } as never,
 });
 
 describe("AgentMappingTable", () => {
@@ -85,8 +88,8 @@ describe("Numbers & agents tab", () => {
 
 describe("Compliance & queues tab", () => {
   it("keeps quiet hours, do-not-call, retention and the queue team", () => {
-    const out = renderToStaticMarkup(createElement(ComplianceQueuesTab, tabProps(draftFromServer({}))));
-    for (const text of ["Block click-to-call during quiet hours", "Do-not-call list", "Recording retention (days)", "Default call queue team", "No numbers suppressed yet."]) expect(out).toContain(text);
+    const out = renderToStaticMarkup(createElement(DialogsProvider, null, createElement(ComplianceQueuesTab, tabProps(draftFromServer({})))));
+    for (const text of ["Block click-to-call during quiet hours", "Do-not-call list", "Recording retention (days)", "Default call queue team", "Add number"]) expect(out).toContain(text);
     expect(out).toContain('data-slot="select-trigger"');
     expect(out).not.toMatch(/<select(?![^>]*aria-hidden)/);
   });

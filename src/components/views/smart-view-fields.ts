@@ -1,3 +1,5 @@
+import { STAGE_OVERDUE_OPTIONS } from "@/lib/stage-rules";
+import { NEXT_TASK_OPTIONS } from "@/lib/next-task";
 import { FilterField } from "@/types/filters";
 import { SmartViewModule } from "@/types/smart-views";
 import { withoutModelScoreFields } from "@/lib/display/score";
@@ -101,6 +103,8 @@ function allSmartViewFields(module: SmartViewModule, references: SmartViewRefere
             { key: "teamSegment", label: "Which team", type: "select", options: dynamicTeamOptions() },
             { key: "activitySegment", label: "Activity so far", type: "select", options: touchStateOptions() },
             { key: "createdAt", label: "Created date", type: "date" },
+            { key: "lastActivityAt", label: "Last activity", type: "date" },
+            { key: "nextTaskState", label: "Next task", type: "select", options: NEXT_TASK_OPTIONS },
             ...(references.customFields?.LEADS ?? []),
         ];
     }
@@ -108,6 +112,9 @@ function allSmartViewFields(module: SmartViewModule, references: SmartViewRefere
     if (module === "OPPORTUNITIES") {
         return [
             { key: "title", label: "Opportunity", type: "text" },
+            { key: "leadName", label: "Lead name", type: "text" },
+            { key: "phone", label: "Phone", type: "text" },
+            { key: "email", label: "Email", type: "text" },
             { key: "amount", label: "Amount", type: "number" },
             { key: "stageId", label: "Stage", type: "select", options: references.stages ?? [] },
             { key: "predictiveScoreBand", label: "Predictive score band", type: "select", options: scoreBandOptions() },
@@ -122,6 +129,10 @@ function allSmartViewFields(module: SmartViewModule, references: SmartViewRefere
             { key: "teamSegment", label: "Which team", type: "select", options: dynamicTeamOptions() },
             { key: "expectedCloseDate", label: "Expected close", type: "date" },
             { key: "createdAt", label: "Created date", type: "date" },
+            { key: "lastActivityAt", label: "Last activity", type: "date" },
+            { key: "nextTaskState", label: "Next task", type: "select", options: NEXT_TASK_OPTIONS },
+            { key: "stageSince", label: "In its stage since", type: "date" },
+            { key: "stageOverdue", label: "Over its stage's time limit", type: "select", options: STAGE_OVERDUE_OPTIONS },
             ...(references.customFields?.OPPORTUNITIES ?? []),
         ];
     }
@@ -189,6 +200,9 @@ function allSmartViewFields(module: SmartViewModule, references: SmartViewRefere
             { key: "ownerId", label: "Owner", type: "select", options: references.users ?? [] },
             { key: "ownerSegment", label: "Whose records", type: "select", options: dynamicOwnerOptions() },
             { key: "opportunityTitle", label: "Opportunity", type: "text" },
+            { key: "stageState", label: "Open or closed", type: "select", options: [{ label: "Open", value: "OPEN" }, { label: "Won", value: "WON" }, { label: "Closed", value: "CLOSED" }] },
+            { key: "documentsLeft", label: "Documents left", type: "number" },
+            { key: "documentsToReview", label: "Documents to review", type: "number" },
             { key: "createdAt", label: "Created date", type: "date" },
         ];
     }

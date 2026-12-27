@@ -177,6 +177,10 @@ describe("reporting calculations", () => {
     // entry into "new" was 2 days before NOW -- the re-entry, not its original 2026-06-20 entry.
     expect(report.stageAging).toEqual([{ stageId: "new", stageName: "New", order: 1, openCount: 2, avgDaysInStage: 4, maxDaysInStage: 6 }]);
     expect(report.dropOff).toEqual([{ stageId: "lost", stageName: "Lost", order: 3, lostCount: 1, topReasons: [{ reason: "Budget cut", count: 1 }] }]);
+    // The reason chosen when it moved to the lost stage goes before the one given with a call's outcome.
+    const chosen = calculateFunnelExplorerReport([{ id: "o3", createdAt: "2026-06-15T00:00:00.000Z", stage: stageLost }],
+      [{ opportunityId: "o3", toStageId: "lost", changedAt: "2026-06-16T00:00:00.000Z", reason: "Fees too high" }], new Map([["o3", "Budget cut"]]), new Map(), "SOURCE", NOW);
+    expect(chosen.dropOff[0].topReasons).toEqual([{ reason: "Fees too high", count: 1 }]);
     // Only o4 revisits a stage ("new") already present earlier in its own history.
     expect(report.reEntryCount).toBe(1);
     expect(report.segments).toEqual([

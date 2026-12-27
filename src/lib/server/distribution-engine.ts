@@ -1,3 +1,4 @@
+import { backgroundStep } from "@/lib/server/background-step";
 import { workingDayNumbers } from "@/lib/working-days";
 import { assertTenantModule, isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { randomUUID } from "crypto";
@@ -6,7 +7,7 @@ import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
 import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
 import { createUserNotification } from "@/lib/server/notifications";
-import { zonedWallClockParts } from "@/lib/server/date-format";
+import { conditionTimeZone, getTenantTimeZone, isBeforeOrAfter, isOnDay, zonedWallClockParts } from "@/lib/server/date-format";
 import { getEffectiveSecurityPolicy } from "@/lib/server/security-policy";
 import { applyRecordScopeClause } from "@/lib/server/record-scope";
 import { writeAuditRow } from "@/lib/server/audit-write";
@@ -15,6 +16,7 @@ import { normalizePhoneConditionValues } from "@/lib/phone-filters";
 import type { CountryCode } from "@/lib/phone";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { loadAgentLimits } from "@/lib/server/agent-limits";
+import { personName } from "@/lib/person-name";
 
 type TenantUser = {
   id: string;
@@ -112,7 +114,7 @@ function valueAt(record: Record<string, unknown>, field: string) {
 // defaulting to "equals" at the column level. The operator vocabulary matches
 // src/components/common/condition-builder.tsx's ConditionFieldOption-driven picker exactly,
 // since that's what the rule builder now authors these rows with.
-function conditionMatches(actual: unknown, operator: string, expected: unknown): boolean {
+function conditionMatches(actual: unknown, operator: string, expected: unknown, timeZone: string): boolean {
   // "Has any value" / "Is empty" don't compare against `expected` at all -- handled before the
   // usual "empty expected means always match" short-circuit below, since for these two an empty
   // `expected` is the normal, valid case (the value column is unused for them).
@@ -121,6 +123,8 @@ function conditionMatches(actual: unknown, operator: string, expected: unknown):
 
   if (expected === undefined || expected === null || expected === "") return true;
   const expectedList = Array.isArray(expected) ? expected.map(String) : null;
+  const onDay = operator === "equals" || operator === "not_equals" ? isOnDay(actual, expected, timeZone) : null;
+  if (onDay !== null) return operator === "equals" ? onDay : !onDay;
 
   switch (operator) {
     case "in":
@@ -139,36 +143,33 @@ function conditionMatches(actual: unknown, operator: string, expected: unknown):
     case "less_than_or_equal":
       return Number(actual) <= Number(expected);
     case "after":
-      return new Date(String(actual ?? "")).getTime() > new Date(String(expected)).getTime();
     case "before":
-      return new Date(String(actual ?? "")).getTime() < new Date(String(expected)).getTime();
+      return isBeforeOrAfter(actual, operator, expected, timeZone);
     case "equals":
     default:
       return expectedList ? expectedList.includes(String(actual ?? "")) : String(actual ?? "").toLowerCase() === String(expected).toLowerCase();
   }
 }
 
-function ruleMatches(bundle: RuleBundle, record: Record<string, unknown>, phoneCountry: CountryCode) {
+function ruleMatches(bundle: RuleBundle, record: Record<string, unknown>, phoneCountry: CountryCode, timeZone: string) {
   const conditions = normalizePhoneConditionValues(bundle.conditions, phoneCountry);
-  return conditions.every((condition) => conditionMatches(valueAt(record, condition.field), condition.operator, condition.value));
+  return conditions.every((condition) => conditionMatches(valueAt(record, condition.field), condition.operator, condition.value, timeZone));
 }
 
-// Optional activation window (DistributionAvailability.activeFrom/activeUntil, plain dates) --
-// a rule with neither set is always active, the existing default, unaffected. Compared as plain
-// calendar dates in UTC rather than a tenant/team local timezone, matching this engine's general
-// preference to keep every non-"working hours" concept timezone-agnostic. activeUntil is
-// inclusive of the entire day, not just up to its midnight boundary, so an admin setting "active
-// until the 30th" gets the whole 30th rather than losing it to a UTC-midnight off-by-one.
-function isRuleCurrentlyActive(bundle: RuleBundle, now: Date): boolean {
-  const activeFrom = bundle.availability?.activeFrom;
-  const activeUntil = bundle.availability?.activeUntil;
-  if (activeFrom && now < new Date(activeFrom)) return false;
-  if (activeUntil) {
-    const until = new Date(activeUntil);
-    until.setUTCHours(23, 59, 59, 999);
-    if (now > until) return false;
-  }
-  return true;
+// Optional dates of a rule (DistributionAvailability.activeFrom/activeUntil, plain dates): with neither
+// it is always active. Compared with today's date in the workspace (owner, 27 Dec 2026; it was the UTC
+// date, so a rule began and ended at 05:30 in India). Both days are included in full.
+function isRuleCurrentlyActive(bundle: RuleBundle, today: string): boolean {
+  const from = dayText(bundle.availability?.activeFrom);
+  const until = dayText(bundle.availability?.activeUntil);
+  return !(from && today < from) && !(until && today > until);
+}
+
+// The database driver gives a date column as that day at midnight of this process's own zone.
+function dayText(value: unknown): string | null {
+  if (!value) return null;
+  if (value instanceof Date) return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+  return String(value).slice(0, 10);
 }
 
 // Batch-loads every active rule's child-table config in 4 queries total (regardless of rule
@@ -726,13 +727,18 @@ async function resolveDistribution(
   const trace: DistributionTrace[] = [];
   const now = new Date();
   const phoneCountry = await getTenantPhoneCountry(tenantId, client);
+  const configured = [...bundles.values()];
+  const dated = configured.some((bundle) => bundle.availability?.activeFrom || bundle.availability?.activeUntil);
+  const timeZone = dated ? await getTenantTimeZone(tenantId, client) : await conditionTimeZone(tenantId, configured.map((bundle) => bundle.conditions), client);
+  const here = zonedWallClockParts(now, timeZone);
+  const today = `${here.year}-${String(here.month).padStart(2, "0")}-${String(here.day).padStart(2, "0")}`;
 
   for (const rule of rules) {
     const bundle = bundles.get(rule.id) ?? { conditions: [], targets: [], quota: null, availability: null };
-    if (!ruleMatches(bundle, record, phoneCountry)) continue;
+    if (!ruleMatches(bundle, record, phoneCountry, timeZone)) continue;
     // Same as a ruleMatches failure -- a rule outside its configured activation window is
     // treated as "doesn't match right now" and silently skipped, no trace entry.
-    if (!isRuleCurrentlyActive(bundle, now)) continue;
+    if (!isRuleCurrentlyActive(bundle, today)) continue;
 
     const allCandidates = await getUsersForRule(tenantId, rule, bundle, record, client);
     const available = filterByAvailability(allCandidates);
@@ -815,6 +821,17 @@ async function resolveDistribution(
 // still advanced. The `*_DISTRIBUTION_SUCCESS/FAILED` automation is pushed to `unit.afterCommit`
 // (automations open their own transactions and must see the committed record).
 export async function distributeRecord(
+  user: TenantUser,
+  entityTypeInput: string,
+  entityId: string,
+  record: Record<string, unknown>,
+  unit?: CreateUnitOfWork,
+): Promise<DistributionResult> {
+  if (unit) return assignOwner(user, entityTypeInput, entityId, record, unit);
+  return backgroundStep("find an owner", () => assignOwner(user, entityTypeInput, entityId, record), { entityType: entityTypeInput, entityId });
+}
+
+async function assignOwner(
   user: TenantUser,
   entityTypeInput: string,
   entityId: string,
@@ -975,7 +992,7 @@ export async function executeReassignment(
       tenantId,
       userId: previousOwnerId,
       title: `${entityType === "OPPORTUNITY" ? "Opportunity" : "Lead"} reassigned`,
-      message: `This ${entityType === "OPPORTUNITY" ? "opportunity" : "lead"} was reassigned to ${newOwner.name ?? newOwner.email ?? "another user"}. Reason: ${reason}`,
+      message: `This ${entityType === "OPPORTUNITY" ? "opportunity" : "lead"} was reassigned to ${personName(newOwner, "another user")}. Reason: ${reason}`,
       data: { entityType, entityId, newOwnerId: newOwner.id },
       category: "REASSIGNMENT",
     }).catch(() => undefined);

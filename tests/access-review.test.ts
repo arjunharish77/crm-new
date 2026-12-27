@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  ADMIN_ONLY_ROUTES, LEVEL_WORDS, OFF_FOR_WORKSPACE, RECORD_ACTION_ROUTES, RIGHT_ROUTES, explainRecord, explainSeeing, lastAgreeing, levelFromChecks, lineExportText, markWorkspaceOff, partLine, partlyOffNotes, signInBlock,
+  ADMIN_ONLY_ROUTES, LEVEL_WORDS, OFF_FOR_WORKSPACE, RECORD_ACTION_ROUTES, RIGHT_ROUTES, explainRecord, explainSeeing, lastAgreeing, levelFromChecks, lineExportText, markRightsOff, markWorkspaceOff, partLine, partlyOffNotes, signInBlock,
   type RecordFacts, type SeeingFacts,
 } from "@/lib/access-review";
 import { PERMISSION_MODULES, ROLE_MODULE_PARTLY_OFF, ROLE_MODULE_WORKSPACE_MODULES, moduleRequirementForRequest, workspaceModulesOf } from "@/lib/module-access";
@@ -66,6 +66,18 @@ describe("access check: a module switched off for the whole workspace", () => {
     const both = markWorkspaceOff(lines, off("PAYOUTS", "PARTNERS"));
     expect(both.lines[2].from).toBe("Payouts and Partners are switched off in Settings › Workspace › Modules");
     expect(both.shown.sort()).toEqual(["PARTNERS", "PAYOUTS"]);
+  });
+
+  it("a right that needs a switched-off module isn't a Yes any more; a No keeps its own reason", () => {
+    const rights = [
+      { key: "reports-manager", label: "Reports for managers", value: "Yes", from: "Role: Counsellor", tone: "ok" as const },
+      { key: "reports-workspace", label: "Workspace-wide reports", value: "No", from: "Role: Counsellor", tone: "off" as const },
+      { key: "delete-leads", label: "Delete leads", value: "Yes", from: "Role: Counsellor", tone: "ok" as const },
+    ];
+    const marked = markRightsOff(rights, (key) => (key === "REPORTS" ? "Reports" : null));
+    expect(marked[0]).toEqual({ key: "reports-manager", label: "Reports for managers", value: OFF_FOR_WORKSPACE, detail: "Otherwise: Yes", from: "Reports is switched off in Settings › Workspace › Modules", tone: "off" });
+    expect(marked.slice(1)).toEqual(rights.slice(1));
+    expect(markRightsOff(rights, () => null)).toEqual(rights);
   });
 
   it("changes nothing when everything is on, or when the module that is off has no line of its own", () => {

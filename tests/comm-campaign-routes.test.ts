@@ -97,10 +97,13 @@ function run(sql: string, p: any[] = []): { rows: Row[]; rowCount: number } {
     db.variants.push({ id: p[0], tenantId: p[1], campaignId: p[2], versionId: p[3], variantKey: p[4], weight: p[5] });
     return out([]);
   }
-  if (s.startsWith('select 1 from "CommunicationTemplate"')) return out(db.templates.filter(r => r.tenantId === p[0] && r.id === p[1]));
+  if (s.startsWith('select "approvalStatus" from "CommunicationTemplate"')) return out(db.templates.filter(r => r.tenantId === p[0] && r.id === p[1]));
   if (s.startsWith('select 1 from "SenderIdentity"')) return out(db.senders.filter(r => r.tenantId === p[0] && r.id === p[1]));
-  if (s.startsWith('select 1 from "LeadList"')) return out(db.lists.filter(r => r.tenantId === p[0] && r.id === p[1]));
-  if (s.startsWith('select 1 from "CustomReport"')) return out(db.views.filter(r => r.tenantId === p[0] && r.id === p[1]));
+  if (s.startsWith('select id from "LeadList"')) return out(db.lists.filter(r => r.tenantId === p[0] && r.id === p[1]));
+  if (s.startsWith('select id from "CustomReport"')) return out(db.views.filter(r => r.tenantId === p[0] && r.id === p[1]));
+  // Whether a person can open a view: the view, then the person's role, teams and groups.
+  if (s.startsWith('select module, "isPublic", config, "createdBy" from "CustomReport"')) return out(db.views.filter(r => r.id === p[0] && r.tenantId === p[1]));
+  if (/^select ("roleId"|"teamId"::text as "teamId") from "User"/.test(s) || s.startsWith('select "groupId" from "SalesGroupMember"')) return out([]);
   const approval = approvalStatement(db, s, p);
   if (approval) return approval;
   throw new Error(`unexpected SQL: ${s.slice(0, 160)}`);
@@ -219,10 +222,13 @@ beforeEach(() => {
   const people = (Object.values(users) as Row[]).filter(u => u.tenantId === "t-a" && !u.isPartner);
   db.users = people.map(u => ({ id: u.id, tenantId: u.tenantId, roleId: u.id }));
   db.roles = people.map(u => ({ id: u.id, tenantId: u.tenantId, permissions: u.isTenantAdmin ? { modules: { admin: "full" } } : u.role?.permissions ?? {} }));
-  db.templates = [{ tenantId: "t-a", id: "tpl-a" }, { tenantId: "t-b", id: "tpl-b" }];
+  db.templates = [{ tenantId: "t-a", id: "tpl-a", approvalStatus: "APPROVED" }, { tenantId: "t-a", id: "tpl-draft", approvalStatus: "DRAFT" }, { tenantId: "t-b", id: "tpl-b", approvalStatus: "APPROVED" }];
   db.senders = [{ tenantId: "t-a", id: "sender-a" }, { tenantId: "t-b", id: "sender-b" }];
   db.lists = [{ tenantId: "t-a", id: "list-a" }, { tenantId: "t-b", id: "list-b" }];
-  db.views = [{ tenantId: "t-a", id: "view-a" }];
+  db.views = [
+    { tenantId: "t-a", id: "view-a", module: "LEADS", isPublic: true, config: { scope: "TENANT_DEFAULT" }, createdBy: "someone" },
+    { tenantId: "t-a", id: "view-private", module: "LEADS", isPublic: false, config: { scope: "PRIVATE" }, createdBy: users.managerA.id },
+  ];
   db.gates = { "t-a": { ...ALL_ON }, "t-b": { ...ALL_ON }, "t-c": { COMMUNICATIONS_EMAIL: ON, COMMUNICATIONS_EMAIL_BULK: ON } };
   session.user = null;
   catalogue.markTemplateVersionUsed.mockClear();
@@ -261,6 +267,58 @@ describe("access", () => {
       const out = await create(users.adminA, { ...READY, ...ref });
       expect(out).toMatchObject({ status: 400, body: { errorCode: "REFERENCE_NOT_FOUND" } });
     }
+  });
+});
+
+describe("what a campaign may use: views, lists and templates its people can open", () => {
+  const privateView = { audience: { type: "SAVED_VIEW", savedViewId: "view-private", module: "LEADS" } };
+  const submit = (user: Row, id: string, lock = 0) => transition(user, id, { action: "submit", expectedLockVersion: lock });
+
+  it("somebody else's private view is refused on save, for admins too, in plain words; its owner may use it", async () => {
+    expect(await create(users.adminA, { ...READY, ...privateView })).toMatchObject({ status: 400, body: { errorCode: "REFERENCE_NOT_FOUND", errors: ["AUDIENCE_VIEW_NOT_OPEN"], message: "You can't open the chosen view. Choose another one." } });
+    expect(db.campaigns).toHaveLength(0);
+    expect((await create(users.managerA, { ...READY, ...privateView })).status).toBe(201);
+    expect((await create(users.adminA, { ...READY, audience: { type: "SAVED_VIEW", savedViewId: "view-a", module: "LEADS" } })).status).toBe(201);
+  });
+
+  it("a person without the leads right can't choose a list", async () => {
+    const noLeads = { ...users.managerA, role: { permissions: { ...users.managerA.role.permissions, modules: { leads: "none" } } } };
+    expect((await create(noLeads, READY)).body).toMatchObject({ errors: ["AUDIENCE_LIST_NOT_OPEN"], message: "You can't open the chosen list. Choose another one." });
+  });
+
+  it("a colleague may rename and send the owner's campaign; once the owner loses the view too, it isn't submitted or launched", async () => {
+    const { campaign } = (await create(users.managerA, { ...READY, ...privateView })).body;
+    const renamed = await patch(users.adminA, campaign.id, { expectedLockVersion: 0, name: "Renamed", ...privateView });
+    expect(renamed.status).toBe(200);
+    const approved = await submit(users.adminA, campaign.id, renamed.body.campaign.lockVersion);
+    expect(approved.body.campaign).toMatchObject({ status: "APPROVED" });
+
+    db.views[1].createdBy = "someone-else";
+    const launched = await transition(users.managerA, campaign.id, { action: "launch", expectedLockVersion: approved.body.campaign.lockVersion });
+    expect(launched).toMatchObject({ status: 422, body: { errorCode: "VALIDATION_FAILED", errors: ["AUDIENCE_VIEW_NOT_OPEN"], message: "You can't open the chosen view. Choose another one." } });
+    expect(db.campaigns[0].status).toBe("APPROVED");
+
+    const other = (await create(users.managerA, { ...READY })).body.campaign;
+    Object.assign(db.campaigns[1], { audienceType: "SAVED_VIEW", audienceConfig: { savedViewId: "view-private", module: "LEADS" } });
+    expect((await submit(users.managerA, other.id)).body).toMatchObject({ errorCode: "VALIDATION_FAILED", errors: ["AUDIENCE_VIEW_NOT_OPEN"] });
+  });
+
+  it("a template that isn't approved is refused on save (A/B versions too); a campaign that already has one can be renamed, not submitted or launched", async () => {
+    const words = "The chosen template isn't approved yet. Get it approved, or choose another one.";
+    expect(await create(users.adminA, { ...READY, templateId: "tpl-draft" })).toMatchObject({ status: 400, body: { errors: ["TEMPLATE_NOT_APPROVED"], message: words } });
+    const { campaign } = (await create(users.adminA, { ...READY, templateId: "tpl-a" })).body;
+    expect((await patch(users.adminA, campaign.id, { expectedLockVersion: 0, templateId: "tpl-draft" })).body).toMatchObject({ errors: ["TEMPLATE_NOT_APPROVED"] });
+
+    db.campaigns[0].templateId = "tpl-draft";
+    const renamed = await patch(users.adminA, campaign.id, { expectedLockVersion: 0, name: "Older campaign", templateId: "tpl-draft" });
+    expect(renamed.status).toBe(200);
+    const lock = renamed.body.campaign.lockVersion;
+    expect((await submit(users.adminA, campaign.id, lock)).body).toMatchObject({ errorCode: "VALIDATION_FAILED", errors: ["TEMPLATE_NOT_APPROVED"], message: words });
+
+    db.templates[1].approvalStatus = "APPROVED";
+    const approved = (await submit(users.adminA, campaign.id, lock)).body.campaign;
+    db.templates[1].approvalStatus = "DRAFT";
+    expect((await transition(users.adminA, campaign.id, { action: "launch", expectedLockVersion: approved.lockVersion })).body).toMatchObject({ errors: ["TEMPLATE_NOT_APPROVED"], message: words });
   });
 });
 

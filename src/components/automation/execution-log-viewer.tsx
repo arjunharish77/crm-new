@@ -9,12 +9,14 @@ import {
     Webhook,
     Clock,
     CheckCircle2,
+    MinusCircle,
     XCircle,
     Info,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { formatWorkspaceTime } from "@/lib/date-format";
+import { formatWorkspaceDateTime, formatWorkspaceTime } from "@/lib/date-format";
 import { cn } from "@/lib/utils";
+import { automationStepName, describeAutomationStep } from "@/lib/automation-run-errors";
+import { humanizeEnum } from "@/lib/display/status";
 
 const ICONS: Record<string, any> = {
     trigger: Zap,
@@ -31,8 +33,10 @@ interface ExecutionStep {
     type: string;
     status: string;
     action?: string;
-    result?: boolean;
+    result?: unknown;
     error?: string;
+    reason?: unknown;
+    runAt?: string;
     timestamp?: string;
 }
 
@@ -56,6 +60,8 @@ export function ExecutionLogViewer({ steps }: ExecutionLogViewerProps) {
                 const isSuccess = step.status.includes('SUCCESS') || step.status === 'COMPLETED';
                 const isWaiting = step.status === 'WAITING';
                 const isFailed = step.status === 'FAILED';
+                const didNothing = step.status === 'SKIPPED';
+                const outcome = describeAutomationStep(step);
 
                 return (
                     <div key={index} className="relative">
@@ -74,7 +80,7 @@ export function ExecutionLogViewer({ steps }: ExecutionLogViewerProps) {
                                         "flex shrink-0 items-center justify-center rounded-xl p-2",
                                         isSuccess ? "bg-primary/10 text-primary" :
                                             isFailed ? "bg-destructive/10 text-destructive" :
-                                                isWaiting ? "bg-primary/10 text-primary" :
+                                                didNothing ? "bg-muted text-muted-foreground" :
                                                     "bg-primary/10 text-primary"
                                     )}
                                 >
@@ -82,8 +88,8 @@ export function ExecutionLogViewer({ steps }: ExecutionLogViewerProps) {
                                 </div>
                                 <div className="flex-1">
                                     <div className="flex items-center justify-between">
-                                        <span className="text-sm font-bold capitalize">
-                                            {step.type.replace('_', ' ')}
+                                        <span className="text-sm font-bold">
+                                            {humanizeEnum(step.type)}
                                         </span>
                                         <span className="text-xs text-muted-foreground">
                                             {step.timestamp ? formatWorkspaceTime(step.timestamp, { seconds: true }) : ''}
@@ -91,20 +97,15 @@ export function ExecutionLogViewer({ steps }: ExecutionLogViewerProps) {
                                     </div>
 
                                     <p className="mt-0.5 text-sm text-muted-foreground">
-                                        {step.action || `Executed ${step.type} step`}
+                                        {automationStepName(step)}
                                     </p>
 
-                                    {step.type === 'condition' && step.result !== undefined && (
-                                        <Badge variant={step.result ? 'default' : 'outline'} className="mt-2">
-                                            {step.result ? 'Matched' : 'No Match'}
-                                        </Badge>
-                                    )}
-
-                                    {step.error && (
-                                        <p className="mt-2 block text-xs font-medium text-destructive">
-                                            Error: {step.error}
-                                        </p>
-                                    )}
+                                    {outcome ? (
+                                        <p className={cn("mt-1.5 break-words text-xs font-medium", isFailed ? "text-destructive" : "text-foreground")}>{outcome}</p>
+                                    ) : null}
+                                    {isWaiting && step.runAt ? (
+                                        <p className="mt-1.5 text-xs font-medium">Goes on by {formatWorkspaceDateTime(step.runAt)}.</p>
+                                    ) : null}
                                 </div>
                                 <div>
                                     {isSuccess ? (
@@ -113,6 +114,8 @@ export function ExecutionLogViewer({ steps }: ExecutionLogViewerProps) {
                                         <XCircle className="size-[18px] text-destructive" />
                                     ) : isWaiting ? (
                                         <Clock className="size-[18px] animate-pulse text-blue-500" />
+                                    ) : didNothing ? (
+                                        <MinusCircle className="size-[18px] text-muted-foreground" />
                                     ) : null}
                                 </div>
                             </div>

@@ -126,8 +126,8 @@ export async function listAuditLogPage(user: AuditViewer, filters: AuditPageFilt
   const total = Number(counted[0]?.count ?? 0);
   const result = {
     // Saved changes, and the names shown with them, follow the field rules (23 Dec 2026).
-    // A lead this person can't open isn't named in what they did either (27 Dec 2026).
-    data: (await closeLinkedColumns(user as any, (await withReadableHistory(user as any, rows)).map((row) => ({ ...row, leadId: row.relatedLeadId })), { lead: ["relatedLeadId", "relatedLeadName"] })).map((raw) => {
+    // A lead this person can't open isn't linked in what they did, and named only through an opportunity of theirs (27 Dec 2026).
+    data: (await closeLinkedColumns(user as any, (await withReadableHistory(user as any, rows)).map((row) => ({ ...row, leadId: row.relatedLeadId })), { leadLink: ["relatedLeadId"], lead: ["relatedLeadName"] })).map((raw) => {
       const typeId = raw.entityType === "OPPORTUNITY" ? raw.after?.opportunityTypeId ?? raw.before?.opportunityTypeId : raw.after?.typeId ?? raw.before?.typeId;
       const mask = (value: any) => maskHistoryValue(user as any, raw.entityType, value, typeId ?? undefined, raw.aboutLead);
       const recordModule = raw.entityType === "LEAD" ? "leads" : raw.entityType === "OPPORTUNITY" ? "opportunities" : null;

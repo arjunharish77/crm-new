@@ -23,7 +23,7 @@ import { EmptyState } from "@/components/common/empty-state";
 import { StatusBadge } from "@/components/common/status-badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StandardDialog } from "@/components/common/standard-dialog";
-import { useConfirm } from "@/components/common/dialogs-provider";
+import { useConfirmDelete } from "@/components/common/used-by-note";
 
 type TargetModule = "LEAD" | "OPPORTUNITY" | "BOTH";
 type PlaybookUsage = {
@@ -71,7 +71,7 @@ const EMPTY_ITEM: PlaybookItemDraft = {
 };
 
 export default function TaskPlaybooksSettingsPage() {
-    const confirm = useConfirm();
+    const confirmDelete = useConfirmDelete();
     const [playbooks, setPlaybooks] = useState<Playbook[]>([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
@@ -190,7 +190,7 @@ export default function TaskPlaybooksSettingsPage() {
     };
 
     const handleDelete = async (playbook: Playbook) => {
-        if (!(await confirm({ title: `Delete ${playbook.name}?`, description: "Tasks already created from it aren't affected.", confirmLabel: "Delete playbook", destructive: true }))) return;
+        if (!(await confirmDelete("playbook", playbook.id, { title: `Delete ${playbook.name}?`, description: "Tasks already created from it aren't affected.", confirmLabel: "Delete playbook", destructive: true }))) return;
         try {
             await apiFetch(`/settings/task-playbooks/${playbook.id}`, { method: "DELETE" });
             setPlaybooks((current) => current.filter((item) => item.id !== playbook.id));

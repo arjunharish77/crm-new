@@ -29,7 +29,7 @@ export async function POST(request: Request) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "PARTNER_PROFILE_NOT_FOUND") return NextResponse.json({ message: "Partner profile not found" }, { status: 404 });
     if (error instanceof Error && error.message === "NO_PROPOSED_CHANGES") return badRequest("At least one proposed change is required");
-    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Partners module is disabled for this tenant");
+    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Partners is not enabled for this workspace");
     return serverError("Failed to submit change request", error);
   }
 }

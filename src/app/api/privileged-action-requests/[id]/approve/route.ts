@@ -21,7 +21,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (error instanceof Error && error.message === "APPROVAL_TEXT_HIDDEN") return forbidden("This message may show a field that is hidden from you. An admin who can see that field has to approve it.");
     if (error instanceof Error && error.message === "ROTATION_APPROVAL_STALE") return badRequest("The key changed after this request. Ask the requester to submit a new rotation request.");
     if (error instanceof Error && error.message === "REQUEST_NOT_PENDING") return badRequest("This request is no longer pending");
-    if (error instanceof Error && error.message === "CANNOT_APPROVE_OWN_REQUEST") return badRequest("You can't approve your own request -- a different admin must review it");
+    if (error instanceof Error && error.message === "CANNOT_APPROVE_OWN_REQUEST") return badRequest("You can't approve your own request. Another admin has to review it.");
     return serverError("Failed to approve request", error);
   }
 }

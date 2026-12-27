@@ -6,11 +6,15 @@ import { createExportRequestForUser } from "../../src/lib/server/exports";
 import { createMetricForTenant } from "../../src/lib/server/metrics";
 import { createAnnotationForTenant } from "../../src/lib/server/report-annotations";
 import { createReportScheduleForTenant } from "../../src/lib/server/report-schedules";
+import { refreshTarget } from "../../src/lib/server/targets/refresh";
+import { createTarget, setNumbers } from "../../src/lib/server/targets/store";
 import { createVoiceBot } from "../../src/lib/server/voice-bots";
 import type { McpCaller } from "../../src/lib/server/mcp/access";
 import { runTool } from "../../src/lib/server/mcp/run-tool";
 import { setMcpUserAccess, updateMcpWorkspaceSettings } from "../../src/lib/server/mcp/settings";
 import { PHONE_REVIEW_REASON } from "../../src/lib/phone-normalization";
+import { periodStart, shiftPeriod } from "../../src/lib/targets";
+import { startOfWorkspaceDay, workspaceDay } from "../../src/lib/server/reports/period";
 import { MCP_DEFAULT_LIMITS } from "../../src/lib/mcp/limits";
 import { getCurrentUserById } from "../../src/lib/repositories/auth-admin-postgres";
 import { listDedupeMatchRulesForTenant, runDedupeScanForTenant } from "../../src/lib/repositories/dedupe-postgres";
@@ -29,6 +33,7 @@ export async function addHelpExtras(people: DemoPeople) {
         ["modules", modules], ["API access", apiAccess], ["branding", branding], ["whatsapp", () => whatsApp(people)], ["calling", () => calling(people)],
         ["voice bot", () => voiceBot(people)], ["AI apps", () => aiApps(people)], ["reports", () => reports(people)],
         ["work and records", () => workAndRecords(people)], ["points", () => pointsWaiting(people)],
+        ["targets", () => addTargets(people)], ["adverts", adverts], ["blocked numbers", blockedNumbers],
     ];
     for (const [name, run] of steps) {
         try { await run(); } catch (error) { throw new Error(`Extra "${name}" failed: ${error instanceof Error ? error.stack : error}`); }
@@ -54,6 +59,30 @@ async function apiAccess() {
 async function branding() {
     await sql(`insert into "TenantBranding" ("tenantId", "publicKey", "displayName", "updatedAt") values ($1, $2, $3, now()) on conflict ("tenantId") do update set "displayName" = excluded."displayName"`,
         [tenantId, "00000000-0000-4000-8000-00000000be1b", HELP_WORKSPACE.name]);
+}
+
+// Where the people who filled in the website form came from.
+async function adverts() {
+    const from = [
+        { tags: { utm_source: "google", utm_medium: "cpc", utm_campaign: "mba-june" }, page: "example.com/mba" },
+        { tags: { utm_source: "facebook", utm_campaign: "open-day" }, page: "example.com/open-day" },
+        { tags: null, page: "example.com/contact" },
+    ];
+    const sent = await sql<{ id: string; formId: string; leadId: string; createdAt: Date }>(`select id, "formId", "leadId", "createdAt" from "FormSubmission" where "tenantId" = $1 order by "createdAt" desc, id`, [tenantId]);
+    for (const [n, item] of sent.entries()) {
+        const { tags, page } = from[n % from.length];
+        await sql(`update "FormSubmission" set "utmParams" = $2, referrer = $3, "userAgent" = $4 where id = $1`, [item.id, tags ? JSON.stringify(tags) : null, page, n % 4 ? "phone" : "computer"]);
+        if (tags && item.leadId) await sql(`insert into "MarketingAttributionTouch" (id, "tenantId", "recordType", "recordId", source, medium, campaign, channel, "touchType", metadata, "occurredAt") values ($1, $2, 'LEAD', $3, $4, $5, $6, 'FORM_SUBMISSION', 'TOUCH', $7, $8)`,
+            [randomUUID(), tenantId, item.leadId, tags.utm_source, "utm_medium" in tags ? tags.utm_medium : null, tags.utm_campaign, JSON.stringify({ formId: item.formId }), item.createdAt]);
+    }
+}
+
+async function blockedNumbers() {
+    const list = [["SMS", "STOP reply", 2], ["SMS", "STOP reply", 9], ["SMS", "Asked by phone not to get any SMS", 16], ["WHATSAPP", "STOP reply", 4], ["WHATSAPP", "MANUAL", 21], ["PHONE", "Asked us not to call again", 6], ["PHONE", "Wrong number", 12]] as const;
+    const people = await students(list.length, 60);
+    for (const [n, [channel, reason, days]] of list.entries()) {
+        await sql(`insert into "CommunicationSuppression" (id, "tenantId", channel, address, reason, "createdAt") values ($1, $2, $3, $4, $5, now() - make_interval(days => $6)) on conflict do nothing`, [randomUUID(), tenantId, channel, people[n].phone.replace(/[^+\d]/g, ""), reason, days]);
+    }
 }
 
 type Line = { from: "IN" | "OUT"; text: string; minutesAgo: number; status?: string; template?: boolean };
@@ -204,7 +233,7 @@ async function reports(people: DemoPeople) {
     const admin = await getCurrentUserById(people.admin.userId) as any;
     await createMetricForTenant(admin, { name: "New leads", description: "Every new enquiry", root: "lead", aggregation: "COUNT", visibility: "TENANT" } as any);
     await createMetricForTenant(admin, { name: "Leads by source", description: "Where enquiries come from", root: "lead", aggregation: "COUNT", groupBy: { object: "lead", field: "source" }, visibility: "TENANT" } as any);
-    const schedule: any = await createReportScheduleForTenant(admin, { reportKey: "lead-funnel", recipients: [admin.email], format: "PDF", frequency: "WEEKLY", dayOfWeek: 1, isActive: true }).catch((error) => { console.log(`(no report schedule: ${error instanceof Error ? error.message : error})`); return null; });
+    const schedule: any = await createReportScheduleForTenant(admin, { reportKey: "funnel_conversion_by_stage", recipients: [admin.email], format: "PDF", frequency: "WEEKLY", dayOfWeek: 1, isActive: true }).catch((error) => { console.log(`(no report schedule: ${error instanceof Error ? error.message : error})`); return null; });
     if (schedule) await sql(`update "ReportSchedule" set "nextRunAt" = now() + interval '3 days' where id = $1`, [schedule.id]);
     await createExportRequestForUser(admin, { moduleName: "LEADS", exportType: "CSV", filters: {} }).catch((error) => console.log(`(no export: ${error instanceof Error ? error.message : error})`));
 }
@@ -228,6 +257,10 @@ async function workAndRecords(people: DemoPeople) {
     ];
     await createSavedViewForTenant(admin, { name: "Daily work", module: "LEADS", filters: tabs[0]!.filters, tabs, scope: "SHARED" } as any);
 
+    // One opportunity still without an amount and a closing date, so the next stage asks for them.
+    await sql(`update "Opportunity" set amount = null, "expectedCloseDate" = null where id = (select o.id from "Opportunity" o join "StageDefinition" s on s.id = o."stageId"
+                where o."tenantId" = $1 and o."ownerId" = $2 and s.name in ('Application started', 'Documents submitted') order by o."createdAt", o.id limit 1)`, [tenantId, people.priya.userId]);
+
     await sql(`update "Task" set "queueId" = $2, "queuedAt" = now() - make_interval(mins => 35), "claimedBy" = null, "claimedAt" = null
                 where "tenantId" = $1 and id in (select id from "Task" where "tenantId" = $1 and status <> 'COMPLETED' and "dueAt" > now() order by "dueAt" limit 4)`, [tenantId, people.teamId]);
     await createTaskPlaybookForTenant(admin, {
@@ -250,4 +283,40 @@ async function workAndRecords(people: DemoPeople) {
     await sql(`update "Lead" set phone = '12345', "phoneCountryCode" = null, "phoneNational" = null, "phoneReviewReason" = $2 where id = $1`, [old[4]!.id, PHONE_REVIEW_REASON]);
     const deleted = await deleteLeadsForTenant(admin, [old[5]!.id, old[6]!.id]);
     if (deleted.deleted !== 2) throw new Error(`Leads not deleted: ${JSON.stringify(deleted)}`);
+}
+
+/** Four targets with two months behind them. On a real server a target can't start in the past; here it is moved back. */
+export async function addTargets(people: DemoPeople) {
+    const admin = await getCurrentUserById(people.admin.userId) as any;
+    const month = periodStart(workspaceDay(new Date(), "Asia/Kolkata"), "MONTH");
+    const from = shiftPeriod(month, "MONTH", -2);
+    // The demo's opportunities were all written just now; what was won is noted on the day it was won.
+    await sql(`delete from "RecordHistory" where "tenantId" = $1 and "recordType" = 'OPPORTUNITY'`, [tenantId]);
+    await sql(`insert into "RecordHistory" ("tenantId", "recordType", "recordId", state, "previousState", "ownerId", "previousOwnerId", at)
+        select o."tenantId", 'OPPORTUNITY', o.id, o."stageId", null, o."ownerId", o."ownerId", o."closedAt" from "Opportunity" o join "StageDefinition" s on s.id = o."stageId" and s."isWon" where o."tenantId" = $1 and o."closedAt" is not null`, [tenantId]);
+    const badges = await sql<{ id: string; name: string }>(`select id, name from "Badge" where "tenantId" = $1`, [tenantId]);
+    const badge = (name: string) => badges.find((item) => item.name === name)?.id ?? null;
+    const ready = (metric: string) => ({ kind: "READY", metric, credit: "THEN" });
+    const number = (periodType: "WEEK" | "MONTH", amount: number | null, scope = "TEAM_EACH", subjectId = people.teamId) => ({ periodType, scope, subjectId, repeats: true, periodStart: periodType === "MONTH" ? month : periodStart(workspaceDay(new Date(), "Asia/Kolkata"), "WEEK"), amount });
+    const headless = number("MONTH", null, "PERSON", people.head.userId); // the manager has no number of their own
+    const wanted = [
+        {
+            input: { name: "Calls connected", note: "Answered calls only", weekly: true, monthly: true, monthlyRewards: true, onLeaderboard: true, definition: ready("CALLS_CONNECTED"), steps: [{ periodType: "MONTH", percent: 100, points: 200, badgeId: badge("Call champion") }, { periodType: "MONTH", percent: 120, points: 100 }] },
+            numbers: [number("WEEK", 15), number("MONTH", 50), number("MONTH", 60, "PERSON", people.senior.userId), number("MONTH", 10, "PERSON", people.head.userId), number("WEEK", 3, "PERSON", people.head.userId)],
+        },
+        {
+            input: { name: "Fees won", note: null, weekly: false, monthly: true, monthlyRewards: true, onLeaderboard: true, definition: ready("WON_VALUE"), steps: [{ periodType: "MONTH", percent: 100, points: 500, badgeId: badge("Closer") }] },
+            numbers: [number("MONTH", 8_000_000), number("MONTH", 25_000_000, "TEAM"), headless],
+        },
+        { input: { name: "New opportunities", note: null, weekly: false, monthly: true, definition: ready("OPPORTUNITIES_CREATED") }, numbers: [number("MONTH", 20), headless] },
+        { input: { name: "Follow-ups done", note: "Tasks completed", weekly: true, monthly: false, definition: ready("TASKS_COMPLETED") }, numbers: [number("WEEK", 5)] },
+    ];
+    for (const { input, numbers } of wanted) {
+        const { id } = await createTarget(admin, { ...input, startsOn: month });
+        await setNumbers(admin, id, numbers);
+        await sql(`update "TargetNumber" set "periodStart" = case "periodType" when 'WEEK' then date_trunc('week', $2::date)::date else $2::date end where "targetId" = $1`, [id, from]);
+        await sql(`update "Target" set "startsOn" = $2::date where id = $1`, [id, from]);
+        await sql(`update "TargetDefinition" set "createdAt" = $2 where "targetId" = $1`, [id, startOfWorkspaceDay(from, "Asia/Kolkata")]);
+        await refreshTarget(tenantId, id);
+    }
 }

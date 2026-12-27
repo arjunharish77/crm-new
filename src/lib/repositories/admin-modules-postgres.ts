@@ -2,6 +2,7 @@ import { isPhoneCountry, isPhoneDisplayFormat, phoneCountry, PhoneValidationErro
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, jsonbParam, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
+import { writeAuditRow, type AuditWriter } from "@/lib/server/audit-write";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 
 type TenantUser = {
@@ -179,29 +180,39 @@ export async function addTeamMemberForTenant(user: TenantUser, teamId: string, m
   const tenantId = requireTenantId(user);
   // Both the team and the person must belong to this workspace (foreign keys alone don't check
   // that), and someone already on the team is a clear error rather than a unique-index failure.
-  const reads = [
-    () => queryOne<{ id: string }>('select id from "Team" where "tenantId"::text = $1 and id::text = $2', [tenantId, teamId], client),
-    () => queryOne<{ id: string }>('select id from "User" where "tenantId"::text = $1 and id::text = $2', [tenantId, memberInput.userId], client),
-    () => queryOne<{ id: string }>('select id from "TeamMember" where "tenantId"::text = $1 and "teamId"::text = $2 and "userId"::text = $3', [tenantId, teamId, memberInput.userId], client),
-  ];
-  const [team, member, existing] = client ? [await reads[0](), await reads[1](), await reads[2]()] : await Promise.all(reads.map(read => read()));
-  if (!team) throw new Error("TEAM_NOT_FOUND");
-  if (!member) throw new Error("USER_NOT_FOUND");
-  if (existing) throw new Error("ALREADY_TEAM_MEMBER");
-  const now = new Date().toISOString();
-  return insertReturning<any>("TeamMember", {
-    id: randomUUID(),
-    tenantId,
-    teamId,
-    userId: memberInput.userId,
-    role: memberInput.role ?? "MEMBER",
-    joinedAt: now,
-  }, 'id, "teamId", "userId", role, "joinedAt"', client);
+  const add = async (tx: Queryable) => {
+    const team = await queryOne<{ id: string }>('select id from "Team" where "tenantId"::text = $1 and id::text = $2', [tenantId, teamId], tx);
+    if (!team) throw new Error("TEAM_NOT_FOUND");
+    const person = await queryOne<{ id: string; name: string | null }>('select id, name from "User" where "tenantId"::text = $1 and id::text = $2', [tenantId, memberInput.userId], tx);
+    if (!person) throw new Error("USER_NOT_FOUND");
+    const existing = await queryOne<{ id: string }>('select id from "TeamMember" where "tenantId"::text = $1 and "teamId"::text = $2 and "userId"::text = $3', [tenantId, teamId, memberInput.userId], tx);
+    if (existing) throw new Error("ALREADY_TEAM_MEMBER");
+    const member = await insertReturning<any>("TeamMember", {
+      id: randomUUID(),
+      tenantId,
+      teamId,
+      userId: memberInput.userId,
+      role: memberInput.role ?? "MEMBER",
+      joinedAt: new Date().toISOString(),
+    }, 'id, "teamId", "userId", role, "joinedAt"', tx);
+    await writeAuditRow(user as AuditWriter, { action: "TEAM_MEMBER_ADDED", entityType: "TEAM_MEMBER", entityId: memberInput.userId, after: { name: person.name, teamId } }, tx);
+    return member;
+  };
+  return client ? add(client) : withTransaction(user, add);
 }
 
 export async function removeTeamMemberForTenant(user: TenantUser, teamId: string, userId: string, client?: Queryable) {
   const tenantId = requireTenantId(user);
-  await execute('delete from "TeamMember" where "tenantId"::text = $1 and "teamId"::text = $2 and "userId"::text = $3', [tenantId, teamId, userId], client);
+  const remove = async (tx: Queryable) => {
+    const removed = await queryOne<{ name: string | null }>(
+      `delete from "TeamMember" tm where tm."tenantId"::text = $1 and tm."teamId"::text = $2 and tm."userId"::text = $3
+       returning (select u.name from "User" u where u.id = tm."userId" and u."tenantId" = tm."tenantId") as name`,
+      [tenantId, teamId, userId], tx,
+    );
+    // Someone who wasn't on the team: nothing changed, so there is nothing to log.
+    if (removed) await writeAuditRow(user as AuditWriter, { action: "TEAM_MEMBER_REMOVED", entityType: "TEAM_MEMBER", entityId: userId, before: { name: removed.name, teamId } }, tx);
+  };
+  if (client) await remove(client); else await withTransaction(user, remove);
 }
 
 export async function listSalesGroupsForTenant(user: TenantUser) {

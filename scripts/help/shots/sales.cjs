@@ -19,6 +19,17 @@ const tickLeads = async (page, count = 3) => {
   for (let index = 0; index < count; index++) await page.getByRole('checkbox', { name: 'Select row' }).nth(index).click();
   await page.getByText(`${count} selected`).waitFor();
 };
+const applicationsFile = () => {
+  const file = path.join(os.tmpdir(), 'applications 2026.csv');
+  fs.writeFileSync(file, [
+    'email,program,university,stage,intake,number,created',
+    'demo.student1@example.com,MBA,University 3,Fee paid,Aug 2026,OLD-1042,2026-06-30',
+    'demo.student2@example.com,MBA,University 3,Under review,Jan 2027,OLD-1043,2026-11-12',
+    'demo.student3@example.com,B.Tech CSE,University 2,,Aug 2026,,',
+    'demo.student4@example.com,MBA,,,,,',
+  ].join('\n'));
+  return file;
+};
 const LEADS = '/dashboard/leads';
 const row = (name) => (page) => page.getByRole('link', { name, exact: true });
 // The import window needs a file; this one holds made-up people only and is never sent on to the last step.
@@ -133,6 +144,12 @@ module.exports = [
     mark: (page) => [button(page, 'Enquiry'), page.getByRole('button', { name: /^Mark as/ }).first(), page.getByRole('button', { name: /^Mark as/ }).last(), page.getByRole('tab', { name: /^Stage history/ })],
   },
   {
+    // The demo's one opportunity without an amount; the window is left without saving.
+    id: 'sales-opportunity-stage-fields', as: 'counsellor', path: `/dashboard/opportunities?filters=${encodeURIComponent(JSON.stringify({ logic: 'AND', conditions: [{ id: 'amount', field: 'amount', operator: 'is_empty', value: '' }] }))}`,
+    steps: async (page) => { await openDeal(page); await button(page, 'Offer issued').click(); await dialog(page).getByText('Expected close date').waitFor();
+    }, clip: dialog,
+  },
+  {
     id: 'sales-opportunity-lost', as: 'counsellor', path: '/dashboard/opportunities',
     steps: async (page) => { await page.getByRole('radio', { name: /^Open/ }).click(); await page.waitForTimeout(1200); await openDeal(page); await button(page, 'Mark as Lost').click(); await dialog(page).waitFor(); }, clip: dialog,
   },
@@ -140,6 +157,20 @@ module.exports = [
   {
     id: 'sales-application-new', as: 'counsellor', path: '/dashboard/applications', size: [1280, 900],
     steps: async (page) => { await button(page, 'Create application').click(); await dialog(page).getByText('The application number is assigned when you save.').waitFor(); }, clip: dialog,
+  },
+  {
+    id: 'sales-applications-bulk', as: 'admin', path: '/dashboard/applications', size: [1280, 900],
+    steps: async (page, { pick }) => {
+      await page.getByRole('link', { name: 'APP-2026-000016' }).waitFor();
+      for (const index of [0, 1, 2]) await page.getByRole('checkbox', { name: 'Select row' }).nth(index).click();
+      await button(page, 'Change stage').click(); await dialog(page).waitFor();
+      await pick(page, dialog(page).getByRole('combobox', { name: 'New stage' }), 'Under review');
+      await dialog(page).getByRole('textbox', { name: 'Reason' }).fill('All documents are in');
+    }, clip: dialog,
+  },
+  {
+    id: 'sales-application-import', as: 'admin', path: '/dashboard/applications', size: [1280, 900],
+    steps: async (page) => { await button(page, 'Import').click(); await dialog(page).locator('input[type=file]').setInputFiles(applicationsFile()); await dialog(page).getByText(/ready\./).waitFor(); }, clip: dialog,
   },
   {
     id: 'sales-application', as: 'admin', path: '/dashboard/applications', size: [1280, 900],

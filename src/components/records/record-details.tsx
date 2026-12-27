@@ -134,6 +134,8 @@ export function opportunityDetailValues(opportunity: Opportunity, context: { pro
         createdAt: formatWorkspaceDate(opportunity.createdAt),
         stage: context.stageName ?? opportunity.stage?.label ?? opportunity.stage?.name ?? null,
         owner: opportunity.owner?.name ?? opportunity.ownerName ?? (opportunity.ownerId ? null : "Unassigned"),
+        email: or(record, "email", opportunity.email),
+        phone: opportunity.phone ? <PhoneText value={opportunity.phone} /> : opportunity.phoneHidden ? "Hidden" : null,
         tags: or(record, "tags", opportunity.tags?.length ? opportunity.tags.join(", ") : null),
         updatedAt: opportunity.updatedAt ? formatWorkspaceDateTime(opportunity.updatedAt) : null,
     };

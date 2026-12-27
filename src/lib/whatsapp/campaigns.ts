@@ -19,6 +19,15 @@ export function whatsAppCampaignRoute(campaign: { channel?: unknown; fallbackCon
   return typeof numberId === "string" && numberId && typeof templateId === "string" && templateId ? { numberId, templateId } : null;
 }
 
+/**
+ * What a campaign goes to. An opportunity has its own phone (its lead's, read live), so a campaign can go to
+ * opportunities too, whether or not the lead can be opened (owner decision, 27 Dec 2026). A saved view says it
+ * in `audienceConfig.module`; without it, it is the view's leads, as before.
+ */
+export type CampaignRecords = "LEADS" | "OPPORTUNITIES";
+export const campaignRecords = (campaign: { audienceType?: unknown; audienceConfig?: unknown } | null | undefined): CampaignRecords =>
+  campaign?.audienceType === "SAVED_VIEW" && (campaign.audienceConfig as { module?: unknown } | null | undefined)?.module === "OPPORTUNITIES" ? "OPPORTUNITIES" : "LEADS";
+
 /** The mark a campaign leaves on each of its messages (in the message's `templateSnapshot`). */
 export type MessageCampaign = { id: string; name: string };
 export function messageCampaign(snapshot: unknown): MessageCampaign | null {
@@ -82,6 +91,8 @@ export const TEST_SENDS_A_DAY = 10;
 export const canTestCampaign = (campaign: { status?: unknown; launchState?: { startedAt?: unknown } | null } | null | undefined): boolean =>
   !!campaign && ["DRAFT", "PENDING_APPROVAL", "APPROVED", "SCHEDULED"].includes(String(campaign.status)) && !campaign.launchState?.startedAt;
 export const TEST_SEND_NOTE = "The lead gets the campaign's real message on WhatsApp, filled with that lead's own values, and it shows in their chat as a test. Meta bills it like any template message. It doesn't count as the campaign's message: the lead still gets the campaign when it is launched.";
+export const testSendNote = (records: CampaignRecords): string => (records === "LEADS" ? TEST_SEND_NOTE
+  : "The campaign's real message goes to this opportunity's phone on WhatsApp, filled with its own values, and shows in its chat as a test. Meta bills it like any template message. It doesn't count as the campaign's message: the opportunity still gets the campaign when it is launched.");
 
 // ---- Why a campaign stopped by itself -----------------------------------------------------------------
 
@@ -93,8 +104,11 @@ export const CAMPAIGN_HOLDS = {
   TEMPLATE_UNAVAILABLE: "Meta no longer accepts this campaign's template, or it was hidden. Once the template is approved again, press Resume.",
   MANY_FAILURES: "Most of the last messages were not delivered, so the campaign stopped before sending more. The Results tab says why. If the reason is about the list (numbers that aren't on WhatsApp), press Resume to carry on: it won't stop for this again.",
   ACCOUNT_FAILURES: "WhatsApp is not taking this campaign's messages (the Results tab says why: the connection, a payment, or a problem at WhatsApp), so the campaign stopped before sending more. Nothing was lost: when it is fixed, press Resume and those messages are sent again.",
-  BLANKS_UNMATCHED: "A blank of this campaign's template is no longer matched to a lead field, so nobody would get it. Match it in Settings › WhatsApp › Templates, then press Resume.",
+  BLANKS_UNMATCHED: "A blank of this campaign's template is no longer matched to a field, so nobody would get it. Match it in Settings › WhatsApp › Templates, then press Resume.",
   TEMPLATE_NOT_ON_NUMBER: "This campaign's template may no longer be sent from the campaign's number: the template was limited to other numbers. Allow this number for it in Settings › WhatsApp › Templates, then press Resume.",
+  // Campaigns through another provider, SMS and the older email campaigns (marketing-communications.ts).
+  TEMPLATE_REJECTED: "This campaign's template was rejected, so the campaign stopped before sending more. A started campaign can't change its template: cancel it, and start a new one with the corrected template.",
+  TEMPLATE_NOT_APPROVED: "Your workspace sends only approved templates and this campaign's template isn't approved, so the campaign stopped before sending more. Once the template is approved, press Resume.",
   OFFER_ENDED: "The end time of this template's offer has passed, so the campaign stopped before sending more. Set a later end in Settings › WhatsApp › Templates, then press Resume.",
 } as const;
 export type CampaignHold = keyof typeof CAMPAIGN_HOLDS;
@@ -135,14 +149,19 @@ export const LEFT_OUT = {
   NO_PHONE: "No valid phone number",
   DO_NOT_WHATSAPP: "Marked Do not WhatsApp",
   OPTED_OUT: "Opted out by replying STOP",
+  /** Opportunities only: one message for each student, however many opportunities they have in the audience. */
+  SAME_STUDENT: "Another opportunity of the same lead gets it",
   SAME_NUMBER: "Same number as another lead, who gets it",
   FREQUENCY_LIMIT: "Over the workspace's frequency limit",
   EMPTY_BLANK: "A blank of the template is empty for this lead",
 } as const;
 export type LeftOutReason = keyof typeof LEFT_OUT;
 export const LEFT_OUT_ORDER = Object.keys(LEFT_OUT) as LeftOutReason[];
-/** `ERROR`: something about this one lead stopped the CRM from preparing its message. */
-export const leftOutWords = (reason: unknown): string => (typeof reason === "string" && reason in LEFT_OUT ? LEFT_OUT[reason as LeftOutReason] : reason === "ERROR" ? "Couldn't be prepared for sending" : "Left out");
+/** The words that differ for a campaign to opportunities. */
+const LEFT_OUT_OPPORTUNITY: Partial<Record<LeftOutReason, string>> = { SAME_NUMBER: "Same number as another lead", EMPTY_BLANK: "A blank of the template is empty for this opportunity" };
+/** `ERROR`: something about this one lead or opportunity stopped the CRM from preparing its message. */
+export const leftOutWords = (reason: unknown, records: CampaignRecords = "LEADS"): string => (typeof reason === "string" && reason in LEFT_OUT
+  ? (records === "OPPORTUNITIES" ? LEFT_OUT_OPPORTUNITY[reason as LeftOutReason] : undefined) ?? LEFT_OUT[reason as LeftOutReason] : reason === "ERROR" ? "Couldn't be prepared for sending" : "Left out");
 
 /** Whether a lead's number can be written to on WhatsApp: the same rule as the lead's WhatsApp button. */
 export function sendablePhone(lead: { phone?: unknown; phoneReviewReason?: unknown }): string | null {
@@ -178,16 +197,19 @@ export type LeadFacts = {
   optedOut: boolean;
   /** Another lead already has the chat with this number, or comes earlier in the same audience. */
   numberTaken: boolean;
+  /** An earlier opportunity of the same lead gets this campaign's message, or already has it. */
+  sameStudent?: boolean;
   overLimit: boolean;
   /** How many of the template's blanks have no value for this lead. */
   emptyBlanks: number;
 };
 
-/** Why this lead doesn't get the campaign, or null when they do. One reason each, in this order. */
+/** Why this lead or opportunity doesn't get the campaign, or null when they do. One reason each, in this order. */
 export function leftOutReason(facts: LeadFacts): LeftOutReason | null {
   if (!facts.phone) return "NO_PHONE";
   if (facts.doNotWhatsapp) return "DO_NOT_WHATSAPP";
   if (facts.optedOut) return "OPTED_OUT";
+  if (facts.sameStudent) return "SAME_STUDENT";
   if (facts.numberTaken) return "SAME_NUMBER";
   if (facts.overLimit) return "FREQUENCY_LIMIT";
   if (facts.emptyBlanks > 0) return "EMPTY_BLANK";
@@ -195,7 +217,7 @@ export function leftOutReason(facts: LeadFacts): LeftOutReason | null {
 }
 
 export type AudienceCheck = {
-  /** Leads in the audience that the person launching may see. */
+  /** Leads or opportunities in the audience that the person launching may see. */
   total: number;
   /** How many of them were looked at; fewer than `total` when a very large audience ran out of time. */
   checked: number;
@@ -203,15 +225,17 @@ export type AudienceCheck = {
   leftOut: Array<{ reason: LeftOutReason; label: string; count: number }>;
 };
 
-export function audienceCheck(total: number, checked: number, counts: Partial<Record<LeftOutReason, number>>): AudienceCheck {
-  const leftOut = LEFT_OUT_ORDER.map((reason) => ({ reason, label: LEFT_OUT[reason], count: counts[reason] ?? 0 })).filter((item) => item.count > 0);
+export function audienceCheck(total: number, checked: number, counts: Partial<Record<LeftOutReason, number>>, records: CampaignRecords = "LEADS"): AudienceCheck {
+  const leftOut = LEFT_OUT_ORDER.map((reason) => ({ reason, label: leftOutWords(reason, records), count: counts[reason] ?? 0 })).filter((item) => item.count > 0);
   return { total, checked, willGet: Math.max(0, checked - leftOut.reduce((sum, item) => sum + item.count, 0)), leftOut };
 }
 
 // ---- Results ----------------------------------------------------------------------------------------
 
+/** The kind of record a recipient row (`entityType`) is about. */
+const recordsOf = (row: { entityType?: string }): CampaignRecords => (row.entityType === "OPPORTUNITY" ? "OPPORTUNITIES" : "LEADS");
 /** One group of a campaign's recipients, as the database counts them. */
-export type ResultGroup = { recipientStatus: string; reason: string | null; messageStatus: MessageStatus | null; errorCode: string | null; count: number; replied: number };
+export type ResultGroup = { entityType?: string; recipientStatus: string; reason: string | null; messageStatus: MessageStatus | null; errorCode: string | null; count: number; replied: number };
 
 export type CampaignResults = {
   /** Leads handled so far: sent to, waiting, or left out. */
@@ -245,7 +269,7 @@ export function campaignResults(groups: ResultGroup[]): CampaignResults {
     const status = group.messageStatus;
     if (!status) {
       // No message: left out with a reason, or its turn hasn't come (the row is made just before the message).
-      if (group.recipientStatus === "SUPPRESSED" || group.recipientStatus === "FAILED") { results.leftOut += count; add(left, leftOutWords(group.reason), count); }
+      if (group.recipientStatus === "SUPPRESSED" || group.recipientStatus === "FAILED") { results.leftOut += count; add(left, leftOutWords(group.reason, recordsOf(group)), count); }
       else results.queued += count;
     } else if (status === "QUEUED" || status === "SENDING") results.queued += count;
     else if (status === "FAILED") { results.notDelivered += count; add(failed, sendErrorMessage(group.errorCode) ?? "WhatsApp gave no reason.", count); }
@@ -277,10 +301,10 @@ export const RECIPIENT_FILTER_LABELS: Record<RecipientFilter, string> = {
 };
 
 /** One recipient's status in a word, with its reason when there is one. */
-export function recipientStatus(row: { recipientStatus: string; reason: string | null; messageStatus: MessageStatus | null; errorCode: string | null }): { label: string; tone: "neutral" | "info" | "success" | "warning" | "danger"; note: string | null } {
+export function recipientStatus(row: { entityType?: string; recipientStatus: string; reason: string | null; messageStatus: MessageStatus | null; errorCode: string | null }): { label: string; tone: "neutral" | "info" | "success" | "warning" | "danger"; note: string | null } {
   const status = row.messageStatus;
   if (!status) {
-    return row.recipientStatus === "SUPPRESSED" || row.recipientStatus === "FAILED" ? { label: "Left out", tone: "neutral", note: leftOutWords(row.reason) } : { label: "Waiting to send", tone: "warning", note: null };
+    return row.recipientStatus === "SUPPRESSED" || row.recipientStatus === "FAILED" ? { label: "Left out", tone: "neutral", note: leftOutWords(row.reason, recordsOf(row)) } : { label: "Waiting to send", tone: "warning", note: null };
   }
   if (status === "QUEUED" || status === "SENDING") return { label: "Waiting to send", tone: "warning", note: status === "QUEUED" ? sendErrorMessage(row.errorCode) : null };
   if (status === "FAILED") return { label: "Not delivered", tone: "danger", note: sendErrorMessage(row.errorCode) ?? "WhatsApp gave no reason." };
@@ -297,10 +321,10 @@ export const CAMPAIGN_REFUSALS = {
   WHATSAPP_CAMPAIGN_PAUSED: ["WhatsApp sending is paused for this workspace for now. Try again later.", 409],
   WHATSAPP_CAMPAIGN_NUMBER: ["Choose one of your connected WhatsApp numbers to send from.", 400],
   WHATSAPP_CAMPAIGN_TEMPLATE: ["Choose a template that Meta has approved and the CRM can send, from the same account as the number.", 400],
-  WHATSAPP_CAMPAIGN_BLANKS: ["A blank of this template isn't matched to a lead field yet, so nobody would get it. Match it in Settings › WhatsApp › Templates.", 400],
+  WHATSAPP_CAMPAIGN_BLANKS: ["A blank of this template isn't matched to a field yet, so nobody would get it. Match it in Settings › WhatsApp › Templates.", 400],
   WHATSAPP_CAMPAIGN_OFFER_ENDED: ["The end time of this template's offer has passed, so nobody would get it. Set a later end, or \"ends some time after sending\", in Settings › WhatsApp › Templates.", 400],
   WHATSAPP_CAMPAIGN_TEMPLATE_NUMBER: ["This template may not be sent from this number. Choose another template or number, or allow the number for it in Settings › WhatsApp › Templates.", 400],
-  WHATSAPP_CAMPAIGN_AUDIENCE: ["A campaign through your WhatsApp account goes to a lead list or a view, so each message lands in its lead's chat.", 400],
+  WHATSAPP_CAMPAIGN_AUDIENCE: ["A campaign through your WhatsApp account goes to a lead list or a view, so each message lands in its own chat.", 400],
   WHATSAPP_CAMPAIGN_ONE_MESSAGE: ["A campaign through your WhatsApp account sends one template. For several messages over time, use a journey or an automation.", 400],
   WHATSAPP_CAMPAIGN_NO_TEST: ["A campaign through your WhatsApp account can't send a test to a typed-in number. Use \"Send a test to one of my leads\" on the campaign's page.", 409],
   WHATSAPP_CAMPAIGN_TEST_LEAD: ["Choose a lead you can open.", 404],
@@ -313,9 +337,18 @@ export const CAMPAIGN_REFUSALS = {
   WHATSAPP_CAMPAIGN_TEST_EMPTY_BLANK: ["Not sent: a blank of the template is empty for this lead. The campaign would leave this lead out too.", 409],
 } as const;
 export type CampaignRefusal = keyof typeof CAMPAIGN_REFUSALS;
+/** The words that differ for a campaign to opportunities. */
+const REFUSALS_OPPORTUNITY: Partial<Record<CampaignRefusal, string>> = {
+  WHATSAPP_CAMPAIGN_NO_TEST: "A campaign through your WhatsApp account can't send a test to a typed-in number. Use \"Send a test to one of my opportunities\" on the campaign's page.",
+  WHATSAPP_CAMPAIGN_TEST_LEAD: "Choose an opportunity you can open and change.",
+  WHATSAPP_CAMPAIGN_TEST_NO_PHONE: "Not sent: this opportunity has no valid phone number.",
+  WHATSAPP_CAMPAIGN_TEST_DO_NOT_WHATSAPP: "Not sent: this opportunity's phone is marked Do not WhatsApp.",
+  WHATSAPP_CAMPAIGN_TEST_OPTED_OUT: "Not sent: this opportunity's phone opted out by replying STOP.",
+  WHATSAPP_CAMPAIGN_TEST_EMPTY_BLANK: "Not sent: a blank of the template is empty for this opportunity. The campaign would leave it out too.",
+};
 
-/** Why a test can't go to this lead, as a refusal with the reason. The frequency limit never stops a test (it isn't counted either). */
-export const TEST_REFUSALS: Record<Exclude<LeftOutReason, "FREQUENCY_LIMIT">, CampaignRefusal> = {
+/** Why a test can't go to this lead, as a refusal with the reason. The frequency limit never stops a test (it isn't counted either), and a test looks at one opportunity only. */
+export const TEST_REFUSALS: Record<Exclude<LeftOutReason, "FREQUENCY_LIMIT" | "SAME_STUDENT">, CampaignRefusal> = {
   NO_PHONE: "WHATSAPP_CAMPAIGN_TEST_NO_PHONE", DO_NOT_WHATSAPP: "WHATSAPP_CAMPAIGN_TEST_DO_NOT_WHATSAPP", OPTED_OUT: "WHATSAPP_CAMPAIGN_TEST_OPTED_OUT",
   SAME_NUMBER: "WHATSAPP_CAMPAIGN_TEST_SAME_NUMBER", EMPTY_BLANK: "WHATSAPP_CAMPAIGN_TEST_EMPTY_BLANK",
 };
@@ -323,13 +356,18 @@ export const TEST_REFUSALS: Record<Exclude<LeftOutReason, "FREQUENCY_LIMIT">, Ca
 export class WhatsAppCampaignError extends Error {
   readonly status: number;
   readonly userMessage: string;
-  constructor(readonly code: CampaignRefusal) {
+  constructor(readonly code: CampaignRefusal, records: CampaignRecords = "LEADS") {
     super(code);
     this.name = "WhatsAppCampaignError";
-    [this.userMessage, this.status] = CAMPAIGN_REFUSALS[code];
+    const [words, status] = CAMPAIGN_REFUSALS[code];
+    this.userMessage = (records === "OPPORTUNITIES" ? REFUSALS_OPPORTUNITY[code] : undefined) ?? words;
+    this.status = status;
   }
 }
 
 /** Shown wherever a WhatsApp campaign is checked or launched. No prices: Meta sets and changes them. */
 export const META_BILLING_NOTE = "Meta bills the owner of the WhatsApp Business account for each template message, by the template's category and the recipient's country.";
 export const LEFT_OUT_NOTE = "A lead with an empty blank is left out with that reason. Nobody gets a message with a hole in it.";
+export const leftOutNote = (records: CampaignRecords): string => (records === "LEADS" ? LEFT_OUT_NOTE : LEFT_OUT_NOTE.replace("A lead", "An opportunity"));
+/** "lead" or "leads", "opportunity" or "opportunities". */
+export const recordWord = (records: CampaignRecords, one: boolean): string => (records === "OPPORTUNITIES" ? (one ? "opportunity" : "opportunities") : one ? "lead" : "leads");

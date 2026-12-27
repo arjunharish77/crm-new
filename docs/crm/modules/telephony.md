@@ -22,6 +22,7 @@ Workspaces connect one phone provider under **Settings › Integrations › Phon
 
 ## Owner decisions
 
+- **27 Dec 2026, an opportunity has its own name, phone and email:** whoever can open an opportunity sees the student's name and number and calls it, without access to the lead; the call log and the window of an incoming call show them too ([access-permissions](access-permissions.md#owner-decisions)).
 - **27 Dec 2026, agent capacity:** "Apply hours and limits to automatic assignment only. People can still call by hand, and if nobody is free the limits are ignored."
 - **27 Dec 2026, call campaigns:** the campaign's own script comes first for the caller; a changed audience of an existing campaign is saved (people already called stay with their result, people not called yet who are not in the new audience leave, new people join); "Reached" does not count unanswered calls.
 - **27 Dec 2026 (A):** the call centre and queues keep the phone number of a missed call when its lead is closed to the agent, so they can call back; the lead isn't named. Hidden phone numbers stay hidden.
@@ -42,6 +43,12 @@ Workspaces connect one phone provider under **Settings › Integrations › Phon
 
 | Item | Status | Release |
 |---|---|---|
+| **Told when calls can't be started (#280, 27 Dec 2026):** the module health check counts click-to-call calls of the last 24 hours that the phone system refused or that never reached it (not unanswered calls, a dialler that answered, nor Test calls); from 3 calls and 20% admins get the daily notice, with a hint when the key was not accepted (401/403). Clear again after three calls that started. "Connection health" shows the same, and failed messages and webhook deliveries. `src/lib/server/recent-failures.ts`, `scripts/module-health-smoke.ts` | locally tested | not released |
+| **Calls about a closed lead, after a review (27 Dec 2026):** a lead somebody can open can be called although the opportunity beside it is closed to them (the call is then logged on the lead alone); the outcome of one's own call, or of a member of one's call campaign, can be saved when its lead or opportunity is closed to that person. `scripts/linked-record-access-smoke.ts` (171 checks) | locally tested | not released |
+| **Whom somebody may call (27 Dec 2026):** a call by record id works only for a record the person can open, the lead of an opportunity they can open, a lead of a running people-dialled campaign they work in, or a call back of a call they may see. It used to dial any lead by id. The same for a typed number sent with a record, and for bot calls (a role without Leads can't start one on a lead). `callTarget` in `telephony-click-to-call.ts`, `linked-record-access-smoke` | locally tested | not released |
+| **A campaign call belongs to its own record; a closed lead reads "A lead you can't open" with a working Call button (27 Dec 2026)** | locally tested | not released |
+| **Blocked numbers (27 Dec 2026):** one list for calls, SMS and WhatsApp, in the settings of each channel: search, add, and lift. Only admins lift a block, with a reason, and it is in the audit log. The lead's page says when a number is blocked, whatever its switches say. It replaces the old “Do not call” routes. A number shared by two people is blocked for both. `src/lib/server/blocked-numbers.ts`, `scripts/blocked-numbers-smoke.ts` | locally tested | not released |
+| **Calling from an opportunity without rights to Leads (27 Dec 2026):** works: the number stays hidden (“Phone number hidden”) and the CRM dials it. A campaign call's outcome for another lead is refused | locally tested | not released |
 | **Campaign call outcomes held to the agent, their managers and admins (25 Dec 2026):** see How it works. `scripts/owner-answers-smoke.ts` (68 checks, shared with the AI limits), `tests/call-campaigns.test.ts` | deployed 27 Dec 2026 (`sha-9b80988`) | — |
 | **Old small faults settled (25 Dec 2026):** the signed call-update endpoint drops lead and opportunity ids that aren't the workspace's; a call outcome refuses an activity id of another record; lead lookup by incoming number uses the phone index (`Lead_dup_phone_idx`). Left: an index for call-log lookups by number (migration), TR-M4, TR-M7, TR-M15, TR-M16 | deployed 27 Dec 2026 (`sha-9b80988`) | — |
 | Plivo native connector + review fixes (0140) | deployed | Oct 2026 (`2677b0d`) |
@@ -72,7 +79,7 @@ Workspaces connect one phone provider under **Settings › Integrations › Phon
 - Custom diallers store only `httpStatus` on the call log, not the reply body — product note, owner offered, not decided (P1 ledger 15 Dec).
 - Telephony review parked minors: M4 (UX only), M7 (correlation; guide advises echoing `{{call.id}}`), M14 (signed endpoint trusts body `leadId`, tenant-signed), M15 (guide wording), M16 (extra smoke coverage).
 - T10, built 25 Dec 2026 (locally tested, not released): when a call's outcome can't be sent to the phone system after the last try, admins are told, once a day. The call log marks the calls.
-- Phase A messaging/phone parked minors (status unverified): M-10 inbound phone lookups can't use an index (`regexp_replace`); M-11 inbound popup context is tenant-wide (no OWN/TEAM scope); M-12 a disposition's `leadId`/`opportunityId` from the request overrides the call's own (final-review/messaging-phone.md).
+- Phase A messaging/phone parked minors (status unverified): M-10 inbound phone lookups can't use an index (`regexp_replace`); M-11 inbound popup context is tenant-wide (no OWN/TEAM scope); M-12 checked 27 Dec 2026 and left: the person may choose another lead than the call's own because several leads can share a number; both are checked for access, and a campaign call only accepts its own lead (final-review/messaging-phone.md).
 - More Indian providers: MH-8 Exotel plus one of Knowlarity, Ozonetel or MCube native with everything Plivo gets (phase C) (product readiness audit §7.1).
 - UI: phone list cards view-only and phone Call button skipping click-to-call logging (UX-66/UX-12), lead bottom-bar Call using a `tel:` anchor (U10), manual call-outcome logging policy (UX-11/U11) — re-check after 16 Dec changes (UI review 14 Dec, UI-06).
 - Call-recording disclosure (phase B B4-7, decision D10 A: mandatory recording notice, 90-day default retention) — not built; see [security-secrets.md](security-secrets.md) and BACKLOG phase B.
@@ -82,8 +89,6 @@ Workspaces connect one phone provider under **Settings › Integrations › Phon
 
 ## Known issues / risks
 
-- **A role without Leads can't call or message from an opportunity (27 Dec 2026, locally tested, not released):** the number belongs to a lead the person can't open, so it is left out and the call is refused as having no number. Give such callers Leads "own records" at least.
-- An outcome sent with a campaign call's id and a different lead than that call's still closes the call (the two leads are not compared); only the call's agent, managers and admins can send one.
 - Call-update and routing-lookup URLs are secrets; a leaked URL allows forged call updates until rotated (rotate in Call updates → Get a new URL, which changes both).
 - Recordings are retained per the workspace's retention setting; blank means kept (check per workspace).
 

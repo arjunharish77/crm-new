@@ -191,7 +191,8 @@ async function main() {
       await insert("WebhookOutbox", { subscriptionId, eventType: "LEAD_CREATED", payload: {}, status: "PENDING", retryCount: 50, updatedAt: now });
       await insert("TenantAppDelivery", { appId: live, eventType: "LEAD_CREATED", payload: {}, attempts: 50, status: index ? "PENDING" : "SENDING", updatedAt: ago(30) });
     }
-    await processWebhookOutbox(); await processAppEventDeliveries();
+    // An address that doesn't answer is tried once in a run, so three events take three runs.
+    for (let run = 0; run < 3; run++) { await processWebhookOutbox(); await processAppEventDeliveries(); }
     equal([await told("Webhook delivery failing"), await told("App delivery failing")], [1, 1], "three events that can't be delivered are one notice");
     equal((await q(`select count(*)::int as n from "TenantAppDelivery" where "tenantId"::text = $1 and status = 'FAILED'`, [tenantId])).rows[0].n, 3, "one left half sent by a worker that stopped is taken up again");
 

@@ -8,6 +8,7 @@ module.exports = [
     mark: (page) => [page.getByPlaceholder('Search reports'), page.getByRole('tab', { name: /Saved reports/ })],
   },
   { id: 'reports-pipeline', as: 'manager', path: report('funnel_conversion_by_stage'), ready: (page) => page.getByText('Win rate').first() },
+  { id: 'reports-close-reasons', as: 'manager', path: report('close_reasons'), size: [1280, 900], ready: (page) => page.getByRole('cell', { name: 'Fees too high' }).first() },
   { id: 'reports-sources', as: 'manager', path: report('funnel_conversion_by_source_campaign'), size: [1280, 900], ready: (page) => page.getByRole('table').first() },
   { id: 'reports-counsellor-day', as: 'manager', path: report('counsellor_day_summary', '?range=LAST_7_DAYS'), size: [1280, 900], ready: (page) => page.getByRole('table').first() },
   { id: 'reports-missed-leads', as: 'manager', path: report('lead_coverage', ''), size: [1280, 900], ready: (page) => page.getByRole('table').first() },

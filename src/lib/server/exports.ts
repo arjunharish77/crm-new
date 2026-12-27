@@ -19,13 +19,13 @@ import { checkRateLimitWithAlert, RateLimitExceededError } from "@/lib/server/ra
 import { assertAccountActiveForDownload } from "@/lib/server/file-download-guards";
 import { generateSignedDownloadToken, verifySignedDownloadToken } from "@/lib/server/signed-urls";
 import { withoutClosedNumbers } from "@/lib/server/closed-numbers";
-import { openColumnSql } from "@/lib/server/open-links";
+import { leadNameSql, openColumnSql } from "@/lib/server/open-links";
 import { applyRecordScopeClause, applyTaskScopeClause } from "@/lib/server/record-scope";
 import { neutralizeSpreadsheetFormula } from "@/lib/csv-safe";
 import { phonePartsOfStored, phonePartExportText, phoneExportText } from "@/lib/phone";
 import { fieldPermissionMap, type FieldPermissionModule } from "@/lib/field-permission-map";
 import { stripCallNumberLines } from "@/lib/server/field-permissions";
-import { hideContactsInText, HIDDEN_NAME, isFieldHidden } from "@/lib/server/record-privacy";
+import { hideContactsInText, hideLeadInText, isFieldHidden } from "@/lib/server/record-privacy";
 import { mayBeHiddenNumber, searchableText } from "@/lib/server/list-filters";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { fetchTableExport, isTableExport, tableExportDenial, TABLE_EXPORT_CONTACTS, withinRowLimit } from "@/lib/server/table-exports";
@@ -39,6 +39,7 @@ import { createUserNotification } from "@/lib/server/notifications";
 import { approveSchedule, pauseRejectedSchedule, scheduleWaitingFor, withdrawScheduleRequest } from "@/lib/server/report-schedule-approvals";
 import { canUseModule, workspaceModulesOf } from "@/lib/module-access";
 import { deniedTypeIds, mayExportRecords, templateAllows } from "@/lib/template-actions";
+import { AccessDeniedError } from "@/lib/server/module-access-error";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import { applyActivityScopeClause, applyActivitySearch, buildWhere as activityListWhere } from "@/lib/repositories/activities-postgres";
 import { taskListWhere } from "@/lib/repositories/tasks-postgres";
@@ -55,6 +56,7 @@ const EXPORT_FIELD_ALIASES: Record<FieldPermissionModule, Record<string, string>
     "Lead Name": "name", Email: "email", Phone: "phone", "Phone Country Code": "phone", "Phone National Number": "phone", Company: "company",
     Status: "status", Source: "source", Owner: "ownerId", "Score (rules)": "score",
   },
+  // Phone and Email follow the Leads setting (maskExportRows).
   opportunities: { Opportunity: "title", Amount: "amount", Priority: "priority", "Expected Close Date": "expectedCloseDate", Stage: "stageId", Owner: "ownerId" },
   activities: { Outcome: "outcome", Notes: "notes", "Due At": "dueAt", "Completed At": "completedAt", "Created By": "createdBy" },
 };
@@ -67,15 +69,19 @@ const EXPORT_FIELD_ALIASES: Record<FieldPermissionModule, Record<string, string>
 export function maskExportRows(user: TenantUser, module: FieldPermissionModule, rows: Record<string, unknown>[]) {
   const aliases = Object.entries(EXPORT_FIELD_ALIASES[module]).filter(([, field]) => isFieldHidden(user, module, field));
   const leadHidden = module !== "leads" && isFieldHidden(user, "leads", "name");
-  const phoneHidden = isFieldHidden(user, "leads", "phone");
+  const phoneHidden = isFieldHidden(user, "leads", "phone"), emailHidden = isFieldHidden(user, "leads", "email");
   const titleHidden = module === "activities" && isFieldHidden(user, "opportunities", "title");
-  const texts = module === "activities" ? ["Notes"] : module === "opportunities" ? ["Opportunity"] : ["Lead Name"];
-  if (!aliases.length && !leadHidden && !titleHidden && !phoneHidden && !isFieldHidden(user, "leads", "email")) return rows;
+  const texts = module === "activities" ? ["Notes", "Lead", "Opportunity"] : module === "opportunities" ? ["Opportunity", "Lead"] : ["Lead Name", "Company"];
+  if (!aliases.length && !leadHidden && !titleHidden && !phoneHidden && !emailHidden) return rows;
   return rows.map((row) => {
     const masked = { ...row };
     const typeId = "__typeId" in row ? (row.__typeId ? String(row.__typeId) : null) : undefined;
     for (const [alias, field] of aliases) if (alias in masked && isFieldHidden(user, module, field, module === "leads" ? null : typeId)) masked[alias] = null;
     if (leadHidden && "Lead" in masked) masked.Lead = null;
+    if (module === "opportunities") {
+      if (phoneHidden && "Phone" in masked) masked.Phone = null;
+      if (emailHidden && "Email" in masked) masked.Email = null;
+    }
     if (titleHidden && "Opportunity" in masked && isFieldHidden(user, "opportunities", "title", "__opportunityTypeId" in row ? (row.__opportunityTypeId ? String(row.__opportunityTypeId) : null) : undefined)) masked.Opportunity = null;
     for (const column of texts) {
       if (typeof masked[column] !== "string") continue;
@@ -595,8 +601,6 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
       clauses.push(`o."opportunityTypeId" = $${values.length}`);
     }
     await applyListFilters(clauses, values, filters, "o", '"Opportunity"', async (groups, search) => applyOpportunitySearch(await opportunityListWhere(user as any, groups), search, user as any));
-    // As in the lists: a linked record this person can't open isn't named.
-    const opportunityLeadName = openColumnSql(user as any, values, "LEAD", "l", "name");
     values.push(limit);
     const opportunityScoreColumns = modelScores
       ? `rs."scoreBand" as "Predictive Score Band", rs."winProbability" as "Win Probability",
@@ -606,14 +610,14 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
       : "";
     const opportunityScoreJoin = modelScores ? `left join "RecordScore" rs on rs."tenantId" = o."tenantId" and rs."recordType" = 'OPPORTUNITY' and rs."recordId" = o.id` : "";
     const opportunityRows = await query<Record<string, unknown>>(
-      `select o.title as "Opportunity", ${opportunityLeadName} as "Lead", ot.name as "Opportunity Type",
+      `select o.title as "Opportunity", l.name as "Lead", l.phone as "Phone", l.email as "Email", ot.name as "Opportunity Type",
               sd.name as "Stage", o.amount as "Amount", o.priority as "Priority",
               owner.name as "Owner", o."expectedCloseDate" as "Expected Close Date",
               ${opportunityScoreColumns}
               o."createdAt" as "Created At",
               o.id as "__id", o."opportunityTypeId" as "__typeId"
        from "Opportunity" o
-       left join "Lead" l on l.id = o."leadId"
+       left join "Lead" l on l.id = o."leadId" and l."deletedAt" is null
        left join "OpportunityType" ot on ot.id = o."opportunityTypeId"
        left join "StageDefinition" sd on sd.id = o."stageId"
        left join "User" owner on owner.id = o."ownerId"
@@ -639,7 +643,7 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
       clauses.push(`a."typeId" = $${values.length}`);
     }
     await applyListFilters(clauses, values, filters, "a", '"Activity"', async (groups, search) => applyActivitySearch(activityListWhere(user as any, await substituteUserTokens(groups as any, user as any)), search, user as any));
-    const [activityLeadName, activityDealTitle] = [openColumnSql(user as any, values, "LEAD", "l", "name"), openColumnSql(user as any, values, "OPPORTUNITY", "o", "title")];
+    const [activityLeadName, activityDealTitle] = [leadNameSql(user as any, values, "l"), openColumnSql(user as any, values, "OPPORTUNITY", "o", "title")];
     values.push(limit);
     const activityRows = await query<Record<string, unknown>>(
       `select at.name as "Activity Type", ${activityLeadName} as "Lead", ${activityDealTitle} as "Opportunity",
@@ -693,7 +697,7 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
       // The workspace's today, as on the Tasks page.
       const today = await getTenantTodayRange(user.tenantId);
       values.push(today.start, today.end);
-      clauses.push(`t."dueAt" >= $${values.length - 1} and t."dueAt" < $${values.length}`);
+      clauses.push(`t."dueAt" >= $${values.length - 1} and t."dueAt" < $${values.length} and t.status not in ('COMPLETED', 'CANCELLED')`);
     } else if (due === "upcoming") {
       values.push(now.toISOString());
       clauses.push(`t."dueAt" >= $${values.length} and t.status not in ('COMPLETED', 'CANCELLED')`);
@@ -708,7 +712,7 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
       values.push(`%${search.replace(/[\\%_]/g, (match) => `\\${match}`)}%`);
       clauses.push(`(${searchableText(user, "t.title", 't."leadId"')} ilike $${values.length} or ${searchableText(user, "coalesce(t.description, '')", 't."leadId"')} ilike $${values.length})`);
     }
-    const [taskLeadName, taskDealTitle] = [openColumnSql(user as any, values, "LEAD", "l", "name"), openColumnSql(user as any, values, "OPPORTUNITY", "o", "title")];
+    const [taskLeadName, taskDealTitle] = [leadNameSql(user as any, values, "l"), openColumnSql(user as any, values, "OPPORTUNITY", "o", "title")];
     values.push(limit);
     const taskRows = await query<Record<string, unknown>>(
       `select t.title as "Task", t.status as "Status", t.priority as "Priority",
@@ -726,10 +730,8 @@ export async function fetchExportRows(user: TenantUser, moduleName: ExportModule
     );
     const leadNameHidden = isFieldHidden(user, "leads", "name");
     return taskRows.map((row) => {
-      const title = hideContactsInText(user, row.Task as string | null);
-      const lead = typeof row.__leadName === "string" ? row.__leadName.trim() : "";
       const opportunityHidden = isFieldHidden(user, "opportunities", "title", row.__opportunityTypeId ? String(row.__opportunityTypeId) : null);
-      return withoutHelpers({ ...row, Task: leadNameHidden && lead && title ? title.replaceAll(lead, HIDDEN_NAME) : title, Lead: leadNameHidden ? null : row.Lead, Opportunity: opportunityHidden ? null : row.Opportunity });
+      return withoutHelpers({ ...row, Task: hideLeadInText(user, row.Task as string | null, row.__leadName as string | null), Lead: leadNameHidden ? null : hideContactsInText(user, row.Lead as string | null), Opportunity: opportunityHidden ? null : hideContactsInText(user, row.Opportunity as string | null) });
     });
   }
 
@@ -986,7 +988,7 @@ export async function listExportRequestsForUser(user: TenantUser) {
 // sent -- fetchExportRows always writes every column, so `columns: []` used to skip approval.
 const EXPORT_FIELD_KEYS: Record<Exclude<ExportModuleName, "REPORTS" | "FORMS">, string[]> = {
   LEADS: ["name", "email", "phone", "company", "status", "source", "ownerId", "score", "createdAt"],
-  OPPORTUNITIES: ["title", "leadId", "opportunityTypeId", "stageId", "amount", "priority", "ownerId", "expectedCloseDate", "createdAt"],
+  OPPORTUNITIES: ["title", "leadId", "phone", "email", "opportunityTypeId", "stageId", "amount", "priority", "ownerId", "expectedCloseDate", "createdAt"],
   ACTIVITIES: ["typeId", "leadId", "opportunityId", "outcome", "notes", "dueAt", "completedAt", "slaStatus", "createdBy", "createdAt"],
   TASKS: ["title", "status", "priority", "ownerId", "leadId", "opportunityId", "dueAt", "completedAt", "createdAt"],
   PARTNERS: ["name", "email", "partnerOrganizationId", "status", "partnerLoginRole", "canAccessPayouts", "createdAt"],
@@ -1022,14 +1024,16 @@ export async function sensitiveColumnsForExport(tenantId: string, moduleName: Ex
     );
     return [...new Set(rules.filter((rule) => rule.moduleName === "REPORTS" || contacts.has(`${rule.moduleName}:${normalizeFieldKey(rule.fieldKey)}`)).map((rule) => rule.fieldKey))];
   }
+  // An opportunity's name, phone and email are the student's: what an admin set for leads' counts for them too.
   const rules = await query<{ fieldKey: string }>(
-    `select "fieldKey" from "ExportSensitiveFieldRule" where "tenantId" = $1 and "moduleName" = $2`,
+    `select distinct "fieldKey" from "ExportSensitiveFieldRule" where "tenantId" = $1 and ("moduleName" = $2 or ($2 = 'OPPORTUNITIES' and "moduleName" = 'LEADS' and lower("fieldKey") in ('name', 'phone', 'email')))`,
     [tenantId, moduleName],
   );
   if (!rules.length) return [];
   // A report or form-submission file's columns depend on the report/form, so every rule applies.
   if (moduleName === "FORMS") return rules.map((rule) => rule.fieldKey);
   const emitted = new Set(EXPORT_FIELD_KEYS[moduleName].map(normalizeFieldKey));
+  if (moduleName === "OPPORTUNITIES") emitted.add("name"); // the "Lead" column
   if (moduleName === "LEADS" || moduleName === "OPPORTUNITIES") {
     const customFields = await query<{ key: string; label: string }>(
       `select fd.key, fd.label from "FieldDefinition" fd join "ObjectDefinition" od on od.id = fd."objectId" and od."tenantId" = fd."tenantId"
@@ -1401,7 +1405,8 @@ export async function processExportRequest(exportRequestId: string) {
     if (writtenStorageKey) await removeUnreferencedExportFile(request.tenantId, writtenStorageKey).catch(() => undefined);
     const failedAt = new Date().toISOString();
     await execute(`update "ExportRequest" set status = 'FAILED', error = $1, "updatedAt" = $2, "leaseExpiresAt" = null where id = $3`, [
-      error instanceof Error ? error.message : "Export failed",
+      // The Exports page shows this as it is.
+      error instanceof AccessDeniedError ? error.userMessage : error instanceof Error ? error.message : "Export failed",
       failedAt,
       request.id,
     ]);

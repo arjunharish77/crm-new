@@ -15,17 +15,24 @@ import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { moveToRecycleBin } from "@/lib/server/recycle-bin";
 import { invalidateReportRollupsForTenant } from "@/lib/server/report-rollups";
 import { assertFilterGroupsSupported, buildGroupedFilterClause, escapeLike, normalizeFilterGroups, type FilterColumnEntry } from "@/lib/query-filters";
+import { normalizePhoneFilterValues } from "@/lib/phone-filters";
+import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { filterTimeZone, listFilterColumns, searchableName, searchClause } from "@/lib/server/list-filters";
-import { isFieldHidden } from "@/lib/server/record-privacy";
+import { isFieldHidden, restoreContactsInText } from "@/lib/server/record-privacy";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { canUseModule } from "@/lib/module-access";
 import { fieldPermissionMap, maskCustomFieldsForUser, maskFieldsForUser, sanitizeWritePayload } from "@/lib/server/field-permissions";
 import { customFieldFilterColumns, customFieldInputOf, customFieldsByRecord, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
 import { fieldRuleModeFor } from "@/lib/server/field-rules";
+import { canOpenLinked } from "@/lib/server/open-links";
 import { addOpenLeadClause, applyRecordScopeClause } from "@/lib/server/record-scope";
+import { checkStageMove, stageWithRules } from "@/lib/server/stage-rules";
+import { customKeyOf, readStageRules, type StageRules } from "@/lib/stage-rules";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import type { ChangeSource } from "@/lib/change-source";
 import { writeAuditRow, writeDeleteAuditRows } from "@/lib/server/audit-write";
+import { personName } from "@/lib/person-name";
+import { nextTaskStateSql } from "@/lib/next-task";
 
 type TenantUser = {
   apiKeyId?: string;
@@ -65,6 +72,14 @@ export const OPPORTUNITY_COLUMNS =
 // fix and same reasoning as leads-postgres.ts's identical change.
 const OPPORTUNITY_RECORD_SCORE_SUBQUERY = { table: '"RecordScore"', matchColumn: '"recordId"', recordType: "OPPORTUNITY", enabled: isModelScoringEnabled };
 
+const NEXT_TASK_STATE_SQL = nextTaskStateSql('"Opportunity"', "opportunityId");
+/** When an opportunity came into the stage it is in (its latest move there, or its creation). */
+export const STAGE_SINCE_SQL = `coalesce((select max(h."changedAt") from "OpportunityStageHistory" h where h."tenantId" = "Opportunity"."tenantId" and h."opportunityId" = "Opportunity".id and h."toStageId" = "Opportunity"."stageId"), "Opportunity"."createdAt")`;
+/** YES once more full days than the stage allows have passed; twin of stageTime (lib/stage-rules.ts). */
+export const STAGE_OVERDUE_SQL = `coalesce((select case when not s."isClosed" and jsonb_typeof(s.rules -> 'days') = 'number' and ${STAGE_SINCE_SQL} <= now() - ((s.rules ->> 'days')::int + 1) * interval '24 hours' then 'YES' else 'NO' end from "StageDefinition" s where s.id = "Opportunity"."stageId"), 'NO')`;
+
+const contactSql = (field: "name" | "phone" | "email") => `(select contact.${field} from "Lead" contact where contact.id = "Opportunity"."leadId" and contact."tenantId" = "Opportunity"."tenantId" and contact."deletedAt" is null)`;
+
 const OPPORTUNITY_FILTER_COLUMNS = new Map<string, FilterColumnEntry>([
   ["id", { column: "id", kind: "text" }],
   ["leadId", { column: "leadId", kind: "text" }],
@@ -73,6 +88,10 @@ const OPPORTUNITY_FILTER_COLUMNS = new Map<string, FilterColumnEntry>([
   // Open / Won / Lost from the stage's flags (UI/UX plan Phase 2 quick views).
   ["stageCategory", { column: "stageCategory", kind: "select", expression: `coalesce((select case when s."isClosed" and s."isWon" then 'WON' when s."isClosed" then 'LOST' else 'OPEN' end from "StageDefinition" s where s.id = "Opportunity"."stageId"), 'OPEN')` }],
   ["title", { column: "title", kind: "text" }],
+  // Its own name, phone and email of the student, whoever may open the lead.
+  ["leadName", { column: "leadName", kind: "text", expression: contactSql("name") }],
+  ["phone", { column: "phone", kind: "text", expression: contactSql("phone") }],
+  ["email", { column: "email", kind: "text", expression: contactSql("email") }],
   ["amount", { column: "amount", kind: "number" }],
   ["expectedCloseDate", { column: "expectedCloseDate", kind: "date" }],
   ["closedAt", { column: "closedAt", kind: "date" }],
@@ -80,6 +99,11 @@ const OPPORTUNITY_FILTER_COLUMNS = new Map<string, FilterColumnEntry>([
   ["ownerId", { column: "ownerId", kind: "user" }],
   ["createdAt", { column: "createdAt", kind: "date" }],
   ["updatedAt", { column: "updatedAt", kind: "date" }],
+  // Since when it has been in its stage, and whether that is longer than the stage's rules allow.
+  ["stageSince", { column: "stageSince", kind: "date", expression: STAGE_SINCE_SQL }],
+  ["stageOverdue", { column: "stageOverdue", kind: "select", expression: STAGE_OVERDUE_SQL }],
+  ["nextTaskState", { column: "nextTaskState", kind: "select", expression: NEXT_TASK_STATE_SQL }],
+  ["lastActivityAt", { column: "lastActivityAt", kind: "date", expression: '(select max(a."createdAt") from "Activity" a where a."tenantId" = "Opportunity"."tenantId" and a."opportunityId" = "Opportunity".id)' }],
   ["tags", { column: "tags", kind: "tags" }],
   ["predictiveScoreBand", { column: "scoreBand", kind: "select", subquery: OPPORTUNITY_RECORD_SCORE_SUBQUERY }],
   ["predictiveConfidence", { column: "confidence", kind: "number", subquery: OPPORTUNITY_RECORD_SCORE_SUBQUERY }],
@@ -123,14 +147,20 @@ export function buildWhere(user: TenantUser, filters: FilterInput[] | null, oppo
   return { sql: clauses.length ? `where ${clauses.join(" and ")}` : "", values };
 }
 
-const opportunityFilterColumns = (user: TenantUser, customColumns?: Map<string, FilterColumnEntry>) => listFilterColumns(user, '"Opportunity"', OPPORTUNITY_FILTER_COLUMNS, customColumns);
+const opportunityFilterColumns = (user: TenantUser, customColumns?: Map<string, FilterColumnEntry>) => {
+  // The Leads settings of the permission template hide the name, phone and email here too, so also from a filter.
+  const hidden = ([["leadName", "name"], ["phone", "phone"], ["email", "email"]] as const).filter(([, field]) => isFieldHidden(user, "leads", field));
+  const columns = hidden.length ? new Map([...OPPORTUNITY_FILTER_COLUMNS, ...hidden.map(([column]) => [column, { ...OPPORTUNITY_FILTER_COLUMNS.get(column)!, hidden: true }] as const)]) : OPPORTUNITY_FILTER_COLUMNS;
+  return listFilterColumns(user, '"Opportunity"', columns, customColumns);
+};
 
 /**
  * `where …` (unqualified "Opportunity" columns) for the opportunities this person's list shows with
  * these filters. strictFilters: refuse a filter that can't be applied instead of skipping it.
  */
 export async function opportunityListWhere(user: TenantUser, filters: FilterInput[] | FilterInput | null, opportunityTypeId: string | null = null, strictFilters = false) {
-  const resolvedFilters = await substituteUserTokens(normalizeFilterGroups(filters) as FilterInput[], user);
+  const substituted = await substituteUserTokens(normalizeFilterGroups(filters) as FilterInput[], user);
+  const resolvedFilters = JSON.stringify(substituted).includes('"phone"') ? normalizePhoneFilterValues(substituted, await getTenantPhoneCountry(user.tenantId), ["phone"]) : substituted;
   const customColumns = await customFieldFilterColumns(user.tenantId, "OPPORTUNITY", '"Opportunity"', resolvedFilters);
   const columns = opportunityFilterColumns(user, customColumns);
   if (strictFilters) assertFilterGroupsSupported(resolvedFilters, columns);
@@ -190,17 +220,22 @@ export async function listOpportunityTypesForTenant(user: TenantUser) {
     user.tenantId ? [user.tenantId] : [],
   );
   const stages = await query<any>(
-    `select id, "tenantId", "opportunityTypeId", name, "order", probability, color, "isClosed", "isWon", "archivedAt"
+    `select id, "tenantId", "opportunityTypeId", name, "order", probability, color, "isClosed", "isWon", "archivedAt", rules
      from "StageDefinition"
      where ${user.tenantId ? '"tenantId" = $1' : '"tenantId" is null'}
      order by "order" asc`,
     user.tenantId ? [user.tenantId] : [],
   );
+  // A stage's rules, less the names of fields hidden from this person.
+  const rulesOf = (stage: any): StageRules => {
+    const rules = readStageRules(stage.rules);
+    return rules.required.length ? { ...rules, required: rules.required.filter((field) => !isFieldHidden(user, "opportunities", customKeyOf(field) ?? field, stage.opportunityTypeId)) } : rules;
+  };
   // `stages` are the ones you can choose; removed stages (decision 34) are kept apart so old
   // history and audit entries still show their names.
   return types.map((type) => ({
     ...type,
-    stages: stages.filter((stage) => stage.opportunityTypeId === type.id && !stage.archivedAt).map((stage) => ({ ...stage, label: stage.name })),
+    stages: stages.filter((stage) => stage.opportunityTypeId === type.id && !stage.archivedAt).map((stage) => ({ ...stage, label: stage.name, rules: rulesOf(stage) })),
     archivedStages: stages.filter((stage) => stage.opportunityTypeId === type.id && stage.archivedAt).map((stage) => ({ ...stage, label: stage.name })),
   }));
 }
@@ -217,10 +252,27 @@ async function getLinkedLeads(user: TenantUser, leadIds: string[]) {
   return (rows ?? []).map((lead: any) => maskFieldsForUser(user, "leads", lead));
 }
 
+type OpportunityContact = { leadName: string | null; leadNameHidden?: boolean; phone: string | null; phoneReviewReason: string | null; email: string | null; phoneHidden?: boolean; emailHidden?: boolean };
+const NO_CONTACT: OpportunityContact = { leadName: null, phone: null, phoneReviewReason: null, email: null };
+
+/**
+ * An opportunity's own phone and email (owner decision, 27 Dec 2026): the student's, read from the lead as they
+ * are now. Whoever can open the opportunity sees and uses them, also without access to that lead. The permission
+ * template's setting for a lead's phone and email hides them here too.
+ */
+async function getContacts(user: TenantUser, leadIds: string[]) {
+  if (!leadIds.length || !user.tenantId) return new Map<string, OpportunityContact>();
+  const rows = await query<{ id: string; name: string | null; phone: string | null; phoneReviewReason: string | null; email: string | null }>(`select id, name, phone, "phoneReviewReason", email from "Lead" where "tenantId" = $1 and id = any($2::text[]) and "deletedAt" is null`, [user.tenantId, leadIds]);
+  return new Map((rows ?? []).map(({ id, ...contact }): [string, OpportunityContact] => {
+    const { name, nameHidden, ...rest } = maskFieldsForUser(user, "leads", contact as typeof contact & { nameHidden?: boolean });
+    return [id, { leadName: name ?? null, ...(nameHidden ? { leadNameHidden: true } : {}), ...rest }];
+  }));
+}
+
 async function getOwnerNames(ownerIds: string[]) {
   if (!ownerIds.length) return new Map<string, string>();
   const rows = await query<{ id: string; name: string | null; email: string }>('select id, name, email from "User" where id = any($1::text[])', [ownerIds]);
-  return new Map((rows ?? []).map((row) => [row.id, row.name || row.email]));
+  return new Map((rows ?? []).map((row) => [row.id, personName(row, "")]));
 }
 
 // Masks fields the user may not see, custom fields included (per opportunity type).
@@ -240,16 +292,25 @@ async function withOpportunityCustomFields<T extends { id: string }>(tenantId: s
   return { ...opportunity, customFields: values?.customFields ?? {}, customFieldLabels: values?.customFieldLabels ?? {} };
 }
 
+/** Since when each is in its stage, and whether a follow-up is planned (for people whose role has Tasks). */
+async function getTimings(user: TenantUser, ids: string[]) {
+  if (!ids.length || !user.tenantId) return new Map<string, { since: string; task: string | null }>();
+  const rows = await query<{ id: string; since: string; task: string | null }>(`select id, ${STAGE_SINCE_SQL} as since, ${canUseModule(user as any, "tasks", "read") ? NEXT_TASK_STATE_SQL : "null"} as task from "Opportunity" where "tenantId" = $1 and id = any($2::text[])`, [user.tenantId, ids]);
+  return new Map((rows ?? []).map((row) => [row.id, row]));
+}
+
 async function decorateOpportunities(user: TenantUser, opportunities: any[]) {
   const leadIds = [...new Set(opportunities.map((opportunity) => opportunity.leadId).filter(Boolean))] as string[];
   const ownerIds = [...new Set(opportunities.map((opportunity) => opportunity.ownerId).filter(Boolean))] as string[];
-  const [types, leads, scoreMap, nbaCountMap, owners, customFields] = await Promise.all([
+  const [types, leads, contacts, scoreMap, nbaCountMap, owners, customFields, timings] = await Promise.all([
     listOpportunityTypesForTenant(user),
     getLinkedLeads(user, leadIds),
+    getContacts(user, leadIds),
     getPredictiveScoreMap(user.tenantId, opportunities.map((opportunity) => opportunity.id)),
     getPendingNbaCountMap(user.tenantId, opportunities.map((opportunity) => opportunity.id)),
     getOwnerNames(ownerIds),
     customFieldsByRecord(user.tenantId, "OPPORTUNITY", opportunities.map((opportunity) => opportunity.id)),
+    getTimings(user, opportunities.map((opportunity) => opportunity.id)),
   ]);
   const stageMap = new Map(types.flatMap((type: any) => [...(type.stages ?? []), ...(type.archivedStages ?? [])].map((stage: any) => [stage.id, stage])));
   const typeMap = new Map(types.map((type: any) => [type.id, type]));
@@ -258,9 +319,12 @@ async function decorateOpportunities(user: TenantUser, opportunities: any[]) {
     ...opportunity,
     tags: opportunity.tags ?? [],
     lead: leadMap.get(opportunity.leadId) ?? null,
+    ...(contacts.get(opportunity.leadId) ?? NO_CONTACT),
     ownerName: opportunity.ownerId ? owners.get(opportunity.ownerId) ?? null : null,
     opportunityType: typeMap.get(opportunity.opportunityTypeId),
     stage: stageMap.get(opportunity.stageId),
+    stageSince: timings.get(opportunity.id)?.since ?? null,
+    nextTaskState: timings.get(opportunity.id)?.task ?? null,
     predictiveScore: scoreMap.get(opportunity.id) ?? null,
     pendingNbaCount: nbaCountMap.get(opportunity.id) ?? 0,
     customFields: customFields.get(opportunity.id)?.customFields ?? {},
@@ -289,18 +353,22 @@ export function applyOpportunitySearch(where: { sql: string; values: unknown[] }
   if (!term) return where;
   const values = [...where.values, `%${escapeLike(term)}%`];
   const n = values.length;
-  // Only a lead this person can open: the list leaves the others' names out, so a search can't confirm one.
+  // The company only of a lead this person can open, so a search can't confirm one. The name, phone and email
+  // are the opportunity's own.
   const openLead: string[] = [];
   addOpenLeadClause(openLead, values, user, "l");
   // Fields hidden from this person aren't searched, so a search can't confirm one.
+  const byField = (field: "name" | "company") => !isFieldHidden(user, "leads", field) && `${searchableName(user, `l.${field}`)} ilike $${n}`;
   const onLead = searchClause([
-    ...["name", "email", "company"].filter((field) => !isFieldHidden(user, "leads", field)).map((field) => `${field === "email" ? "l.email" : searchableName(user, `l.${field}`)} ilike $${n}`),
+    `(${[searchClause([byField("company")]), ...openLead].join(" and ")})`,
+    byField("name"),
+    !isFieldHidden(user, "leads", "email") && `l.email ilike $${n}`,
     term.replace(/\D/g, "").length >= 4 && !isFieldHidden(user, "leads", "phone") && `regexp_replace(coalesce(l.phone, ''), '\\D', '', 'g') like '%' || regexp_replace($${n}, '\\D', '', 'g') || '%'`,
   ]);
   const clause = searchClause([
     `$${n}::text is null`, // never true: keeps the term's type known when every searched field is hidden
     !isFieldHidden(user, "opportunities", "title") && `${searchableName(user, "title")} ilike $${n}`,
-    `exists (select 1 from "Lead" l where l.id = "Opportunity"."leadId" and ${[onLead, ...openLead].join(" and ")})`,
+    `exists (select 1 from "Lead" l where l.id = "Opportunity"."leadId" and l."deletedAt" is null and ${onLead})`,
   ]);
   return { sql: where.sql ? `${where.sql} and ${clause}` : `where ${clause}`, values };
 }
@@ -458,7 +526,29 @@ export async function getOpportunityForTenant(user: TenantUser, id: string) {
   const opportunity = await fetchRawOpportunity(user, id);
   if (!opportunity) return null;
   const decorated = (await decorateOpportunities(user, [opportunity]))[0] ?? null;
-  return decorated ? maskOpportunity(user, decorated) : null;
+  if (!decorated) return null;
+  const closed = decorated.lead ? null : await closedLeadOf(user, opportunity.leadId);
+  return { ...maskOpportunity(user, decorated), ...(closed ? { closedLead: { canBeCalled: !!closed.number } } : {}) };
+}
+
+// The lead of an opportunity, for someone who can open the opportunity but not the lead. They learn only that
+// there is one, and whether it has a number the server can dial.
+async function closedLeadOf(user: TenantUser, leadId: string | null): Promise<{ id: string; number: string | null } | null> {
+  if (!leadId || !user.tenantId) return null;
+  return queryOne<{ id: string; number: string | null }>(
+    `select id, case when "phoneReviewReason" is null then nullif(btrim(phone), '') end as number from "Lead" where "tenantId" = $1 and id = $2 and "deletedAt" is null`,
+    [user.tenantId, leadId],
+  );
+}
+
+/**
+ * The lead that click-to-call dials from an opportunity whose lead this person can't open (a role without Leads,
+ * or a colleague's lead). Asks first whether they can open the opportunity.
+ */
+export async function getOpportunityDialLeadForTenant(user: TenantUser, opportunityId: string): Promise<{ id: string; number: string | null } | null> {
+  if (!(await canOpenLinked(user, "OPPORTUNITY", opportunityId))) return null;
+  const opportunity = await fetchRawOpportunity(user, opportunityId);
+  return opportunity ? closedLeadOf(user, opportunity.leadId) : null;
 }
 
 async function createAuditLog(user: TenantUser, action: string, entityId: string, before: unknown, after: unknown, diff: unknown, tx?: TransactionClient) {
@@ -560,12 +650,27 @@ export async function createOpportunityForTenant(user: TenantUser, payload: Reco
   return complete();
 }
 
+/**
+ * "Undo" after a stage change: the same person puts the opportunity back where they took it from a moment ago.
+ * The rules of that stage don't ask again, and the reason it had there comes back with it. Null: not an undo.
+ */
+async function takesBackOwnMove(user: TenantUser, id: string, fromStageId: string, toStageId: string, client: Queryable): Promise<{ reason: string | null } | null> {
+  const last = (await client.query(
+    `select "fromStageId", "toStageId", "changedById", "changedAt" > now() - interval '2 minutes' as recent
+       from "OpportunityStageHistory" where "tenantId" = $1 and "opportunityId" = $2 order by "changedAt" desc, id desc limit 1`, [user.tenantId, id])).rows[0];
+  if (!last?.recent || last.changedById !== user.id || last.fromStageId !== toStageId || last.toStageId !== fromStageId) return null;
+  const had = (await client.query(
+    `select reason from "OpportunityStageHistory" where "tenantId" = $1 and "opportunityId" = $2 and "toStageId" = $3 order by "changedAt" desc, id desc limit 1`, [user.tenantId, id, toStageId])).rows[0];
+  return { reason: had?.reason ?? null };
+}
+
 // What a bulk change of one field asks of an update (lib/server/bulk-field-update.ts); see LeadWriteOptions
 // in leads-postgres.ts. `holdPairs`: a parent dropdown changed without its dependent dropdown is refused
 // when the stored choice wouldn't belong any more (owner's answer 32). `quiet` (admins only, checked by the
 // caller; owner's answer 20): no automation, webhook or connected-app event for this update, the stage-changed
 // ones included; the audit line, the stage history, next-best-actions and report figures are as always.
-export type OpportunityWriteOptions = { holdPairs?: boolean; quiet?: boolean };
+// `stageRules`: a move to another stage has to meet the rules an admin set on it (lib/server/stage-rules.ts).
+export type OpportunityWriteOptions = { holdPairs?: boolean; quiet?: boolean; stageRules?: boolean };
 
 export async function updateOpportunityForTenant(user: TenantUser, id: string, payload: Record<string, unknown>, options: OpportunityWriteOptions = {}) {
   await assertFeatureEnabled(user.tenantId, "opportunityEnabled", { isPlatformAdmin: user.isPlatformAdmin });
@@ -577,6 +682,8 @@ export async function updateOpportunityForTenant(user: TenantUser, id: string, p
   // Only the fields this request sends are written; the later save wins.
   const patch: Array<[string, unknown]> = [];
   if (sanitized.stageId !== undefined) patch.push(['"stageId"', sanitized.stageId]);
+  // A number in the title that this person sees as "[number hidden]" stays when they save the form.
+  if (typeof sanitized.title === "string") sanitized.title = restoreContactsInText(user, existing.title, sanitized.title);
   if (sanitized.title !== undefined) patch.push(["title", sanitized.title]);
   if (sanitized.amount !== undefined) patch.push(["amount", sanitized.amount]);
   if (sanitized.expectedCloseDate !== undefined) patch.push(['"expectedCloseDate"', sanitized.expectedCloseDate]);
@@ -614,9 +721,13 @@ export async function updateOpportunityForTenant(user: TenantUser, id: string, p
     if (updated?.stageId && before.stageId !== updated.stageId) {
       // The reason given when moving to Won or Lost (UI/UX plan §11.4) is kept on the stage history.
       const note = typeof payload.stageChangeNote === "string" && payload.stageChangeNote.trim() ? payload.stageChangeNote.trim().slice(0, 1000) : null;
+      const back = options.stageRules && user.tenantId ? await takesBackOwnMove(user, updated.id, before.stageId, updated.stageId, tx) : null;
+      const stage = options.stageRules && user.tenantId && !back ? await stageWithRules(user.tenantId, updated.stageId, tx) : null;
+      const reason = stage ? await checkStageMove(user, user.tenantId!, stage, updated, { reason: payload.stageChangeReason, note }, tx) : back?.reason ?? null;
       await tx.query(
-        'insert into "OpportunityStageHistory" (id, "tenantId", "opportunityId", "fromStageId", "toStageId", "changedById", notes) values ($1, $2, $3, $4, $5, $6, $7)',
-        [randomUUID(), user.tenantId, updated.id, before.stageId, updated.stageId, user.id, note],
+        'insert into "OpportunityStageHistory" (id, "tenantId", "opportunityId", "fromStageId", "toStageId", "changedById", notes, reason) values ($1, $2, $3, $4, $5, $6, $7, $8)',
+        // Somebody who sent the reason as the note said it once.
+        [randomUUID(), user.tenantId, updated.id, before.stageId, updated.stageId, user.id, reason && note?.toLowerCase() === reason.toLowerCase() ? null : note, reason],
       );
     }
   });
@@ -731,7 +842,7 @@ export async function deleteOpportunitiesForTenant(user: TenantUser, ids: string
 
 export async function getOpportunityHistoryForTenant(user: TenantUser, opportunityId: string) {
   const history = await query<any>(
-    `select id, "tenantId", "opportunityId", "fromStageId", "toStageId", "changedById", "changedAt", notes
+    `select id, "tenantId", "opportunityId", "fromStageId", "toStageId", "changedById", "changedAt", notes, reason
      from "OpportunityStageHistory"
      where "opportunityId" = $1 and ${user.tenantId ? '"tenantId" = $2' : '"tenantId" is null'}
      order by "changedAt" desc`,

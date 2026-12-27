@@ -188,8 +188,8 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
 
   const tombstones = await withReadableHistory(user as any, deletedRows);
 
-  // WhatsApp messages have an entry each; what it shows is read from the message (lead pages only: a chat belongs to a lead).
-  const whatsApp = entityType === "LEAD" ? await loadTimelineMessages(user as never, tenantId, entityId, activityIds) : { canRead: false, byActivity: new Map() as Awaited<ReturnType<typeof loadTimelineMessages>>["byActivity"] };
+  // WhatsApp messages have an entry each; what it shows is read from the message. An opportunity has those sent from it.
+  const whatsApp = await loadTimelineMessages(user as never, tenantId, { type: entityType, id: entityId }, activityIds);
 
   // Client-domain emails (WP-J rows): their nested history and sender, in two fixed queries.
   const commMessages = messages.filter((row) => row.dispatcher === "COMM_SERVICE");
@@ -215,7 +215,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
 
   const callByActivity = new Map(calls.map((row) => [row.activityId, row]));
   const messageByActivity = new Map(messages.map((row) => [row.activityId, row]));
-  // Activities about a lead this person can't open: its number and address stay out of them (closed-numbers.ts).
+  // Activities about a lead whose phone and email this person may not have: both stay out of them (closed-numbers.ts).
   const closed = await aboutClosedLead(user as any, activities);
   const closedIds = new Set(activities.filter((_, index) => closed[index]).map((row) => row.id));
   const auditsByEntity = new Map<string, AuditRowLike[]>();
@@ -252,6 +252,20 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
   for (const row of messages) { row.subject = ctx.clean(row.subject); row.body = ctx.clean(row.body); row.error = ctx.clean(row.error); }
   for (const row of notes.concat(pinnedNotes)) row.content = ctx.clean(row.content);
 
+  /** The other record an activity belongs to. */
+  const recordLinks = (activity: { leadId?: string | null; opportunityId?: string | null }): FeedItem["links"] => {
+    const links: FeedItem["links"] = [];
+    if (activity.leadId && contextLink !== "leadId") {
+      const hidden = ctx.hiddenRecords.has(activity.leadId);
+      links.push({ label: hidden && !ctx.records.has(activity.leadId) ? CANT_OPEN_LEAD : `Lead: ${ctx.records.get(activity.leadId) ?? "open"}`, href: hidden ? null : `/dashboard/leads/${activity.leadId}` });
+    }
+    if (activity.opportunityId && contextLink !== "opportunityId") {
+      const hidden = ctx.hiddenRecords.has(activity.opportunityId);
+      links.push({ label: hidden ? CANT_OPEN_OPPORTUNITY : `Opportunity: ${ctx.records.get(activity.opportunityId) ?? "open"}`, href: hidden ? null : `/dashboard/opportunities/${activity.opportunityId}` });
+    }
+    return links;
+  };
+
   const activityItem = (raw: any, sortAt: string | null): FeedItem => {
     const chatMessage = whatsApp.byActivity.get(raw.id);
     if (chatMessage) {
@@ -259,7 +273,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
       const type = typeById.get(raw.typeId);
       return {
         id: raw.id, kind: "activity", entity: "ACTIVITY", at: iso(chatMessage.occurredAt)!, icon: type?.icon ?? null, color: type?.color ?? null, title: type?.name ?? "WhatsApp",
-        outcome: entry.outcome, excerpt: entry.excerpt, addedBy: entry.by, details: entry.details, links: [], lastModified: null, history: [],
+        outcome: entry.outcome, excerpt: entry.excerpt, addedBy: entry.by, details: entry.details, links: recordLinks(raw), lastModified: null, history: [],
         ...(entry.whatsapp ? { whatsapp: entry.whatsapp } : {}),
       };
     }
@@ -283,15 +297,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
       return resolved && resolved.value !== null ? [{ label: resolved.label, type: resolved.type, value: resolved.value }] : [];
     });
     const sla = activity.slaStatus && activity.slaStatus !== "PENDING" ? statusDisplay("sla", activity.slaStatus).label : null;
-    const links: FeedItem["links"] = [];
-    if (activity.leadId && contextLink !== "leadId") {
-      const hidden = ctx.hiddenRecords.has(activity.leadId);
-      links.push({ label: hidden ? CANT_OPEN_LEAD : `Lead: ${ctx.records.get(activity.leadId) ?? "open"}`, href: hidden ? null : `/dashboard/leads/${activity.leadId}` });
-    }
-    if (activity.opportunityId && contextLink !== "opportunityId") {
-      const hidden = ctx.hiddenRecords.has(activity.opportunityId);
-      links.push({ label: hidden ? CANT_OPEN_OPPORTUNITY : `Opportunity: ${ctx.records.get(activity.opportunityId) ?? "open"}`, href: hidden ? null : `/dashboard/opportunities/${activity.opportunityId}` });
-    }
+    const links = recordLinks(activity);
     return {
       id: activity.id,
       kind: "activity",

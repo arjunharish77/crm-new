@@ -90,7 +90,7 @@ export async function findPrivacyLeadsForContact(user: TenantUser, input: { cont
   applyRecordScopeClause(clauses, values, user as any, "LEAD", 1, "l");
   const [visible, owners, counts] = await Promise.all([
     query<{ id: string }>(`select l.id from "Lead" l where ${clauses.join(" and ")}`, values),
-    query<{ id: string; name: string | null }>(`select id, coalesce(name, email) as name from "User" where "tenantId" = $1 and id = any($2::text[])`, [user.tenantId, people.map((lead) => lead.record.ownerId).filter(Boolean)]),
+    query<{ id: string; name: string | null }>(`select id, coalesce(nullif(btrim(name), ''), 'No name') as name from "User" where "tenantId" = $1 and id = any($2::text[])`, [user.tenantId, people.map((lead) => lead.record.ownerId).filter(Boolean)]),
     query<{ leadId: string; count: number }>(
       `select o."leadId", count(*)::int as count from (
          select "leadId" from "Opportunity" where "tenantId" = $1 and "leadId" = any($2::text[])

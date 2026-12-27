@@ -10,7 +10,7 @@ export async function GET(request: Request) {
     return NextResponse.json(await getAiUsageDashboard(user));
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
-    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("AI Copilot module is disabled for this tenant");
+    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("AI Copilot is not enabled for this workspace");
     return serverError("Failed to fetch AI usage dashboard", error);
   }
 }

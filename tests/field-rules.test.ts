@@ -159,6 +159,13 @@ describe("checkRecordValues", () => {
     expect(checkRecordValues({ fields, next: { course: "MCA" }, current: stored, parentsFromWriteOnly: true })).toEqual({});
     expect(checkRecordValues({ fields, next: { course: "MCA", university: "Amity" }, current: stored, parentsFromWriteOnly: true })).toHaveProperty("course");
   });
+  it("judges a date-time as it is stored, and a date as it was typed", () => {
+    const visit: RuleField = { key: "visit", label: "Visit", type: "DATETIME", rules: { date: "NOT_PAST" } };
+    // 01:00 in India on 28 Dec is still 27 Dec in UTC: the stored moment decides.
+    const seen = checkRecordValues({ fields: [visit], next: { visit: "2026-12-27T19:30:00.000Z" }, raw: { visit: "2020-01-01T01:00" }, current: {}, now: new Date("2026-12-27T10:00:00Z"), timeZone: "Asia/Kolkata" });
+    expect(seen).toEqual({});
+    expect(checkRecordValues({ fields: [{ ...visit, type: "DATE" }], next: { visit: "2026-12-28T00:00:00.000Z" }, raw: { visit: "2020-01-01" }, current: {}, now: new Date("2026-12-27T10:00:00Z"), timeZone: "Asia/Kolkata" })).toHaveProperty("visit");
+  });
   it("does nothing without rules", () => {
     expect(checkRecordValues({ fields: [university, { ...course, dependsOn: null }, { ...roll, rules: null }], next: { course: "MCA", roll: "x" }, current: {} })).toEqual({});
   });

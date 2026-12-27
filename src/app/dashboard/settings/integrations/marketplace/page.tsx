@@ -25,6 +25,7 @@ import { StandardDialog } from "@/components/common/standard-dialog";
 import { formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { useAskText, useConfirm } from "@/components/common/dialogs-provider";
+import { useConfirmDelete } from "@/components/common/used-by-note";
 import { AppDetailDialog, type AppDetailTarget } from "@/components/marketplace/app-detail-dialog";
 import { eventLabel, plainStatus } from "@/lib/display/labels";
 import { humanizeEnum } from "@/lib/display/status";
@@ -237,6 +238,7 @@ function emptyRegisterForm() {
 
 export default function MarketplacePage() {
     const confirm = useConfirm();
+    const confirmDelete = useConfirmDelete();
     const askText = useAskText();
     const marketplaceEnabled = useModuleEnabled("MARKETPLACE");
     const [apps, setApps] = useState<MarketplaceApp[]>([]);
@@ -675,7 +677,7 @@ export default function MarketplacePage() {
     };
 
     const runInstallAction = async (installId: string, action: "approve" | "reject" | "suspend" | "reinstate" | "uninstall") => {
-        if (action === "uninstall" && !(await confirm({ title: "Uninstall this app?", description: "Its credential is deleted, its subscriptions stop and queued deliveries are cancelled. This can't be undone.", confirmLabel: "Uninstall", destructive: true }))) {
+        if (action === "uninstall" && !(await confirmDelete("app", installId, { title: "Uninstall this app?", description: "Its credential is deleted, its subscriptions stop and queued deliveries are cancelled. This can't be undone.", confirmLabel: "Uninstall", destructive: true }))) {
             return;
         }
         setBusyId(installId);

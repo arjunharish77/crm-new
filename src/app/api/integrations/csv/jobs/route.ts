@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser, requireTenantAdmin } from "@/lib/server/auth";
-import { badRequest, serverError, unauthorized, forbidden } from "@/lib/server/http";
+import { serverError, unauthorized, forbidden } from "@/lib/server/http";
+import { readImportBody } from "@/lib/server/import-body";
 import { listImportJobsForTenant, queueImportForTenant } from "@/lib/server/crm";
 
 export async function GET(request: Request) {
@@ -17,8 +18,8 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const user = await requireTenantAdmin(request);
-    const body = await request.json().catch(() => null);
-    if (!body?.module || !Array.isArray(body?.rows)) return badRequest("Module and rows are required");
+    const { body, refused } = await readImportBody(request);
+    if (refused) return refused;
     const job = await queueImportForTenant(user, body);
     return NextResponse.json(job);
   } catch (error) {

@@ -139,148 +139,139 @@ function sortedIds(ids: string[]) {
   return [...new Set(ids)].sort();
 }
 
-async function upsertDedupeMatch(tenantId: string, entityType: EntityType, recordIds: string[], ruleType: RuleType, matchScore: number | null) {
+/** False when this group of records was in the queue already (waiting, merged or dismissed). */
+async function addDedupeMatch(tenantId: string, entityType: EntityType, recordIds: string[], ruleType: RuleType, matchScore: number | null): Promise<boolean> {
   const ids = sortedIds(recordIds);
-  if (ids.length < 2) return;
+  if (ids.length < 2) return false;
   const now = new Date().toISOString();
-  await execute(
+  return Boolean(await queryOne<{ id: string }>(
     `insert into "DedupeMatch" (id, "tenantId", "entityType", "recordIds", "matchedRuleType", "matchScore", status, "createdAt", "updatedAt")
      values ($1, $2, $3, $4, $5, $6, 'PENDING', $7, $7)
-     on conflict ("tenantId", "entityType", "recordIds") do nothing`,
+     on conflict ("tenantId", "entityType", "recordIds") do nothing returning id`,
     [randomUUID(), tenantId, entityType, ids, ruleType, matchScore, now],
-  );
+  ));
 }
 
-// Scans for candidate duplicates using whichever rules are active for this tenant+entityType,
-// and upserts a PENDING DedupeMatch row per newly-found group (idempotent -- re-running the scan
-// doesn't create duplicate queue entries for the same group of records, and never re-opens a
-// group that's already been MERGED or DISMISSED, since the unique constraint on (tenantId,
-// entityType, recordIds) with ON CONFLICT DO NOTHING only ever inserts once per exact id-set).
-export async function runDedupeScanForTenant(user: TenantUser, entityType: EntityType, limit = 500) {
-  if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
-  const rules = await query<{ ruleType: RuleType; threshold: number | null }>(
-    `select "ruleType", threshold from "DedupeMatchRule" where "tenantId" = $1 and "entityType" = $2 and "isActive" = true`,
-    [user.tenantId, entityType],
-  );
+// "Same company" says nothing when the company is a word people type to get past the field.
+const NO_COMPANY = ["na", "n/a", "n.a", "n.a.", "nil", "none", "null", "no", "not applicable", "self", "student", "-", "--", ".", "0", "test"];
+/** Up to here everybody in a group is compared with everybody; in a bigger group only names next to each other in the alphabet. */
+const WHOLE_GROUP = 100;
+const NEIGHBOURS = 10;
+const SCAN_PAGE = 20_000;
+const SCAN_MS = 20_000;
 
-  let found = 0;
+type NameRow = { id: string; group: string; name: string };
 
-  for (const rule of rules) {
-    if (rule.ruleType === "EXACT_EMAIL" && entityType === "LEAD") {
-      const groups = await query<{ ids: string[] }>(
-        `select array_agg(id order by "createdAt" asc) as ids
-         from "Lead"
+/** The names to compare, a page at a time, group by group and then in the order of the alphabet. */
+const NAME_PAGES: Record<"LEAD" | "OPPORTUNITY", string> = {
+  // Leads are compared inside one company, opportunities inside one lead (a form sent twice).
+  LEAD: `select id, name, lower(trim(company)) as "group" from (
+      select id, name, company, count(*) over (partition by lower(trim(company))) as size from "Lead"
+       where "tenantId" = $1 and "mergedIntoId" is null and company is not null and trim(company) <> '' and name is not null and lower(trim(company)) <> all($2::text[])
+    ) l where size > 1 order by lower(trim(company)) collate "C", lower(trim(name)) collate "C", id limit $3 offset $4`,
+  OPPORTUNITY: `select id, title as name, "leadId" as "group" from (
+      select id, title, "leadId", count(*) over (partition by "leadId") as size from "Opportunity"
+       where "tenantId" = $1 and "mergedIntoId" is null and title is not null and not ("leadId" = any($2::text[]))
+    ) o where size > 1 order by "leadId" collate "C", lower(trim(title)) collate "C", id limit $3 offset $4`,
+};
+
+/** Pairs with almost the same name. Gives the server a turn every few milliseconds, so nobody waits for a scan. */
+async function* similarNames(tenantId: string, entityType: "LEAD" | "OPPORTUNITY", threshold: number, until: number, from: number): AsyncGenerator<{ ids: [string, string]; score: number; at: number } | { ids: null; at: number }> {
+  let before: NameRow[] = [];
+  let size = 0;
+  let turn = Date.now();
+  for (let offset = from; ; offset += SCAN_PAGE) {
+    const rows = await query<NameRow>(NAME_PAGES[entityType], [tenantId, entityType === "LEAD" ? NO_COMPANY : [], SCAN_PAGE, offset]);
+    for (const [index, row] of rows.entries()) {
+      if (before[0]?.group !== row.group) { before = []; size = 0; }
+      const near = size < WHOLE_GROUP ? before : before.slice(-NEIGHBOURS);
+      for (const other of near) {
+        // Names this different in length can't be close enough, whatever they say.
+        const lengths = [row.name.trim().length, other.name.trim().length];
+        if (Math.min(...lengths) / Math.max(...lengths, 1) < threshold) continue;
+        const score = textSimilarity(other.name, row.name);
+        if (score >= threshold) yield { ids: [other.id, row.id], score, at: offset + index };
+      }
+      before.push(row);
+      if (before.length > WHOLE_GROUP) before.shift();
+      size++;
+      const now = Date.now();
+      if (now - turn > 15) {
+        // However slow the server is, every scan gets further than the one before.
+        if (now > until && offset + index > from + 2 * WHOLE_GROUP) { yield { ids: null, at: offset + index }; return; }
+        await new Promise((resolve) => setImmediate(resolve));
+        turn = Date.now();
+      }
+    }
+    if (rows.length < SCAN_PAGE) return;
+  }
+}
+
+/** The records that share an exact value, one row per group that isn't in the queue yet. */
+const EXACT_GROUPS: Partial<Record<RuleType, { entityType: EntityType; sql: string }>> = {
+  EXACT_EMAIL: {
+    entityType: "LEAD",
+    sql: `select array_agg(id order by id collate "C") as ids from "Lead"
          where "tenantId" = $1 and "mergedIntoId" is null and email is not null and trim(email) <> ''
-         group by lower(trim(email))
-         having count(*) > 1
-         limit $2`,
-        [user.tenantId, limit],
-      );
-      for (const group of groups) {
-        await upsertDedupeMatch(user.tenantId, entityType, group.ids, "EXACT_EMAIL", 1);
-        found++;
-      }
-    }
-
-    if (rule.ruleType === "EXACT_PHONE" && entityType === "LEAD") {
-      const groups = await query<{ ids: string[] }>(
-        `select array_agg(id order by "createdAt" asc) as ids
-         from "Lead"
+         group by lower(trim(email))`,
+  },
+  EXACT_PHONE: {
+    entityType: "LEAD",
+    sql: `select array_agg(id order by id collate "C") as ids from "Lead"
          where "tenantId" = $1 and "mergedIntoId" is null and phone is not null and "phoneReviewReason" is null and length(regexp_replace(phone, '\\D', '', 'g')) >= 7
-         group by regexp_replace(phone, '\\D', '', 'g')
-         having count(*) > 1
-         limit $2`,
-        [user.tenantId, limit],
-      );
-      for (const group of groups) {
-        await upsertDedupeMatch(user.tenantId, entityType, group.ids, "EXACT_PHONE", 1);
-        found++;
-      }
-    }
-
-    // Case-specific rule (checklist Module 11 item 18): two still-open cases from the same
-    // requester email are flagged as likely duplicates -- e.g. the same customer emailing
-    // twice about the same issue before anyone replied. Scoped to open cases only (a closed
-    // case reopened by a genuinely new issue from a repeat customer isn't a duplicate), so this
-    // never flags a customer's normal history of separate, resolved past cases.
-    if (rule.ruleType === "SAME_REQUESTER_EMAIL_OPEN" && entityType === "CASE") {
-      const groups = await query<{ ids: string[] }>(
-        `select array_agg(c.id order by c."createdAt" asc) as ids
+         group by regexp_replace(phone, '\\D', '', 'g')`,
+  },
+  // Two still-open cases from the same requester email (checklist Module 11 item 18), such as a customer who
+  // wrote twice about one thing. Closed cases are a customer's normal history, so they never count.
+  SAME_REQUESTER_EMAIL_OPEN: {
+    entityType: "CASE",
+    sql: `select array_agg(c.id order by c.id collate "C") as ids
          from "Case" c join "CaseStatus" s on s."tenantId" = c."tenantId" and s.id = c."statusId"
          where c."tenantId" = $1 and c."mergedIntoId" is null and s."isClosedStatus" = false
            and c."requesterEmail" is not null and trim(c."requesterEmail") <> ''
-         group by lower(trim(c."requesterEmail"))
-         having count(*) > 1
-         limit $2`,
-        [user.tenantId, limit],
+         group by lower(trim(c."requesterEmail"))`,
+  },
+};
+
+// Looks for possible duplicates with the match rules that are on, and puts each new group in the queue once: a
+// group that was merged or dismissed never comes back. It stops at `limit` new groups or after 20 seconds;
+// `more` then says that another scan will find the rest, and `next`, given back as `from`, lets it go on where
+// this one stopped instead of reading the same names again. A place in the list, so it says nothing about anybody.
+export async function runDedupeScanForTenant(user: TenantUser, entityType: EntityType, limit = 500, { from = 0, ms = SCAN_MS }: { from?: number; ms?: number } = {}): Promise<{ candidatesFound: number; more: boolean; next?: number }> {
+  if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
+  const tenantId = user.tenantId;
+  const rules = await query<{ ruleType: RuleType; threshold: number | null }>(
+    `select "ruleType", threshold from "DedupeMatchRule" where "tenantId" = $1 and "entityType" = $2 and "isActive" = true`,
+    [tenantId, entityType],
+  );
+  const until = Date.now() + ms;
+  let found = 0;
+
+  for (const rule of rules) {
+    const exact = EXACT_GROUPS[rule.ruleType];
+    if (exact && exact.entityType === entityType) {
+      const groups = await query<{ ids: string[] }>(
+        `select ids from (${exact.sql} having count(*) > 1) g
+         where not exists (select 1 from "DedupeMatch" m where m."tenantId" = $1 and m."entityType" = $2 and m."recordIds" = g.ids) limit $3`,
+        [tenantId, entityType, limit - found + 1],
       );
       for (const group of groups) {
-        await upsertDedupeMatch(user.tenantId, entityType, group.ids, "SAME_REQUESTER_EMAIL_OPEN", 1);
-        found++;
+        if (found >= limit) return { candidatesFound: found, more: true };
+        if (await addDedupeMatch(tenantId, entityType, group.ids, rule.ruleType, 1)) found++;
       }
     }
-
-    if (rule.ruleType === "FUZZY_NAME") {
-      const threshold = rule.threshold ?? DEFAULT_FUZZY_THRESHOLD;
-      if (entityType === "LEAD") {
-        // Bounded on purpose: comparing every lead's name against every other lead's name
-        // tenant-wide is an unbounded O(n^2) scan. Scoping the pairwise comparison to leads
-        // that already share the same normalized company keeps it real and fast, at the
-        // documented cost of never catching a same-person-different-company-spelling
-        // duplicate with no company on either side at all.
-        const rows = await query<{ id: string; name: string; company: string }>(
-          `select id, name, company from "Lead"
-           where "tenantId" = $1 and "mergedIntoId" is null and company is not null and trim(company) <> '' and name is not null
-           order by lower(trim(company))`,
-          [user.tenantId],
-        );
-        const byCompany = new Map<string, Array<{ id: string; name: string }>>();
-        for (const row of rows) {
-          const key = row.company.trim().toLowerCase();
-          if (!byCompany.has(key)) byCompany.set(key, []);
-          byCompany.get(key)!.push({ id: row.id, name: row.name });
-        }
-        for (const group of byCompany.values()) {
-          for (let i = 0; i < group.length; i++) {
-            for (let j = i + 1; j < group.length; j++) {
-              const score = textSimilarity(group[i].name, group[j].name);
-              if (score >= threshold) {
-                await upsertDedupeMatch(user.tenantId, entityType, [group[i].id, group[j].id], "FUZZY_NAME", score);
-                found++;
-              }
-            }
-          }
-        }
-      } else {
-        // For Opportunities, "duplicate" means the same Lead accidentally ended up with two
-        // near-identical open Opportunities (e.g. a double form submission) -- scoped by
-        // leadId, which is naturally bounded (a lead rarely has more than a handful of
-        // opportunities), not a fuzzy scan across the whole tenant.
-        const rows = await query<{ id: string; title: string; leadId: string }>(
-          `select id, title, "leadId" from "Opportunity" where "tenantId" = $1 and "mergedIntoId" is null and title is not null`,
-          [user.tenantId],
-        );
-        const byLead = new Map<string, Array<{ id: string; title: string }>>();
-        for (const row of rows) {
-          if (!byLead.has(row.leadId)) byLead.set(row.leadId, []);
-          byLead.get(row.leadId)!.push({ id: row.id, title: row.title });
-        }
-        for (const group of byLead.values()) {
-          for (let i = 0; i < group.length; i++) {
-            for (let j = i + 1; j < group.length; j++) {
-              const score = textSimilarity(group[i].title, group[j].title);
-              if (score >= threshold) {
-                await upsertDedupeMatch(user.tenantId, entityType, [group[i].id, group[j].id], "FUZZY_NAME", score);
-                found++;
-              }
-            }
-          }
-        }
+    if (rule.ruleType === "FUZZY_NAME" && entityType !== "CASE") {
+      const queued = await query<{ pair: string }>(`select array_to_string("recordIds", ',') as pair from "DedupeMatch" where "tenantId" = $1 and "entityType" = $2 and cardinality("recordIds") = 2`, [tenantId, entityType]);
+      const known = new Set(queued.map((row) => row.pair));
+      for await (const pair of similarNames(tenantId, entityType, rule.threshold ?? DEFAULT_FUZZY_THRESHOLD, until, from)) {
+        if (pair.ids && known.has(sortedIds(pair.ids).join(","))) continue;
+        // The next scan starts a little before this name, so it still meets the ones just above it.
+        if (!pair.ids || found >= limit) return { candidatesFound: found, more: true, next: Math.max(from, pair.at - WHOLE_GROUP) };
+        if (await addDedupeMatch(tenantId, entityType, pair.ids, "FUZZY_NAME", pair.score)) found++;
       }
     }
   }
-
-  return { candidatesFound: found };
+  return { candidatesFound: found, more: false };
 }
 
 /** A record as this person may see it: the hidden fields of its lead, opportunity or case emptied. */

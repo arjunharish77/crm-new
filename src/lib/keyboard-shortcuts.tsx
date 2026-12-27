@@ -58,6 +58,12 @@ export function isTypingContext(target: EventTarget | null): boolean {
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
+// An open window or menu takes the keyboard: a letter there picks an option or does nothing, and must not act on
+// the page behind it ("a" selected every lead behind the Filters panel). The page is locked while one is open.
+const TAKES_KEYS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
+export const isBehindWindow = (event: { target: EventTarget | null }) =>
+    document.body.hasAttribute('data-scroll-locked') || (event.target instanceof Element && event.target.closest(TAKES_KEYS) !== null);
+
 // Gap checklist Module 10's tests bullet -- "keyboard shortcut behavior." Extracted out of the
 // onKeyDown closure below so the "most-recently-registered wins" conflict rule and the
 // WCAG typing-context skip can be unit tested without a DOM/React tree.
@@ -153,7 +159,7 @@ export function KeyboardShortcutsProvider({ children }: { children: React.ReactN
     React.useEffect(() => {
         const onKeyDown = (event: KeyboardEvent) => {
             if (!enabled) return;
-            const typing = isTypingContext(event.target);
+            const typing = isTypingContext(event.target) || isBehindWindow(event);
             // Most-recently-registered shortcut wins on an exact combo collision -- "conflict
             // handling" -- so a page/dialog-scoped shortcut (registered after the global ones,
             // since it mounts later) can override a same-combo global default while it's on

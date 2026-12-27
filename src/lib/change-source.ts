@@ -2,6 +2,7 @@
 // AuditLog.metadata.source, Activity."createdSource"/"updatedSource" and Note."updatedSource", so
 // the Activity and History tabs can say "Automation: Welcome flow" instead of the stand-in user a
 // system write runs under (AuditLog."userId" must be a real user). Client-safe: no server imports.
+import { personName } from "@/lib/person-name";
 
 export type ChangeSourceKind =
   | "USER" | "AUTOMATION" | "JOURNEY" | "CAMPAIGN" | "WEB_FORM" | "IMPORT" | "TELEPHONY"
@@ -158,12 +159,12 @@ export function describeChangeSource(
   options: { isAdmin?: boolean; impersonator?: Person } = {},
 ): ChangeActor {
   if (!source || source.kind === "USER") {
-    const name = person?.name || person?.email || "Unknown user";
-    const impersonator = options.impersonator?.name || options.impersonator?.email;
+    const name = personName(person, "Unknown user");
+    const impersonator = personName(options.impersonator, null);
     return { text: impersonator ? `${impersonator} (as ${name})` : name, href: null, kind: "USER", isPerson: true };
   }
   // The person did it; the app they used is named beside them.
-  if (source.kind === "AI_APP") return { text: `${person?.name || person?.email || "Unknown user"} (with ${source.label || "an AI app"})`, href: null, kind: "AI_APP", isPerson: true };
+  if (source.kind === "AI_APP") return { text: `${personName(person, "Unknown user")} (with ${source.label || "an AI app"})`, href: null, kind: "AI_APP", isPerson: true };
   const href = hrefFor(source);
   const hidden = ADMIN_ONLY_KINDS.has(source.kind) && options.isAdmin === false;
   return { text: sourceText(source), href: hidden ? null : href, kind: source.kind, isPerson: source.kind === "API_KEY" };

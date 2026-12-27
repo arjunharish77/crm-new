@@ -122,7 +122,7 @@ async function captureInboundAttachments(tenantId: string, caseId: string, comme
 // lands somewhere triageable instead of vanishing into a queue-less, owner-less case.
 export async function captureInboundCaseMessage(tenantId: string, input: CaptureInboundInput) {
   if (!(await isModuleEnabledForTenant(tenantId, "SERVICE_DESK"))) {
-    return { status: "REJECTED" as const, reason: "Service Desk module is disabled for this tenant" };
+    return { status: "REJECTED" as const, reason: "Service desk is not enabled for this workspace" };
   }
 
   const inboundAddress = input.toAddress

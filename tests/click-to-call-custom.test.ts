@@ -39,7 +39,7 @@ describe("click-to-call through the custom connector", () => {
     dbMocks.query.mockReset().mockResolvedValue([]);
     dbMocks.queryOne.mockReset();
     dbMocks.execute.mockReset();
-    leadsRepoMocks.getLeadForTenant.mockReset();
+    leadsRepoMocks.getLeadForTenant.mockReset().mockImplementation(async (_user: unknown, id: string) => ({ id }));
     opportunitiesRepoMocks.getOpportunityForTenant.mockReset();
     telephonyWebhookMocks.recordTelephonyCallEvent.mockReset().mockResolvedValue({ id: "log-1" });
     telephonyWebhookMocks.checkTelephonyComplianceForCall.mockReset().mockResolvedValue({ allowed: true });

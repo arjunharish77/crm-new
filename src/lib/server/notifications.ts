@@ -1,3 +1,4 @@
+import { backgroundStep } from "@/lib/server/background-step";
 import { randomUUID } from "crypto";
 import { execute, executeAsSystem, type Queryable } from "@/lib/db/query";
 import { getTenantContext } from "@/lib/db/tenant-context";
@@ -21,6 +22,8 @@ export type NotificationCategory =
   | "CASES"
   | "APPLICATIONS"
   | "NBA"
+  // A target was reached.
+  | "TARGETS"
   // Communications P2 WP-L: bounces, complaints and failures of a user's own emails; low credits.
   | "COMMUNICATIONS"
   | "SECURITY";
@@ -55,7 +58,7 @@ export async function createUserNotification(input: UserNotificationInput, clien
   if (!client && process.env.ENFORCE_TENANT_RLS === "true" && context?.tenantId !== input.tenantId) {
     throw new Error("TENANT_CONTEXT_REQUIRED");
   }
-  await execute(
+  const insert = () => execute(
     `insert into "Notification" (id, "tenantId", "userId", title, message, data, category, "isRead", "createdAt", "readAt")
      select $1, $2, $3, $4, $5, $6, $7, false, $8, null from "User" u
      where ${recipientFilter}
@@ -63,6 +66,8 @@ export async function createUserNotification(input: UserNotificationInput, clien
          or ($9::boolean = false and nullif(current_setting('app.tenant_id', true), '') is null))`,
     [...valuesFor(input), process.env.ENFORCE_TENANT_RLS === "true"], client,
   );
+  if (client) await insert();
+  else await backgroundStep("notification", insert, { category: input.category ?? null });
 }
 
 // Internal CRM platform-alert destination, not an arbitrary system-pool notification writer.

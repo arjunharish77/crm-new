@@ -21,25 +21,35 @@ import { createServer } from "http";
 import { rm } from "fs/promises";
 import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
+import { runWithTenantContext } from "../src/lib/db/tenant-context";
 import { encryptSecretAtRest } from "../src/lib/server/secret-encryption";
 import { plivoV3SignedString } from "../src/lib/server/plivo";
-import { addVoiceBotField, createVoiceBot, updateVoiceBot } from "../src/lib/server/voice-bots";
-import { createCustomFieldForTenant } from "../src/lib/server/admin-modules";
-import { createLeadForTenant } from "../src/lib/repositories/leads-postgres";
+import * as voiceBots from "../src/lib/server/voice-bots";
+import * as adminModules from "../src/lib/server/admin-modules";
+import * as leads from "../src/lib/repositories/leads-postgres";
 import { saveVoiceProviderSettings } from "../src/lib/server/voice-providers";
 import { claimVoiceBotSession, endVoiceBotSession } from "../src/lib/server/voice-bot-sessions";
 import {
-    MAX_ACTIVE_CALLS_PER_WORKSPACE, dispatchVoiceBotCalls, getVoiceBotCallDetail, nextCallingTime, processVoiceBotCall, queueTestPhoneCall, queueVoiceBotCalls,
-    requestVoiceBotTransfer, signedLineAudio,
+    MAX_ACTIVE_CALLS_PER_WORKSPACE, dispatchVoiceBotCalls, getVoiceBotCallDetail as callDetail, nextCallingTime, processVoiceBotCall,
+    queueTestPhoneCall as queueTest, queueVoiceBotCalls as queueCalls, requestVoiceBotTransfer, signedLineAudio,
 } from "../src/lib/server/voice-bot-calls";
 import { resetVoiceBotHealthCache } from "../src/lib/server/voice-bot-service";
 import { resolveLocalStoragePath } from "../src/lib/storage/file-storage";
 import { POST as plivoRoute } from "../src/app/api/integrations/telephony/plivo/[tenantId]/[action]/route";
+import { withTemporaryTenantRole } from "./lib/temporary-tenant-role";
 
 const require = createRequire(import.meta.url);
 const d = require("./db-utils.js");
 const PUBLIC_URL = "https://crm.smoke.invalid";
 const AUTH_TOKEN = "smoke-plivo-token";
+
+// What a signed-in person does runs in their workspace, as the server does it for a request, so the checks also
+// hold with row security on.
+const asRequest = <A extends unknown[], T>(run: (user: any, ...args: A) => Promise<T>) => (user: any, ...args: A) =>
+    runWithTenantContext({ tenantId: user.tenantId, userId: user.id, roleId: null }, () => run(user, ...args));
+const [createVoiceBot, updateVoiceBot, addVoiceBotField] = [asRequest(voiceBots.createVoiceBot), asRequest(voiceBots.updateVoiceBot), asRequest(voiceBots.addVoiceBotField)];
+const [createCustomFieldForTenant, createLeadForTenant] = [asRequest(adminModules.createCustomFieldForTenant), asRequest(leads.createLeadForTenant)];
+const [queueVoiceBotCalls, queueTestPhoneCall, getVoiceBotCallDetail] = [asRequest(queueCalls), asRequest(queueTest), asRequest(callDetail)];
 
 async function main() {
     for (const url of [d.directDatabaseUrl(), d.appDatabaseUrl()]) assert.ok(["localhost", "127.0.0.1"].includes(new URL(url).hostname), "Local database required");
@@ -138,7 +148,7 @@ async function main() {
             // Calling quiet hours (on by default) would hold every call when this runs at night.
             callingQuietHours: { enabled: false },
         }]);
-        await saveVoiceProviderSettings(tenantId, ownerId, { groqKey: "gsk-calls-smoke", googleKey: "AIza-calls-smoke", claudeKey: "sk-ant-calls-smoke" });
+        await runWithTenantContext({ tenantId, userId: ownerId, roleId: null }, () => saveVoiceProviderSettings(tenantId, ownerId, { groqKey: "gsk-calls-smoke", googleKey: "AIza-calls-smoke", claudeKey: "sk-ant-calls-smoke" }));
 
         await createCustomFieldForTenant(owner, { objectType: "LEAD", key: "intake", label: "Intake", type: "TEXT" });
         await createCustomFieldForTenant(owner, { objectType: "LEAD", key: "city", label: "City", type: "TEXT" });
@@ -218,6 +228,11 @@ async function main() {
         await mostCalls(agentId, 0);
         equal(await ringsAtHandOver(), 2, "and with nobody free it rings everyone, as without limits");
         for (const id of [ownerId, agentId]) await mostCalls(id, null);
+        // Somebody whose main team it is counts like one added on the team's page, and is rung once.
+        await q(`update "User" set "teamId" = $2 where id = $1`, [agentId, teamId]);
+        equal(await ringsAtHandOver(), 2, "someone on both of the team's lists is rung once");
+        await q(`delete from "TeamMember" where "teamId" = $1`, [teamId]);
+        equal(await ringsAtHandOver(), 2, "someone whose main team it is gets the call too");
         plivoTransfers.length = 0;
         await q(`delete from "Notification" where "tenantId" = $1`, [tenantId]);
         const transfer = await requestVoiceBotTransfer(sessionId, { reason: "wants to apply", transcript: [{ role: "caller", text: "Mujhe kisi se baat karni hai" }] });
@@ -332,6 +347,6 @@ async function main() {
     console.log(`Voice bot calls smoke: ${checks} checks passed`);
 }
 
-main()
+withTemporaryTenantRole(main)
     .catch((error) => { console.error(error); process.exitCode = 1; })
     .finally(() => process.exit(process.exitCode ?? 0));

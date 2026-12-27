@@ -12,7 +12,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { getRecentRecords } from "@/lib/recent-records";
 
-export type PickableEntity = "lead" | "opportunity" | "user";
+export type PickableEntity = "lead" | "opportunity" | "application" | "user";
 export type PickedRecord = { id: string; label: string; detail?: string };
 
 // A searchable picker for a lead, opportunity or user (UI/UX plan Phase 1, RecordPicker). It
@@ -21,10 +21,12 @@ export type PickedRecord = { id: string; label: string; detail?: string };
 // access as their lists; users are the tenant's user list, filtered as you type.
 
 const PAGE = 20;
+const LIST_PATH = { lead: "/leads", opportunity: "/opportunities", application: "/applications" } as const;
 
 export function toRecord(entity: PickableEntity, item: any): PickedRecord {
     if (entity === "user") return { id: item.id, label: item.name || item.email || "User", detail: item.name ? item.email : undefined };
     if (entity === "opportunity") return { id: item.id, label: item.title || "Opportunity", detail: item.lead?.name || undefined };
+    if (entity === "application") return { id: item.id, label: item.applicationNumber || "Application", detail: [item.applicantName, item.programName].filter(Boolean).join(" · ") || undefined };
     return { id: item.id, label: item.name || item.email || item.company || "Lead", detail: [item.email || item.phone, item.company].filter(Boolean).join(" · ") || undefined };
 }
 
@@ -50,15 +52,15 @@ async function search(entity: PickableEntity, term: string, signal: AbortSignal,
             .slice(0, 50)
             .map((user) => toRecord(entity, user));
     }
-    const params = searchParamsFor(term);
-    const path = entity === "lead" ? "/leads" : "/opportunities";
+    const params = entity === "application" ? new URLSearchParams({ page: "1", limit: String(PAGE), search: term }) : searchParamsFor(term);
+    const path = LIST_PATH[entity];
     return listOf(await apiFetch(`${path}?${params.toString()}`, { signal })).map((item) => toRecord(entity, item));
 }
 
 async function fetchOne(entity: PickableEntity, id: string): Promise<PickedRecord | null> {
     try {
         if (entity === "user") return (await search("user", "", new AbortController().signal)).find((user) => user.id === id) ?? null;
-        const item = await apiFetch(`/${entity === "lead" ? "leads" : "opportunities"}/${id}`);
+        const item = await apiFetch(`${LIST_PATH[entity]}/${id}`);
         return item ? toRecord(entity, item) : null;
     } catch {
         return null;

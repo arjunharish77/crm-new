@@ -12,9 +12,10 @@ const leadsRepoMocks = vi.hoisted(() => ({
   getLeadDialNumberForTenant: vi.fn(),
   createAuditLog: vi.fn().mockResolvedValue(undefined),
 }));
-const opportunitiesRepoMocks = vi.hoisted(() => ({ getOpportunityForTenant: vi.fn() }));
+const opportunitiesRepoMocks = vi.hoisted(() => ({ getOpportunityForTenant: vi.fn(), getOpportunityDialLeadForTenant: vi.fn() }));
 const telephonyWebhookMocks = vi.hoisted(() => ({ recordTelephonyCallEvent: vi.fn(), checkTelephonyComplianceForCall: vi.fn() }));
 const callLogAccessMocks = vi.hoisted(() => ({ getCallDialTargetForUser: vi.fn() }));
+const campaignMocks = vi.hoisted(() => ({ mayTakeCampaignCalls: vi.fn() }));
 
 vi.mock("@/lib/server/phone", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/server/phone")>()), getTenantPhoneCountry: vi.fn(async () => "IN") }));
 vi.mock("@/lib/db/query", () => dbMocks);
@@ -22,6 +23,7 @@ vi.mock("@/lib/repositories/leads-postgres", () => leadsRepoMocks);
 vi.mock("@/lib/repositories/opportunities-postgres", () => opportunitiesRepoMocks);
 vi.mock("@/lib/server/telephony-webhook", () => telephonyWebhookMocks);
 vi.mock("@/lib/server/call-log-access", () => callLogAccessMocks);
+vi.mock("@/lib/server/call-campaigns", () => campaignMocks);
 vi.mock("@/lib/server/module-entitlements", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/server/module-entitlements")>()),
   assertTenantModule: vi.fn(async () => undefined),
@@ -100,6 +102,73 @@ describe("hidden phone numbers: click-to-call by record", () => {
   it("refuses when the record has no number to dial", async () => {
     leadsRepoMocks.getLeadDialNumberForTenant.mockResolvedValue(null);
     await expect(buildClickToCallPayloadForTenant(hiddenUser as any, { leadId: "lead-1", execute: false })).rejects.toThrow("PHONE_NUMBER_REQUIRED");
+  });
+});
+
+describe("click-to-call: only for a record the person may call (27 Dec 2026)", () => {
+  const noLeads = { id: "user-3", tenantId: "tenant-a", role: { permissions: { recordAccess: "ALL", modules: { leads: "none" } } } } as any;
+  const number = "+919876543210";
+  const place = (input: Record<string, unknown>, user: any = noLeads) => buildClickToCallPayloadForTenant(user, { ...input, execute: false });
+  const inCampaign = (...teams: Array<string | null>) => dbMocks.query.mockImplementation(async (sql: string) => (sql.includes('"CallCampaignMember"') ? teams.map((assignedTeamId) => ({ assignedTeamId, id: "lead-1", number })) : []));
+
+  beforeEach(() => {
+    dbMocks.query.mockReset().mockResolvedValue([]);
+    dbMocks.queryOne.mockReset().mockResolvedValue(null);
+    leadsRepoMocks.getLeadForTenant.mockReset().mockResolvedValue({ id: "lead-1", name: "Jane", phone: number });
+    leadsRepoMocks.getLeadDialNumberForTenant.mockReset().mockResolvedValue(number);
+    opportunitiesRepoMocks.getOpportunityForTenant.mockReset().mockResolvedValue(null);
+    opportunitiesRepoMocks.getOpportunityDialLeadForTenant.mockReset().mockResolvedValue(null);
+    telephonyWebhookMocks.checkTelephonyComplianceForCall.mockReset().mockResolvedValue({ allowed: true });
+    callLogAccessMocks.getCallDialTargetForUser.mockReset();
+    campaignMocks.mayTakeCampaignCalls.mockReset().mockResolvedValue(true);
+  });
+
+  it("refuses a lead by its id for a role without Leads, with or without a typed number", async () => {
+    await expect(place({ leadId: "lead-1" })).rejects.toMatchObject({ message: "CALL_RECORD_DENIED", userMessage: "You can't call this record, because you don't have access to it. Ask an admin if you need it." });
+    await expect(place({ leadId: "lead-1", phoneNumber: "9000000001" })).rejects.toThrow("CALL_RECORD_DENIED");
+    expect(telephonyWebhookMocks.checkTelephonyComplianceForCall).not.toHaveBeenCalled();
+  });
+
+  it("refuses a lead outside their record access, and an opportunity they can't open", async () => {
+    leadsRepoMocks.getLeadForTenant.mockResolvedValue(null);
+    await expect(place({ leadId: "lead-1", phoneNumber: "9000000001" }, visibleUser)).rejects.toThrow("CALL_RECORD_DENIED");
+    await expect(place({ opportunityId: "opp-1", phoneNumber: "9000000001" }, visibleUser)).rejects.toThrow("CALL_RECORD_DENIED");
+  });
+
+  it("a number without a record can still be dialled", async () => {
+    await expect(place({ phoneNumber: "9000000001" })).resolves.toMatchObject({ payload: { leadId: null } });
+  });
+
+  it("calls the lead of an opportunity they can open, and no other lead with it", async () => {
+    opportunitiesRepoMocks.getOpportunityForTenant.mockResolvedValue({ id: "opp-1", lead: null });
+    opportunitiesRepoMocks.getOpportunityDialLeadForTenant.mockResolvedValue({ id: "lead-1", number });
+    const placed = await place({ leadId: "lead-1", opportunityId: "opp-1" });
+    expect(dialledNumber()).toBe(number);
+    expect(JSON.stringify(placed)).not.toContain("9876543210");
+    await expect(place({ leadId: "lead-2", opportunityId: "opp-1" })).rejects.toThrow("CALL_RECORD_DENIED");
+  });
+
+  it("calls a lead of a running campaign they take calls for, without telling the number", async () => {
+    inCampaign("team-1");
+    const placed = await place({ leadId: "lead-1" });
+    expect(campaignMocks.mayTakeCampaignCalls).toHaveBeenCalledWith(noLeads, "tenant-a", "team-1");
+    expect(dialledNumber()).toBe(number);
+    expect(placed.payload.leadId).toBe("lead-1");
+    expect(JSON.stringify(placed)).not.toContain("9876543210");
+  });
+
+  it("not when the campaign belongs to another team", async () => {
+    inCampaign("team-1", "team-2");
+    campaignMocks.mayTakeCampaignCalls.mockResolvedValue(false);
+    await expect(place({ leadId: "lead-1" })).rejects.toThrow("CALL_RECORD_DENIED");
+  });
+
+  it("calls back a call they may see, only for the record of that call", async () => {
+    callLogAccessMocks.getCallDialTargetForUser.mockResolvedValue({ number: "+919123456780", leadId: "lead-1", opportunityId: null });
+    await place({ callLogId: "call-9", leadId: "lead-1" });
+    expect(dialledNumber()).toBe("+919123456780");
+    await expect(place({ callLogId: "call-9", leadId: "lead-1", phoneNumber: "9123456780" })).resolves.toMatchObject({ payload: { leadId: "lead-1" } });
+    await expect(place({ callLogId: "call-9", leadId: "lead-2" })).rejects.toThrow("CALL_RECORD_DENIED");
   });
 });
 

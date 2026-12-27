@@ -1,25 +1,31 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
 import { StandardDialog } from '@/components/common/standard-dialog';
-import { FlaskConical, Play, CheckCircle2, XCircle, AlertTriangle, Loader2 } from 'lucide-react';
+import { FlaskConical, Play, CheckCircle2, MinusCircle, XCircle, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { automationStepName, describeAutomationStep } from '@/lib/automation-run-errors';
 import { RecordPicker } from '@/components/common/record-picker';
-import { pickerEntity } from '@/lib/pick-record';
 
 interface TestDialogProps {
     open: boolean;
     onClose: () => void;
     automationId: string;
     automationName: string;
+    /** What starts this automation: the kind of record the window offers first. */
+    startsFrom?: TestEntity;
 }
 
-export function TestWorkflowDialog({ open, onClose, automationId, automationName }: TestDialogProps) {
-    const [entityType, setEntityType] = useState<'LEAD' | 'OPPORTUNITY'>('LEAD');
+type TestEntity = 'LEAD' | 'OPPORTUNITY' | 'APPLICATION';
+const ENTITIES = { LEAD: { label: 'Lead', picker: 'lead' }, OPPORTUNITY: { label: 'Opportunity', picker: 'opportunity' }, APPLICATION: { label: 'Application', picker: 'application' } } as const;
+
+export function TestWorkflowDialog({ open, onClose, automationId, automationName, startsFrom = 'LEAD' }: TestDialogProps) {
+    const [entityType, setEntityType] = useState<TestEntity>(startsFrom);
+    useEffect(() => { setEntityType(startsFrom); setEntityId(''); }, [startsFrom]);
     const [entityId, setEntityId] = useState('');
     const [testing, setTesting] = useState(false);
     const [testResults, setTestResults] = useState<any>(null);
@@ -66,12 +72,12 @@ export function TestWorkflowDialog({ open, onClose, automationId, automationName
             maxWidth="md"
         >
             <p className="mb-3 text-sm text-muted-foreground">
-                Run a test execution without making any actual changes (dry run).
+                See which steps this automation would take for one record. Nothing is changed or sent.
             </p>
 
             <div className="mb-3 space-y-3 rounded-lg border bg-muted/30 p-4">
                 <div className="space-y-2">
-                    <Label>Entity type</Label>
+                    <Label>Kind of record</Label>
                     <Select
                         value={entityType}
                         onValueChange={(value) => {
@@ -80,22 +86,23 @@ export function TestWorkflowDialog({ open, onClose, automationId, automationName
                             setTestResults(null);
                         }}
                     >
-                        <SelectTrigger aria-label="Entity type" className="w-full">
+                        <SelectTrigger aria-label="Kind of record" className="w-full">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
                             <SelectItem value="LEAD">Lead</SelectItem>
                             <SelectItem value="OPPORTUNITY">Opportunity</SelectItem>
+                            {startsFrom === 'APPLICATION' ? <SelectItem value="APPLICATION">Application</SelectItem> : null}
                         </SelectContent>
                     </Select>
                 </div>
                 <div className="space-y-2">
-                    <Label htmlFor="test-workflow-record">{entityType === 'LEAD' ? 'Lead' : 'Opportunity'}</Label>
-                    <RecordPicker key={entityType} id="test-workflow-record" entity={pickerEntity(entityType)} value={entityId || null} onChange={(id) => { setEntityId(id ?? ''); setTestResults(null); }} placeholder="Search for a record" />
+                    <Label htmlFor="test-workflow-record">{ENTITIES[entityType].label}</Label>
+                    <RecordPicker key={entityType} id="test-workflow-record" entity={ENTITIES[entityType].picker} value={entityId || null} onChange={(id) => { setEntityId(id ?? ''); setTestResults(null); }} placeholder="Search for a record" />
                 </div>
                 <Button onClick={runTest} disabled={testing || !entityId} className="w-full">
                     {testing ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
-                    {testing ? 'Running Test…' : 'Run test'}
+                    {testing ? 'Testing…' : 'Run test'}
                 </Button>
             </div>
 
@@ -109,16 +116,16 @@ export function TestWorkflowDialog({ open, onClose, automationId, automationName
 
                     <Alert variant={testResults.success ? 'default' : 'destructive'} className="mb-3">
                         {testResults.success ? <CheckCircle2 className="size-4" /> : <XCircle className="size-4" />}
-                        <AlertTitle>{testResults.success ? 'Test Passed' : 'Test Failed'}</AlertTitle>
+                        <AlertTitle>{testResults.success ? 'Test finished' : 'Test failed'}</AlertTitle>
                         <AlertDescription>
-                            {testResults.error || 'Workflow execution simulation completed successfully.'}
+                            {testResults.error || 'These are the steps it would take for this record.'}
                         </AlertDescription>
                     </Alert>
 
                     {testResults.log && testResults.log.length > 0 && (
-                        <div className="mb-3 overflow-hidden rounded-lg border">
+                        <div className="overflow-hidden rounded-lg border">
                             <div className="border-b bg-muted/50 px-3 py-2">
-                                <span className="text-sm font-semibold">Execution log</span>
+                                <span className="text-sm font-semibold">Steps</span>
                             </div>
                             <div className="max-h-[300px] overflow-y-auto">
                                 {testResults.log.map((entry: any, idx: number) => (
@@ -127,32 +134,19 @@ export function TestWorkflowDialog({ open, onClose, automationId, automationName
                                         className={`flex gap-3 p-3 ${idx < testResults.log.length - 1 ? 'border-b' : ''}`}
                                     >
                                         <div className="mt-0.5">
-                                            {entry.status === 'TEST_SUCCESS' ? (
-                                                <CheckCircle2 className="size-4 text-primary" />
-                                            ) : entry.status === 'UNKNOWN' ? (
-                                                <AlertTriangle className="size-4 text-amber-500" />
-                                            ) : (
-                                                <XCircle className="size-4 text-destructive" />
-                                            )}
+                                            {entry.status === 'FAILED' ? <XCircle className="size-4 text-destructive" />
+                                                : entry.status === 'COMPLETED' ? <CheckCircle2 className="size-4 text-primary" />
+                                                    : <MinusCircle className="size-4 text-muted-foreground" />}
                                         </div>
-                                        <div>
-                                            <div className="text-xs font-semibold text-muted-foreground">{entry.type}</div>
-                                            <div className="text-sm font-medium">{entry.action || entry.node}</div>
-                                            {entry.result !== undefined && (
-                                                <div className="mt-0.5 font-mono text-xs text-muted-foreground">
-                                                    Result: {String(entry.result)}
-                                                </div>
-                                            )}
+                                        <div className="min-w-0">
+                                            <div className="text-sm font-medium">{automationStepName(entry)}</div>
+                                            {describeAutomationStep(entry) ? <div className="mt-0.5 break-words text-xs text-muted-foreground">{describeAutomationStep(entry)}</div> : null}
                                         </div>
                                     </div>
                                 ))}
                             </div>
                         </div>
                     )}
-
-                    <Alert>
-                        <AlertDescription>This was a test run. No actual changes were made to your data.</AlertDescription>
-                    </Alert>
                 </div>
             )}
         </StandardDialog>

@@ -8,6 +8,7 @@ const file: ParsedCsvFile = {
     fileName: "leads.csv",
     headers: ["Name", "Email", "City", "Notes"],
     rows: [{ Name: "Asha", Email: "a@x.io", City: "Pune", Notes: "n" }, { Name: "Ravi", Email: "", City: "", Notes: "" }],
+    lines: [2, 3],
 };
 const preview = { total: 2, wouldCreate: 2, wouldUpdate: 0, wouldSkip: 0, wouldFail: 0, isDestructive: false, sampleErrors: [] };
 const run = (state: WizardState, ...actions: WizardAction[]) => actions.reduce(wizardReducer, state);
@@ -51,7 +52,7 @@ describe("map", () => {
     it("blocks when the data to send is over the request limit", () => {
         const big = "x".repeat(1024);
         const rows = Array.from({ length: Math.ceil(MAX_REQUEST_BYTES / 1024) + 10 }, () => ({ Name: big }));
-        const state = run(initialWizardState("LEAD"), { type: "FIELDS_LOADED", fields }, { type: "FILE_LOADED", file: { fileName: "big.csv", headers: ["Name"], rows } });
+        const state = run(initialWizardState("LEAD"), { type: "FIELDS_LOADED", fields }, { type: "FILE_LOADED", file: { fileName: "big.csv", headers: ["Name"], rows, lines: rows.map((_, index) => index + 2) } });
         expect(stepBlocker(state, "map")).toMatch(/split the file/);
     });
     it("builds the request body from the mapped columns only", () => {

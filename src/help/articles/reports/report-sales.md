@@ -4,7 +4,7 @@ summary: Pipeline, sources, stuck deals, admissions, partners and period compari
 for: Everyone with access to Reports
 order: 30
 screens: /dashboard/reports/standard/[key]
-keywords: pipeline by stage, funnel, win rate, source report, campaign report, stuck deals, admissions funnel, partner performance, cohort, last month
+keywords: lost reasons, why lost, reason won, pipeline by stage, funnel, win rate, source report, campaign report, stuck deals, admissions funnel, partner performance, cohort, last month
 related: reports/read-report, reports/compare, sales/opportunities, reports/report-marketing
 ---
 These reports show how enquiries become opportunities, and how many you win. "Won" and "lost" come from the stages your admin set up.
@@ -45,6 +45,16 @@ Choose a longer period here, such as **Last 90 days**, because new leads need ti
 - **Won share** compares the groups with each other.
 
 Change **Compare by** to Source, Owner, Opportunity type or Partner.
+
+### Why opportunities are won or lost
+
+**What makes students join, and what makes them go elsewhere?** Everyone sees the opportunities they can open.
+
+- **Reasons lost** and **Reasons won** count what people chose when they closed an opportunity, and what those were worth.
+- **Opportunity owners** shows each person's wins, losses and most common reason lost.
+- **Closed without a reason** tells you how complete the answer is. If it is high, ask your team to choose a reason, or your admin to [add reasons to the stage](settings/opportunity-types).
+
+![Why opportunities are won or lost](reports-close-reasons)
 
 ### Admissions funnel
 

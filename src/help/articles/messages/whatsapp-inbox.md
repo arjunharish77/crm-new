@@ -20,7 +20,7 @@ The inbox shows your chats on the left and the open chat on the right. Use it wh
 | List | What is in it |
 |---|---|
 | **Mine** | Chats of your own leads |
-| **My team** | Chats of leads owned by people you manage or may see |
+| **My team** | Chats of leads owned by people you manage or may see, and chats of opportunities you can open |
 | **Waiting for a reply** | The student wrote last, and no person has answered |
 | **Unread** | Messages you have not read |
 | **Not leads yet** | Numbers that are not a lead |
@@ -53,4 +53,4 @@ No. It stays unread for the owner of the lead.
 
 ### Why can't I find Assign?
 
-You need to be allowed to change the lead. Partners can't assign chats.
+You need to be allowed to change the lead. If you know the student only through an opportunity, you can chat, but not give the chat to someone else. Partners can't assign chats.

@@ -90,7 +90,7 @@ vi.mock("@/lib/db/query", () => {
     if (sql.includes('from "CommunicationConsent"')) return [];
     if (sql.includes('from "Case"') && sql.includes('requesterEmail" = $3')) return [];
     if (sql.includes('from "DedupeMatchRule"')) return state.dedupeRules.filter((r) => r.tenantId === params[0] && (!params[1] || r.entityType === params[1]));
-    if (sql.includes('array_agg(c.id order by c."createdAt" asc) as ids')) {
+    if (sql.includes('array_agg(c.id order by')) {
       const openCases = state.cases.filter((c) => {
         const status = state.statuses.find((s) => s.id === c.statusId);
         return !status?.isClosedStatus && c.requesterEmail;
@@ -118,6 +118,10 @@ vi.mock("@/lib/db/query", () => {
     return [];
   });
   const queryOne = vi.fn(async (sql: string, params: any[] = []) => {
+    if (sql.includes('insert into "DedupeMatch"')) {
+      state.dedupeMatches.push({ id: params[0], tenantId: params[1], entityType: params[2], recordIds: params[3], matchedRuleType: params[4], matchScore: params[5], status: "PENDING" });
+      return { id: params[0] };
+    }
     if (sql.includes('select id from "CaseType"')) return { id: "type-1" };
     if (sql.includes('from "CaseStatus" where "tenantId" = $1 and "isDefault" = true')) return state.statuses.find((s) => s.tenantId === params[0] && s.isDefault) ?? null;
     if (sql.includes('from "CasePriority" where "tenantId" = $1 and "isDefault" = true')) return state.priorities.find((p) => p.tenantId === params[0] && p.isDefault) ?? null;
@@ -264,9 +268,6 @@ vi.mock("@/lib/db/query", () => {
     }
     if (sql.includes('insert into "AuditLog"')) {
       state.auditLogs.push({ id: params[0] });
-    }
-    if (sql.includes('insert into "DedupeMatch"')) {
-      state.dedupeMatches.push({ id: params[0], tenantId: params[1], entityType: params[2], recordIds: params[3], matchedRuleType: params[4], matchScore: params[5], status: "PENDING" });
     }
     if (sql.includes('insert into "DedupeMatchRule"')) {
       state.dedupeRules.push({ id: params[0], tenantId: params[1], entityType: params[2], ruleType: params[3], threshold: params[4], isActive: params[5] });

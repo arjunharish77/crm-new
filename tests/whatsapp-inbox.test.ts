@@ -203,7 +203,12 @@ describe("a late answer never replaces a newer one", () => {
   });
 });
 
-describe("who may open a chat stays the lead's rule", () => {
+describe("who may open a chat is one rule", () => {
+  it("every opportunity without the Leads module isn't every chat: the inbox keeps the rule", () => {
+    const seller = { ...reader, role: { permissions: { recordAccess: "ALL", modules: { leads: "none", opportunities: "write" } } } };
+    expect(inboxScopeSql(seller, [TENANT])).toBe(chatScopeSql(seller, [TENANT]));
+    expect(inboxScopeSql(seller, [TENANT])).toContain('from "Opportunity" op');
+  });
   it("for a role that sees every lead the rule is always true, so the inbox leaves it out", () => {
     for (const user of [admin, reader]) {
       const values: unknown[] = [TENANT];
@@ -240,7 +245,8 @@ describe("the list is asked for a page at a time", () => {
     await listInbox(agent, { view: "MINE", after: JSON.stringify(["2026-12-25T10:00:05.123456Z", "chat-9"]), limit: "5" });
     const { sql, params } = listSql();
     expect(sql).toMatch(/c\."lastMessageAt" <= \$\d+::timestamptz and \(c\."lastMessageAt", c\.id\) < \(\$\d+::timestamptz, \$\d+\)/);
-    expect(params.slice(-2)).toEqual(["2026-12-25T10:00:05.123456Z", "chat-9"]);
+    // The last one is the reader, for whether they can open each row's lead.
+    expect(params.slice(-3)).toEqual(["2026-12-25T10:00:05.123456Z", "chat-9", agent.id]);
     expect(sql).toContain("limit 6");
     expect(sql).toContain(`to_char(p.k at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`);
   });

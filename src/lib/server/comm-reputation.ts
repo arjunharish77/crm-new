@@ -195,20 +195,21 @@ function sqlState(error: unknown) {
 // ---------------------------------------------------------------------------------------------
 // 1a. Ingest (incremental, idempotent)
 // ---------------------------------------------------------------------------------------------
-type AcceptedRow = { tenantId: string; id: string; domainId: string | null; senderId: string | null; category: string; acceptedAt: Date; updatedAt: Date };
+type AcceptedRow = { tenantId: string; id: string; domainId: string | null; senderId: string | null; category: string; acceptedAt: Date; updatedAt: Date; exactAt: string };
 
 /** Accepted tenant messages since the cursor (minus the overlap). Returns the number of rows read. */
 export async function ingestAcceptedMessages(options: { batchSize?: number } = {}): Promise<number> {
   const pool = getPool();
   const limit = Math.min(Math.max(options.batchSize ?? REPUTATION_BATCH_DEFAULT, 1), 5_000);
   const cursor = await readCursor(pool, "outbox_accepted");
-  let keyAt = cursor ? new Date(cursor.getTime() - REPUTATION_INGEST_OVERLAP_MS) : new Date(0);
+  // From row to row as text: a Date drops the microseconds, and many rows changed at one moment would be read for ever.
+  let keyAt: Date | string = cursor ? new Date(cursor.getTime() - REPUTATION_INGEST_OVERLAP_MS) : new Date(0);
   let keyId = "";
   let read = 0;
   let maxSeen: Date | null = null;
   for (let batch = 0; batch < MAX_BATCHES; batch += 1) {
-    const rows = (await pool.query<AcceptedRow>(
-      `select o."tenantId", o.id, o."sendingDomainId" as "domainId", o."senderIdentityId" as "senderId", o.category, o."acceptedAt", o."updatedAt"
+    const rows: AcceptedRow[] = (await pool.query<AcceptedRow>(
+      `select o."tenantId", o.id, o."sendingDomainId" as "domainId", o."senderIdentityId" as "senderId", o.category, o."acceptedAt", o."updatedAt", o."updatedAt"::text as "exactAt"
          from "CommunicationOutbox" o
         where o.dispatcher = 'COMM_SERVICE' and o."acceptedAt" is not null
           and (o."updatedAt", o.id) > ($1::timestamptz, $2::text)
@@ -225,9 +226,9 @@ export async function ingestAcceptedMessages(options: { batchSize?: number } = {
       [rows.map(r => r.tenantId), rows.map(r => r.id), rows.map(r => r.domainId), rows.map(r => r.senderId), rows.map(r => r.category), rows.map(r => r.acceptedAt)]);
     read += rows.length;
     const last = rows[rows.length - 1];
-    keyAt = new Date(last.updatedAt);
+    keyAt = last.exactAt;
     keyId = last.id;
-    maxSeen = keyAt;
+    maxSeen = new Date(last.updatedAt);
     if (rows.length < limit) break;
   }
   if (maxSeen) await writeCursor(pool, "outbox_accepted", maxSeen);
@@ -255,13 +256,14 @@ export async function ingestProjectedEvents(options: { batchSize?: number } = {}
   if (!(await inboxReadable(pool))) return null;
   const limit = Math.min(Math.max(options.batchSize ?? REPUTATION_BATCH_DEFAULT, 1), 5_000);
   const cursor = await readCursor(pool, "projection_tenant");
-  let keyAt = cursor ? new Date(cursor.getTime() - REPUTATION_INGEST_OVERLAP_MS) : new Date(0);
+  // From row to row as text: a Date drops the microseconds, and many rows changed at one moment would be read for ever.
+  let keyAt: Date | string = cursor ? new Date(cursor.getTime() - REPUTATION_INGEST_OVERLAP_MS) : new Date(0);
   let keyId = "";
   let read = 0;
   let maxSeen: Date | null = null;
   for (let batch = 0; batch < MAX_BATCHES; batch += 1) {
-    const page = (await pool.query<{ inboxId: string; updatedAt: Date }>(
-      `select p."inboxId", p."updatedAt" from "CommunicationEventProjection" p
+    const page: Array<{ inboxId: string; updatedAt: Date; exactAt: string }> = (await pool.query<{ inboxId: string; updatedAt: Date; exactAt: string }>(
+      `select p."inboxId", p."updatedAt", p."updatedAt"::text as "exactAt" from "CommunicationEventProjection" p
         where p."matchedScope" = 'TENANT' and (p."updatedAt", p."inboxId") > ($1::timestamptz, $2::text)
         order by p."updatedAt", p."inboxId" limit $3`,
       [keyAt, keyId, limit])).rows;
@@ -300,9 +302,9 @@ export async function ingestProjectedEvents(options: { batchSize?: number } = {}
     }
     read += rows.length;
     const last = page[page.length - 1];
-    keyAt = new Date(last.updatedAt);
+    keyAt = last.exactAt;
     keyId = last.inboxId;
-    maxSeen = keyAt;
+    maxSeen = new Date(last.updatedAt);
     if (page.length < limit) break;
   }
   if (maxSeen) await writeCursor(pool, "projection_tenant", maxSeen);

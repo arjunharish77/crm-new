@@ -131,6 +131,15 @@ export function computeBadgeWindow(windowDays: number | null | undefined, asOfDa
   return { start: start.toISOString(), end: asOfDate.toISOString() };
 }
 
+// Pure: the period an award belongs to. A badge with a window counts the last N days, so the start of
+// what it counts moves with every event; the award is stored under a start that stays put instead (days
+// since 1970 in blocks of N), which lets the table's unique key refuse a second award in the same block.
+export function badgeAwardPeriodStart(windowDays: number | null | undefined, asOfDate: Date): string {
+  if (!windowDays) return EPOCH;
+  const block = windowDays * 86_400_000;
+  return new Date(Math.floor(asOfDate.getTime() / block) * block).toISOString();
+}
+
 export async function listUserBadges(user: TenantUser, targetUserId: string) {
   if (!user.tenantId) return [];
   await assertFeatureEnabled(user.tenantId, "gamificationEnabled", { isPlatformAdmin: user.isPlatformAdmin });
@@ -176,16 +185,19 @@ export async function evaluateBadgesForEvent(
   for (const badge of candidates) {
     const criteria = badge.criteriaRules as BadgeCriteria;
     const { start, end } = computeBadgeWindow(criteria.windowDays, asOfDate);
+    const periodStart = badgeAwardPeriodStart(criteria.windowDays, asOfDate);
 
+    // Once per window: not again until the window no longer reaches back to the last award.
     const existingAward = await queryOne<any>(
       `select id
        from "UserBadge"
-       where "tenantId" = $1 and "userId" = $2 and "badgeId" = $3 and "sourcePeriodStart" = $4
+       where "tenantId" = $1 and "userId" = $2 and "badgeId" = $3
+         and ("sourcePeriodStart" = $4 or ($5::boolean and "earnedAt" > $6::timestamptz))
        limit 1`,
-      [user.tenantId, targetUserId, badge.id, start],
+      [user.tenantId, targetUserId, badge.id, periodStart, !!criteria.windowDays, start],
       options.client,
     );
-    if (existingAward) continue; // already earned this window — never double-award
+    if (existingAward) continue;
 
     const countRow = await queryOne<any>(
       `select count(*)::int as count
@@ -201,6 +213,7 @@ export async function evaluateBadgesForEvent(
         `insert into "UserBadge"
           (id, "tenantId", "userId", "badgeId", "earnedAt", "sourcePeriodStart", "sourcePeriodEnd")
          values ($1, $2, $3, $4, $5, $6, $7)
+         on conflict ("tenantId", "userId", "badgeId", "sourcePeriodStart") do nothing
          returning id, "tenantId", "userId", "badgeId", "earnedAt", "sourcePeriodStart", "sourcePeriodEnd"`,
         [
           randomUUID(),
@@ -208,12 +221,12 @@ export async function evaluateBadgesForEvent(
           targetUserId,
           badge.id,
           asOfDate.toISOString(),
-          start,
+          periodStart,
           criteria.windowDays ? end : null,
         ],
         options.client,
       );
-      if (!award) throw new Error("USER_BADGE_INSERT_FAILED");
+      if (!award) continue; // another event gave it at the same moment
       await createAuditLog(user as any, "CREATE", "USER_BADGE", award.id, null, award, null, options.client);
       newlyEarned.push({ ...award, badge });
     }

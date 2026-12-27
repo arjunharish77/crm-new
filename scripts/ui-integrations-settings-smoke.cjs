@@ -13,6 +13,7 @@ async function main(){
    if(!['/api/integrations/','/api/settings/integrations/','/api/communications/','/api/marketplace/'].some(prefix=>key.startsWith(prefix)))return r.continue();
    if(r.request().method()!=='GET'){mutations++;return r.abort()}
    let data=[];let status=200;
+   if(key==='/api/communications/blocked-numbers')data={rows:[],next:null,total:0};
    if(key==='/api/integrations/telephony'){data={config:{}};if(failTelephony)status=503}
    if(key==='/api/integrations/inbound/settings')data={currentSecret:'fixture-secret',previousSecret:null};
    if(key==='/api/settings/integrations/health')data={checks:[],checkedAt:'2026-09-11T00:00:00Z'};

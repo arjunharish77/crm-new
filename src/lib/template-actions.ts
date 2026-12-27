@@ -81,6 +81,15 @@ export function deniedTypeIds(user: UserLike, module: "opportunities" | "activit
     return [...scopes].filter((scope) => templateActionSetting(user, scope, action) === false).map((scope) => scope.slice(prefix.length));
 }
 
+/**
+ * The types a person's screens may name: those whose records they may see, and those they may add records of
+ * (27 Dec 2026). No screen shows a record of another type, so nothing needs its name.
+ */
+export function nameableTypes<T extends { id: string }>(user: UserLike, module: "opportunities" | "activities", types: readonly T[]): T[] {
+    const hidden = new Set(deniedTypeIds(user, module, "view").filter((id) => !templateAllows(user, module, "create", id)));
+    return hidden.size ? types.filter((type) => !hidden.has(type.id)) : [...types];
+}
+
 const VERB: Record<TemplateAction, string> = { view: "seeing", create: "creating", edit: "changing", delete: "deleting", import: "importing", export: "exporting" };
 const NOUN: Record<TemplateRecordModule, string> = { leads: "leads", opportunities: "opportunities", activities: "activities" };
 

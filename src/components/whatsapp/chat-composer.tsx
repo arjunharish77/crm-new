@@ -52,11 +52,14 @@ async function sendTemplateFiles(chatId: string, message: Record<string, unknown
  * Sends one message after another, in the order they were written. A message that failed keeps its key,
  * so sending the same words again can't deliver them twice when only the answer was lost.
  */
-function useSend(chatId: string) {
+function useSend({ id: chatId, leadId, opportunityId }: ChatPage["chat"]) {
+    // For someone who can't open the lead, the opportunity their chat stands for.
+    const sentFrom = useChatOpportunity(leadId) ?? opportunityId ?? null;
     const [waiting, setWaiting] = useState(0);
     const queue = useRef<Promise<unknown>>(Promise.resolve());
     const failedKeys = useRef(new Map<string, string>());
-    const send = (message: Record<string, unknown>, file: File | null = null, uploads: Record<string, File> = {}): Promise<boolean> => {
+    const send = (written: Record<string, unknown>, file: File | null = null, uploads: Record<string, File> = {}): Promise<boolean> => {
+        const message = sentFrom ? { ...written, sentFrom } : written;
         const chosen = Object.entries(uploads);
         const content = JSON.stringify(file ? { ...message, file: [file.name, file.size, file.lastModified] } : chosen.length ? { ...message, files: chosen.map(([blank, item]) => [blank, item.name, item.size, item.lastModified]) } : message);
         const idempotencyKey = failedKeys.current.get(content) ?? newKey();
@@ -97,7 +100,7 @@ export function ChatComposer({ page, replyTo, onPending, onDone }: {
     const [recording, setRecording] = useState(false);
     const box = useRef<HTMLTextAreaElement>(null);
     const picker = useRef<HTMLInputElement>(null);
-    const { send } = useSend(chatId);
+    const { send } = useSend(page.chat);
     const write = (value: string) => { setText(value); if (value) drafts.set(chatId, value); else drafts.delete(chatId); };
     useEffect(() => { if (replyTo) box.current?.focus(); }, [replyTo]);
 
@@ -197,7 +200,7 @@ function TemplatePicker({ page, onBack, onDone }: { page: ChatPage; onBack: () =
     const [typed, setTyped] = useState<Record<string, string>>({});
     // A file the person chose for a heading in place of the default one (only where the admin allows it).
     const [files, setFiles] = useState<Record<string, File>>({});
-    const { sending, send } = useSend(chat.id);
+    const { sending, send } = useSend(chat);
     const numberId = chat.number.id, leadId = chat.leadId;
     // The opportunity the chat was opened from (its own page), until the sender chooses another (W13).
     const openedFrom = useChatOpportunity(leadId);
@@ -262,7 +265,7 @@ function TemplatePicker({ page, onBack, onDone }: { page: ChatPage; onBack: () =
                             return (
                                 <div key={field.key} className="space-y-0.5">
                                     <p className="text-sm font-medium">{label}</p>
-                                    <p className="flex min-w-0 items-start gap-1.5 rounded-md bg-muted px-2 py-1 text-sm"><Lock className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden /><span className="min-w-0 break-words">{fixedWords(field.kind, values[field.key]) || "Nothing for this lead"}</span></p>
+                                    <p className="flex min-w-0 items-start gap-1.5 rounded-md bg-muted px-2 py-1 text-sm"><Lock className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden /><span className="min-w-0 break-words">{fixedWords(field.kind, values[field.key]) || "Nothing here"}</span></p>
                                     <p className="text-xs text-muted-foreground">{blank.masked ? "Hidden from you. The customer gets the real value." : "Set by your admin."}</p>
                                 </div>
                             );
@@ -310,9 +313,9 @@ function TemplatePicker({ page, onBack, onDone }: { page: ChatPage; onBack: () =
                             </div>
                         );
                     })}
-                    {stuck.length && !mustChoose ? <p role="alert" className="text-sm text-status-warning-foreground">This lead has nothing in a field this template uses. Ask a workspace admin to add a text for that case.</p> : null}
+                    {stuck.length && !mustChoose ? <p role="alert" className="text-sm text-status-warning-foreground">A field this template uses is empty. Ask a workspace admin to add a text for that case.</p> : null}
                 </div>
-                <div className="border-t p-3"><Button type="submit" className="w-full" disabled={sending || missing.length > 0 || mustChoose}>{sending ? "Sending…" : mustChoose ? "Choose the opportunity to send" : stuck.length ? "This template can't be sent to this lead" : missing.length ? "Fill in every blank to send" : "Send template"}</Button></div>
+                <div className="border-t p-3"><Button type="submit" className="w-full" disabled={sending || missing.length > 0 || mustChoose}>{sending ? "Sending…" : mustChoose ? "Choose the opportunity to send" : stuck.length ? "This template can't be sent here" : missing.length ? "Fill in every blank to send" : "Send template"}</Button></div>
             </form>
         );
     }

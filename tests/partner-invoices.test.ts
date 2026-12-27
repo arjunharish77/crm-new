@@ -8,6 +8,7 @@ const { queryOneMock, queryMock } = vi.hoisted(() => ({
 vi.mock("@/lib/db/query", () => ({
   query: queryMock,
   queryOne: queryOneMock,
+  queryOneAsSystem: queryOneMock,
 }));
 vi.mock("@/lib/server/crm", () => ({
   createAuditLog: vi.fn(async () => null),
@@ -147,6 +148,44 @@ describe("cancelAndReissuePartnerInvoice — entitlement gating ordering", () =>
     // The concrete regression this guards against: no cancellation UPDATE should ever
     // be issued for a disabled tenant, not even a since-reverted one.
     expect(queryOneMock.mock.calls.some((call) => String(call[0]).includes('set "status" = \'CANCELLED\''))).toBe(false);
+  });
+});
+
+describe("listPartnerInvoiceHistoryForPayout", () => {
+  it("answers only while the workspace has Payouts on", async () => {
+    const { listPartnerInvoiceHistoryForPayout } = await import("@/lib/server/partner-invoices");
+    let status = "DISABLED";
+    queryOneMock.mockReset().mockImplementation(async (sql: string) => (String(sql).includes('from "TenantModuleEntitlement"') ? { status } : null));
+    queryMock.mockReset().mockResolvedValue([{ id: "invoice-1" }]);
+    const admin = { id: "admin-1", tenantId: "tenant-1", isTenantAdmin: true };
+    await expect(listPartnerInvoiceHistoryForPayout(admin, "payout-1")).rejects.toThrow("FEATURE_DISABLED");
+    expect(queryMock.mock.calls.some(([sql]) => String(sql).includes('from "PartnerInvoice"'))).toBe(false);
+    status = "ENABLED";
+    await expect(listPartnerInvoiceHistoryForPayout(admin, "payout-1")).resolves.toEqual([{ id: "invoice-1" }]);
+  });
+});
+
+describe("the download link of an invoice", () => {
+  it("works without signing in, and stops working when Payouts is switched off (27 Dec 2026)", async () => {
+    vi.stubEnv("FILE_DOWNLOAD_SIGNING_SECRET", "a-secret-for-this-test-only");
+    const { getPartnerInvoiceDownloadByToken } = await import("@/lib/server/partner-invoices");
+    const { generateSignedDownloadToken } = await import("@/lib/server/signed-urls");
+    const { readPrivateFile } = await import("@/lib/storage/file-storage");
+    const { getTenantContext } = await import("@/lib/db/tenant-context");
+    let status = "ENABLED";
+    queryOneMock.mockReset().mockImplementation(async (sql: string) => {
+      if (String(sql).includes('from "TenantModuleEntitlement"')) return { status };
+      if (String(sql).includes('from "PartnerInvoice"')) return { id: "invoice-1", tenantId: "tenant-1", partnerId: null, invoiceNumber: "INV-1", pdfStoragePath: "invoice-1.pdf" };
+      return null;
+    });
+    const readIn: unknown[] = [];
+    vi.mocked(readPrivateFile).mockReset().mockImplementation(async () => { readIn.push(getTenantContext()?.tenantId); return Buffer.from("pdf"); });
+    const { token } = generateSignedDownloadToken("partner-invoice", "invoice-1", 3600);
+    await expect(getPartnerInvoiceDownloadByToken("invoice-1", token)).resolves.toMatchObject({ filename: "Invoice-INV-1.pdf" });
+    status = "DISABLED";
+    await expect(getPartnerInvoiceDownloadByToken("invoice-1", token)).rejects.toThrow("FEATURE_DISABLED:payoutsEnabled");
+    expect(readIn).toEqual(["tenant-1"]); // Read once, as that workspace.
+    vi.unstubAllEnvs();
   });
 });
 

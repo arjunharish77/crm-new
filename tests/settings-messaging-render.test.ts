@@ -35,12 +35,12 @@ describe("first paint", () => {
   });
 
   // Owner, 25 Dec 2026: with chat off the page lost three tabs without a word, and read as if they were gone.
-  it("WhatsApp: the same five tabs with chat on or off; off, it says what is missing and where to ask for it", () => {
+  it("WhatsApp: the same six tabs with chat on or off; off, it says what is missing and where to ask for it", () => {
     const on = render(WhatsAppSettingsPage);
-    expect([...on.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((match) => match[1])).toEqual(["Accounts and numbers", "Templates", "Chat rules", "Connection log", "Campaign provider"]);
+    expect([...on.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((match) => match[1])).toEqual(["Accounts and numbers", "Templates", "Chat rules", "Connection log", "Blocked numbers", "Campaign provider"]);
     session.user = admin({ COMMUNICATIONS_WHATSAPP: "DISABLED" });
     const off = render(WhatsAppSettingsPage);
-    expect([...off.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((match) => match[1])).toEqual(["Accounts and numbers", "Templates", "Chat rules", "Connection log", "Campaign provider"]);
+    expect([...off.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((match) => match[1])).toEqual(["Accounts and numbers", "Templates", "Chat rules", "Connection log", "Blocked numbers", "Campaign provider"]);
     expect(off).toContain("Connect your WhatsApp Business account");
     expect(off).toContain("ask Unnatify support to turn it on");
     expect(off).not.toContain("Switch it on");
@@ -49,9 +49,9 @@ describe("first paint", () => {
     expect(off).not.toContain("Connect an account");
   });
 
-  it("SMS has Provider and Templates; Sending limits and Snippets keep one title each", () => {
+  it("SMS has Provider, Templates and Blocked numbers; Sending limits and Snippets keep one title each", () => {
     const sms = render(SmsSettingsPage);
-    expect([...sms.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((match) => match[1])).toEqual(["Provider", "Templates"]);
+    expect([...sms.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((match) => match[1])).toEqual(["Provider", "Templates", "Blocked numbers"]);
     expect(render(SendingLimitsPage)).toContain(">Sending limits</h1>");
     expect(render(MessageSnippetsPage)).toContain(">Snippets</h1>");
     session.user = admin({ MARKETING: "DISABLED" });

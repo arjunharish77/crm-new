@@ -206,9 +206,10 @@ async function main() {
     const recent = (await open(asAdmin, `from=${day(10).toISOString().slice(0, 10)}&to=${day(-1).toISOString().slice(0, 10)}`))!;
     check(recent.figures[0].value === (await expected(null)).n && recent.charts[0].rows.reduce((sum, row) => sum + Number(row.values.m0), 0) < 6, "dates narrow what goes by dates, and leave what is about now");
 
-    // A lead that isn't theirs is not named, nor what it says.
+    // A lead they can't open: their own deal on it gives its name, and nothing else of it, nor a link to it.
     const repSees = JSON.stringify([await open(asRep), await show(asRep, saved.id, JSON.stringify({ p: "f", i: 0 }))]);
-    check(repSees.includes("A lead you can't open") && !/Zorb|98111000/.test(repSees), "a colleague's lead isn't named");
+    check(repSees.includes("Zorbina Kapoor"), "a lead known through their own deal is named");
+    check(!repSees.includes(closedLead) && !/Zorbsource|98111000|zorbina@/.test(repSees), "but not linked, nor is anything else of it shown");
     check(/Zorbina/.test(JSON.stringify(await show(asAdmin, saved.id, JSON.stringify({ p: "t", i: 0, g: [rep.id] })))), "the admin does see its name");
 
     // Hidden fields: the parts that need them go, and say so; nothing gives the value away.

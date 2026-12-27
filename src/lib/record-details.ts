@@ -40,6 +40,8 @@ export const RECORD_DETAIL_FIELDS: Record<RecordDetailsObject, RecordDetailField
     { key: "createdAt", label: "Created" },
     { key: "stage", label: "Stage" },
     { key: "owner", label: "Owner" },
+    { key: "email", label: "Email" },
+    { key: "phone", label: "Phone" },
     { key: "tags", label: "Tags" },
     { key: "updatedAt", label: "Updated" },
   ],

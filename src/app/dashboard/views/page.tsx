@@ -13,6 +13,7 @@ import { PAGE_WIDE } from "@/components/layout/page-width";
 import { ListToolbar } from "@/components/common/list-toolbar";
 import { StatusBadge } from "@/components/common/status-badge";
 import { LeadStatusBadge } from "@/components/leads/lead-status";
+import { endOfWorkspaceToday, taskDueSegment } from "@/components/tasks/task-overdue";
 import { cardPillColumn, filterSummary, viewCellKind } from "@/components/views/view-display";
 import { formatMoney } from "@/lib/display/format";
 import { humanizeEnum } from "@/lib/display/status";
@@ -33,6 +34,7 @@ import { NEW_TAB, SaveViewDialog } from "@/components/views/save-view-dialog";
 import { fieldLabel, getSmartViewFields, isSmartViewModule, isSmartViewModuleEnabled, smartViewModuleDisabledReason, smartViewModuleLabel, type CaseViewOptions, type SmartViewReferenceOptions } from "@/components/views/smart-view-fields";
 import { useSmartViewFeatures } from "@/components/views/use-smart-view-features";
 import { ViewTabStrip } from "@/components/views/view-tab-strip";
+import { defaultViewId } from "@/components/views/view-tabs";
 import { applySmartViewFilters } from "@/components/views/smart-view-filtering";
 import { SERVER_FILTERED_PATHS, serverListUrl, serverSortKey, toServerQuery, type ServerGroup } from "@/components/views/smart-view-server-query";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
@@ -42,6 +44,7 @@ import { viewRecordHref, viewRecordLabel, ViewRowActionsMenu } from "@/component
 import { apiFetch } from "@/lib/api";
 import { CLOSED_LEAD, CLOSED_OPPORTUNITY } from "@/lib/closed-links";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
+import { stageTime } from "@/lib/stage-rules";
 import { fetchCached } from "@/lib/views-metadata-cache";
 import { cn } from "@/lib/utils";
 import { FilterConfig } from "@/types/filters";
@@ -52,6 +55,8 @@ import { toast } from "sonner";
 import { getFavoriteRecords, isFavoriteRecord, recordRecentView, toggleFavoriteRecord } from "@/lib/recent-records";
 import { useAskText, useConfirm } from "@/components/common/dialogs-provider";
 import { useArchiveActions } from "@/hooks/use-archive-actions";
+import { UsedByList } from "@/components/common/used-by-note";
+import { usedByLines, type UsedBy } from "@/lib/used-by";
 import { ArchivedItemsSection } from "@/components/common/archived-items-section";
 
 type ViewRecord = {
@@ -86,21 +91,6 @@ type CurrentUser = {
     isPlatformAdmin?: boolean;
     role?: string | { name: string; permissions?: any } | null;
 };
-
-// Round-2 plan wave 3 (C9): "Set as default" is applied when Views opens -- the view set as
-// default for this person's persona, else the general default, else the first view as before.
-function viewPersona(user: CurrentUser | null): NonNullable<ViewRecord["defaultPersona"]> {
-    const permissions = user?.role && typeof user.role === "object" ? user.role.permissions : null;
-    if (permissions?.isPartnerRole) return "PARTNER";
-    if (user?.isTenantAdmin || user?.isPlatformAdmin) return "ADMIN";
-    if (permissions?.recordAccess === "TEAM") return "MANAGER";
-    return "REP";
-}
-
-function defaultViewId(views: ViewRecord[], user: CurrentUser | null) {
-    const persona = viewPersona(user);
-    return (views.find((view) => view.isDefault && view.defaultPersona === persona) ?? views.find((view) => view.isDefault && !view.defaultPersona) ?? views[0])?.id ?? null;
-}
 
 // Quick actions mutate Lead/Opportunity/Activity/Task records -- gate them by the same
 // module write-permission levels the Role admin UI already exposes (leads/opportunities/
@@ -394,7 +384,7 @@ export default function ViewsPage() {
             .then((response) => {
                 if (cancelled) return;
                 const data = Array.isArray(response?.data) ? response.data : [];
-                setServerRows(data.map((record: any) => decorateRecord(activeTab.module, record, currentUser)));
+                setServerRows(decorateRecords(activeTab.module, data, currentUser));
                 setServerTotal(Number(response?.meta?.total ?? data.length));
             })
             .catch((error: any) => {
@@ -452,6 +442,9 @@ export default function ViewsPage() {
     const [deletedToken, setDeletedToken] = useState(0);
     const { archive: archiveView } = useArchiveActions({ basePath: "/saved-views", archiveKind: "saved-view", noun: "view", onChange: () => { fetchViews(); setDeletedToken((token) => token + 1); } });
     const deleteView = async (view: ViewRecord) => {
+        // Asks only when something reads the view; otherwise Undo in the toast is enough.
+        const uses = (await apiFetch<{ uses: UsedBy }>(`/saved-views/${view.id}/used-by`).catch(() => null))?.uses ?? [];
+        if (usedByLines(uses).length && !(await confirm({ title: `Delete ${view.name}?`, body: <UsedByList uses={uses} advice="Give these another view first. They can't read this one once it's deleted." />, confirmLabel: "Delete", destructive: true }))) return;
         await archiveView({ id: view.id, name: view.name });
     };
 
@@ -988,11 +981,11 @@ async function fetchRecordsForTab(tab: SmartViewTab, currentUser: CurrentUser | 
     if (paged) {
         const { records: loaded, total } = await fetchAllPages(paged);
         const records = tab.module === "CASES" ? await nameCases(loaded, canListUsers) : loaded;
-        return { records: records.map((record: any) => decorateRecord(tab.module, record, currentUser)), coverage: { checked: records.length, total } };
+        return { records: decorateRecords(tab.module, records, currentUser), coverage: { checked: records.length, total } };
     }
     const response = await fetchModuleData(tab.module);
     const records = Array.isArray(response) ? response : Array.isArray(response?.data) ? response.data : [];
-    return { records: records.map((record: any) => decorateRecord(tab.module, record, currentUser)), coverage: { checked: records.length, total: records.length } };
+    return { records: decorateRecords(tab.module, records, currentUser), coverage: { checked: records.length, total: records.length } };
 }
 
 // Browser-filtered tabs load these page by page (up to ROW_CAP, saying how much was checked).
@@ -1032,15 +1025,21 @@ async function fetchModuleData(module: SmartViewModule) {
     return [];
 }
 
-function decorateRecord(module: SmartViewModule, record: any, currentUser: CurrentUser | null) {
+function decorateRecords(module: SmartViewModule, records: any[], currentUser: CurrentUser | null) {
+    const endOfToday = endOfWorkspaceToday();
+    return records.map((record) => decorateRecord(module, record, currentUser, endOfToday));
+}
+
+function decorateRecord(module: SmartViewModule, record: any, currentUser: CurrentUser | null, endOfToday: Date) {
     const ownerId = record.ownerId ?? record.owner?.id ?? record.partner?.userId ?? null;
     const ownerSegment = ownerId && currentUser?.id && ownerId === currentUser.id ? "CURRENT_USER" : "OTHER";
     const teamSegment = record.teamId && currentUser?.teamId && record.teamId === currentUser.teamId ? "CURRENT_TEAM" : "OTHER";
     if (module === "TASKS") {
-        return { ...record, due: dueSegment(record), ownerSegment, teamSegment, ownerName: record.owner?.name || record.owner?.email || "Unknown user" };
+        return { ...record, due: taskDueSegment(record, new Date(), endOfToday), ownerSegment, teamSegment, ownerName: record.owner?.name || record.owner?.email || "Unknown user" };
     }
     if (module === "OPPORTUNITIES") {
-        return { ...record, ownerSegment, teamSegment, stageName: record.stage?.name || "Unknown stage", leadName: record.lead?.name || record.lead?.email || "Unknown lead" };
+        const time = record.stage?.isClosed ? null : stageTime(record.stageSince, record.stage?.rules?.days);
+        return { ...record, ownerSegment, teamSegment, stageOverdue: time?.over ? "YES" : "NO", stageName: record.stage?.name || "Unknown stage", leadName: record.leadName || (record.leadNameHidden ? null : record.email || "Unknown lead") };
     }
     if (module === "ACTIVITIES") {
         return {
@@ -1048,7 +1047,7 @@ function decorateRecord(module: SmartViewModule, record: any, currentUser: Curre
             ownerSegment,
             teamSegment,
             activityTypeName: record.type?.name || "Unknown activity type",
-            leadName: record.lead?.name || record.lead?.email || (record.leadClosed ? CLOSED_LEAD : "Unknown lead"),
+            leadName: record.lead?.name || record.lead?.email || record.leadName || (record.leadClosed ? CLOSED_LEAD : "Unknown lead"),
             opportunityTitle: record.opportunity?.title || (record.opportunityClosed ? CLOSED_OPPORTUNITY : "Unknown opportunity"),
             creatorName: record.user?.name || record.user?.email || "Unknown user",
         };
@@ -1058,7 +1057,7 @@ function decorateRecord(module: SmartViewModule, record: any, currentUser: Curre
         return { ...record, ownerSegment, caseState: record.closedAt ? "CLOSED" : "OPEN", isOverdue: overdue };
     }
     if (module === "APPLICATIONS") {
-        return { ...record, ownerSegment, owner: record.ownerId ? { id: record.ownerId, name: record.ownerName } : null };
+        return { ...record, ownerSegment, applicantName: record.applicantName ?? (record.leadClosed ? CLOSED_LEAD : null), owner: record.ownerId ? { id: record.ownerId, name: record.ownerName } : null };
     }
     if (module === "PARTNERS") {
         return {
@@ -1087,20 +1086,6 @@ function decorateRecord(module: SmartViewModule, record: any, currentUser: Curre
         teamSegment,
         activitySegment: lastActivityAt ? "TOUCHED" : "UNTOUCHED",
     };
-}
-
-function dueSegment(record: any) {
-    const status = String(record.status ?? "").toUpperCase();
-    if (status === "COMPLETED") return "completed";
-    if (!record.dueAt) return "";
-    const due = new Date(record.dueAt).getTime();
-    const now = Date.now();
-    if (Number.isNaN(due)) return "";
-    if (due < now) return "overdue";
-    const today = new Date();
-    const end = new Date(today);
-    end.setHours(23, 59, 59, 999);
-    return due <= end.getTime() ? "today" : "upcoming";
 }
 
 function columnsForTab(tab: SmartViewTab, references: SmartViewReferenceOptions = {}) {
@@ -1181,8 +1166,9 @@ function displayValue(module: SmartViewModule, record: Record<string, any>, key:
     if (key === "ownerId") return named(record.ownerId, record.owner?.name || record.owner?.email, "Unknown user");
     if (key === "createdBy") return named(record.createdBy ?? record.userId, record.user?.name || record.user?.email, "Unknown user");
     if (key === "stageId") return named(record.stageId, record.stage?.name, "Unknown stage");
+    if (key === "stageOverdue") return record.stageOverdue === "YES" ? "Yes" : "No";
     if (key === "typeId") return named(record.typeId, record.type?.name, "Unknown activity type");
-    if (key === "leadId") return named(record.leadId, record.lead?.name || record.lead?.email, record.leadClosed ? CLOSED_LEAD : "Unknown lead");
+    if (key === "leadId") return named(record.leadId, record.lead?.name || record.lead?.email || record.leadName, record.leadClosed ? CLOSED_LEAD : "Unknown lead");
     if (key === "opportunityId") return named(record.opportunityId, record.opportunity?.title, record.opportunityClosed ? CLOSED_OPPORTUNITY : "Unknown opportunity");
     if (key === "partnerId") return named(record.partnerId, record.partner?.legalBusinessName || record.partner?.user?.name, "Unknown partner");
     if (key === "partnerOrganizationId") return record.partnerOrganization?.name || record.organization?.name || record.partner?.organization?.name || null;
@@ -1236,7 +1222,7 @@ function flattenForSearch(record: any) {
         ...record,
         ownerName: record.owner?.name,
         ownerEmail: record.owner?.email,
-        leadName: record.lead?.name,
+        leadName: record.leadName ?? record.lead?.name,
         opportunityTitle: record.opportunity?.title,
         partnerName: record.partner?.legalBusinessName || record.partner?.name,
         // Cases: what their columns say ("#42", the status and queue names).

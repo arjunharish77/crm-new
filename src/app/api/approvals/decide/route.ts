@@ -40,8 +40,8 @@ export async function POST(request: Request) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
     if (error instanceof Error && error.message === "REPORT_SCHEDULE_CHANGED") return userMessage(SCHEDULE_CHANGED_MESSAGE, 409);
-    if (error instanceof Error && error.message === "PAYOUT_REJECTION_NOT_SUPPORTED") return badRequest("Payouts can't be rejected -- hold them instead from the Payout Cycles page");
-    if (error instanceof Error && error.message === "SCORING_MODEL_VERSION_REJECTION_NOT_SUPPORTED") return badRequest("A scoring model version can't be rejected -- it simply stays unpromoted");
+    if (error instanceof Error && error.message === "PAYOUT_REJECTION_NOT_SUPPORTED") return badRequest("Payouts can't be rejected. Put them on hold on the Payout Cycles page instead.");
+    if (error instanceof Error && error.message === "SCORING_MODEL_VERSION_REJECTION_NOT_SUPPORTED") return badRequest("A scoring model version can't be rejected. It just stays unused until someone approves it.");
     if (error instanceof Error && error.message === "TEMPLATE_SELF_APPROVAL") return forbidden("You can't approve a template you wrote. Ask another admin to review it.");
     if (error instanceof Error && error.message === "TEMPLATE_APPROVAL_INVALID_TRANSITION") return NextResponse.json({ message: "This template is no longer waiting for approval" }, { status: 409 });
     if (error instanceof Error && error.message === "POINTS_REVIEW_OWN") return forbidden("You can't decide on your own points. Your manager or another admin does that.");

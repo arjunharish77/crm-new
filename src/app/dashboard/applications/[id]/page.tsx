@@ -14,9 +14,20 @@ import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { HistoryCard } from "@/components/governance/history-card";
 import { useRecordTitle } from "@/components/app-states/page-title";
 import { applicationLinks } from "@/lib/application-links";
+import { CLOSED_LEAD } from "@/lib/closed-links";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { OwnerControl } from "@/components/detail-shell/owner-control";
+import { canUseApplications } from "@/lib/application-access";
+import { useAuth } from "@/providers/auth-provider";
 import { useClickToCall } from "@/hooks/use-click-to-call";
 import { PhoneText } from "@/components/common/phone-text";
+import { WhatsAppButton } from "@/components/whatsapp/whatsapp-button";
+import { EmailComposerDialog } from "@/components/communications/composer/email-composer-dialog";
+import { useEmailComposer } from "@/components/communications/composer/use-email-composer";
+import { RecordActivityFeed } from "@/components/detail-shell/record-activity-feed";
+import { PageTabs, usePageTab, type PageTab } from "@/components/common/page-tabs";
+import { useRecordAccess } from "@/hooks/use-record-access";
+import { SendEmailButton } from "@/components/communications/composer/send-email-button";
 import { Phone, PhoneCall } from "lucide-react";
 export default function ApplicationDetail({ params }: { params: Promise<{ id: string }> }) {
     const { id } = use(params);
@@ -25,14 +36,18 @@ export default function ApplicationDetail({ params }: { params: Promise<{ id: st
         [attempt, setAttempt] = useState(0);
     const [lead, setLead] = useState<any>(null);
     const telephonyEnabled = useModuleEnabled("TELEPHONY");
+    const { user } = useAuth();
     const { call: placeCall } = useClickToCall();
     useRecordTitle(record?.applicationNumber);
-    const leadId: string | null = record?.leadId ?? null;
+    const emailComposer = useEmailComposer("LEAD", lead?.id ?? null, lead?.email ?? null);
+    const [feedKey, setFeedKey] = useState(0);
+    // A lead they can't open isn't asked for.
+    const leadId: string | null = record?.leadClosed ? null : record?.leadId ?? null;
     useEffect(() => {
         setLead(null);
         if (!leadId) return;
         const controller = new AbortController();
-        // A lead the user can't open (403/404) just leaves the name without contact buttons.
+        // One that can't be read (403/404) just leaves the name without contact buttons.
         apiFetch("/leads/" + encodeURIComponent(leadId), { signal: controller.signal })
             .then((value) => {
                 if (!controller.signal.aborted) setLead(value);
@@ -64,12 +79,12 @@ export default function ApplicationDetail({ params }: { params: Promise<{ id: st
                 <div role="status" aria-label="Loading application…"><PageSkeleton /></div>
             ) : (
                 <>
-                    <PageHeader title={record.applicationNumber} description={record.applicantName || "Applicant unavailable"} backHref="/dashboard/applications" backLabel="Applications" />
+                    <PageHeader title={record.applicationNumber} description={record.applicantName || (record.leadClosed ? CLOSED_LEAD : "Applicant unavailable")} backHref="/dashboard/applications" backLabel="Applications" />
                     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 text-sm">
                         {applicationLinks(record).map((link) => (
                             <span key={link.label} className="min-w-0 break-words">
                                 <span className="text-muted-foreground">{link.label}: </span>
-                                <Link href={link.href} className="font-medium hover:underline">{link.text}</Link>
+                                {link.href ? <Link href={link.href} className="font-medium hover:underline">{link.text}</Link> : <span>{link.text}</span>}
                             </span>
                         ))}
                         {/* Same as the lead page (21 Dec 2026): click-to-call with a Yes/No confirmation, no dialer
@@ -87,20 +102,28 @@ export default function ApplicationDetail({ params }: { params: Promise<{ id: st
                                 ) : lead.phone ? <span className="tabular-nums"><PhoneText value={lead.phone} /></span> : <span className="text-muted-foreground">Hidden</span>}
                             </span>
                         ) : null}
+                        {lead ? (
+                            <span className="flex flex-wrap items-center gap-1.5">
+                                <SendEmailButton blockedReason={emailComposer.blockedReason} loading={emailComposer.loading} onOpen={emailComposer.openComposer} />
+                                <WhatsAppButton leadId={lead.id} hasPhone={(!!lead.phone || !!lead.phoneHidden) && !lead.phoneReviewReason} opportunityId={record.opportunityClosed ? undefined : record.opportunityId ?? undefined} />
+                            </span>
+                        ) : null}
                     </div>
                     {/* The facts in one line across the page (UI review 23 Dec 2026, L13). */}
                     <Card className="min-w-0 p-3">
                         <h2 className="sr-only">Application details</h2>
-                        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4 xl:grid-cols-7">
-                            {[
+                        <dl className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-x-4 gap-y-2">
+                            {([
                                 ["University", record.universityName],
                                 ["Program", record.programName],
                                 ["Course", record.courseName || "Not selected"],
                                 ["Intake", record.intakeName || "Not selected"],
                                 ["Stage", record.stageName],
-                                ["Owner", record.ownerName || "Unassigned"],
+                                ["Owner", canUseApplications(user, "manage")
+                                    ? <span key="owner" className="-my-1 -ml-2 inline-flex"><OwnerControl entityType="APPLICATION" entityId={id} ownerId={record.ownerId} ownerName={record.ownerName} onChanged={() => setAttempt((n) => n + 1)} /></span>
+                                    : record.ownerName || "Unassigned"],
                                 ["Created", formatWorkspaceDateTime(record.createdAt)],
-                            ].map(([label, value]) => (
+                            ] satisfies Array<[string, React.ReactNode]>).map(([label, value]) => (
                                 <div key={label} className="min-w-0">
                                     <dt className="text-xs text-muted-foreground">{label}</dt>
                                     <dd className="break-words text-sm">{value}</dd>
@@ -108,8 +131,9 @@ export default function ApplicationDetail({ params }: { params: Promise<{ id: st
                             ))}
                         </dl>
                     </Card>
-                    <ApplicationBody id={id} record={record} onChanged={() => setAttempt((n) => n + 1)} />
+                    <ApplicationBody id={id} record={record} leadId={lead?.id ?? null} feedKey={feedKey} onChanged={() => setAttempt((n) => n + 1)} />
                     <HistoryCard entityType="APPLICATION" entityId={id} refreshKey={attempt} />
+                    {lead ? <EmailComposerDialog composer={emailComposer} recordLabel={lead.name} onSent={() => setFeedKey((n) => n + 1)} /> : null}
                 </>
             )}
         </div>
@@ -117,18 +141,34 @@ export default function ApplicationDetail({ params }: { params: Promise<{ id: st
 }
 
 const STAGE_HISTORY_PAGE = 5;
+const BODY_TABS: PageTab<"documents" | "activity">[] = [{ value: "documents", label: "Documents and eligibility" }, { value: "activity", label: "Applicant’s activity" }];
 
 // What is worked on (documents, eligibility) beside what is done about it (the next stage) and
 // what was done before, so the page is about one screen on a desktop and one column on a phone.
-function ApplicationBody({ id, record, onChanged }: { id: string; record: any; onChanged: () => void }) {
+// The applicant's calls, messages and notes are one tab away, for people who can open the lead.
+function ApplicationBody({ id, record, leadId, feedKey, onChanged }: { id: string; record: any; leadId: string | null; feedKey: number; onChanged: () => void }) {
+    const [tab, setTab] = usePageTab(BODY_TABS, "documents");
+    const { canWriteNotes } = useRecordAccess();
+    const shown = leadId ? tab : "documents";
     const workflow = useApplicationWorkflow(id, record.stageId);
     const history: any[] = record.history;
     const pages = usePagedList(history, STAGE_HISTORY_PAGE, id);
     return (
         <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
             <div className="min-w-0 space-y-4">
-                <DocumentChecklist applicationId={id} workflow={workflow} />
-                <ApplicationEligibility applicationId={id} />
+                {leadId ? (
+                    <PageTabs label="Application sections" value={shown} onChange={setTab} tabs={BODY_TABS} />
+                ) : null}
+                <div role={leadId ? "tabpanel" : undefined} aria-labelledby={leadId ? `tab-${shown}` : undefined} className="space-y-4">
+                    {shown === "activity" && leadId ? (
+                        <Card className="min-w-0 p-3 md:p-4"><RecordActivityFeed entityType="lead" entityId={leadId} refreshKey={feedKey} canWriteNotes={canWriteNotes("leads")} /></Card>
+                    ) : (
+                        <>
+                            <DocumentChecklist applicationId={id} workflow={workflow} />
+                            <ApplicationEligibility applicationId={id} />
+                        </>
+                    )}
+                </div>
             </div>
             <div className="min-w-0 space-y-4">
                 <ChangeStage applicationId={id} stageId={record.stageId} workflow={workflow} onChanged={onChanged} />

@@ -4,7 +4,7 @@ summary: See your forms, share their link, and put them on your website.
 for: Everyone with access to Forms; making forms is for admins
 order: 10
 screens: /dashboard/forms
-keywords: website form, enquiry form, landing page, lead capture, embed, iframe, wordpress, public link, share form, utm
+keywords: website form, enquiry form, landing page, lead capture, embed, iframe, wordpress, public link, share form, utm, advert, google ads, facebook ads, campaign tags
 related: marketing/build-form, marketing/form-submissions, connect/lead-capture
 module: Forms
 ---
@@ -31,6 +31,8 @@ This is for admins.
 
 The answers arrive in the CRM at once.
 
+If you run adverts, use the **JavaScript** or the **WordPress** code. It also passes on which advert the student pressed. The plain **Iframe** code can't always do this, for example on an iPhone.
+
 ## Common questions
 
 ### Can I make a form?
@@ -39,7 +41,11 @@ Only workspace admins can make, change and publish forms. Others can see the for
 
 ### How do I know which advert a student came from?
 
-Add your advert tags (UTM) to the end of the form's link. Make one link for each advert.
+Open the form, then **Submissions**, and look at **Came from**. It shows the source, the kind of advert and the campaign, for example `google · cpc · mba-june`. The same is under **Marketing history** in the details of the lead. If the student came from more than one advert, the oldest is marked **First**.
+
+Links from Google, Facebook, Bing, LinkedIn and TikTok adverts are recognised by themselves. To also see the campaign, add this to the end of the link of your advert, with your own words: `?utm_source=google&utm_medium=cpc&utm_campaign=mba-june`
+
+The tags can be on the form's own link, or on the page of your website that has the form.
 
 ### I archived a form by mistake
 

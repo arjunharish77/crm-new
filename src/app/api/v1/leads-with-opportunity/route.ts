@@ -22,6 +22,7 @@ export async function POST(request:Request) {
  }catch(error){
   if(error instanceof ApiKeyAuthenticationError)return apiKeyAuthErrorResponse(error.reason);
   if(error instanceof SyntaxError)return badRequest("Request body must be valid JSON");
+  if(error instanceof Error && error.message==="LEAD_STATUS_UNKNOWN")return badRequest("Unknown lead status. Use one of the workspace's lead statuses (key or label).");
   if(error instanceof Error && error.message.startsWith("FEATURE_DISABLED"))return badRequest("Opportunities are not enabled for this workspace");
   return serverError("Unable to create Lead and Opportunity",error);
  }

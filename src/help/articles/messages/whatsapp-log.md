@@ -18,7 +18,7 @@ The log lists every WhatsApp message, newest first. Use it when a student says t
 
 In the window you see the time of each step, who sent the message and, if it didn't arrive, the reason. **View message** shows the words, and **Open the chat** takes you there.
 
-You see the messages of the chats you may open.
+You see the messages of the chats you may open, through the lead or one of its opportunities.
 
 ## What the statuses mean
 

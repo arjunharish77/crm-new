@@ -15,13 +15,13 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useConfirm } from "@/components/common/dialogs-provider";
+import { useConfirmDelete } from "@/components/common/used-by-note";
 import { ErrorState } from "@/components/common/error-state";
 
 const NO_TEMPLATE_VALUE = "__none__";
 
 export default function SalesGroupsPage() {
-    const confirm = useConfirm();
+    const confirmDelete = useConfirmDelete();
     const [groups, setGroups] = useState<any[]>([]);
     const [loadError, setLoadError] = useState(false);
     const [loading, setLoading] = useState(true);
@@ -67,7 +67,7 @@ export default function SalesGroupsPage() {
     };
 
     const handleDelete = async (id: string) => {
-        if (!(await confirm({ title: "Delete this sales group?", description: "Everyone in it is removed from the group.", confirmLabel: "Delete group", destructive: true }))) return;
+        if (!(await confirmDelete("salesGroup", id, { title: "Delete this sales group?", description: "Everyone in it is removed from the group.", confirmLabel: "Delete group" }, "All of these go on without this group."))) return;
         try {
             await apiFetch(`/sales-groups/${id}`, { method: "DELETE" });
             toast.success("Sales group deleted");

@@ -15,7 +15,9 @@ import { ToolError } from "@/mcp/types";
 // hidden: "PAN starts with ABC" would spell it out piece by piece.
 
 /** Fields that say another field in a different way. */
-const SAME_AS: Record<string, string> = { statusCategory: "status", stageCategory: "stageId", closedAt: "stageId", [OWNER_TEAM_FIELD]: "ownerId" };
+const SAME_AS: Record<string, string> = { statusCategory: "status", stageCategory: "stageId", closedAt: "stageId", stageSince: "stageId", stageOverdue: "stageId", [OWNER_TEAM_FIELD]: "ownerId" };
+/** An opportunity's own fields that are its lead's: the Leads rules decide them. */
+const OF_LEAD: Record<string, string> = { leadName: "name", phone: "phone", email: "email" };
 const CUSTOM = "customFields.";
 /** Whether there is a value at all may be asked, as in the CRM. */
 const VALUE_FREE = new Set(["is_empty", "is_not_empty"]);
@@ -35,6 +37,7 @@ export async function assertOpenFields(caller: McpCaller, module: FieldPermissio
   for (const { field, operator } of conditions) {
     if (field.startsWith(CUSTOM) && closed.has(field.slice(CUSTOM.length))) throw new UnsupportedFilterError(field, operator ?? "equals");
     const key = field.startsWith(CUSTOM) ? field.slice(CUSTOM.length) : field;
+    if (module === "opportunities" && field in OF_LEAD && isFieldHidden(reader as never, "leads", OF_LEAD[field])) throw new UnsupportedFilterError(field, operator ?? "equals");
     if ([key, SAME_AS[key]].some((name) => name && isFieldHidden(reader as never, module, name))) throw new UnsupportedFilterError(field, operator ?? "equals");
   }
 }

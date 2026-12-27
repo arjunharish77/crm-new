@@ -109,7 +109,7 @@ export function JourneysPanel() {
     // Embedded analytics surface (gap checklist Module 17, item 25): a compact health summary
     // for the operational-monitoring surface built in Module 8 (getJourneyHealthForTenant),
     // which previously had an API but no UI anywhere to actually see it.
-    const [health, setHealth] = useState<Array<{ journeyId: string; status: "HEALTHY" | "DEGRADED" | "AT_RISK" }>>([]);
+    const [health, setHealth] = useState<Array<{ journeyId: string; status: "HEALTHY" | "DEGRADED" | "AT_RISK"; neverStarted?: number }>>([]);
     // Per-journey enrolments (UI/UX plan decision 33): who is in a journey, with a way to take
     // one record out.
     const askText = useAskText();
@@ -132,11 +132,15 @@ export function JourneysPanel() {
         }
     }, []);
 
+    const fetchHealth = useCallback(() => {
+        apiFetch<any[]>("/marketing/journeys/health").then((data) => setHealth(Array.isArray(data) ? data : [])).catch(() => setHealth([]));
+    }, []);
+
     useEffect(() => {
         fetchJourneys();
         apiFetch<any[]>("/lead-lists").then((data) => setLeadLists(Array.isArray(data) ? data : [])).catch(() => setLeadLists([]));
-        apiFetch<any[]>("/marketing/journeys/health").then((data) => setHealth(Array.isArray(data) ? data : [])).catch(() => setHealth([]));
-    }, [fetchJourneys]);
+        fetchHealth();
+    }, [fetchJourneys, fetchHealth]);
 
     // Scoped to the currently-selected target module (LEADS/OPPORTUNITIES) via the
     // existing server-side module filter, rather than fetching every saved view and
@@ -258,6 +262,32 @@ export function JourneysPanel() {
         }
     };
 
+    // People the journey took in without starting its steps. Never started by themselves (owner, 27 Dec
+    // 2026): after weeks a "welcome" message would surprise them, so a person decides.
+    const startWaiting = async (journey: Journey, count: number) => {
+        const people = `${count.toLocaleString()} ${journey.targetModule === "OPPORTUNITY" ? (count === 1 ? "opportunity" : "opportunities") : count === 1 ? "lead" : "leads"}`;
+        const confirmed = await askConfirm({
+            title: `Start the steps for ${people}?`,
+            description: "They joined this journey, some of them maybe weeks ago, but got none of its steps. If you start them, the first step runs now, including any message. Whoever no longer matches the audience is taken out instead, and nobody who already got a step gets it again.",
+            confirmLabel: `Start ${people}`,
+        });
+        if (!confirmed) return;
+        setBusyId(journey.id);
+        try {
+            const result = await apiFetch<{ started: number; left: number; remaining: number }>(`/marketing/journeys/${journey.id}/start-waiting`, { method: "POST" });
+            toast.success([
+                `Started ${result.started.toLocaleString()}`,
+                result.left ? `${result.left.toLocaleString()} no longer matched and left the journey` : "",
+                result.remaining ? `${result.remaining.toLocaleString()} are still waiting: press Start them again` : "",
+            ].filter(Boolean).join(". "));
+            fetchHealth();
+        } catch (error: any) {
+            toast.error(error.message || "The steps couldn't be started");
+        } finally {
+            setBusyId(null);
+        }
+    };
+
     const fetchVersions = useCallback(async (journeyId: string) => {
         setVersionsLoading(true);
         try {
@@ -326,15 +356,15 @@ export function JourneysPanel() {
     };
 
     // Exit / Mark converted set the enrolment's status (the API also accepts UNSUBSCRIBED; there is
-    // no pause). The status feeds the journey's reports and collision rules, but the API doesn't
-    // cancel workflow steps already scheduled for the record, so the copy says so.
+    // no pause). The status feeds the journey's reports and collision rules, and the
+    // record's steps still waiting are cancelled (markEnrollmentStatus).
     const updateEnrollment = async (enrollment: JourneyEnrollment, status: "EXITED" | "CONVERTED") => {
         const record = enrollment.recordType === "OPPORTUNITY" ? "opportunity" : "lead";
         let exitReason: string | null = null;
         if (status === "EXITED") {
             const reason = await askText({
                 title: `Take this ${record} out of ${enrollmentsJourney?.name ?? "the journey"}?`,
-                description: "It's recorded as exited in this journey's reports. Workflow steps already scheduled for it may still run. This can't be undone here.",
+                description: "It's recorded as exited in this journey's reports. Its steps that are still waiting are cancelled. This can't be undone here.",
                 label: "Reason (optional)",
                 confirmLabel: `Exit ${record}`,
                 destructive: true,
@@ -344,7 +374,7 @@ export function JourneysPanel() {
         } else {
             const confirmed = await askConfirm({
                 title: `Mark this ${record} as converted?`,
-                description: "It's recorded as converted in this journey's reports. Workflow steps already scheduled for it may still run. This can't be undone here.",
+                description: "It's recorded as converted in this journey's reports. Its steps that are still waiting are cancelled. This can't be undone here.",
                 confirmLabel: "Mark converted",
             });
             if (!confirmed) return;
@@ -475,6 +505,21 @@ export function JourneysPanel() {
                                     )}
                                 </div>
                             </div>
+                            {(() => {
+                                const waiting = journey.status === "ACTIVE" ? health.find((h) => h.journeyId === journey.id)?.neverStarted ?? 0 : 0;
+                                if (!waiting) return null;
+                                return (
+                                    <div className="mt-3 flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-status-warning bg-status-warning px-3 py-2 text-xs text-status-warning-foreground">
+                                        <p className="min-w-0 flex-1 basis-60">
+                                            {waiting.toLocaleString()} {waiting === 1 ? "person" : "people"} joined this journey but never got its first step. Nothing is sent to them until you start them.
+                                        </p>
+                                        <Button size="sm" variant="outline" disabled={busyId === journey.id} onClick={() => startWaiting(journey, waiting)}>
+                                            <Play className="size-4" />
+                                            Start them
+                                        </Button>
+                                    </div>
+                                );
+                            })()}
                         </div>
                     ))}
                 </div>

@@ -31,6 +31,9 @@ import { createReportScheduleForTenant, updateReportScheduleForTenant } from "@/
 import { scopedRecordsSql, NO_REPORT_FILTERS } from "@/lib/server/report-scope";
 import { REPORT_ACCESS_MESSAGE } from "@/lib/server/reports/access";
 import { visiblePeople } from "@/lib/server/reports/people";
+import { getCallReportForTenant } from "@/lib/server/reports/calls";
+import { NO_CALL_FILTERS } from "@/lib/server/reports/calls/query";
+import { openInbuiltReports } from "@/lib/report-catalog";
 
 const viewer = (id: string, permissions: Record<string, unknown>) => ({ id, email: `${id}@example.com`, tenantId: "tenant-1", teamId: "team-1", role: { permissions } });
 const counsellor = viewer("counsellor", { recordAccess: "OWN", modules: { reports: "read" } });
@@ -64,6 +67,19 @@ describe("built-in reports", () => {
     await expect(run(report, counsellor)).rejects.toThrow("REPORT_ACCESS_DENIED");
     expect(db.query).not.toHaveBeenCalled();
     await expect(run(report, manager)).resolves.toHaveProperty("period");
+  });
+
+  it("are closed to somebody who may not see the field they are made of", async () => {
+    const without = (rules: object) => ({ ...leader, permissionTemplates: [{ permissions: { fieldPermissions: rules } }] });
+    for (const rules of [{ opportunity: { stageId: "hidden" } }, { "opportunity:type-1": { stageId: "hidden" } }]) {
+      for (const report of [FOR_EVERYONE.stage, FOR_MANAGERS.explorer, FOR_MANAGERS.cohort]) await expect(run(report, without(rules))).rejects.toThrow("REPORT_ACCESS_DENIED");
+      await expect(run(FOR_EVERYONE.rep, without(rules))).resolves.toHaveProperty("period");
+    }
+    await expect(createReportScheduleForTenant(without({ opportunity: { stageId: "hidden" } }), { reportKey: "funnel_explorer" })).rejects.toThrow("REPORT_ACCESS_DENIED");
+    const noStatus = without({ lead: { status: "hidden" } });
+    expect(openInbuiltReports(noStatus).map((report) => report.value)).not.toContain("lead_coverage");
+    await expect(getCallReportForTenant(noStatus as never, "lead_coverage", NO_CALL_FILTERS)).rejects.toThrow("REPORT_ACCESS_DENIED");
+    await expect(run(FOR_EVERYONE.stage, noStatus)).resolves.toHaveProperty("period");
   });
 
   it("keeps money for payouts access, and ROI and the scorecard for roles that see all records", async () => {
@@ -203,7 +219,7 @@ describe("schedules", () => {
 
   it("can be created for allowed reports, and for saved reports, which have their own rules", async () => {
     db.queryOne.mockResolvedValue({ id: "s1" });
-    for (const reportKey of ["rep_performance", "custom:abc", "email_performance"]) {
+    for (const reportKey of ["rep_performance", "custom:abc", "email_delivery"]) {
       await expect(createReportScheduleForTenant(counsellor, { reportKey })).resolves.toEqual({ id: "s1" });
     }
   });

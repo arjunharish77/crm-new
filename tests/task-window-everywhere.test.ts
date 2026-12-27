@@ -14,7 +14,7 @@ describe("a view's row menu", () => {
     expect(source).toContain('leadId={module === "LEADS" ? record.id : record.leadId || null}');
     expect(source).toContain('opportunityId={module === "OPPORTUNITIES" ? record.id : record.opportunityId || null}');
     // An activity has no name of its own: the task window names its opportunity or lead, or lets one be chosen.
-    expect(source).toContain('recordName={module === "ACTIVITIES" ? record.opportunity?.title || record.lead?.name : viewRecordLabel(record)}');
+    expect(source).toContain('recordName={module === "ACTIVITIES" ? record.opportunity?.title || record.lead?.name || record.leadName : viewRecordLabel(record)}');
     // It saves a task, so it is for people who may add tasks, whatever their access to the rows is.
     expect(source).toContain('useModuleAccess()("tasks", "write")');
     // The list behind reloads after a task is added, as it did with the old form.

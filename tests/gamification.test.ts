@@ -67,6 +67,11 @@ vi.mock("@/lib/db/query", () => ({
       rows("GamificationPointsLedger").push(row);
       return row;
     }
+    if (sql.includes("as balance") && sql.includes("as waiting")) {
+      const mine = rows("GamificationPointsLedger").filter((row) => row.tenantId === params[0] && row.userId === params[1]);
+      const sum = (list: any[]) => list.reduce((total, row) => total + Number(row.points), 0);
+      return { balance: sum(mine), waiting: sum(mine.filter((row) => row.sourceEntityType === "TARGET_STEP")) };
+    }
     if (sql.includes('from "GamificationPointsLedger"')) {
       return rows("GamificationPointsLedger").find((row) =>
         row.tenantId === params[0] &&
@@ -121,6 +126,10 @@ vi.mock("@/lib/db/query", () => ({
     return null;
   },
   execute: async () => ({ rowCount: 0 }),
+}));
+
+vi.mock("@/lib/db/transaction", () => ({
+  withTransaction: async (_user: unknown, run: (tx: unknown) => unknown) => run({ query: async () => ({ rows: [], rowCount: 0 }) }),
 }));
 
 vi.mock("@/lib/server/crm", () => ({

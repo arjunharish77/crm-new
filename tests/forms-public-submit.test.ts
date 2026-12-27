@@ -132,6 +132,21 @@ beforeEach(() => {
   routeDb();
 });
 
+describe("submitPublicForm: where the person came from", () => {
+  it("a form inside a website page takes the campaign tags of that page, and keeps no click id", async () => {
+    const { submitPublicForm } = await import("@/lib/repositories/forms-postgres");
+    await submitPublicForm("form-1", { "lead.email": "student@example.com", _metadata: { url: "https://crm.example/f/form-1", referrer: "https://example.com/mba?utm_campaign=june&gclid=click-1" } });
+    expect(mocks.recordAttributionTouch).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ recordId: "lead-1", source: "google", medium: "cpc", campaign: "june", channel: "FORM_SUBMISSION", metadata: { formId: "form-1" } }));
+    expect(JSON.stringify(mocks.recordAttributionTouch.mock.calls)).not.toContain("click-1");
+  });
+
+  it("nothing is noted when there are no tags", async () => {
+    const { submitPublicForm } = await import("@/lib/repositories/forms-postgres");
+    await submitPublicForm("form-1", { "lead.email": "student@example.com", _metadata: { url: "https://crm.example/f/form-1", referrer: "https://example.com/mba" } });
+    expect(mocks.recordAttributionTouch).not.toHaveBeenCalled();
+  });
+});
+
 describe("submitPublicForm: transaction boundaries", () => {
   it("assigns on the submission's own transaction and runs automations, app events and attribution only after commit", async () => {
     const { submitPublicForm } = await import("@/lib/repositories/forms-postgres");

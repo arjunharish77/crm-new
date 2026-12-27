@@ -36,6 +36,13 @@ describe("maskExportRows", () => {
     expect(masked[0].Opportunity).toBe("Big Deal");
   });
 
+  it("an opportunity's phone and email follow what is hidden for leads", () => {
+    const rows = [{ Opportunity: "MBA", Lead: null, Phone: "+911234567890", Email: "a@example.com" }];
+    expect(maskExportRows(userWithHiddenPhone, "opportunities", rows)[0]).toMatchObject({ Phone: null, Email: "a@example.com" });
+    expect(maskExportRows({ ...userWithHiddenPhone, role: { permissions: { fieldPermissions: { leads: { email: "hidden" } } } } }, "opportunities", rows)[0]).toMatchObject({ Phone: "+911234567890", Email: null });
+    expect(maskExportRows({ ...userWithHiddenPhone, role: { permissions: {} } }, "opportunities", rows)[0]).toMatchObject({ Phone: "+911234567890", Email: "a@example.com" });
+  });
+
   it("masks multiple rows, not just the first", () => {
     const rows = [
       { "Lead Name": "Alpha", Phone: "555-1111" },

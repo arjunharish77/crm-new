@@ -17,7 +17,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAuth } from "@/providers/auth-provider";
-import { formatWorkspaceDateTime } from "@/lib/date-format";
+import { formatWorkspaceDateTime, workspaceDateTimeInputToIso } from "@/lib/date-format";
 import { PlatformCreditWorkspace, type CreditAction, type PlatformCreditDetail } from "@/components/communications/credits/platform-credit-workspace";
 import { formatCredits, parseMajorToMinor, priceText } from "@/components/communications/credits/format";
 import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
@@ -57,7 +57,7 @@ function PriceVersionForm({ tenants, onCreated }: { tenants: TenantRow[]; onCrea
         setBusy(true);
         try {
             await apiFetch("/platform-admin/communications/credits", { method: "POST", body: JSON.stringify({
-                tenantId: tenantId || null, currency, unitPriceMinor, unitCredits: Number(unitCredits), effectiveFrom: effectiveFrom ? new Date(effectiveFrom).toISOString() : null, label, reason,
+                tenantId: tenantId || null, currency, unitPriceMinor, unitCredits: Number(unitCredits), effectiveFrom: workspaceDateTimeInputToIso(effectiveFrom), label, reason,
             }) });
             toast.success("Price version created");
             setPrice(""); setLabel(""); setReason(""); setEffectiveFrom("");

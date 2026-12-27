@@ -28,6 +28,12 @@ describe("message campaign actions", () => {
     expect(messageCampaignActions(campaign, "u3").map((option) => option.action)).toContain("approve");
   });
 
+  it("a campaign stopped by a rejected template can only be cancelled; other stops can be resumed", () => {
+    const actions = (reason: string) => messageCampaignActions({ status: "PAUSED", launchState: { hold: { reason } } }, "u1").map((option) => option.action);
+    expect(actions("TEMPLATE_REJECTED")).toEqual(["cancel"]);
+    expect(actions("TEMPLATE_NOT_APPROVED")).toEqual(["cancel", "resume"]);
+  });
+
   it("a started campaign is locked; zero figures are left out", () => {
     expect(["DRAFT", "RUNNING", "COMPLETED"].map(messageCampaignLocked)).toEqual([false, true, true]);
     expect(campaignFigures(undefined)).toEqual([]);

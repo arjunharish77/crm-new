@@ -36,7 +36,9 @@ import { NextBestActionPanel } from "@/components/next-best-action/nba-panel";
 import { CallScriptPanel } from "@/components/telephony/call-script-panel";
 import { AiAssistantPanel } from "@/components/ai/ai-assistant-panel";
 import { OpportunityStageHistoryList } from "@/components/opportunities/opportunity-stage-history";
+import { useStageMove } from "@/components/opportunities/stage-move-dialog";
 import { StagePath } from "@/components/opportunities/stage-path";
+import { StageTimeNote } from "@/components/opportunities/stage-time-note";
 import { DetailMenuItems, DetailPageHeader, type DetailMenuItem } from "@/components/detail-shell/detail-page-header";
 import { LinkedRecordsPanel, linkedTabLabel, tabCountLabel, useLinkedApplications, useLinkedCases } from "@/components/detail-shell/linked-records";
 import { RecordCommunications } from "@/components/detail-shell/record-communications";
@@ -48,7 +50,6 @@ import { RecordActivityFeed } from "@/components/detail-shell/record-activity-fe
 import { OwnerControl } from "@/components/detail-shell/owner-control";
 import { StatusBadge } from "@/components/common/status-badge";
 import { DescriptionList } from "@/components/common/section";
-import { useAskText } from "@/components/common/dialogs-provider";
 import { useRecordTitle } from "@/components/app-states/page-title";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -65,6 +66,7 @@ import { formatWorkspaceDate, formatWorkspaceDateTime, isPastDate } from "@/lib/
 import { formatMoney } from "@/lib/display/format";
 import { statusDisplay } from "@/lib/display/status";
 import { PhoneText } from "@/components/common/phone-text";
+import { CLOSED_LEAD } from "@/lib/closed-links";
 
 const TABS = ["activity", "details", "tasks", "stages", "applications", "cases", "communications", "scoring", "history"] as const;
 type Tab = (typeof TABS)[number];
@@ -84,7 +86,7 @@ export default function OpportunityDetailPage() {
     const { layout: recordLayout } = useRecordLayout();
     const { can, canChangeOwner, canWriteNotes } = useRecordAccess();
     const canLogActivity = useCanCreateAnyType("activities");
-    const askText = useAskText();
+    const [stageMoveDialog, askStageMove] = useStageMove();
     const opportunityId = params.id as string;
     const serviceDeskEnabled = useModuleEnabled("SERVICE_DESK");
     const catalogEnabled = useModuleEnabled("PRODUCT_CATALOG");
@@ -120,8 +122,8 @@ export default function OpportunityDetailPage() {
     const [showPlaybookDialog, setShowPlaybookDialog] = useState(false);
     const [showShareDialog, setShowShareDialog] = useState(false);
     const [showVoiceBotDialog, setShowVoiceBotDialog] = useState(false);
-    // It waits for the opportunity, so its data is fetched once. "Send email" (piece 2): to the linked lead's address; one context for the header button, the phone bar and the composer.
-    const emailComposer = useEmailComposer("OPPORTUNITY", opportunity ? opportunityId : null, opportunity?.lead?.email ?? null);
+    // It waits for the opportunity, so its data is fetched once. "Send email" (piece 2): to the opportunity's own address; one context for the header button, the phone bar and the composer.
+    const emailComposer = useEmailComposer("OPPORTUNITY", opportunity ? opportunityId : null, opportunity?.email ?? null);
 
     const applications = useLinkedApplications({ entityType: "OPPORTUNITY", entityId: opportunityId }, applicationsOn);
     const cases = useLinkedCases({ entityType: "OPPORTUNITY", entityId: opportunityId }, serviceDeskEnabled && !!opportunity);
@@ -169,23 +171,13 @@ export default function OpportunityDetailPage() {
     const changeStage = async (stage: StageDefinition) => {
         if (!opportunity || stage.id === opportunity.stageId) return;
         const name = stage.label || stage.name;
-        let stageChangeNote: string | undefined;
-        if (stage.isClosed) {
-            const reason = await askText({
-                title: `Mark as ${name}`,
-                description: opportunity.title,
-                label: stage.isWon ? "What won it?" : "Why was it lost?",
-                confirmLabel: `Mark as ${name}`,
-                required: true,
-            });
-            if (reason === null) return;
-            stageChangeNote = reason;
-        }
+        const answer = await askStageMove(opportunity, stage);
+        if (answer === null) return;
         const previous = opportunity;
         setSavingStage(true);
         setOpportunity({ ...opportunity, stageId: stage.id, stage });
         try {
-            await apiFetch(`/opportunities/${opportunity.id}`, { method: "PATCH", body: JSON.stringify({ stageId: stage.id, stageChangeNote }) });
+            if (answer === "plain") await apiFetch(`/opportunities/${opportunity.id}`, { method: "PATCH", body: JSON.stringify({ stageId: stage.id }) });
             toast.success(`Stage: ${name}`, {
                 duration: 6000,
                 action: stage.isClosed ? undefined : {
@@ -229,9 +221,12 @@ export default function OpportunityDetailPage() {
     const currentStage = stages.find((stage) => stage.id === opportunity.stageId) ?? opportunity.stage;
     const lead = opportunity.lead;
     // Click-to-call only (no tel: links); a hidden number is still callable by record.
-    const hasLeadPhone = !!lead && !lead.phoneReviewReason && (!!lead.phone || !!lead.phoneHidden);
-    const canCall = telephonyEnabled && hasLeadPhone;
-    const callLead = () => { if (lead) void placeClickToCall(lead.phone || null, { leadId: opportunity.leadId, opportunityId: opportunity.id, label: lead.name }); };
+    // The phone and email are the opportunity's own, also for someone who can't open the lead (owner, 27 Dec 2026).
+    const hasPhone = !opportunity.phoneReviewReason && (!!opportunity.phone || !!opportunity.phoneHidden);
+    const canCall = telephonyEnabled && hasPhone;
+    // The student's name is the opportunity's own, also where the lead's page is closed to this person.
+    const contactName = opportunity.leadName || opportunity.title;
+    const callLead = () => { if (canCall) void placeClickToCall(opportunity.phone || null, { ...(lead ? { leadId: opportunity.leadId } : {}), opportunityId: opportunity.id, label: contactName }); };
     const openEmailComposer = async () => { const reason = await emailComposer.openComposer(); if (reason) toast.error(reason); };
     const closeOverdue = !!opportunity.expectedCloseDate && isPastDate(opportunity.expectedCloseDate) && !currentStage?.isClosed;
 
@@ -256,7 +251,7 @@ export default function OpportunityDetailPage() {
     const menuItems: DetailMenuItem[] = [
         { label: "Edit opportunity", icon: <Pencil className="size-4" />, onSelect: () => setShowEditDialog(true), hidden: !canEditOpportunity },
         { label: "AI assistant", icon: <Sparkles className="size-4" />, onSelect: () => setAiOpen(true) },
-        { label: "Call with voice bot", icon: <AudioLines className="size-4" />, onSelect: () => setShowVoiceBotDialog(true), hidden: !voiceBotCalling.canCall || !lead?.phone || !!lead.phoneReviewReason },
+        { label: "Call with voice bot", icon: <AudioLines className="size-4" />, onSelect: () => setShowVoiceBotDialog(true), hidden: !voiceBotCalling.canCall || !opportunity.phone || !!opportunity.phoneReviewReason },
         { label: "Apply task playbook", icon: <ClipboardList className="size-4" />, onSelect: () => setShowPlaybookDialog(true) },
         { label: "Share", icon: <Users className="size-4" />, onSelect: () => setShowShareDialog(true), hidden: !canShare, separatorBefore: true },
         { label: "Merge with another opportunity", icon: <GitMerge className="size-4" />, onSelect: merge.start, hidden: !merge.canMerge },
@@ -273,7 +268,7 @@ export default function OpportunityDetailPage() {
             <DetailPageHeader
                 onBack={goBack}
                 title={opportunity.title}
-                subtitle={[formatMoney(opportunity.amount ?? 0), opportunity.opportunityType?.name, lead?.name].filter(Boolean).join(" · ")}
+                subtitle={[formatMoney(opportunity.amount ?? 0), opportunity.opportunityType?.name, opportunity.leadName].filter(Boolean).join(" · ")}
                 meta={<>
                     {currentStage ? <StatusBadge tone={currentStage.isClosed ? (currentStage.isWon ? "success" : "danger") : "neutral"} dotColor={currentStage.isClosed ? null : currentStage.color} label={currentStage.label || currentStage.name} /> : null}
                     <OwnerControl entityType="OPPORTUNITY" entityId={opportunity.id} ownerId={opportunity.ownerId} ownerName={opportunity.ownerName} onChanged={loadData} readOnly={!canChangeOwner("opportunities", opportunity.opportunityTypeId)} />
@@ -281,17 +276,19 @@ export default function OpportunityDetailPage() {
                 quickActions={<>
                     {logActivityButton}
                     <SendEmailButton blockedReason={emailComposer.blockedReason} loading={emailComposer.loading} onOpen={emailComposer.openComposer} />
-                    {opportunity.leadId ? <WhatsAppButton leadId={opportunity.leadId} hasPhone={hasLeadPhone} opportunityId={opportunity.id} /> : null}
+                    {opportunity.leadId ? <WhatsAppButton leadId={opportunity.leadId} hasPhone={hasPhone} opportunityId={opportunity.id} /> : null}
                     <ContextualFormsPanel placement="OPPORTUNITY_DETAIL" context={{ leadId: opportunity.leadId, opportunityId: opportunity.id }} entityData={opportunity} onSaved={loadData} />
                 </>}
                 addItems={addItems}
                 menuItems={menuItems}
             />
-            <AiAssistantPanel open={aiOpen} onOpenChange={setAiOpen} entityType="OPPORTUNITY" entityId={opportunity.id} entityLabel={opportunity.title} recipientEmail={lead?.email} recipientPhone={lead?.phone} />
+            {stageMoveDialog}
+            <AiAssistantPanel open={aiOpen} onOpenChange={setAiOpen} entityType="OPPORTUNITY" entityId={opportunity.id} entityLabel={opportunity.title} recipientEmail={opportunity.email} recipientPhone={opportunity.phone} />
 
             {stages.length ? (
                 <div className="mb-4">
                     <StagePath stages={stages} currentStageId={opportunity.stageId} onSelect={changeStage} disabled={savingStage || !canEditOpportunity} />
+                    <StageTimeNote since={opportunity.stageSince} stage={currentStage} className="mt-1.5" />
                 </div>
             ) : null}
 
@@ -309,32 +306,33 @@ export default function OpportunityDetailPage() {
                         </section>
                         <section aria-labelledby="opp-lead-heading" className="border-b p-4">
                             <h2 id="opp-lead-heading" className="mb-2 text-sm font-semibold">Lead</h2>
-                            {lead ? (
+                            {lead || opportunity.closedLead ? (
                                 <div className="space-y-2 text-sm">
-                                    <Link href={`/dashboard/leads/${opportunity.leadId}`} className="block break-words font-medium hover:underline">{lead.name}</Link>
+                                    {lead ? <Link href={`/dashboard/leads/${opportunity.leadId}`} className="block break-words font-medium hover:underline">{lead.name}</Link> : opportunity.leadName ? <p className="break-words font-medium">{opportunity.leadName}</p> : <p className="text-muted-foreground">{CLOSED_LEAD}</p>}
                                     <ul className="space-y-1.5">
                                         <li className="flex min-w-0 items-center gap-2">
                                             <Mail className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                                            {lead.email ? <button type="button" onClick={openEmailComposer} className="min-w-0 break-all rounded-sm text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{lead.email}</button> : <span className="text-muted-foreground">No email</span>}
+                                            {opportunity.email ? <button type="button" onClick={openEmailComposer} className="min-w-0 break-all rounded-sm text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{opportunity.email}</button> : <span className="text-muted-foreground">{opportunity.emailHidden ? "Hidden" : "No email"}</span>}
                                         </li>
-                                        <li className="flex min-w-0 items-center gap-2">
-                                            <Phone className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                                            {lead.phoneReviewReason ? <p role="status" className="text-sm text-status-warning-foreground">{lead.phone} — Needs review. Edit the lead to confirm its country and number.</p> : lead.phone || lead.phoneHidden ? (
-                                                <>
-                                                    {canCall ? (
-                                                        <button type="button" onClick={callLead} aria-label={`Call ${lead.name}`} className="rounded-sm tabular-nums hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                                                            {lead.phone ? <PhoneText value={lead.phone} /> : <span className="text-muted-foreground">Hidden</span>}
+                                        {/* With large text the Call button goes under the number, and a number wider than the card wraps. */}
+                                        <li className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                                            <span className="flex min-w-0 max-w-full items-center gap-2">
+                                                <Phone className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                                                {opportunity.phoneReviewReason ? <span role="status" className="min-w-0 text-sm text-status-warning-foreground">{opportunity.phone} — Needs review. {lead ? "Edit the lead to confirm its country and number." : "Someone who can open the lead must confirm its country and number."}</span> : opportunity.phone || opportunity.phoneHidden ? (
+                                                    canCall ? (
+                                                        <button type="button" onClick={callLead} aria-label={`Call ${contactName}`} className="min-w-0 rounded-sm text-left tabular-nums hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                                                            {opportunity.phone ? <PhoneText value={opportunity.phone} wraps /> : <span className="text-muted-foreground">Hidden</span>}
                                                         </button>
-                                                    ) : lead.phone ? <span className="tabular-nums"><PhoneText value={lead.phone} /></span> : <span className="text-muted-foreground">Hidden</span>}
-                                                    {canCall ? <Button size="xs" variant="outline" className="ml-auto" onClick={callLead}>Call</Button> : null}
-                                                </>
-                                            ) : <span className="text-muted-foreground">No phone</span>}
+                                                    ) : opportunity.phone ? <span className="min-w-0 tabular-nums"><PhoneText value={opportunity.phone} wraps /></span> : <span className="text-muted-foreground">Hidden</span>
+                                                ) : <span className="text-muted-foreground">No phone</span>}
+                                            </span>
+                                            {canCall ? <Button size="xs" variant="outline" className="ml-auto" onClick={callLead}>Call</Button> : null}
                                         </li>
                                     </ul>
                                 </div>
                             ) : <p className="text-sm text-muted-foreground">No linked lead.</p>}
                         </section>
-                        {lead ? <ContactFlagsCard entityType="OPPORTUNITY" entityId={opportunity.id} /> : null}
+                        {lead || opportunity.closedLead ? <ContactFlagsCard entityType="OPPORTUNITY" entityId={opportunity.id} /> : null}
                         <div className="p-2 empty:hidden"><CallScriptPanel recordType="OPPORTUNITY" recordId={opportunity.id} /></div>
                     </Card>
                     <NextBestActionPanel recordType="OPPORTUNITY" recordId={opportunity.id} />
@@ -373,6 +371,8 @@ export default function OpportunityDetailPage() {
                                         { label: "Stage", value: currentStage?.label || currentStage?.name },
                                         { label: "Value", value: formatMoney(opportunity.amount ?? 0) },
                                         { label: "Owner", value: opportunity.ownerName ?? "Unassigned" },
+                                        { label: "Phone", value: opportunity.phone ? <PhoneText value={opportunity.phone} /> : opportunity.phoneHidden ? "Hidden" : null },
+                                        { label: "Email", value: opportunity.email || (opportunity.emailHidden ? "Hidden" : null) },
                                     ]} />
                                     <DescriptionList items={[
                                         { label: "Priority", value: opportunity.priority ? statusDisplay("priority", opportunity.priority).label : null },
@@ -410,7 +410,7 @@ export default function OpportunityDetailPage() {
                     <button type="button" onClick={callLead} className="flex min-w-11 flex-col items-center gap-0.5 px-1 py-1 text-xs"><Phone className="size-5" aria-hidden />Call</button>
                 ) : null}
                 <SendEmailButton variant="bar" blockedReason={emailComposer.blockedReason} loading={emailComposer.loading} onOpen={emailComposer.openComposer} />
-                {opportunity.leadId ? <WhatsAppButton variant="bar" leadId={opportunity.leadId} hasPhone={hasLeadPhone} opportunityId={opportunity.id} /> : null}
+                {opportunity.leadId ? <WhatsAppButton variant="bar" leadId={opportunity.leadId} hasPhone={hasPhone} opportunityId={opportunity.id} /> : null}
                 {telephonyEnabled || canLogActivity ? <button type="button" onClick={() => (telephonyEnabled ? setShowLogOutcomeDialog(true) : setShowActivityDialog(true))} className="flex min-w-11 flex-col items-center gap-0.5 px-1 py-1 text-xs"><Plus className="size-5" aria-hidden />{telephonyEnabled ? "Disposition" : "Log"}</button> : null}
                 {canAddNote ? <button type="button" onClick={() => focusComposer("note")} className="flex min-w-11 flex-col items-center gap-0.5 px-1 py-1 text-xs"><NotebookPen className="size-5" aria-hidden />Note</button> : null}
                 <DropdownMenu>
@@ -427,11 +427,11 @@ export default function OpportunityDetailPage() {
             </nav>
 
             <EditOpportunityDialog opportunity={opportunity} open={showEditDialog} onOpenChange={setShowEditDialog} onSuccess={loadData} />
-            <EmailComposerDialog composer={emailComposer} recordLabel={lead?.name || opportunity.title} onSent={() => setFeedKey((key) => key + 1)} />
+            <EmailComposerDialog composer={emailComposer} recordLabel={contactName} onSent={() => setFeedKey((key) => key + 1)} />
             <RecordAddDialog entityType="opportunity" entityId={opportunity.id} recordName={opportunity.title} leadId={opportunity.leadId} mode={addMode} onClose={() => setAddMode(null)} onCreated={(kind) => { setFeedKey((key) => key + 1); if (kind === "task") { setTasksRefreshKey((key) => key + 1); loadData(); } }} />
             <CreateActivityDialog open={showActivityDialog} onOpenChange={setShowActivityDialog} defaultLeadId={opportunity.leadId || undefined} defaultOpportunityId={opportunity.id} trigger={<span hidden />} onSuccess={() => { setFeedKey((key) => key + 1); loadData(); }} />
             {showApplicationDialog ? <CreateApplicationDialog open onClose={() => { setShowApplicationDialog(false); applications.reload(); }} defaults={{ leadId: opportunity.leadId, opportunityId: opportunity.id }} /> : null}
-            {serviceDeskEnabled ? <CreateCaseButton open={showCaseDialog} onOpenChange={(next) => { setShowCaseDialog(next); if (!next) cases.reload(); }} relatedOpportunityId={opportunity.id} relatedLeadId={opportunity.leadId || undefined} requesterName={lead?.name} requesterEmail={lead?.email} requesterPhone={lead?.phoneReviewReason ? null : lead?.phone} /> : null}
+            {serviceDeskEnabled ? <CreateCaseButton open={showCaseDialog} onOpenChange={(next) => { setShowCaseDialog(next); if (!next) cases.reload(); }} relatedOpportunityId={opportunity.id} relatedLeadId={opportunity.leadId || undefined} requesterName={opportunity.leadName ?? undefined} requesterEmail={opportunity.email} requesterPhone={opportunity.phoneReviewReason ? null : opportunity.phone} /> : null}
             <ExternalPushDialog open={showPushDialog} onClose={() => setShowPushDialog(false)} leadId={opportunity.leadId} opportunityId={opportunity.id} onPushed={() => setPushRefreshKey((key) => key + 1)} />
             {telephonyEnabled && <LogCallOutcomeDialog open={showLogOutcomeDialog} onClose={() => setShowLogOutcomeDialog(false)} leadId={opportunity.leadId} opportunityId={opportunity.id} onLogged={() => { setFeedKey((key) => key + 1); loadData(); }} />}
             <CallWithVoiceBotDialog open={showVoiceBotDialog} onClose={() => setShowVoiceBotDialog(false)} count={1} noun={["opportunity", "opportunities"]} recordName={opportunity.title} resolveTargets={async () => [{ opportunityId: opportunity.id }]} />

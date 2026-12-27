@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import { query, queryOne, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
 import { displayPhone } from "@/lib/phone-client";
+import { CLOSED_LEAD, CLOSED_OPPORTUNITY } from "@/lib/closed-links";
 import { countLeadAudienceForTenant, filterVisibleLeadIds, listLeadAudiencePageForTenant, type LeadAudienceQuery } from "@/lib/repositories/leads-postgres";
+import { countOpportunityAudienceForTenant } from "@/lib/repositories/opportunities-postgres";
+import { opportunitiesWithLeads, opportunityAudiencePage, readPerOpportunity, shownLeadName, shownOpportunityTitle, type CampaignOpportunity, type OpportunityAudience } from "@/lib/server/campaign-opportunities";
 import { exclusionWindowToday, nextQuietHoursExit } from "@/lib/server/communications";
 import { createAuditLog } from "@/lib/server/crm";
 import { getTenantTimeZone } from "@/lib/server/date-format";
@@ -11,22 +14,24 @@ import { leadMarketingCounts } from "@/lib/server/marketing-frequency";
 import { createUserNotification } from "@/lib/server/notifications";
 import { getTenantPhoneSettings } from "@/lib/server/phone";
 import { isFieldHidden } from "@/lib/server/record-privacy";
+import { contactLeadIds, openRecordIds } from "@/lib/server/open-links";
 import { requireTenantId } from "@/lib/server/tenant-guard";
-import { requireWhatsApp, WhatsAppError, whatsAppState, type WhatsAppUser } from "@/lib/server/whatsapp/access";
+import { requireWhatsApp, WhatsAppError, whatsAppState, writesThroughOpportunity, type WhatsAppUser } from "@/lib/server/whatsapp/access";
 import { openChatWithLead, shownText } from "@/lib/server/whatsapp/conversations";
 import { campaignValuesFor } from "@/lib/server/whatsapp/shown-message";
 import { dispatchMessage, storeMessage, withinSendLimit } from "@/lib/server/whatsapp/messages";
 import { numberForNewChat } from "@/lib/server/whatsapp/numbers";
 import { logEvent } from "@/lib/server/logger";
 import { signalChat, syncTimeline } from "@/lib/server/whatsapp/store";
-import { mergeCatalogue, offerHasEnded, systemTemplateSources, systemTemplateValues } from "@/lib/server/whatsapp/blanks";
+import { closedLeadSources, mergeCatalogue, offerHasEnded, systemTemplateSources, systemTemplateValues } from "@/lib/server/whatsapp/blanks";
 import { TEMPLATE_COLUMNS, type TemplateRow } from "@/lib/server/whatsapp/templates";
 import { blankRules, idList, sourceLabel, templateOnNumber, type BlankRule } from "@/lib/whatsapp/blanks";
+import { blankSources, hiddenBlanksOf, valuesForViewer } from "@/lib/whatsapp/hidden-merge";
 import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
 import {
-  audienceCheck, campaignMessageKey, campaignPace, campaignResults, CAMPAIGN_HOLDS, canTestCampaign, feedRoom, frequencyCaps, holdFromQueue, leftOutReason, overFrequencyLimit, RECIPIENT_FILTERS, recipientStatus,
+  audienceCheck, campaignMessageKey, campaignPace, campaignRecords, campaignResults, CAMPAIGN_HOLDS, canTestCampaign, feedRoom, frequencyCaps, holdFromQueue, leftOutReason, overFrequencyLimit, recordWord, RECIPIENT_FILTERS, recipientStatus,
   sendablePhone, sendDelaySeconds, TEST_REFUSALS, TEST_SENDS_A_DAY, whatsAppCampaignRoute, WhatsAppCampaignError,
-  type AudienceCheck, type CampaignHold, type CampaignResults, type FrequencyCaps, type FrequencyCounts, type LeftOutReason, type RecipientFilter, type ResultGroup, type WhatsAppCampaignRoute,
+  type AudienceCheck, type CampaignHold, type CampaignRecords, type CampaignResults, type FrequencyCaps, type FrequencyCounts, type LeftOutReason, type RecipientFilter, type ResultGroup, type WhatsAppCampaignRoute,
 } from "@/lib/whatsapp/campaigns";
 import type { MessageStatus } from "@/lib/whatsapp/rules";
 import { expiryWords, missingTemplateValues, renderTemplate, templateBlockedReason, type TemplateField, type TemplatePreview, type TemplateValue } from "@/lib/whatsapp/templates";
@@ -37,10 +42,30 @@ import { expiryWords, missingTemplateValues, renderTemplate, templateBlockedReas
 // from the generic-provider route: each lead gets a normal WhatsApp message in its own chat
 // (whatsapp/messages.ts stores and sends it), the campaign's figures are read from those messages, and
 // only a minute's worth of messages waits in the WhatsApp queue at a time.
+// It goes to leads, or to opportunities (owner decision, 27 Dec 2026): then the message goes to the opportunity's
+// own phone, which is its lead's, in that lead's chat, once for each student, whether or not anyone here can
+// open the lead.
 
 type CampaignUser = { id: string; tenantId: string | null; isTenantAdmin?: boolean; isPlatformAdmin?: boolean; role?: unknown };
-type CampaignRow = { id: string; name: string | null; channel: string; fallbackConfig?: unknown; throttlePerMinute?: unknown; quietHours?: Record<string, unknown> | null; audienceType?: string };
+type CampaignRow = { id: string; name: string | null; channel: string; fallbackConfig?: unknown; throttlePerMinute?: unknown; quietHours?: Record<string, unknown> | null; audienceType?: string; audienceConfig?: unknown };
 type LeadRow = { id: string; name: string | null; phone: string | null; phoneReviewReason: string | null; doNotWhatsapp: boolean | null; ownerId: string | null } & Record<string, unknown>;
+/** Who a campaign goes to: leads, or the opportunities the person sending can see. */
+export type WhatsAppAudience = { kind: "leads"; query: LeadAudienceQuery } | ({ kind: "opportunities" } & OpportunityAudience);
+/** One record of the audience. An opportunity comes with its lead; a lead that is gone has no phone, so nothing is sent. */
+type Subject = { entityType: "LEAD" | "OPPORTUNITY"; id: string; lead: LeadRow; opportunity: Pick<CampaignOpportunity, "title" | "typeId"> | null };
+const leadSubject = (lead: LeadRow): Subject => ({ entityType: "LEAD", id: String(lead.id), lead, opportunity: null });
+const opportunitySubject = ({ id, title, typeId, leadId, lead }: CampaignOpportunity): Subject => ({ entityType: "OPPORTUNITY", id, lead: (lead ?? { id: leadId }) as LeadRow, opportunity: { title, typeId } });
+const recordsIn = (audience: WhatsAppAudience | null): CampaignRecords => (audience?.kind === "opportunities" ? "OPPORTUNITIES" : "LEADS");
+
+/** One page of the audience in id order. `lastId`: the last one read; null when there are no more. */
+async function audiencePage(user: CampaignUser, audience: WhatsAppAudience, afterId: string | null, size: number): Promise<{ subjects: Subject[]; lastId: string | null }> {
+  if (audience.kind === "opportunities") {
+    const page = await opportunityAudiencePage(user as never, audience, afterId, size);
+    return { subjects: page.items.map(opportunitySubject), lastId: page.lastId };
+  }
+  const leads = (await listLeadAudiencePageForTenant(user as never, audience.query, afterId, size)) as LeadRow[];
+  return { subjects: leads.map(leadSubject), lastId: leads.length === size ? String(leads[leads.length - 1].id) : null };
+}
 
 const NUMBERS = `from public."WhatsAppNumber" n join public."WhatsAppConnection" c on c.id = n."connectionId" and c."tenantId" = n."tenantId" and c.status = 'ACTIVE' where n."tenantId" = $1 and n."isActive"`;
 /** A campaign's own messages (alias m): the mark storeMessage leaves in the template snapshot. */
@@ -162,20 +187,22 @@ async function sendingRules(client: Queryable, tenantId: string): Promise<Sendin
 }
 
 type Checker = { tenantId: string; numberId: string; template: TemplateRow; caps: FrequencyCaps | null; campaignId: string | null };
-type Checked = { lead: LeadRow; phone: string | null; reason: LeftOutReason | null; values: Record<string, TemplateValue> };
+type Checked = Subject & { phone: string | null; reason: LeftOutReason | null; values: Record<string, TemplateValue> };
 
 async function checker(tx: Queryable, tenantId: string, numberId: string, template: TemplateRow, rules: SendingRules, campaignId: string | null = null): Promise<Checker> {
   return { tenantId, numberId, template, caps: rules.caps, campaignId };
 }
 
 /**
- * One page of the audience, each lead with the reason it is left out or the values that fill the template.
+ * One page of the audience, each lead or opportunity with the reason it is left out or the values that fill the template.
  * The same function answers the check before launch and decides at sending time, so the two agree.
  * `taken`: numbers already given to an earlier lead of the same audience (two leads can share a number;
- * the first one gets the message, in its chat).
+ * the first one gets the message, in its chat). Of a lead's opportunities, the first one that isn't left out
+ * for another reason gets it.
  */
-async function checkLeads(tx: Queryable, check: Checker, leads: LeadRow[], taken: Map<string, string>): Promise<Checked[]> {
+async function checkLeads(tx: Queryable, check: Checker, subjects: Subject[], taken: Map<string, string>): Promise<Checked[]> {
   const { tenantId } = check;
+  const leads = subjects.map((subject) => subject.lead);
   const phones = leads.map((lead) => sendablePhone(lead));
   const known = phones.filter((phone): phone is string => !!phone);
   const digits = (phone: string) => phone.replace(/\D/g, "");
@@ -193,34 +220,46 @@ async function checkLeads(tx: Queryable, check: Checker, leads: LeadRow[], taken
       `select regexp_replace(address, '[^0-9]', '', 'g') as digits from "CommunicationSuppression" where "tenantId" = $1 and channel = 'WHATSAPP' and regexp_replace(address, '[^0-9]', '', 'g') = any($2::text[])`,
       [tenantId, known.map(digits)])).rows) stopped.add(row.digits);
   }
-  const ids = leads.map((lead) => String(lead.id));
+  const ids = [...new Set(leads.map((lead) => String(lead.id)))];
+  const about = subjects.filter((subject) => subject.opportunity);
+  // Opportunities: this campaign's message for that student exists already. Asked by lead as well as by phone
+  // (`got`), as the phone can have changed while the campaign runs.
+  const had = new Set(about.length && check.campaignId ? (await tx.query<{ key: string }>(
+    `select "idempotencyKey" as key from public."WhatsAppMessage" where "tenantId" = $1 and "idempotencyKey" = any($2::text[])`, [tenantId, ids.map((id) => campaignMessageKey(check.campaignId!, id))])).rows.map((row) => row.key) : []);
   // What the limits count is said, and read, in one place for both WhatsApp routes (owner's answer 12):
   // every message the CRM queued for the lead, and the templates campaigns and automations sent through
   // the WhatsApp account. People's own chat messages are answers, not marketing, and are not counted.
   const counts: Map<string, FrequencyCounts> = check.caps && ids.length ? await leadMarketingCounts(tenantId, ids, "WHATSAPP", tx) : new Map();
   // Every blank's default (W12). Nobody is sending, so the lead's owner stands in for "the sender", and an
-  // opportunity blank reads the lead's open opportunity that was changed most recently (W13).
-  const filled = await systemTemplateValues(tx, tenantId, check.template, { leads, opportunities: "LATEST_OPEN" });
-  return leads.map((lead, index) => {
+  // opportunity blank reads the lead's open opportunity that was changed most recently (W13). A campaign to
+  // opportunities reads the very one it is for.
+  const filled = about.length
+    ? await readPerOpportunity(about, (group, opportunities) => systemTemplateValues(tx, tenantId, check.template, { leads: group, opportunities }))
+    : await systemTemplateValues(tx, tenantId, check.template, { leads, opportunities: "LATEST_OPEN" });
+  return subjects.map((subject, index) => {
+    const { lead } = subject;
     const phone = phones[index];
     const chat = phone ? chats.get(phone) : undefined;
     const earlier = phone ? taken.get(phone) : undefined;
-    const values = filled.get(String(lead.id)) ?? {};
+    const values = filled.get(subject.id) ?? {};
+    const sameStudent = !!subject.opportunity && (earlier === String(lead.id) || (!!chat?.got && chat.leadId === lead.id) || (!!check.campaignId && had.has(campaignMessageKey(check.campaignId, String(lead.id)))));
     const reason = leftOutReason({
       phone, doNotWhatsapp: lead.doNotWhatsapp === true, optedOut: !!chat?.optedOut || (!!phone && stopped.has(digits(phone))),
-      numberTaken: (!!chat?.leadId && chat.leadId !== lead.id) || !!chat?.got || (!!earlier && earlier !== lead.id),
+      numberTaken: (!!chat?.leadId && chat.leadId !== lead.id) || !!chat?.got || (!!earlier && earlier !== lead.id), sameStudent,
       overLimit: overFrequencyLimit(check.caps, counts.get(String(lead.id))), emptyBlanks: missingTemplateValues(check.template.components, values, check.template.category).length,
     });
     if (!reason && phone) taken.set(phone, String(lead.id));
-    return { lead, phone, reason, values };
+    return { ...subject, phone, reason, values };
   });
 }
 
 export type WhatsAppAudienceCheck = {
+  /** What the audience holds. */
+  records: CampaignRecords;
   check: AudienceCheck;
-  /** The template as one real lead of the audience would get it. `leadName` is hidden where names are. */
+  /** The template as one real lead of the audience would get it. `leadName` is hidden where names are; `title`: the opportunity it is for. */
   /** `hiddenPart`: a blank is filled from a field hidden from the person asking, and shows a placeholder (the customer gets the real value). */
-  preview: { leadName: string | null; text: TemplatePreview; wouldGet: boolean; hiddenPart?: boolean } | null;
+  preview: { leadName: string | null; title?: string; text: TemplatePreview; wouldGet: boolean; hiddenPart?: boolean } | null;
   /** What stops the campaign as a whole, in words; empty when it can go. */
   problems: string[];
   notes: string[];
@@ -230,15 +269,16 @@ export type WhatsAppAudienceCheck = {
 };
 
 /**
- * The check before launch: how many leads get the template, and how many are left out and why. Reads the
+ * The check before launch: how many leads or opportunities get the template, and how many are left out and why. Reads the
  * whole audience, as the person asking may see it, in pages; a very large audience stops at the time limit
  * and says how many were looked at (the same rules apply to the rest when it sends).
  */
-export async function checkWhatsAppCampaignAudience(user: CampaignUser, campaign: CampaignRow, audience: LeadAudienceQuery | null, options: { timeBudgetMs?: number } = {}): Promise<WhatsAppAudienceCheck> {
+export async function checkWhatsAppCampaignAudience(user: CampaignUser, campaign: CampaignRow, audience: WhatsAppAudience | null, options: { timeBudgetMs?: number } = {}): Promise<WhatsAppAudienceCheck> {
   const tenantId = requireTenantId(user);
   const route = whatsAppCampaignRoute(campaign);
   const pace = campaignPace(campaign.throttlePerMinute);
-  const empty: WhatsAppAudienceCheck = { check: audienceCheck(0, 0, {}), preview: null, problems: [], notes: [], from: null, template: null, pace };
+  const records = recordsIn(audience);
+  const empty: WhatsAppAudienceCheck = { records, check: audienceCheck(0, 0, {}), preview: null, problems: [], notes: [], from: null, template: null, pace };
   if (!route) return { ...empty, problems: ["Choose the number to send from and a template."] };
   const setup = await inTenant(user, async (tx) => {
     const state = await whatsAppState(tx, tenantId);
@@ -254,7 +294,7 @@ export async function checkWhatsAppCampaignAudience(user: CampaignUser, campaign
   else if (loaded.problem) problems.push(new WhatsAppCampaignError(loaded.problem === "TEMPLATE_NOT_ON_NUMBER" ? "WHATSAPP_CAMPAIGN_TEMPLATE_NUMBER" : "WHATSAPP_CAMPAIGN_TEMPLATE").userMessage);
   // Words are matched to a field; a heading's file or place and an offer's end are set (W15).
   else if (loaded.unmatched.length) problems.push(loaded.unmatched.every((field) => (field.kind ?? "text") === "text")
-    ? `${loaded.unmatched.map((field) => field.label).join(", ")}: not matched to a lead field yet, so nobody would get it. Match it in Settings › WhatsApp › Templates.`
+    ? `${loaded.unmatched.map((field) => field.label).join(", ")}: not matched to a field yet, so nobody would get it. Match it in Settings › WhatsApp › Templates.`
     : `${loaded.unmatched.map((field) => field.label).join(", ")}: not set yet, so nobody would get it. Set it in Settings › WhatsApp › Templates.`);
   else if (loaded.offerEnded) problems.push(new WhatsAppCampaignError("WHATSAPP_CAMPAIGN_OFFER_ENDED").userMessage);
   const notes: string[] = [];
@@ -267,38 +307,46 @@ export async function checkWhatsAppCampaignAudience(user: CampaignUser, campaign
   };
   if (!audience || !setup.check || !loaded.template) return result;
   const template = loaded.template;
-  const total = await countLeadAudienceForTenant(user as never, audience);
+  const total = audience.kind === "opportunities" ? await countOpportunityAudienceForTenant(user as never, audience.filters) : await countLeadAudienceForTenant(user as never, audience.query);
   const started = Date.now(), budget = options.timeBudgetMs ?? 15_000;
   const counts: Partial<Record<LeftOutReason, number>> = {};
   const taken = new Map<string, string>();
   let checked = 0, afterId: string | null = null, sample: Checked | null = null, first: Checked | null = null;
   while (true) {
-    const leads = (await listLeadAudiencePageForTenant(user as never, audience, afterId, 500)) as LeadRow[];
-    if (!leads.length) break;
-    const page = await inTenant(user, (tx) => checkLeads(tx, setup.check!, leads, taken));
+    const { subjects, lastId }: { subjects: Subject[]; lastId: string | null } = await audiencePage(user, audience, afterId, 500);
+    const page = subjects.length ? await inTenant(user, (tx) => checkLeads(tx, setup.check!, subjects, taken)) : [];
     for (const item of page) {
       if (item.reason) counts[item.reason] = (counts[item.reason] ?? 0) + 1;
       else sample ??= item;
       first ??= item;
     }
-    checked += leads.length;
-    afterId = String(leads[leads.length - 1].id);
-    if (leads.length < 500 || Date.now() - started > budget) break;
+    checked += subjects.length;
+    afterId = lastId;
+    if (!lastId || Date.now() - started > budget) break;
   }
   const shown: Checked | null = sample ?? first;
+  const about = shown?.opportunity ?? null;
   const nameHidden = isFieldHidden(user as never, "leads", "name");
+  // Of a lead this person can't open, only the name, phone and email are the opportunity's: the rest are placeholders.
+  const leadClosed = !!shown && !!about && !(await openRecordIds(user as never, "LEAD", [String(shown.lead.id)])).has(String(shown.lead.id));
   const preview = shown ? (() => {
     // A blank filled from a field this person may not see is a placeholder here, as in the chat once it is
     // sent (owner, 26 Dec 2026): a permission template applies to whoever has it, a workspace admin too.
-    const forViewer = campaignValuesFor(user as never, shown.values, systemTemplateSources(template));
+    const sources = systemTemplateSources(template);
+    let forViewer = campaignValuesFor(user as never, shown.values, sources);
+    if (leadClosed) {
+      const counted = blankSources({ sources }, true);
+      const without = valuesForViewer(forViewer.values, hiddenBlanksOf(counted, new Set(closedLeadSources(Object.values(counted), true))));
+      forViewer = { values: without.values, hiddenPart: forViewer.hiddenPart || without.hiddenPart };
+    }
     const text = renderTemplate(template.components, forViewer.values, template.category);
     const leadName = shown.lead.name ?? null;
     // As the chat would show it to this person: no number, address or name they may not see.
     const mask = (value: string | null) => (value === null ? null : shownText(user as never, value, leadName));
-    return { leadName: nameHidden ? null : leadName, text: { ...text, header: mask(text.header), body: mask(text.body) ?? "", ...(text.cards ? { cards: text.cards.map((card) => ({ ...card, body: mask(card.body) ?? "" })) } : {}) }, wouldGet: !shown.reason, ...(forViewer.hiddenPart ? { hiddenPart: true } : {}) };
+    return { leadName: nameHidden || !leadName ? null : shownLeadName(user as never, leadName), ...(about ? { title: shownOpportunityTitle(user as never, about) } : {}), text: { ...text, header: mask(text.header), body: mask(text.body) ?? "", ...(text.cards ? { cards: text.cards.map((card) => ({ ...card, body: mask(card.body) ?? "" })) } : {}) }, wouldGet: !shown.reason, ...(forViewer.hiddenPart ? { hiddenPart: true } : {}) };
   })() : null;
-  if (checked < total) notes.push(`This is a large audience: the first ${checked.toLocaleString("en-IN")} of ${total.toLocaleString("en-IN")} leads were checked. The same rules apply to the rest as it sends.`);
-  return { ...result, check: audienceCheck(Math.max(total, checked), checked, counts), preview };
+  if (checked < total) notes.push(`This is a large audience: the first ${checked.toLocaleString("en-IN")} of ${total.toLocaleString("en-IN")} ${recordWord(records, false)} were checked. The same rules apply to the rest as it sends.`);
+  return { ...result, check: audienceCheck(Math.max(total, checked), checked, counts, records), preview };
 }
 
 // ---- A test send before launch -----------------------------------------------------------------------------------
@@ -316,19 +364,31 @@ export async function checkWhatsAppCampaignAudience(user: CampaignUser, campaign
  * the lead still gets the campaign when it is launched, and nothing about the campaign's status (not yet
  * launched) holds or closes it.
  *
+ * `about`: a lead's id, or an opportunity: "Send a test to one of my opportunities", for a campaign to opportunities (owner decision,
+ * 27 Dec 2026): that opportunity's own values, to its phone, by whoever may change the opportunity; the lead
+ * itself doesn't have to be open to them.
+ *
  * `requestKey`: made by the page when the lead is picked and kept until the test has gone, so pressing the
  * button again after "Request timed out" finds the message of the first press instead of sending another.
  */
-export async function sendWhatsAppCampaignTest(user: CampaignUser, campaign: CampaignRow, leadId: string, requestKey: string | null = null): Promise<{ messageId: string; conversationId: string; testsToday: number; testsAllowed: number }> {
+export async function sendWhatsAppCampaignTest(user: CampaignUser, campaign: CampaignRow, about: string | { opportunityId: string }, requestKey: string | null = null): Promise<{ messageId: string; conversationId: string; testsToday: number; testsAllowed: number }> {
   const tenantId = requireTenantId(user);
   const route = whatsAppCampaignRoute(campaign);
   if (!route) throw new WhatsAppCampaignError("WHATSAPP_CAMPAIGN_NO_TEST");
+  const opportunityId = typeof about === "string" ? null : about.opportunityId;
+  const records: CampaignRecords = opportunityId === null ? "LEADS" : "OPPORTUNITIES";
+  const noRecord = () => new WhatsAppCampaignError("WHATSAPP_CAMPAIGN_TEST_LEAD", records);
+  if (campaignRecords(campaign) !== records) throw new WhatsAppCampaignError("WHATSAPP_CAMPAIGN_TEST_LEAD", campaignRecords(campaign));
+  const opportunity = opportunityId && opportunityId.length <= 100 ? (await opportunitiesWithLeads(tenantId, [opportunityId]))[0] ?? null : null;
+  if (opportunityId !== null && !opportunity) throw noRecord();
+  const leadId = typeof about === "string" ? about : opportunity!.leadId;
   // The lead as this person may open it: record access applies, as in the lead picker.
   const { getLeadForTenant } = await import("@/lib/server/crm");
-  if (!leadId || leadId.length > 100 || !(await getLeadForTenant(user as never, leadId))) throw new WhatsAppCampaignError("WHATSAPP_CAMPAIGN_TEST_LEAD");
+  if (!opportunity && (!leadId || leadId.length > 100 || !(await getLeadForTenant(user as never, leadId)))) throw noRecord();
   await withinSendLimit(user as WhatsAppUser);
   const stored = await inTenant(user, async (tx) => {
     await requireWhatsApp(tx, user as WhatsAppUser, "write");
+    if (opportunity && !(await writesThroughOpportunity(tx, user as WhatsAppUser, leadId, opportunity.id))) throw noRecord();
     const state = await whatsAppState(tx, tenantId);
     if (state !== "ON") throw new WhatsAppCampaignError(state === "OFF" ? "WHATSAPP_CAMPAIGN_OFF" : "WHATSAPP_CAMPAIGN_PAUSED");
     // One test at a time for a campaign (the count below is exact), and only until it is launched.
@@ -353,10 +413,10 @@ export async function sendWhatsAppCampaignTest(user: CampaignUser, campaign: Cam
     if (loaded.unmatched.length) throw new WhatsAppCampaignError("WHATSAPP_CAMPAIGN_BLANKS");
     if (loaded.offerEnded) throw new WhatsAppCampaignError("WHATSAPP_CAMPAIGN_OFFER_ENDED");
     const lead = (await tx.query<LeadRow>(`select l.* from "Lead" l where l."tenantId" = $1 and l.id = $2 and l."deletedAt" is null`, [tenantId, leadId])).rows[0];
-    if (!lead) throw new WhatsAppCampaignError("WHATSAPP_CAMPAIGN_TEST_LEAD");
-    // The campaign's own decision for this lead, without the frequency limits (a test isn't marketing volume).
-    const [item] = await checkLeads(tx, { tenantId, numberId: loaded.number.id, template: loaded.template, caps: null, campaignId: null }, [lead], new Map());
-    const refuse = (reason: LeftOutReason | null | undefined) => (reason && reason !== "FREQUENCY_LIMIT" ? new WhatsAppCampaignError(TEST_REFUSALS[reason]) : null);
+    if (!lead) throw noRecord();
+    // The campaign's own decision for this lead or opportunity, without the frequency limits (a test isn't marketing volume).
+    const [item] = await checkLeads(tx, { tenantId, numberId: loaded.number.id, template: loaded.template, caps: null, campaignId: null }, [opportunity ? opportunitySubject({ ...opportunity, lead }) : leadSubject(lead)], new Map());
+    const refuse = (reason: LeftOutReason | null | undefined) => (reason && reason !== "FREQUENCY_LIMIT" && reason !== "SAME_STUDENT" ? new WhatsAppCampaignError(TEST_REFUSALS[reason], records) : null);
     const refused = refuse(item.reason);
     if (refused) throw refused;
     // A chat that exists can be written in by whoever may open it; a new one starts only from a number this
@@ -368,8 +428,9 @@ export async function sendWhatsAppCampaignTest(user: CampaignUser, campaign: Cam
       const name = now.name?.trim() || "Campaign";
       const messageId = await storeMessage(tx, conversation, {
         source: "USER", sentBy: user.id, idempotencyKey: key, kind: "TEMPLATE", template: loaded.template, values: item.values, sources: systemTemplateSources(loaded.template), campaignTest: { id: campaign.id, name },
+        ...(opportunity ? { opportunityId: opportunity.id } : {}),
       });
-      await createAuditLog(user as never, "UPDATE", "MARKETING_CAMPAIGN", campaign.id, null, null, { whatsappTestSend: { leadId, messageId } }, tx as never);
+      await createAuditLog(user as never, "UPDATE", "MARKETING_CAMPAIGN", campaign.id, null, null, { whatsappTestSend: { leadId, ...(opportunity ? { opportunityId: opportunity.id } : {}), messageId } }, tx as never);
       return { messageId, conversationId: conversation.id, testsToday: tests + 1, testsAllowed: TEST_SENDS_A_DAY };
     } catch (error) {
       // Said with the reason about the lead where there is one; anything else keeps the chat's own words.
@@ -515,15 +576,16 @@ async function queueState(tx: Queryable, tenantId: string, campaignId: string, s
   return { waiting: waiting.waiting, limited: waiting.limited + late.limited, slowed: waiting.slowed, recentFailed: late.failed, recentSent: late.sent, recentAccount: late.account };
 }
 
+/** The recipient row of a lead or an opportunity; an opportunity's row also keeps its lead. */
 async function recordLead(tx: Queryable, tenantId: string, campaignId: string, item: Checked, status: "PENDING" | "FAILED", metadata: Record<string, unknown>) {
   return (await tx.query<{ id: string }>(
     `insert into "MarketingCampaignRecipient" (id, "tenantId", "campaignId", "entityType", "entityId", recipient, status, "stepOrder", metadata, "createdAt", "updatedAt")
-     values ($1, $2, $3, 'LEAD', $4, $5, $6, 1, $7, now(), now())
+     values ($1, $2, $3, $4, $5, $6, $7, 1, $8, now(), now())
      on conflict ("campaignId", "entityType", "entityId", "stepOrder") where "runId" is null do nothing returning id`,
-    [randomUUID(), tenantId, campaignId, String(item.lead.id), item.phone ?? "", status, JSON.stringify(metadata)])).rows[0] ?? null;
+    [randomUUID(), tenantId, campaignId, item.entityType, item.id, item.phone ?? "", status, JSON.stringify(item.opportunity ? { ...metadata, leadId: String(item.lead.id) } : metadata)])).rows[0] ?? null;
 }
 
-/** One lead: its recipient row and, unless it is left out, its message, written together. */
+/** One lead or opportunity: its recipient row and, unless it is left out, its message, written together. */
 async function sendToLead(user: CampaignUser, campaign: CampaignRow, check: Checker, item: Checked, delaySeconds: number): Promise<"QUEUED" | "LEFT_OUT" | "EARLIER"> {
   const tenantId = check.tenantId;
   return inTenant(user, async (tx) => {
@@ -538,7 +600,7 @@ async function sendToLead(user: CampaignUser, campaign: CampaignRow, check: Chec
         const conversation = await openChatWithLead(tx, tenantId, String(item.lead.id), check.numberId);
         messageId = await storeMessage(tx, conversation, {
           source: "AUTOMATION", sentBy: null, idempotencyKey: campaignMessageKey(campaign.id, String(item.lead.id)), kind: "TEMPLATE", template: check.template, values: item.values, sources: systemTemplateSources(check.template),
-          campaign: { id: campaign.id, name: campaign.name?.trim() || "Campaign" }, delaySeconds,
+          campaign: { id: campaign.id, name: campaign.name?.trim() || "Campaign" }, delaySeconds, ...(item.opportunity ? { opportunityId: item.id } : {}),
         });
         await tx.query("release savepoint campaign_message");
       } catch (error) {
@@ -563,7 +625,7 @@ async function sendToLead(user: CampaignUser, campaign: CampaignRow, check: Chec
  * `done`: everyone was handled and the queue is empty (the engine marks the campaign Completed).
  * `stopped`: the campaign is no longer running (paused by someone, stopped, or held by this round).
  */
-export async function feedWhatsAppCampaign<S extends FeedState>(user: CampaignUser, campaign: CampaignRow, state: S, audience: LeadAudienceQuery | null, options: { timeBudgetMs: number }): Promise<FeedResult<S>> {
+export async function feedWhatsAppCampaign<S extends FeedState>(user: CampaignUser, campaign: CampaignRow, state: S, audience: WhatsAppAudience | null, options: { timeBudgetMs: number }): Promise<FeedResult<S>> {
   const tenantId = requireTenantId(user);
   const route = whatsAppCampaignRoute(campaign);
   const started = Date.now();
@@ -622,16 +684,16 @@ export async function feedWhatsAppCampaign<S extends FeedState>(user: CampaignUs
 
   const room = feedRoom(pace, queue.waiting);
   const before = Number(state.queued) || 0;
-  // A list that was deleted, or a view with no leads in it, is an audience of nobody.
+  // A list that was deleted, or a view with no such tab, is an audience of nobody.
   let queued = 0, afterId = state.afterId, audienceDone = !audience;
   const taken = new Map<string, string>();
   const streak: string[] = [];
   try {
     while (audience && queued < room && !audienceDone && Date.now() - started < options.timeBudgetMs) {
       const size = Math.min(AUDIENCE_PAGE, Math.max(20, room - queued));
-      const leads = (await listLeadAudiencePageForTenant(user as never, audience, afterId, size)) as LeadRow[];
-      if (!leads.length) { audienceDone = true; break; }
-      const page = await inTenant(user, (tx) => checkLeads(tx, check, leads, taken));
+      const { subjects, lastId }: { subjects: Subject[]; lastId: string | null } = await audiencePage(user, audience, afterId, size);
+      if (!subjects.length && !lastId) { audienceDone = true; break; }
+      const page = subjects.length ? await inTenant(user, (tx) => checkLeads(tx, check, subjects, taken)) : [];
       let whole = true;
       for (const item of page) {
         if (queued >= room || Date.now() - started > options.timeBudgetMs) { whole = false; break; }
@@ -643,15 +705,17 @@ export async function feedWhatsAppCampaign<S extends FeedState>(user: CampaignUs
           if (error instanceof CampaignStopped || isSystemError(error)) throw error;
           // Something about this one lead: keep a row saying so and carry on. Five in a row points at the campaign.
           await inTenant(user, (tx) => recordLead(tx, tenantId, campaign.id, item, "FAILED", { stepOrder: 1, reason: "ERROR", error: (error instanceof Error ? error.message : String(error)).slice(0, 300) }));
-          streak.push(String(item.lead.id));
+          streak.push(item.id);
           if (streak.length >= FAILURE_STREAK) {
-            await query(`delete from "MarketingCampaignRecipient" where "tenantId" = $1 and "campaignId" = $2 and status = 'FAILED' and "entityType" = 'LEAD' and "entityId" = any($3::text[])`, [tenantId, campaign.id, streak]);
+            await query(`delete from "MarketingCampaignRecipient" where "tenantId" = $1 and "campaignId" = $2 and status = 'FAILED' and "entityType" = $4 and "entityId" = any($3::text[])`, [tenantId, campaign.id, streak, item.entityType]);
             throw new Error(`CAMPAIGN_RECIPIENTS_FAILING: ${error instanceof Error ? error.message : String(error)}`);
           }
         }
-        afterId = String(item.lead.id);
+        afterId = item.id;
       }
-      if (whole && leads.length < size) audienceDone = true;
+      // The whole page was handled: on from the last one read, or finished.
+      if (whole && lastId) afterId = lastId;
+      else if (whole) audienceDone = true;
       const running = await save({
         queued: before + queued, afterId, waiting: null,
         leaseUntil: new Date(Date.now() + LEASE_MS).toISOString(), ...(queued ? { lastFedAt: new Date().toISOString() } : {}),
@@ -683,9 +747,9 @@ export async function whatsAppCampaignResults(tenantId: string, campaignIds: str
   const results = new Map<string, CampaignResults>();
   if (!campaignIds.length) return results;
   const rows = await query<ResultGroup & { campaignId: string }>(
-    `select r."campaignId", r.status as "recipientStatus", r.metadata ->> 'reason' as reason, m.status as "messageStatus", m."errorCode", count(*)::int as count, count(*) filter (where ${REPLIED})::int as replied
+    `select r."campaignId", r."entityType", r.status as "recipientStatus", r.metadata ->> 'reason' as reason, m.status as "messageStatus", m."errorCode", count(*)::int as count, count(*) filter (where ${REPLIED})::int as replied
        from "MarketingCampaignRecipient" r ${MESSAGE_JOIN}
-      where r."tenantId" = $1 and r."campaignId" = any($2::text[]) and r."runId" is null group by 1, 2, 3, 4, 5`, [tenantId, campaignIds], client);
+      where r."tenantId" = $1 and r."campaignId" = any($2::text[]) and r."runId" is null group by 1, 2, 3, 4, 5, 6`, [tenantId, campaignIds], client);
   for (const id of campaignIds) results.set(id, campaignResults(rows.filter((row) => row.campaignId === id)));
   return results;
 }
@@ -708,37 +772,45 @@ export function parseRecipientQuery(params: URLSearchParams): { filter: Recipien
 }
 
 type RecipientRow = {
-  id: string; leadId: string; recipient: string; recipientStatus: string; reason: string | null; messageStatus: MessageStatus | null; errorCode: string | null;
+  id: string; entityType: string; entityId: string; title: string | null; typeId: string | null; recipient: string; recipientStatus: string; reason: string | null; messageStatus: MessageStatus | null; errorCode: string | null;
   sentAt: Date | null; deliveredAt: Date | null; readAt: Date | null; replied: boolean; leadName: string | null; live: boolean;
 };
 
 /**
  * One page of a campaign's recipients with each one's status. A lead's name and number follow what this
  * person may see: a hidden number is never shown (it was still sent to), and a lead outside their
- * records is listed without its name or a link.
+ * records is listed without its name or a link. An opportunity has the name and phone as its own (owner
+ * decision, 27 Dec 2026): a row about one links to it, and a lead this person only knows through an
+ * opportunity they can open keeps its name and phone, without a link to the lead.
  */
 export async function listWhatsAppCampaignRecipients(user: CampaignUser, campaignId: string, input: { filter: RecipientFilter; page: number; pageSize: number }) {
   const tenantId = requireTenantId(user);
   const where = `r."tenantId" = $1 and r."campaignId" = $2 and r."runId" is null and ${FILTER_SQL[input.filter]}`;
   const total = (await queryOne<{ count: number }>(`select count(*)::int as count from "MarketingCampaignRecipient" r ${MESSAGE_JOIN} where ${where}`, [tenantId, campaignId]))?.count ?? 0;
   const rows = await query<RecipientRow>(
-    `select r.id, r."entityId" as "leadId", r.recipient, r.status as "recipientStatus", r.metadata ->> 'reason' as reason, m.status as "messageStatus", m."errorCode", m."sentAt", m."deliveredAt", m."readAt",
-            coalesce(${REPLIED}, false) as replied, l.name as "leadName", (l.id is not null and l."deletedAt" is null) as live
+    `select r.id, r."entityType", r."entityId", o.title, o."opportunityTypeId" as "typeId", r.recipient, r.status as "recipientStatus", r.metadata ->> 'reason' as reason, m.status as "messageStatus", m."errorCode", m."sentAt", m."deliveredAt", m."readAt",
+            coalesce(${REPLIED}, false) as replied, l.name as "leadName", case when r."entityType" = 'OPPORTUNITY' then o.id is not null and o."deletedAt" is null else l.id is not null and l."deletedAt" is null end as live
        from "MarketingCampaignRecipient" r ${MESSAGE_JOIN}
-       left join "Lead" l on l."tenantId" = r."tenantId" and l.id = r."entityId"
+       left join "Opportunity" o on r."entityType" = 'OPPORTUNITY' and o."tenantId" = r."tenantId" and o.id = r."entityId"
+       left join "Lead" l on l."tenantId" = r."tenantId" and l.id = case when r."entityType" = 'OPPORTUNITY' then o."leadId" else r."entityId" end
       where ${where} order by r."createdAt", r.id limit $3 offset $4`, [tenantId, campaignId, input.pageSize, (input.page - 1) * input.pageSize]);
-  const visible = await filterVisibleLeadIds(user as never, rows.filter((row) => row.live).map((row) => row.leadId));
+  const live = (type: string) => rows.filter((row) => row.live && row.entityType === type).map((row) => row.entityId);
+  const visible = new Set([...(await filterVisibleLeadIds(user as never, live("LEAD"))), ...(await openRecordIds(user as never, "OPPORTUNITY", live("OPPORTUNITY")))]);
+  const contacts = await contactLeadIds(user as never, live("LEAD").filter((id) => !visible.has(id)));
   const { phoneDisplayFormat } = await getTenantPhoneSettings(tenantId);
-  const hidePhone = isLeadPhoneHiddenFor(user as never), hideName = isFieldHidden(user as never, "leads", "name");
+  const hidePhone = isLeadPhoneHiddenFor(user as never);
   const iso = (value: Date | null) => (value ? new Date(value).toISOString() : null);
   return {
     total, page: input.page, pageSize: input.pageSize,
     recipients: rows.map((row) => {
-      const open = row.live && visible.has(row.leadId);
+      const open = row.live && visible.has(row.entityId), opportunity = row.entityType === "OPPORTUNITY";
+      // Whether the name and phone are this person's to read; `open` is about the link.
+      const known = open || (row.live && !opportunity && contacts.has(row.entityId));
       return {
-        id: row.id, leadId: open ? row.leadId : null,
-        name: !row.live ? "Deleted lead" : !open ? "A lead you can't open" : hideName ? "Name hidden" : row.leadName || "Lead without a name",
-        phone: !open || hidePhone || !row.recipient ? null : displayPhone(row.recipient, phoneDisplayFormat), phoneHidden: open && hidePhone && !!row.recipient,
+        id: row.id, leadId: open && !opportunity ? row.entityId : null, opportunityId: open && opportunity ? row.entityId : null,
+        name: !row.live ? (opportunity ? "Deleted opportunity" : "Deleted lead") : !known ? (opportunity ? CLOSED_OPPORTUNITY : CLOSED_LEAD) : shownLeadName(user as never, row.leadName),
+        title: open && opportunity ? shownOpportunityTitle(user as never, row) : null,
+        phone: !known || hidePhone || !row.recipient ? null : displayPhone(row.recipient, phoneDisplayFormat), phoneHidden: known && hidePhone && !!row.recipient,
         ...recipientStatus(row), replied: row.replied, sentAt: iso(row.sentAt), deliveredAt: iso(row.deliveredAt), readAt: iso(row.readAt),
       };
     }),

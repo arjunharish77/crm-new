@@ -56,6 +56,7 @@ import { buildLeadColumns, LEAD_DEFAULT_HIDDEN } from "./columns";
 import { PhoneText } from "@/components/common/phone-text";
 import { useClickToCall } from "@/hooks/use-click-to-call";
 import { useRecordAccess } from "@/hooks/use-record-access";
+import { NEXT_TASK_OPTIONS } from "@/lib/next-task";
 import { useEmailComposer } from "@/components/communications/composer/use-email-composer";
 import { EmailComposerDialog } from "@/components/communications/composer/email-composer-dialog";
 
@@ -404,10 +405,10 @@ export default function LeadsPage() {
         }
     });
 
-    const fieldLabels: Record<string, string> = { name: "Name", email: "Email", phone: "Phone", status: "Status", statusCategory: "Status type", source: "Source", ownerId: "Owner", [OWNER_TEAM_FIELD]: "Owner's team", createdAt: "Created", tags: "Tags", company: "Company", score: "Score", predictiveScoreBand: "Score band", predictiveConfidence: "Score confidence", predictiveConversionProbability: "Likelihood", predictiveStallRisk: "Stall risk" };
+    const fieldLabels: Record<string, string> = { name: "Name", email: "Email", phone: "Phone", status: "Status", statusCategory: "Status type", source: "Source", ownerId: "Owner", [OWNER_TEAM_FIELD]: "Owner's team", createdAt: "Created", lastActivityAt: "Last activity", nextTaskState: "Next task", tags: "Tags", company: "Company", score: "Score", predictiveScoreBand: "Score band", predictiveConfidence: "Score confidence", predictiveConversionProbability: "Likelihood", predictiveStallRisk: "Stall risk" };
     const chips = chipsFromGroups(filterGroups, applyFilterGroups, {
         field: (field) => fieldLabels[field] ?? field,
-        value: (field, value) => field === "status" ? display(value).label : field === "ownerId" ? users.find((user) => user.id === value)?.name ?? "a user" : field === OWNER_TEAM_FIELD ? teams.find((team) => team.id === value)?.name ?? "a team" : String(value ?? ""),
+        value: (field, value) => field === "nextTaskState" ? NEXT_TASK_OPTIONS.find((option) => option.value === value)?.label ?? "" : field === "status" ? display(value).label : field === "ownerId" ? users.find((user) => user.id === value)?.name ?? "a user" : field === OWNER_TEAM_FIELD ? teams.find((team) => team.id === value)?.name ?? "a team" : String(value ?? ""),
     });
     const activeFilterCount = chips.length;
 
@@ -460,6 +461,8 @@ export default function LeadsPage() {
                     { label: 'Owner', key: 'ownerId', type: 'user', options: users.map((u) => ({ label: u.name || u.email, value: u.id })) },
                     ...(teamFilterOn ? [{ label: "Owner's team", key: OWNER_TEAM_FIELD, type: 'select' as const, options: teams.map((team) => ({ label: team.name, value: team.id })) }] : []),
                     { label: 'Created', key: 'createdAt', type: 'date' },
+                    { label: 'Last activity', key: 'lastActivityAt', type: 'date' },
+                    { label: 'Next task', key: 'nextTaskState', type: 'select', options: NEXT_TASK_OPTIONS },
                     { label: 'Tags', key: 'tags', type: 'tags' },
                     { label: 'Score', key: 'score', type: 'number' },
                     { label: 'Score band', key: 'predictiveScoreBand', type: 'select', options: [{ label: 'Hot', value: 'HOT' }, { label: 'Warm', value: 'WARM' }, { label: 'Cold', value: 'COLD' }, { label: 'At risk', value: 'RISK' }] },

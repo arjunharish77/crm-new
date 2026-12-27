@@ -8,6 +8,7 @@ import { isContactKey } from "@/lib/server/mcp/hide";
 import { reportRefusal } from "@/lib/server/mcp/reports";
 import { answerTable, customFieldNames, tableRoom } from "@/lib/server/mcp/table-answer";
 import { isFieldHidden } from "@/lib/server/record-privacy";
+import { REPORT_USES_HIDDEN_FIELD } from "@/lib/server/report-hidden-filters";
 import { executeReportQueryForTenant, type ReportQueryDefinition } from "@/lib/server/reporting-query";
 import { ToolError } from "@/mcp/types";
 
@@ -35,7 +36,8 @@ const closedDatasets = (reader: User, definition: ReportQueryDefinition) =>
 
 /** Published reports this account can open and run. */
 export async function savedReportMenu(reader: McpCaller["user"]) {
-  const reports = await listCustomReportsForTenant(reader as User);
+  // With their conditions: a report that uses something closed to this account isn't offered.
+  const reports = await listCustomReportsForTenant(reader as User, { whole: true });
   return reports.flatMap((report: any) => {
     const design = designOf(report.config);
     // Made with save_report: what an account can't open is left out of the answer, with a note.
@@ -65,12 +67,15 @@ export async function runSavedReport(caller: McpCaller, reader: McpCaller["user"
     || (item.object === "opportunity" && isFieldHidden(reader as User, "opportunities", String(item.field)));
   const custom = await customFieldNames(reader.tenantId, itemsOf(definition).filter((item) => item.object === "customField").map((item) => String(item.field)));
   const isHiddenContact = (item: Item) => item.object === "customField" && !caller.showContacts && (custom.get(String(item.field)) ?? ["phone"]).some(isContactKey);
-  if (chosen.some((item) => isHidden(item) || isHiddenContact(item))) throw new ToolError("This report is filtered or sorted by a field that is hidden here, so its result would be wrong. Open it in the CRM.");
+  const hiddenField = "This report is filtered or sorted by a field that is hidden here, so its result would be wrong.";
+  if (chosen.some((item) => isHidden(item) || isHiddenContact(item))) throw new ToolError(hiddenField);
 
   let result: Awaited<ReturnType<typeof executeReportQueryForTenant>>;
   try {
     result = await executeReportQueryForTenant(reader as User, definition);
   } catch (error) {
+    // Also a field that only the report's view filters by.
+    if (error instanceof Error && error.message === REPORT_USES_HIDDEN_FIELD) throw new ToolError(hiddenField);
     if (error instanceof Error && error.message.startsWith("REPORT_SOURCE_VIEW_")) throw new ToolError("The view this report draws from was deleted, or has a filter that a report can't use. Open the report in the CRM to change it.");
     if (error instanceof Error && /Unsupported|required|definition/i.test(error.message)) throw new ToolError("This report has to be changed in the CRM before it can run.");
     throw reportRefusal(error);

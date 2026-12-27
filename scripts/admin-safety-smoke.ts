@@ -12,7 +12,7 @@ import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
 import { runWithTenantContext } from "../src/lib/db/tenant-context";
-import { deleteTenantRole, updateTenantRole, updateTenantScopedUser } from "../src/lib/server/admin";
+import { deletePermissionTemplateForTenant, deleteTenantRole, updateTenantRole, updateTenantScopedUser } from "../src/lib/server/admin";
 
 const require = createRequire(import.meta.url);
 const d = require("./db-utils.js");
@@ -59,6 +59,27 @@ async function main() {
     await refused(remove(teamRole), /default role of the team Admissions/, "nor a team's default role");
     await remove(spareRole);
     equal((await q(`select 1 from "Role" where id = $1`, [spareRole])).rowCount, 0, "a role nobody uses can");
+
+    // ---- a permission template (owner, 27 Dec 2026): what it hides would show again ----
+    const template = randomUUID();
+    await q(`insert into "PermissionTemplate" (id, "tenantId", name, permissions, "updatedAt") values ($1, $2, 'Hides phones', '{}', now())`, [template, tenantId]);
+    const removeTemplate = (workspace = tenantId) => as(one, () => deletePermissionTemplateForTenant(workspace, template));
+    const isThere = async () => (await q(`select 1 from "PermissionTemplate" where id = $1`, [template])).rowCount === 1;
+    await q(`update "User" set "permissionTemplateId" = $1 where id = $2`, [template, rep.id]);
+    equal((await status(rep.id)).status, "INACTIVE", "the person who has it is switched off");
+    await refused(removeTemplate(), /^1 person has this template, switched-off accounts included/, "a template somebody has can't be deleted");
+    await q(`update "User" set "permissionTemplateId" = null where id = $1`, [rep.id]);
+    await q(`update "Role" set "permissionTemplateId" = $1 where id = $2`, [template, repRole]);
+    await refused(removeTemplate(), /^The role Rep has this template/, "nor one a role has");
+    await q(`update "Role" set "permissionTemplateId" = null where id = $1`, [repRole]);
+    await q(`insert into "SalesGroup" (id, "tenantId", name, "permissionTemplateId", "updatedAt") values ($1, $2, 'North', $3, now())`, [randomUUID(), tenantId, template]);
+    await refused(removeTemplate(), /^The sales group North has this template/, "nor one a sales group has");
+    equal(await isThere(), true, "a refused delete leaves it");
+    await q(`update "SalesGroup" set "permissionTemplateId" = null where "tenantId" = $1`, [tenantId]);
+    await removeTemplate(randomUUID());
+    equal(await isThere(), true, "another workspace can't delete it");
+    await removeTemplate();
+    equal(await isThere(), false, "one nobody has can be deleted");
 
     console.log(`admin-safety-smoke: ${checks} checks passed`);
   } finally {

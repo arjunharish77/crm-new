@@ -3,7 +3,7 @@ import { PROGRAM_FEES, type OpportunitySpec } from "./data";
 import { istPast, sql } from "./db";
 import type { SeededLead } from "./leads";
 import type { DemoPeople, DemoPersonKey } from "./people";
-import type { DemoSetup } from "./setup";
+import { LOST_REASONS, WON_REASONS, type DemoSetup } from "./setup";
 
 export function stagePath(stageIndex: number): number[] {
     if (stageIndex === 6) return [0, 1, 6];
@@ -39,8 +39,8 @@ export async function seedOpportunities(people: DemoPeople, setup: DemoSetup, le
         await sql(`update "Opportunity" set "closedAt" = $1 where id = $2 and "tenantId" = $3`, [closed ? at(path.length - 1) : null, opportunity.id, admin.tenantId]);
         await sql(`delete from "OpportunityStageHistory" where "opportunityId" = $1 and "tenantId" = $2`, [opportunity.id, admin.tenantId]);
         for (let step = 0; step < path.length; step++) {
-            await sql(`insert into "OpportunityStageHistory" (id, "tenantId", "opportunityId", "fromStageId", "toStageId", "changedById", "changedAt", notes) values (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7)`,
-                [admin.tenantId, opportunity.id, step === 0 ? null : pipeline.stageIds[path[step - 1]], pipeline.stageIds[path[step]], changedBy, at(step), path[step] === 6 ? "Chose another university" : null]);
+            await sql(`insert into "OpportunityStageHistory" (id, "tenantId", "opportunityId", "fromStageId", "toStageId", "changedById", "changedAt", reason) values (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7)`,
+                [admin.tenantId, opportunity.id, step === 0 ? null : pipeline.stageIds[path[step - 1]], pipeline.stageIds[path[step]], changedBy, at(step), path[step] === 6 ? LOST_REASONS[[0, 1, 0, 2, 0, 1, 3][index % 7]] : path[step] === 5 ? WON_REASONS[[0, 1, 0, 2][index % 4]] : null]);
         }
         await sql(`insert into "AssignmentLog" (id, "tenantId", "entityType", "entityId", "assignedToId", "assignedById", reason, "assignedAt") values (gen_random_uuid()::text, $1, 'OPPORTUNITY', $2, $3, $4, 'Lead owner', $5)`, [admin.tenantId, opportunity.id, lead.ownerId, admin.id, at(0)]);
         await sql(`update "AuditLog" set "createdAt" = $1 where "tenantId" = $2 and "entityId" = $3 and action = 'CREATE'`, [at(0), admin.tenantId, opportunity.id]);

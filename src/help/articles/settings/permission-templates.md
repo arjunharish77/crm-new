@@ -21,7 +21,7 @@ Your callers should call from the CRM, but not write numbers down.
    ![The window for a permission template](settings-template-window)
 6. Go to **Roles**, edit the caller's role, choose the template in **Permission template**, and save.
 
-The callers can still call. The number is not in lists, search, history, exports or reports. In notes it is replaced by "[number hidden]".
+The callers can still call. The number is not in lists, search, history, exports or reports. In notes it is replaced by "[number hidden]". This also counts for opportunities: they show the student's name, phone and email, and follow what you choose here for **Lead**.
 
 ## Block an action
 
@@ -44,6 +44,14 @@ Fields yes: a hidden field is hidden from an admin who has the template. Actions
 ### Why does my change wait for approval?
 
 Your workspace asks for a second admin. Read [admin approvals](settings/admin-approvals).
+
+### What happens when I delete a template?
+
+You can only delete a template that nobody has. If people, roles or sales groups still have it, the window names them. Give them another template first, or none. This way, a phone number that the template hides doesn't suddenly show.
+
+### Can somebody without access to leads see phone numbers?
+
+Yes, on the opportunities they may open. An opportunity has the student's name, phone and email itself, so the person can call, email and use WhatsApp, and reads the whole WhatsApp chat with that student. To hide these, hide **Name**, **Phone** and **Email** for **Lead** in a template and give it to them.
 
 ### What does "Read only" do?
 

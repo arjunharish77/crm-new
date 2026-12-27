@@ -6,7 +6,7 @@ order: 820
 screens: /dashboard/settings/rewards/gamification
 module: Gamification
 keywords: levels, manager review, hide partner names, gamification, point rules, badges, rewards, daily cap, participants, motivation, leaderboard
-related: rewards/my-points, rewards/leaderboard, rewards/rewards-shop, marketing/build-automation
+related: settings/targets, rewards/my-points, rewards/leaderboard, rewards/rewards-shop, marketing/build-automation
 ---
 Points make good habits visible. For example: 5 points for each campus visit that is logged, and 25 for a paid fee. Open Settings › Rewards & payouts › **Gamification**.
 
@@ -27,9 +27,11 @@ If two rules fit, the points of both are added up.
 
 > Important: Points are given by an automation. Make one that starts at the same event, and add the steps **Award gamification points** and then **Evaluate badges**. See [Build an automation](marketing/build-automation).
 
+> Tip: to reward a number reached in a week or a month, such as 50 connected calls, make [a target](settings/targets) instead. It needs no automation.
+
 ## Badges and rewards
 
-- **Badges** are for reaching a number, such as 10 won opportunities in 30 days. Press **Add badge**.
+- **Badges** are for reaching a number, such as 10 won opportunities in 30 days. Press **Add badge**. Somebody gets the same badge at most once in those 30 days.
 - **Rewards** is what people can ask for with their points. Press **Add reward**, then type a name and what it costs.
 - **Reward requests** at the top opens the requests that wait for you.
 

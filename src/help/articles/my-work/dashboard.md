@@ -4,14 +4,16 @@ summary: The first page you see: your tasks, follow-ups, new leads and open oppo
 for: Everyone
 order: 10
 screens: /dashboard
-keywords: home, my day, today, overdue, follow-up, new leads, start page
-related: my-work/dashboard-widgets, my-work/tasks, start/first-day-counsellor, my-work/notifications
+keywords: targets, home, my day, today, overdue, follow-up, new leads, start page
+related: rewards/targets, my-work/dashboard-widgets, my-work/tasks, start/first-day-counsellor, my-work/notifications
 ---
 The **Dashboard** opens when you sign in. Its first tab, **My day**, shows the work that waits for you. Work through it from top to bottom and nobody is forgotten.
 
 ![My day](my-work-my-day)
 
 ## What the cards mean
+
+If you have [targets](rewards/targets), they come first: what you reached this week and this month, and what is left.
 
 | Card | What is in it |
 |---|---|

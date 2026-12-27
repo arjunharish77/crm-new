@@ -30,7 +30,7 @@ export async function POST(
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
     if (error instanceof Error && error.message === "TEMPLATE_SELF_APPROVAL") return forbidden("You can't approve a template you wrote. Ask another admin to review it.");
     if (error instanceof Error && error.message === "TEMPLATE_APPROVAL_INVALID_TRANSITION") {
-      return NextResponse.json({ message: "That status change isn't allowed: request approval from Draft or Rejected, then approve or reject" }, { status: 409 });
+      return NextResponse.json({ message: "That status change isn't allowed: request approval for a draft, then approve or reject it. A rejected template has to be corrected and saved again first." }, { status: 409 });
     }
     if (error instanceof Error && error.message === "COMMUNICATION_TEMPLATE_NOT_FOUND") {
       return NextResponse.json({ message: "Template not found" }, { status: 404 });

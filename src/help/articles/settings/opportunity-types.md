@@ -4,7 +4,7 @@ summary: Make a pipeline for each kind of sale, with its own stages and fields.
 for: Admins
 order: 330
 screens: /dashboard/settings/data/opportunity-types
-keywords: pipeline, stages, deal stage, won, lost, probability, forecast, kanban, board, programme
+keywords: pipeline, stages, deal stage, won, lost, probability, forecast, kanban, board, programme, required fields, lost reasons, days in stage, stage rules
 related: sales/opportunities, settings/lead-statuses, settings/catalog, settings/fields
 ---
 An opportunity is one possible sale, such as an MBA admission. A type is a kind of opportunity. Each type has its own stages, because an MBA admission and a short course don't go through the same steps.
@@ -28,6 +28,18 @@ An opportunity is one possible sale, such as an MBA admission. A type is a kind 
    ![The stages of one type](settings-stages)
 
 Every type needs at least one open, one Won and one Lost stage.
+
+## Decide what a stage asks for
+
+Press the pencil next to a stage. All of these can stay empty.
+
+- **Fields to fill in first.** An opportunity can't be moved here until these are filled in. For example, the amount before **Offer issued**.
+- **Should move on within (days).** Opportunities that stay longer are marked in red, and you can filter for them. Only for open stages.
+- **Reasons to choose from.** Only for Won and Lost stages, one on each line. People then choose from your list, and the report [Why opportunities are won or lost](reports/report-sales) counts them.
+
+![What one stage asks for](settings-stage-rules)
+
+These count when a person moves an opportunity, also many at once, and when an AI app does it. They don't stop automations, call outcomes, imports or new opportunities. Somebody who can't change a field isn't asked for it.
 
 ## Remove a stage
 

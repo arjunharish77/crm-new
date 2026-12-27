@@ -1,3 +1,4 @@
+import { isFieldHidden, type FieldPermissionUser } from "@/lib/field-permission-map";
 import { CALL_REPORT_KEYS, callReportDefinition, type CallFilterName } from "@/lib/call-report-keys";
 import { MORE_REPORT_KEYS, MORE_REPORTS } from "@/lib/more-report-keys";
 import { EMAIL_REPORT_KEYS } from "@/lib/communication-reports/datasets";
@@ -41,6 +42,46 @@ export const REPORT_FILTER_SUPPORT: Record<string, ReportFilterSupport> = {
     ...Object.fromEntries(EMAIL_REPORT_KEYS.map((key) => [key, { dates: true, owner: false }])), // Communications P2 WP-M
     ...Object.fromEntries(WHATSAPP_REPORT_KEYS.map((key) => [key, { dates: WHATSAPP_REPORTS[key].dates, owner: true, whatsapp: [...WHATSAPP_REPORTS[key].filters] }])),
 };
+
+type OwnedRecords = "leads" | "opportunities";
+const LEADS: OwnedRecords[] = ["leads"], DEALS: OwnedRecords[] = ["opportunities"], BOTH: OwnedRecords[] = ["leads", "opportunities"];
+
+/** Reports whose person and team filter goes by who owns a lead or an opportunity. In the others it goes by
+ *  whose work it is: who made the call, whose task, case or target it is. */
+export const REPORTS_BY_RECORD_OWNER: Record<string, OwnedRecords[]> = {
+    funnel_conversion_by_stage: DEALS,
+    funnel_conversion_by_source_campaign: BOTH,
+    funnel_explorer: DEALS,
+    cohort_funnel_progression: LEADS,
+    period_comparison: BOTH,
+    segment_comparison: BOTH,
+    rep_performance: BOTH,
+    sla_response_breaches: LEADS,
+    lead_source_roi: BOTH,
+    reassignment_impact: BOTH,
+    distribution_fairness: BOTH,
+    next_best_action_performance: BOTH,
+    executive_scorecard: BOTH,
+    data_quality: BOTH,
+    anomaly_detection: BOTH,
+    forecast: BOTH,
+    lead_coverage: LEADS,
+    call_attempts: LEADS,
+    form_results: LEADS,
+    campaign_influence: DEALS,
+    close_reasons: DEALS,
+    ...Object.fromEntries(WHATSAPP_REPORT_KEYS.map((key) => [key, LEADS])),
+};
+
+/** Someone who can't see who owns a record can't find out by picking a person or a team either. */
+export const isOwnerFilterHidden = (user: unknown, reportKey: string) =>
+    !!user && Object.hasOwn(REPORTS_BY_RECORD_OWNER, reportKey) && REPORTS_BY_RECORD_OWNER[reportKey].some((module) => isFieldHidden(user as FieldPermissionUser, module, "ownerId"));
+
+/** Which filters a report takes from this person. */
+export function reportFilterSupport(reportKey: string, user: unknown): ReportFilterSupport | undefined {
+    const support = REPORT_FILTER_SUPPORT[reportKey];
+    return support?.owner && isOwnerFilterHidden(user, reportKey) ? { ...support, owner: false } : support;
+}
 
 // What a scheduled report covers (owner decision, 23 Dec 2026): it follows how often it is sent.
 export const SCHEDULE_COVERS: Record<string, string> = {

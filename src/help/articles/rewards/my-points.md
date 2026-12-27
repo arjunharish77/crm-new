@@ -5,8 +5,8 @@ for: Everyone who takes part
 order: 10
 screens: /dashboard/my-points
 module: Gamification
-keywords: level, next level, waiting for approval, points, badges, balance, score, gamification, earned
-related: rewards/leaderboard, rewards/rewards-shop, settings/gamification
+keywords: points waiting for a target, level, next level, waiting for approval, points, badges, balance, score, gamification, earned
+related: rewards/targets, rewards/leaderboard, rewards/rewards-shop, settings/gamification
 ---
 Your workspace can give points for good work, such as a logged campus visit or a paid fee. This page shows what you earned.
 
@@ -42,6 +42,10 @@ Your admin can ask for a second look at big amounts. Such points show **Waiting 
 
 - **Approved:** you get all the points, also when they are more than the most for one day.
 - **Not approved:** you get no points. The reason shows here for 30 days, if one was given.
+
+## Points from a target
+
+When you reach [a target](rewards/targets), you get its points at once. They are in your balance, but you can spend them only after the week or month has closed. Until then the page shows how many are waiting. If your result drops before that, they are taken back and **Recent points** says so.
 
 ## Common questions
 

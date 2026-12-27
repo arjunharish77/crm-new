@@ -86,14 +86,21 @@ describe("computeTelephonySignals", () => {
     expect(result.avgTalkTimeSeconds).toBe(150);
   });
 
+  it("the contact window is the workspace's own time of day, not the server's", () => {
+    // 10:00 in India, 04:30 in UTC, 23:30 the evening before in New York.
+    const call = [{ status: "completed", duration: 60, startedAt: "2026-06-01T04:30:00.000Z" }];
+    expect(computeTelephonySignals(call, [], new Map(), NOW, "Asia/Kolkata").preferredContactWindow).toBe("MORNING");
+    expect(computeTelephonySignals(call, [], new Map(), NOW, "America/New_York").preferredContactWindow).toBe("NIGHT");
+  });
+
   it("picks the most frequent contact-hour bucket among answered calls as preferredContactWindow", () => {
     // Local time (no "Z" suffix) since the computation reads server-local hours, same
     // established convention as this app's other quiet-hours/working-hours checks.
     const result = computeTelephonySignals(
       [
-        { status: "completed", duration: 60, startedAt: "2026-06-01T09:00:00.000" }, // MORNING
-        { status: "completed", duration: 60, startedAt: "2026-06-02T10:00:00.000" }, // MORNING
-        { status: "completed", duration: 60, startedAt: "2026-06-03T19:00:00.000" }, // EVENING
+        { status: "completed", duration: 60, startedAt: "2026-06-01T03:30:00.000Z" }, // 09:00 in India: MORNING
+        { status: "completed", duration: 60, startedAt: "2026-06-02T04:30:00.000Z" }, // MORNING
+        { status: "completed", duration: 60, startedAt: "2026-06-03T13:30:00.000Z" }, // 19:00: EVENING
         { status: "missed", duration: null, startedAt: "2026-06-04T02:00:00.000" }, // not answered -- excluded
       ],
       [],

@@ -42,6 +42,8 @@ People who are outside their working hours or at a limit in [Agent capacity](set
 
 In **Compliance & queues** you set the hours when nobody can call from the CRM, numbers that must never be called, how long to keep recordings, and the team that gets missed calls.
 
+To add a number to the **Do-not-call list**, press **Add number**. To allow calls again, find the number and press **Lift…**. Type why. The reason goes into the [audit log](settings/audit-log). Only admins can do this.
+
 ## Common questions
 
 ### How do I check that it works?

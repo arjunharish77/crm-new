@@ -15,7 +15,8 @@ import { WorkspaceBrand } from '@/components/brand/tenant-brand';
 import { TabCount } from '@/components/ui/tabs';
 import { useNavigationItems, type NavigationItem } from './use-navigation-items';
 
-const drawerWidth = 224;
+// 224 px; a little wider when the browser's text is set larger, so the names stay readable and the page keeps its room.
+const drawerWidth = "clamp(224px, 14rem, 22vw)";
 const railWidth = 64;
 const ALWAYS_OPEN = ["My work", "Sales"];
 

@@ -55,3 +55,8 @@ export function getTenantContext(): TenantContext | null {
 export function runWithTenantContext<T>(context: TenantContext, fn: () => Promise<T>): Promise<T> {
   return storage.run(context, fn);
 }
+
+/** Work of one workspace with nobody signed in (a provider's callback, the worker): its rows are read and written as that workspace. */
+export function runInWorkspace<T>(tenantId: string, fn: () => Promise<T>): Promise<T> {
+  return runWithTenantContext({ tenantId, userId: null, roleId: null, requestId: getTenantContext()?.requestId ?? null }, fn);
+}

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { badRequest } from "@/lib/server/http";
 import { requireCurrentUser } from "@/lib/server/auth";
+import { runCustomReportForTenant } from "@/lib/server/crm";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { reportQueryErrorResponse } from "@/lib/server/report-query-errors";
 import {
@@ -23,6 +24,9 @@ export async function POST(request: Request) {
   try {
     const user = await requireCurrentUser(request);
     const body = await request.json().catch(() => null);
+
+    // A saved report by its id: someone who can only view it isn't sent its filters.
+    if (typeof body?.reportId === "string") return NextResponse.json(await runCustomReportForTenant(user, body.reportId, Number(body.limit) || undefined));
 
     if (!body?.root || !Array.isArray(body?.fields)) {
       return badRequest("root and fields are required");

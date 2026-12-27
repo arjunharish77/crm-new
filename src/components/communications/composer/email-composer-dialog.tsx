@@ -5,7 +5,7 @@ import { Eye, Send } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import type { RichTextDoc } from "@/lib/communication-templates/block-document";
-import { EMPTY_COMPOSER_DOC, isComposerDocEmpty } from "@/lib/communication-templates/composer-doc";
+import { EMPTY_COMPOSER_DOC, composerDocText, isComposerDocEmpty, plainTextToRichTextDoc } from "@/lib/communication-templates/composer-doc";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useConfirm } from "@/components/common/dialogs-provider";
@@ -26,9 +26,14 @@ import {
 // structured document (never HTML) and turned into sanitized HTML + plain text there, and the server
 // picks the route, checks Do not Email, the sender, credits and approval again.
 
+/** What the window opens with (a case's answer): a subject and plain text, both still to edit. */
+export type ComposerStart = { subject: string; text: string };
+/** What was sent, for a page that keeps it: the written text, or the name of the designed template. */
+export type SentEmail = { outcome: SendOutcome; text: string };
+
 type Designed = Extract<TemplateRender, { kind: "DESIGNED" }>;
 
-export function EmailComposerDialog({ composer, recordLabel, onSent }: { composer: EmailComposerState; recordLabel: string; onSent?: () => void }) {
+export function EmailComposerDialog({ composer, recordLabel, start, onSent }: { composer: EmailComposerState; recordLabel: string; start?: ComposerStart; onSent?: (sent: SentEmail) => void }) {
   const [sending, setSending] = useState(false);
   // The open composer's own guard: it asks before a written message is thrown away.
   const guard = useRef<DismissGuard | null>(null);
@@ -43,27 +48,30 @@ export function EmailComposerDialog({ composer, recordLabel, onSent }: { compose
           <DialogDescription className="break-words">One email to {recordLabel}. It&apos;s added to this record&apos;s activity.</DialogDescription>
         </DialogHeader>
         {/* The content unmounts when the dialog closes, so each opening starts a fresh composer. */}
-        {composer.context ? <ComposerSession composer={composer} context={composer.context} sending={sending} setSending={setSending} onSent={onSent} /> : <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
+        {composer.context ? <ComposerSession composer={composer} context={composer.context} sending={sending} setSending={setSending} start={start} onSent={onSent} /> : <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
       </DialogContent>
     </Dialog>
     </EditorDismissContext.Provider>
   );
 }
 
-function ComposerSession({ composer, context, sending, setSending, onSent }: {
+function ComposerSession({ composer, context, sending, setSending, start, onSent }: {
   composer: EmailComposerState;
   context: NonNullable<EmailComposerState["context"]>;
   sending: boolean;
   setSending: (value: boolean) => void;
-  onSent?: () => void;
+  start?: ComposerStart;
+  onSent?: (sent: SentEmail) => void;
 }) {
   const confirm = useConfirm();
   const { setOpen, entityType, entityId } = composer;
   const [senderId, setSenderId] = useState(() => initialSenderId(context.from));
   const [templateId, setTemplateId] = useState(NO_TEMPLATE);
   const [templateLoading, setTemplateLoading] = useState(false);
-  const [subject, setSubject] = useState("");
-  const [doc, setDoc] = useState<RichTextDoc>(EMPTY_COMPOSER_DOC);
+  // What it opened with isn't lost by closing it: the page that gave it still has it.
+  const [opened] = useState(() => ({ subject: start?.subject ?? "", doc: start?.text.trim() ? plainTextToRichTextDoc(start.text) : EMPTY_COMPOSER_DOC }));
+  const [subject, setSubject] = useState(opened.subject);
+  const [doc, setDoc] = useState<RichTextDoc>(opened.doc);
   const [editorKey, setEditorKey] = useState(0);
   const [designed, setDesigned] = useState<Designed | null>(null);
   const [unfilled, setUnfilled] = useState<string[]>([]);
@@ -75,7 +83,8 @@ function ComposerSession({ composer, context, sending, setSending, onSent }: {
 
   const record = { entityType, entityId };
   const hasContent = !!subject.trim() || !isComposerDocEmpty(doc);
-  const canDismiss = useEditorDismissGuard(!designed && hasContent, sending);
+  const changed = subject !== opened.subject || composerDocText(doc) !== composerDocText(opened.doc);
+  const canDismiss = useEditorDismissGuard(!designed && hasContent && changed, sending);
   const requestCancel = () => { if (canDismiss(requestCancel)) setOpen(false); };
   const canSend = !context.blocked && !sending && !templateLoading && (designed ? true : !!subject.trim() && !isComposerDocEmpty(doc));
 
@@ -88,7 +97,7 @@ function ComposerSession({ composer, context, sending, setSending, onSent }: {
       setUnfilled([]);
       return;
     }
-    if (!designed && hasContent) {
+    if (!designed && hasContent && (changed || !!start?.text.trim())) {
       const ok = await confirm({ title: "Replace your message?", description: "The template's subject and text replace what you've written.", confirmLabel: "Use template" });
       if (!ok) return;
     }
@@ -142,7 +151,7 @@ function ComposerSession({ composer, context, sending, setSending, onSent }: {
       if (message.tone === "warning") toast.warning(message.text);
       else toast.success(message.text);
       setOpen(false);
-      onSent?.();
+      onSent?.({ outcome, text: designed ? `Template: ${designed.subject}` : composerDocText(doc) });
     } catch (caught: unknown) {
       setError(caught instanceof Error ? caught.message : "The email couldn't be sent.");
     } finally {

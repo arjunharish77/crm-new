@@ -162,6 +162,10 @@ async function main() {
       const page = await answered(rep, "open_view_tab", { view: mixed, tab: id });
       check(page.total === repTabs.get(id).total && page.rows.length === page.total && page.rows.every((row: any) => row.id !== hers && row.id !== herDeal), `tab ${id}: as many records as counted`);
     }
+    // A cancelled task isn't overdue: not counted, and not listed.
+    await q(`update "Task" set status = 'CANCELLED' where id = $1`, [late]);
+    check(await totals(rep, ["late", "tasks"]) === "0,3" && (await answered(rep, "open_view_tab", { view: mixed, tab: "late" })).rows.length === 0, "a cancelled task leaves the Overdue tab and its count");
+    await q(`update "Task" set status = 'OPEN' where id = $1`, [late]);
     for (const id of ["mail", "cf", "touch", "cases"]) await refused(rep, "open_view_tab", { view: mixed, tab: id });
     for (const id of [hidden, foreign, randomUUID(), "x"]) await refused(rep, "open_view_tab", { view: id }, MISSING);
     await refused(rep, "open_view_tab", { view: mixed, tab: "nothing" }, MISSING);
@@ -243,11 +247,12 @@ async function main() {
     const byPhone = await report(admin, "By phone", { root: "lead", fields: [column("lead", "name")], filters: [{ object: "lead", field: "phone", operator: "contains", value: "98111" }] });
     const deals = await report(admin, "Deals", { root: "opportunity", fields: [column("opportunity", "title", "Title"), column("opportunity", "amount", "Amount")] });
     const money = await report(admin, "Money", { root: "opportunity", fields: [column("opportunity", "title"), column("payout", "id")] });
+    const moneyFilter = await report(admin, "Money in a filter", { root: "opportunity", fields: [column("opportunity", "title")], filters: [{ object: "payout", field: "id", operator: "isNotEmpty" }] });
     const abroad = await report(otherAdmin, "Abroad", { root: "lead", fields: [column("lead", "name")] });
 
     const saved = async (who: Person) => (await answered(who, "list_reports")).saved.map((item: any) => item.id) as string[];
     const repSaved = await saved(rep);
-    check(repSaved.includes(contacts) && repSaved.includes(deals) && ![secret, draft, money, abroad].some((id) => repSaved.includes(id)), "saved reports this person can open");
+    check(repSaved.includes(contacts) && repSaved.includes(deals) && ![secret, draft, money, moneyFilter, abroad].some((id) => repSaved.includes(id)), "saved reports this person can open");
     check(!(await saved(noDeals)).includes(deals) && !(await saved(noLeads)).includes(contacts), "none about records the role can't open");
     const rows = await answered(rep, "run_saved_report", { id: contacts });
     check(rows.columns.join() === "Name,Ring,Write,Other,Town,Record", `the columns, without the secret one: ${rows.columns}`);

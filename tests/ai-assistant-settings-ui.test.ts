@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }), usePathname: () => "/dashboard/settings/messaging/ai-assistant", useSearchParams: () => new URLSearchParams() }));
 
 import { AiAssistantLoadState, aiModuleLabel, aiSettingsGate } from "@/app/dashboard/settings/messaging/ai-assistant/load-state";
+import { AI_RECORD_WORKFLOWS } from "@/lib/ai-workflows";
 
 // UI audit 2026-12-16 (AI-01, bug): the AI assistant settings page returned its load-error state from
 // inside saveSettings, so a failed load left the page on "Loading…" for ever. AI-02/AI-03: the allowed
@@ -48,8 +49,22 @@ describe("AI assistant settings: modules and labels (AI-02 to AI-05)", () => {
     expect(aiModuleLabel("LEAD")).toBe("Leads");
     expect(aiModuleLabel("OPPORTUNITY")).toBe("Opportunities");
     expect(aiModuleLabel("REPORTS")).toBe("Reports");
-    expect(aiModuleLabel("OTHER")).toBe("OTHER");
+    expect(aiModuleLabel("OTHER")).toBe("Other");
     expect(aiModuleLabel("CONNECTION_TEST")).toBe("Connection test");
+  });
+
+  it("everything the usage log files a request under reads as a name, never as code", () => {
+    const server = readFileSync("src/lib/server/ai-assistant.ts", "utf8");
+    const logged = [...server.matchAll(/module: "([A-Z_]+)"/g)].map((match) => match[1]);
+    expect(logged).toEqual(expect.arrayContaining(["DRAFT_COMMUNICATION", "NL_REPORT"]));
+    const actions = server.slice(server.indexOf("export type BuiltInAiAction"), server.indexOf("async function enforceAiRequestPolicy"));
+    const keys = [...logged, ...[...actions.matchAll(/\| "([a-z_]+)"/g)].map((match) => match[1]), ...AI_RECORD_WORKFLOWS.map((item) => item.key)];
+    expect(keys.length).toBeGreaterThan(10);
+    for (const key of keys) expect(aiModuleLabel(key), key).not.toMatch(/_|^[A-Z]{2,}|^[a-z]/);
+    expect(aiModuleLabel("summarize_record")).toBe("Summarize");
+    expect(aiModuleLabel("NL_REPORT")).toBe("Report from a question");
+    expect(aiModuleLabel("DRAFT_COMMUNICATION")).toBe("Draft a message");
+    expect(aiModuleLabel("SOME_OLD_THING")).toBe("Some old thing");
   });
 
   it("a test that a spend limit refused is not drawn as a broken connection, and the usage figures are read again after a test", () => {

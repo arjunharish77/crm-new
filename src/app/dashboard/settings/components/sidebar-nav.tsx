@@ -86,7 +86,7 @@ export function SettingsSidebar() {
                     onClick={afterOpening}
                     aria-current={current ? "page" : undefined}
                     className={cn(
-                        "relative flex min-h-[26px] items-center rounded-md px-2 py-0.5 text-[13px] leading-5 transition-colors duration-150 max-xl:min-h-9",
+                        "relative flex min-h-[1.625rem] items-center rounded-md px-2 py-0.5 text-[0.8125rem] leading-5 transition-colors duration-150 max-xl:min-h-9",
                         FOCUS,
                         current
                             ? "bg-primary/10 font-medium text-foreground before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded-full before:bg-primary"
@@ -124,7 +124,7 @@ export function SettingsSidebar() {
                             href={SETTINGS_HOME}
                             onClick={afterOpening}
                             aria-current={onHome ? "page" : undefined}
-                            className={cn("flex h-7 items-center gap-2 rounded-md px-2 text-[13px] font-medium max-xl:h-9", FOCUS, onHome ? "bg-primary/10 text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground")}
+                            className={cn("flex h-7 items-center gap-2 rounded-md px-2 text-[0.8125rem] font-medium max-xl:h-9", FOCUS, onHome ? "bg-primary/10 text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground")}
                         >
                             <LayoutGrid className="size-4 shrink-0" aria-hidden />
                             All settings
@@ -147,7 +147,7 @@ export function SettingsSidebar() {
                                     data-group-button={group.key}
                                     onClick={() => setChoice({ at: activeHref, open: open ? null : group.key })}
                                     className={cn(
-                                        "flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] font-medium hover:bg-muted disabled:hover:bg-transparent max-xl:h-9",
+                                        "flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[0.8125rem] font-medium hover:bg-muted disabled:hover:bg-transparent max-xl:h-9",
                                         FOCUS,
                                         holdsCurrent || open ? "text-foreground" : "text-foreground/80",
                                     )}
@@ -162,7 +162,7 @@ export function SettingsSidebar() {
                                         const labelId = section.title ? `${panelId}-${section.title.replace(/\W+/g, "-").toLowerCase()}` : undefined;
                                         return (
                                             <div key={section.title ?? "pages"} role={section.title ? "group" : undefined} aria-labelledby={labelId}>
-                                                {section.title ? <p id={labelId} className="px-2 pb-0.5 pt-1.5 text-[11px] leading-4 text-muted-foreground/80">{section.title}</p> : null}
+                                                {section.title ? <p id={labelId} className="px-2 pb-0.5 pt-1.5 text-[0.6875rem] leading-4 text-muted-foreground/80">{section.title}</p> : null}
                                                 <ul>{section.pages.map(pageLink)}</ul>
                                             </div>
                                         );

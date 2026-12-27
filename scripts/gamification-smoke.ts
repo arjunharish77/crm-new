@@ -5,6 +5,7 @@
  *   - an admin or somebody above the person decides, nobody on their own points, another workspace on none;
  *   - two people pressing at once give the points once; a yes isn't cut by the daily cap and doesn't use it up;
  *     a no keeps the reason and gives nothing;
+ *   - a badge with a window is given once in it, also when several events come at the same moment;
  *   - with Gamification off nothing is listed and nothing can be approved;
  *   - the leaderboard obeys who is ranked, the period and hidden partner names; levels count points earned;
  *   - a voucher code reaches the person who redeemed, and no other person's list.
@@ -25,6 +26,7 @@ import {
   listGamificationRedemptionsForUser, requestGamificationRedemption, updateGamificationRedemptionStatus,
   upsertGamificationSettingsForTenant, writeGamificationPointsLedgerEntry,
 } from "../src/lib/server/gamification";
+import { createBadgeForTenant, evaluateBadgesForEvent, listUserBadges } from "../src/lib/server/badges";
 import { listPointsReviewsForPerson } from "../src/lib/server/gamification-reviews";
 import { getLeaderboard } from "../src/lib/server/leaderboard";
 
@@ -88,12 +90,17 @@ async function main() {
     const award = (event: string, ownerId: string, id = randomUUID()) => as(admin, () => withTransaction(admin, (tx) =>
       awardPointsForEvent(admin, event.startsWith("LEAD") ? "LEAD" : "OPPORTUNITY", { id, ownerId }, event, { client: tx })));
 
+    await as(admin, () => createBadgeForTenant(admin, { name: "Closer", criteriaRules: { eventType: "OPPORTUNITY_CREATED", threshold: 1 } }));
+    const badges = async () => (await as(rep, () => listUserBadges(rep, repId))).map((row: any) => row.Badge.name);
     const deal = randomUUID();
     equal((await award("OPPORTUNITY_CREATED", repId, deal)).length, 0, "points above the limit aren't given yet");
     await award("OPPORTUNITY_CREATED", repId, deal);
     equal((await waiting(manager)).length, 1, "the same event waits once");
     equal(await balance(rep), 0, "nothing is in the balance while the points wait");
     equal((await as(rep, () => listPointsReviewsForPerson(rep))).map((row) => [row.ruleName, row.points, row.status]), [["Admission closed", 2500, "PENDING"]], "the person sees them waiting");
+    // The automation's badge step, straight after the points step.
+    await as(admin, () => withTransaction(admin, (tx) => evaluateBadgesForEvent(admin, repId, false, "OPPORTUNITY_CREATED", new Date(), { client: tx })));
+    equal(await badges(), [], "points that wait earn no badge");
     equal(await told("POINTS_REVIEW"), [managerId], "the manager is told, once");
 
     // ---- who may decide ------------------------------------------------------------------------------------------
@@ -110,6 +117,7 @@ async function main() {
     const pressed = await Promise.allSettled([decide(manager, first.entityId, "APPROVE"), decide(admin, first.entityId, "APPROVE"), decide(head, first.entityId, "APPROVE")]);
     equal(pressed.filter((result) => result.status === "fulfilled").length, 1, "one decision counts");
     equal(pressed.flatMap((result) => (result.status === "rejected" ? [result.reason.message] : [])), ["POINTS_REVIEW_ALREADY_DECIDED", "POINTS_REVIEW_ALREADY_DECIDED"], "the others are told it is decided");
+    equal(await badges(), ["Closer"], "with the yes comes the badge, once");
     equal(await balance(rep), 2500, "all the points are given once, above the daily cap");
     equal((await q(`select id, "entryType", "sourceEntityId" from "GamificationPointsLedger" where "tenantId" = $1`, [tenantId])).rows, [{ id: first.entityId, entryType: "EARNED", sourceEntityId: deal }], "one normal ledger row");
     equal((await q(`select action from "AuditLog" where "tenantId" = $1 and "entityType" = 'GAMIFICATION_POINTS_REVIEW' order by "createdAt"`, [tenantId])).rows.map((row: any) => row.action), ["CREATE", "UPDATE"], "the request and one decision are in the audit log");
@@ -120,6 +128,15 @@ async function main() {
     // ---- the daily cap -------------------------------------------------------------------------------------------
     equal((await award("LEAD_CREATED", repId)).map((row: any) => row.points), [60], "the approved points didn't use up the cap");
     equal((await award("LEAD_CREATED", repId)).map((row: any) => row.points), [40], "the cap still cuts everyday points");
+
+    // ---- a badge with a window: once, whatever happens after it, also at the same moment --------------------------
+    await as(admin, () => createBadgeForTenant(admin, { name: "Busy month", criteriaRules: { eventType: "LEAD_CREATED", threshold: 2, windowDays: 30 } }));
+    const giveBadges = (at: Date) => as(admin, () => evaluateBadgesForEvent(admin, repId, false, "LEAD_CREATED", at));
+    const inDays = (days: number) => new Date(Date.now() + days * 86_400_000);
+    const together = await Promise.all([giveBadges(inDays(0)), giveBadges(inDays(0)), giveBadges(inDays(0))]);
+    equal(together.flat().length, 1, "two leads in the month give the badge once, also when three events come together");
+    equal((await giveBadges(inDays(1))).length + (await giveBadges(inDays(20))).length, 0, "later events in the month don't give it again");
+    equal((await badges()).filter((name: string) => name === "Busy month").length, 1, "it is there once");
 
     // ---- a no ----------------------------------------------------------------------------------------------------
     await award("OPPORTUNITY_CREATED", repId);

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { StageRulesError } from "@/lib/stage-rules";
 
 // The stage editor's rule errors (repositories/stages-postgres.ts) as plain messages.
 const MESSAGES: Record<string, [number, string]> = {
@@ -20,6 +21,7 @@ const MESSAGES: Record<string, [number, string]> = {
 };
 
 export function stageErrorResponse(error: unknown) {
+  if (error instanceof StageRulesError) return NextResponse.json({ message: error.message, code: "STAGE_RULES_INVALID" }, { status: 400 });
   const code = error instanceof Error ? error.message : "";
   const entry = MESSAGES[code];
   return entry ? NextResponse.json({ message: entry[1], code }, { status: entry[0] }) : null;

@@ -19,7 +19,9 @@ When a person is in the CRM twice, half of the history is on one lead and half o
 5. Press **Run scan**.
    ![Two leads with the same phone number](settings-merge-duplicates)
 
-**Fuzzy name match** finds names that are almost the same. The number next to it says how close they must be. With a higher number you get fewer, but better, results.
+**Fuzzy name match** finds names that are almost the same. The number next to it says how close they must be. With a higher number you get fewer, but better, results. Only names in the same company are compared, so "NA" or "Self" as a company finds nothing. In a company with very many leads, names that start alike are compared.
+
+When there is a lot to look through, the scan stops after a while and tells you. Run it again and it goes on from there. If you leave the page first, it starts from the beginning.
 
 ## Merge two records
 

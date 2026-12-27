@@ -1,3 +1,4 @@
+import { backgroundStep } from "@/lib/server/background-step";
 import { createObjectDefinition } from "@/lib/repositories/object-definitions";
 import { redactForLog } from "@/lib/log-redaction";
 import { phoneKey } from "@/lib/phone";
@@ -18,7 +19,7 @@ import { heldRecords, moveToRecycleBin } from "@/lib/server/recycle-bin";
 import { invalidateReportRollupsForTenant } from "@/lib/server/report-rollups";
 import { applyFilterCondition, assertFilterGroupsSupported, buildGroupedFilterClause, escapeLike, normalizeFilterGroups, type FilterColumnEntry, type FilterValueKind } from "@/lib/query-filters";
 import { filterTimeZone, listFilterColumns, searchableName, searchClause } from "@/lib/server/list-filters";
-import { hideLeadInText, isFieldHidden } from "@/lib/server/record-privacy";
+import { hideLeadInText, isFieldHidden, restoreContactsInText } from "@/lib/server/record-privacy";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { maskCustomFieldsForUser, maskFieldsForUser, sanitizeWritePayload } from "@/lib/server/field-permissions";
 import { customFieldFilterColumns, customFieldInputOf, customFieldsByRecord, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
@@ -31,6 +32,9 @@ import { isSystemSource, type ChangeSource } from "@/lib/change-source";
 import { writeAuditRow, writeDeleteAuditRows } from "@/lib/server/audit-write";
 import { applySuppressedAddressToLead } from "@/lib/server/contact-flags";
 import { applyFlagIntakeToLead, type FlagIntake } from "@/lib/server/contact-flag-intake";
+import { personName } from "@/lib/person-name";
+import { nextTaskStateSql } from "@/lib/next-task";
+import { canUseModule } from "@/lib/module-access";
 
 type TenantUser = {
   apiKeyId?: string;
@@ -95,6 +99,7 @@ export const LEAD_COLUMNS = '"duplicateWarnings", "phoneReviewReason", "phoneCou
 // becoming an AND.
 const RECORD_SCORE_SUBQUERY = { table: '"RecordScore"', matchColumn: '"recordId"', recordType: "LEAD", enabled: isModelScoringEnabled };
 
+const NEXT_TASK_STATE_SQL = nextTaskStateSql('"Lead"', "leadId");
 const LEAD_FILTER_COLUMNS = new Map<string, FilterColumnEntry>([
   ["id", { column: "id", kind: "text" }],
   ["name", { column: "name", kind: "text" }],
@@ -111,6 +116,9 @@ const LEAD_FILTER_COLUMNS = new Map<string, FilterColumnEntry>([
   ["ownerId", { column: "ownerId", kind: "user" }],
   ["createdAt", { column: "createdAt", kind: "date" }],
   ["updatedAt", { column: "updatedAt", kind: "date" }],
+  // As the list's "Last activity" column and its sort.
+  ["lastActivityAt", { column: "lastActivityAt", kind: "date", expression: '(select max(a."createdAt") from "Activity" a where a."tenantId" = "Lead"."tenantId" and a."leadId" = "Lead".id)' }],
+  ["nextTaskState", { column: "nextTaskState", kind: "select", expression: NEXT_TASK_STATE_SQL }],
   ["tags", { column: "tags", kind: "tags" }],
   ["predictiveScoreBand", { column: "scoreBand", kind: "select", subquery: RECORD_SCORE_SUBQUERY }],
   ["predictiveConfidence", { column: "confidence", kind: "number", subquery: RECORD_SCORE_SUBQUERY }],
@@ -296,7 +304,8 @@ export async function createAuditLog(
   // rolls back with the record change itself rather than as a separate, independently-fallible
   // write. flagAuditLogIfAnomalous's own update reads the just-inserted row by id, so it must
   // use the SAME client -- a different pooled connection wouldn't see an uncommitted insert.
-  const id = await writeAuditRow(user, { action, entityType, entityId, before, after, diff }, client);
+  const write = () => writeAuditRow(user, { action, entityType, entityId, before, after, diff }, client);
+  const id = client ? await write() : await backgroundStep("audit entry", write, { action, entityType, entityId });
   // "Anomaly flags" (gap checklist: "audit review workflows") -- real but deliberately narrow:
   // a rate-based check reusing the existing Redis-backed rate limiter (more than N of the same
   // action by one user within a window gets flagged for a reviewer), not ML/statistical
@@ -405,11 +414,11 @@ function leadOrderBy(user: TenantUser, sort?: LeadListOptions["sort"]) {
 async function getLeadRowDetails(user: TenantUser, leads: Array<{ id: string; ownerId?: string | null }>) {
   const ids = leads.map((lead) => lead.id);
   const ownerIds = [...new Set(leads.map((lead) => lead.ownerId).filter((id): id is string => !!id))];
-  if (!ids.length) return { owners: new Map<string, string>(), lastActivity: new Map<string, string>(), nextTask: new Map<string, { id: string; title: string; dueAt: string | null }>() };
+  if (!ids.length) return { owners: new Map<string, string>(), lastActivity: new Map<string, string>(), nextTask: new Map<string, { id: string; title: string; dueAt: string | null }>(), nextTaskState: new Map<string, string>() };
   const taskValues: unknown[] = user.tenantId ? [ids, user.tenantId] : [ids];
   const taskScope: string[] = [];
   applyTaskScopeClause(taskScope, taskValues, user, user.tenantId ? 2 : null);
-  const [owners, activities, tasks] = await Promise.all([
+  const [owners, activities, tasks, taskStates] = await Promise.all([
     ownerIds.length ? query<{ id: string; name: string | null; email: string }>('select id, name, email from "User" where id = any($1::text[])', [ownerIds]) : Promise.resolve([]),
     query<{ leadId: string; at: string }>(
       `select "leadId", max("createdAt") as at from "Activity" where "tenantId" ${user.tenantId ? "= $2" : "is null"} and "leadId" = any($1::text[]) group by "leadId"`,
@@ -423,11 +432,15 @@ async function getLeadRowDetails(user: TenantUser, leads: Array<{ id: string; ow
        order by "leadId", "dueAt" asc nulls last, "createdAt" asc`,
       taskValues,
     ),
+    canUseModule(user as any, "tasks", "read") && user.tenantId
+      ? query<{ id: string; state: string }>(`select id, ${NEXT_TASK_STATE_SQL} as state from "Lead" where "tenantId" = $2 and id = any($1::text[])`, [ids, user.tenantId])
+      : Promise.resolve([]),
   ]);
   return {
-    owners: new Map((owners ?? []).map((owner) => [owner.id, owner.name || owner.email])),
+    owners: new Map((owners ?? []).map((owner) => [owner.id, personName(owner, "")])),
     lastActivity: new Map((activities ?? []).map((row) => [row.leadId, row.at])),
     nextTask: new Map((tasks ?? []).map((row) => [row.leadId, { id: row.id, title: hideLeadInText(user, row.title, row.leadName), dueAt: row.dueAt }])),
+    nextTaskState: new Map((taskStates ?? []).map((row) => [row.id, row.state])),
   };
 }
 
@@ -474,6 +487,7 @@ export async function listLeadsForTenant(
       ownerName: lead.ownerId && !isFieldHidden(user, "leads", "ownerId") ? details.owners.get(lead.ownerId) ?? null : null,
       lastActivityAt: details.lastActivity.get(lead.id) ?? null,
       nextTask: details.nextTask.get(lead.id) ?? null,
+      nextTaskState: details.nextTaskState.get(lead.id) ?? null,
     })),
     meta: {
       total: countRow?.count ?? 0,
@@ -753,6 +767,10 @@ export async function updateLeadForTenant(user: TenantUser, id: string, payload:
   // Only the fields this request sends are written, so a concurrent edit to another field is
   // never overwritten with a stale value. If two people change the same field, the later save wins.
   const patch: Array<[string, unknown]> = [];
+  // A number in the name or company that this person sees as "[number hidden]" stays when they save the form.
+  for (const field of ["name", "company"] as const) {
+    if (typeof sanitized[field] === "string") sanitized[field] = restoreContactsInText(user, existing[field], sanitized[field] as string);
+  }
   if (sanitized.name !== undefined) patch.push(["name", sanitized.name]);
   if (sanitized.email !== undefined) patch.push(["email", sanitized.email || null]);
   if (phoneChange) {

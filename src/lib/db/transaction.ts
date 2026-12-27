@@ -33,6 +33,7 @@ export async function withRestrictedTenantTransaction<T>(
 async function runTransaction<T>(userContext: AppUserContext | null, fn: (tx: TransactionClient) => Promise<T>, restricted: boolean): Promise<T> {
   if (restricted && !process.env.TENANT_DATABASE_URL) throw new Error("TENANT_DATABASE_URL_REQUIRED");
   const client = await (restricted ? getRuntimePool() : getPool()).connect();
+  let broken = false;
   try {
     await client.query("begin");
     if (restricted) {
@@ -52,10 +53,12 @@ async function runTransaction<T>(userContext: AppUserContext | null, fn: (tx: Tr
     assertCommitted(await client.query("commit"));
     return result;
   } catch (error) {
-    await client.query("rollback");
+    // The caller gets the first error, also when the connection is gone and can't roll back; such a
+    // connection isn't used again (closing it rolls back).
+    try { await client.query("rollback"); } catch { broken = true; }
     throw error;
   } finally {
-    client.release();
+    client.release(broken);
   }
 }
 

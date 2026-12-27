@@ -209,6 +209,27 @@ describe("getConnectorHealthForTenant", () => {
   });
 
   // Owner, 27 Dec 2026: an admin reads which part it is and what to do, never a folder, an address or a setting's name.
+  it("says so when a connection is set up but recent calls or messages failed", async () => {
+    crmMocks.getTelephonySettingsForTenant.mockResolvedValue({ config: { provider: "plivo" }, isActive: true });
+    communicationsMocks.listCommunicationProvidersForTenant.mockResolvedValue([
+      { channel: "EMAIL", isActive: true, name: "Mail" }, { channel: "SMS", isActive: true, name: "Texts" }, { channel: "WHATSAPP", isActive: false, name: "Chat" },
+    ]);
+    crmMocks.listWebhooksForTenant.mockResolvedValue([{ isActive: true }]);
+    dbMocks.queryOne.mockImplementation(async (sql: string, args?: unknown[]) => {
+      if (sql.includes("TelephonyCallLog")) return { failed: 5, succeeded: 1, refused: 5 };
+      if (sql.includes("CommunicationOutbox")) return args?.[1] === "EMAIL" ? { failed: 3, succeeded: 1 } : { failed: 2, succeeded: 0 };
+      if (sql.includes("WebhookOutbox")) throw new Error("timeout");
+      return { ok: 1 };
+    });
+    const checks = await getConnectorHealthForTenant(user);
+    expect(byKey(checks, "telephony")).toMatchObject({ status: "degraded", detail: "5 of 6 calls could not be started in the last 24 hours. The phone system did not accept the CRM's key: check it in the phone system's settings." });
+    expect(byKey(checks, "channel_email")).toMatchObject({ status: "degraded", detail: "3 of 4 messages failed in the last 24 hours." });
+    // Two failures are too few to say anything; a switched-off channel says that it is off; an unreadable count changes nothing.
+    expect(byKey(checks, "channel_sms")).toMatchObject({ status: "ok" });
+    expect(byKey(checks, "channel_whatsapp")).toMatchObject({ detail: "Set up, but switched off" });
+    expect(byKey(checks, "webhooks")).toMatchObject({ status: "ok" });
+  });
+
   it("never shows a server's folder, address, setting or product name", async () => {
     const technical = /REDIS|BullMQ|_URL|_ENABLED|Postgres|SMTP|S3|bucket|ECONN|\/tmp|\/var|127\.0|Driver|queue/i;
     const words = (checks: any[]) => checks.map((check) => `${check.label} ${check.detail ?? ""}`).join("\n");

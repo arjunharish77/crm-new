@@ -8,6 +8,8 @@
  *   - "all"    hides every lead, opportunity and activity field for the whole workspace;
  *   - "types"  hides the opportunity and activity fields type by type, as the settings screen saves it;
  *   - "admin"  the same as "types", on a role that also opens every admin page;
+ *   - "names"  hides only the lead's phone and email: a number typed into a lead's name or company or into
+ *              an opportunity's title must not come back either;
  *   - "control" hides nothing: it must SEE each planted value, or the check itself is broken.
  * A new route is picked up by itself. A failure names the address and the kind of value.
  * Filters are asked too (review, 24 Dec 2026): one that tests a hidden value must find nothing, or the
@@ -46,11 +48,16 @@ const STREAMS = new Set(["/notifications/sse"]);
 const LEAD_COUNT = 6;
 const phoneOf = (n: number) => `+9190000${String(41230 + n * 7).padStart(5, "0")}`;
 const parentOf = (n: number) => `+9180000${String(51230 + n * 7).padStart(5, "0")}`;
+// A number somebody typed into a name, a company or a title.
+const inNameOf = (n: number) => `+9170000${String(61230 + n * 7).padStart(5, "0")}`;
 const emailOf = (n: number) => `zqperson${n}@mail.invalid`;
 const PLANTED: Record<string, RegExp> = {
-  phone: /90000412\d{2}/, parent: /80000512\d{2}/, email: /zqperson\d+@mail\.invalid/i, name: /Zqname\d+/, company: /Zqcompany\d+/,
+  phone: /90000412\d{2}/, parent: /80000512\d{2}/, "number in a name": /70000612\d{2}/, email: /zqperson\d+@mail\.invalid/i, name: /Zqname\d+/, company: /Zqcompany\d+/,
   source: /Zqsource/, title: /Zqtitle\d+/, amount: /731000\d{2}/, note: /Zqnote\d+/, outcome: /Zqoutcome/,
 };
+
+/** All that is hidden from the person called "names". */
+const NAMES_HIDE = new Set(["phone", "email", "number in a name"]);
 
 function routes(folder = API, path = ""): string[] {
   return readdirSync(folder, { withFileTypes: true }).flatMap((entry) =>
@@ -62,7 +69,7 @@ function scan(text: string): Hits {
   const hits: Hits = new Map();
   const digits = text.replace(/(?<=\d)[ -]+(?=\d)/g, "");
   for (const [kind, pattern] of Object.entries(PLANTED)) {
-    const found = (kind === "phone" || kind === "parent" ? digits : text).match(pattern);
+    const found = (kind === "phone" || kind === "parent" || kind === "number in a name" ? digits : text).match(pattern);
     if (found) hits.set(kind, found[0]);
   }
   const walk = (value: any, key: string) => {
@@ -114,7 +121,7 @@ async function main() {
     const dealRules = hide(["title", "amount"]);
     const activityRules = hide(["outcome", "notes"]);
     const byType = { lead: leadRules, ...Object.fromEntries(types.map((id) => [`opportunity:${id}`, dealRules])), ...Object.fromEntries(activityTypes.map((id) => [`activity:${id}`, activityRules])) };
-    const open = Object.fromEntries("leads opportunities activities tasks views reports dashboard forms automations payouts partners integrations voiceBots".split(" ").map((name) => [name, "full"]));
+    const open = Object.fromEntries("leads opportunities applications activities tasks views reports dashboard forms automations payouts partners integrations voiceBots".split(" ").map((name) => [name, "full"]));
     const person = async (label: string, fieldPermissions: object, admin: boolean) => {
       const template = await add("PermissionTemplate", { name: `Smoke ${label}`, permissions: JSON.stringify({ actions: {}, fieldPermissions }), isActive: true });
       const roleId = await add("Role", { name: `Smoke ${label}`, permissions: JSON.stringify({ modules: { ...open, admin: admin ? "full" : "none" }, recordAccess: "ALL" }), permissionTemplateId: template });
@@ -127,10 +134,11 @@ async function main() {
       await person("all", { lead: leadRules, opportunity: dealRules, activity: activityRules }, false),
       await person("types", byType, false),
       await person("admin", byType, true),
+      await person("names", { lead: hide(["phone", "email"]) }, true),
       await person("control", {}, true),
     ];
 
-    const owner = await add("User", { email: `owner.${tenantId.slice(0, 6)}@smoke.invalid`, name: "Owner", password: "x", roleId: (await q(`select "roleId" as id from "User" where id = $1`, [people[3].id]))[0].id });
+    const owner = await add("User", { email: `owner.${tenantId.slice(0, 6)}@smoke.invalid`, name: "Owner", password: "x", roleId: (await q(`select "roleId" as id from "User" where id = $1`, [people[0].id]))[0].id });
     const leads: string[] = [];
     const deals: string[] = [];
     const ids: Record<string, string[]> = {};
@@ -139,16 +147,20 @@ async function main() {
     const connection = await add("WhatsAppConnection", { provider: "META", status: "ACTIVE", name: "Smoke" });
     const number = await add("WhatsAppNumber", { connectionId: connection, displayPhone: "+911140000000" });
     const bot = keep("VoiceBot", await add("VoiceBot", { name: "Smoke bot", status: "LIVE" }));
+    const university = await add("University", { catalogId: await add("ProductCatalog", { name: "Smoke" }), name: "Smoke university" });
+    const program = await add("Program", { universityId: university, name: "Smoke program", isActive: true });
+    const applied = await add("ApplicationStage", { programId: program, name: "Applied" });
     for (let n = 0; n < LEAD_COUNT; n++) {
-      const [phone, email, name] = [phoneOf(n), emailOf(n), `Zqname${n}`];
+      const [phone, email, name] = [phoneOf(n), emailOf(n), `Zqname${n} ${inNameOf(n)}`];
       // A number or address in free text is taken out; a name there can't be recognised, so none is planted.
       const about = `${phone} or ${email}`;
       const at = new Date(Date.now() - (n + 1) * 3_600_000);
-      const lead = await add("Lead", { objectId: objects.lead, name, phone, email, company: `Zqcompany${n}`, source: "Zqsource", status: "NEW", ownerId: owner, createdAt: at });
+      const lead = await add("Lead", { objectId: objects.lead, name, phone, email, company: `Zqcompany${n} ${inNameOf(n)}`, source: "Zqsource", status: "NEW", ownerId: owner, createdAt: at });
       leads.push(lead);
       await add("CustomFieldValue", { fieldDefinitionId: parentField, objectType: "LEAD", recordId: lead, valueString: parentOf(n) });
-      const deal = await add("Opportunity", { objectId: objects.opportunity, title: `Zqtitle${n}`, amount: 73_100_000 + n, leadId: lead, ownerId: owner, opportunityTypeId: types[n % 2], stageId: stages[n % 2], createdAt: at, closedAt: at });
+      const deal = await add("Opportunity", { objectId: objects.opportunity, title: `Zqtitle${n} ${inNameOf(n)}`, amount: 73_100_000 + n, leadId: lead, ownerId: owner, opportunityTypeId: types[n % 2], stageId: stages[n % 2], createdAt: at, closedAt: at });
       deals.push(deal);
+      keep("Application", await add("Application", { applicationNumber: `SMOKE-${n}`, leadId: lead, opportunityId: deal, programId: program, stageId: applied, ownerId: owner, createdBy: owner, requestKey: randomUUID(), requestHash: "x" }));
       keep("Activity", await add("Activity", { objectId: objects.activity, typeId: activityTypes[n % 2], leadId: lead, opportunityId: deal, createdBy: owner, notes: `Zqnote${n} ${about}`, outcome: "Zqoutcome", createdAt: at }));
       keep("Task", await add("Task", { title: `Call ${name} on ${about}`, description: about, ownerId: owner, leadId: lead, opportunityId: deal, status: "OPEN", dueAt: at }));
       await add("Note", { entityType: "LEAD", entityId: lead, content: `Spoke to ${about}`, authorId: owner });
@@ -193,7 +205,7 @@ async function main() {
     const flow = await add("DashboardWidget", { userId: owner, title: "Smoke flow", type: "SANKEY", config: "{}", visibility: "TENANT" });
 
     // --- The addresses.
-    const tables: Array<[string, string]> = [["/tasks/", "Task"], ["/cases/", "Case"], ["/activities/", "Activity"], ["/lead-lists/", "LeadList"], ["/voice-bots/", "VoiceBot"], ["/communications/whatsapp/chats/", "WhatsAppConversation"], ["/integrations/telephony/call-logs/", "TelephonyCallLog"], ["/telephony/call-recordings/", "TelephonyCallLog"], ["/communications/messages/", "CommunicationOutbox"]];
+    const tables: Array<[string, string]> = [["/applications/", "Application"], ["/tasks/", "Task"], ["/cases/", "Case"], ["/activities/", "Activity"], ["/lead-lists/", "LeadList"], ["/voice-bots/", "VoiceBot"], ["/communications/whatsapp/chats/", "WhatsAppConversation"], ["/integrations/telephony/call-logs/", "TelephonyCallLog"], ["/telephony/call-recordings/", "TelephonyCallLog"], ["/communications/messages/", "CommunicationOutbox"]];
     const fill = (path: string): string[] => {
       const holes = (path.match(/\[[^\]]+\]/g) ?? []) as string[];
       if (!holes.length) return [path];
@@ -218,6 +230,7 @@ async function main() {
       send("POST", "/notes", { entityType: type, entityId: id, content: "Smoke note" });
     }
     for (const query of [`?leadId=${leads[0]}`, `?opportunityId=${deals[0]}`]) for (const route of ["/call-dispositions", "/integrations/telephony/call-logs", "/telephony/call-recordings"]) get(route, query);
+    for (const text of ["Zq", inNameOf(0).slice(3, 10), phoneOf(0).slice(3, 10)]) for (const route of ["/applications", "/applications/options"]) get(route, `?search=${text}`);
     get("/integrations/telephony/agent-popup", `?phoneNumber=${encodeURIComponent(phoneOf(0))}`);
     get("/communications/whatsapp/chats", "?scope=all");
     get("/forms/[id]/submissions", "?limit=50", `/forms/${form}/submissions`);
@@ -258,6 +271,7 @@ async function main() {
       made++;
       const hits = scan(await response.text());
       if (viewer.label === "control") { for (const kind of hits.keys()) seen.add(kind); return; }
+      if (viewer.label === "names") for (const kind of [...hits.keys()]) if (!NAMES_HIDE.has(kind)) hits.delete(kind);
       if (response.status >= 500) broken.push(`${viewer.label} ${method} ${path}: ${response.status}`);
       // What a person typed into the address may come back; nothing else may.
       const typed = decodeURIComponent(path);
@@ -274,6 +288,8 @@ async function main() {
       ["/leads", filtered("customFields.parent_phone", parentOf(0).slice(3, 10))],
       ["/activities", filtered("notes", phoneOf(0).slice(3, 10))],
       ["/tasks", filtered("title", phoneOf(0).slice(3, 10))],
+      ...["name", "company"].map((field): [string, string] => ["/leads", filtered(field, inNameOf(0).slice(3, 10))]),
+      ["/opportunities", filtered("title", inNameOf(0).slice(3, 10))],
     ];
     for (const viewer of people) {
       for (const [route, query] of filters) {
@@ -298,6 +314,7 @@ async function main() {
           const hits = scan(JSON.stringify(await fetchExportRows(user, name as never, filters)));
           made++;
           if (viewer.label === "control") { for (const kind of hits.keys()) seen.add(kind); continue; }
+          if (viewer.label === "names") for (const kind of [...hits.keys()]) if (!NAMES_HIDE.has(kind)) hits.delete(kind);
           for (const [kind, value] of hits) leaks.push(`${viewer.label} ${name} file ${JSON.stringify(filters)} -> ${kind} (${value})`);
         }
       });

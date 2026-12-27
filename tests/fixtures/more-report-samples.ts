@@ -45,6 +45,20 @@ export const MORE_REPORT_SAMPLES: Record<MoreReportKey, any> = {
     rules: [{ rule: "Call made", on: true, awards: 5, points: 50, people: 1 }, { rule: "Lead won", on: true, awards: 0, points: 0, people: 0 }], badges: [], rewards: [],
     trend: { grain: "day", rows: [{ day: "2026-12-20", earned: 50 }] },
   },
+  targets: {
+    totals: { targets: 1, results: 2, reached: 1, people: 2, teams: 1, teamsReached: 0 },
+    targets: [{ targetId: "target-1", periodType: "MONTH", periodStart: "2026-12-01", target: "Leads converted", period: "Dec 2026", reached: 1, people: 2, reachedShare: 0.5, state: "Running" }],
+    people: [{ ...person, targetId: "target-1", periodType: "MONTH", periodStart: "2026-12-01", target: "Leads converted", period: "Dec 2026", value: 12, goal: 10, share: 1.2, state: "Reached", __types: { value: "count", goal: "count" } }],
+    teams: [{ team: "North", targetId: "target-1", periodType: "MONTH", periodStart: "2026-12-01", target: "Leads converted", period: "Dec 2026", value: 15, goal: 20, share: 0.75, state: "Running", __types: { value: "count", goal: "count" } }],
+    byPerson: [{ person: "Asha", reached: 1, targets: 1 }], cut: false,
+  },
+  close_reasons: {
+    totals: { won: 1, lost: 69, wonWithout: 1, lostWithout: 9, wonValue: 500, lostValue: 900 },
+    lost: [{ reason: "Fees too high", opportunities: 60, value: 800, share: 60 / 69 }, { reason: null, opportunities: 9, value: 100, share: 9 / 69 }],
+    won: [{ reason: null, opportunities: 1, value: 500, share: 1 }],
+    people: [{ ...person, won: 1, lost: 69, wonWithout: 1, lostWithout: 9, wonValue: 500, lostValue: 900, usualLoss: "Fees too high" }],
+    records: [{ opportunityId: "opp-1", title: "BBA", ...person, type: "Admission", stage: "Lost", result: "Lost", reason: "Fees too high", amount: 10, closedAt: at }],
+  },
   payout_disputes: {
     admin: true, totals: { raised: 2, resolved: 1, dismissed: 0, medianDays: 3, openNow: 1, openValue: 100, heldNow: 0, heldValue: 0 },
     openDisputes: [{ partner: "Global Study", cycle: "Nov 2026", amount: 100, payoutStatus: "APPROVED", reason: "Wrong amount", raisedAt: at, days: 4 }],

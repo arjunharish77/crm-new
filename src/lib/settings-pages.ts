@@ -4,6 +4,7 @@ import { PanelLeft, Trash2 } from "lucide-react"; // Record details (22 Dec 2026
 import { FileDown, LogIn } from "lucide-react"; // Sign-in activity, Export activity (25 Dec 2026)
 import { UserSearch } from "lucide-react"; // Access check (25 Dec 2026)
 import { BotMessageSquare } from "lucide-react"; // AI apps and agents (26 Dec 2026)
+import { Target } from "lucide-react"; // Targets (27 Dec 2026)
 import {
     AudioLines, Bot, Boxes, Briefcase, Building2, ClipboardCheck, Compass, Copy, FileText, Fingerprint, GitBranch, GraduationCap, Handshake,
     ImageUp, KeyRound, Layers, LayoutTemplate, LifeBuoy, ListChecks, Megaphone, Network, Palette, Percent, PhoneCall, PlugZap, ScrollText, ShieldAlert,
@@ -42,7 +43,7 @@ export const SETTINGS_GROUPS: Array<{ key: SettingsGroupKey; title: string; desc
     { key: "messaging", title: "Messaging & AI", description: "Email, WhatsApp and SMS, sending limits, snippets and the AI assistant.", icon: MessagesSquare },
     { key: "integrations", title: "Integrations", description: "Webhooks, lead capture, imports and installed apps.", icon: PlugZap },
     { key: "analytics", title: "Analytics", description: "Notes on report charts and the fields reports can use.", icon: BookOpen },
-    { key: "rewards", title: "Rewards & payouts", description: "Payout and commission rules, points and badges.", icon: Trophy },
+    { key: "rewards", title: "Rewards & payouts", description: "Targets, payout and commission rules, points and badges.", icon: Trophy },
 ];
 
 const base = "/dashboard/settings";
@@ -77,7 +78,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     { group: "data", title: "Lead statuses", href: `${base}/data/lead-statuses`, icon: Tags, description: "The statuses a lead moves through, and which count as converted or lost." },
     { group: "data", title: "Opportunity types & stages", href: `${base}/data/opportunity-types`, icon: Briefcase, description: "Opportunity types, their stages and win probability.", keywords: ["pipeline", "stages"] },
     { group: "data", title: "Activity types", href: `${base}/data/activity-types`, icon: ClipboardCheck, description: "Calls, meetings and the other activities people log." },
-    { group: "data", title: "Product catalog", href: `${base}/data/catalog`, icon: GraduationCap, description: "Products and programmes you sell.", gate: { module: "PRODUCT_CATALOG" } },
+    { group: "data", title: "Product catalog", href: `${base}/data/catalog`, icon: GraduationCap, description: "Products and programs you sell.", gate: { module: "PRODUCT_CATALOG" } },
     { group: "data", title: "Duplicates", href: `${base}/data/duplicates`, icon: Copy, description: "Duplicate rules, and duplicates to review and merge.", keywords: ["dedupe", "merge", "duplicate rules"] },
     { group: "data", title: "Recycle bin", href: `${base}/data/recycle-bin`, icon: Trash2, description: "Deleted leads and opportunities, kept for 30 days so an admin can restore them.", keywords: ["trash", "deleted", "restore", "undelete", "undo delete", "bin"] },
 
@@ -87,7 +88,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     { group: "automation", title: "Task playbooks", href: `${base}/automation/task-playbooks`, icon: ListChecks, description: "Sets of tasks to add to a record in one go." },
     { group: "automation", title: "Task deadlines", href: `${base}/automation/service-levels`, icon: TimerReset, description: "How quickly tasks must be done, by priority.", keywords: ["sla", "task sla", "service levels"] },
 
-    { group: "calling", title: "Phone system", href: `${base}/integrations?section=phone-system`, icon: Headset, description: "Connect your telephony provider, numbers, recording and do-not-call list.", keywords: ["telephony", "plivo", "custom connector", "dialler", "click to call", "call updates", "recording", "do not call", "suppression", "agent panel"], gate: { module: "TELEPHONY" } },
+    { group: "calling", title: "Phone system", href: `${base}/integrations?section=phone-system`, icon: Headset, description: "Connect your telephony provider, numbers, recording and do-not-call list.", keywords: ["telephony", "plivo", "custom connector", "dialler", "click to call", "call updates", "recording", "do not call", "blocked numbers", "suppression", "agent panel"], gate: { module: "TELEPHONY" } },
     { group: "calling", title: "Call outcomes", href: `${base}/calling/outcomes`, icon: PhoneCall, description: "Outcomes and dispositions agents choose after a call.", keywords: ["dispositions"], gate: { module: "TELEPHONY" } },
     { group: "calling", title: "Call scripts", href: `${base}/calling/scripts`, icon: FileText, description: "Scripts shown to agents during a call.", gate: { module: "TELEPHONY" } },
     { group: "calling", title: "Call campaigns", href: `${base}/calling/campaigns`, icon: Megaphone, description: "Outbound calling campaigns and their lists.", gate: { module: "TELEPHONY" } },
@@ -102,8 +103,8 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     { group: "messaging", title: "Email", href: `${base}/messaging/email`, icon: Mail, description: "Setup, sending domain, senders, routing, approvals, the unsubscribe page, suppressed addresses, credits and alerts.", keywords: ["email setup", "checklist", "email domains", "dkim", "spf", "dns", "verify", "email senders", "from", "reply-to", "personal sender", "shared sender", "email routing", "routing rules", "default sender", "email campaign approvals", "approval rules", "email preferences", "unsubscribe", "opt out", "postal address", "suppression", "bounce", "complaint", "email credits", "quota", "balance", "email alerts", "low credits", "smtp", "mail server", "plain-text templates", "provider", "connector", "channels", "email, sms & whatsapp"] },
     // No module gate: the provider that sends WhatsApp campaigns is for every workspace. The chat's own
     // parts (accounts, templates, chat rules) are tabs the page shows only with COMMUNICATIONS_WHATSAPP.
-    { group: "messaging", title: "WhatsApp", href: `${base}/messaging/whatsapp`, icon: MessageCircle, description: "Your WhatsApp Business accounts and numbers, templates, messages from unknown numbers, and the provider for campaigns.", keywords: ["whatsapp", "meta", "chat", "templates", "waba", "unknown numbers", "partner logins", "chat rules", "webhook", "connection log", "meta events", "connection health", "provider", "campaigns", "connector", "channels", "email, sms & whatsapp"] },
-    { group: "messaging", title: "SMS", href: `${base}/messaging/sms`, icon: MessageSquareText, description: "The provider that sends your SMS, and its message templates.", keywords: ["sms", "text message", "provider", "templates", "sender id", "connector", "channels", "email, sms & whatsapp"] },
+    { group: "messaging", title: "WhatsApp", href: `${base}/messaging/whatsapp`, icon: MessageCircle, description: "Your WhatsApp Business accounts and numbers, templates, messages from unknown numbers, and the provider for campaigns.", keywords: ["blocked numbers", "stop", "opt out", "whatsapp", "meta", "chat", "templates", "waba", "unknown numbers", "partner logins", "chat rules", "webhook", "connection log", "meta events", "connection health", "provider", "campaigns", "connector", "channels", "email, sms & whatsapp"] },
+    { group: "messaging", title: "SMS", href: `${base}/messaging/sms`, icon: MessageSquareText, description: "The provider that sends your SMS, and its message templates.", keywords: ["blocked numbers", "stop", "do not sms", "opt out", "sms", "text message", "provider", "templates", "sender id", "connector", "channels", "email, sms & whatsapp"] },
     { group: "messaging", title: "Sending limits", href: `${base}/messaging/sending-limits`, icon: Gauge, description: "How many Marketing campaign, journey and automation messages one person can get, and no-marketing dates. Communications email campaigns aren't limited here.", keywords: ["frequency limits", "fatigue", "caps", "frequency", "quiet dates", "blackout", "exclusion"], gate: { module: "MARKETING" } },
     { group: "messaging", title: "Snippets", href: `${base}/messaging/snippets`, icon: TextQuote, description: "Reusable text, such as a signature or footer, for message templates.", keywords: ["message snippets", "snippets", "signature", "footer", "templates", "email", "sms", "whatsapp"] },
     { group: "messaging", title: "AI assistant", href: `${base}/messaging/ai-assistant`, icon: Bot, description: "What the AI assistant can do and which model it uses.", gate: { module: "AI_COPILOT" } },
@@ -118,6 +119,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     { group: "analytics", title: "Annotations", href: `${base}/analytics/annotations`, icon: StickyNote, description: "Notes on report charts at a date, such as a campaign launch.", keywords: ["reports", "events"] },
     { group: "analytics", title: "Data catalog", href: `${base}/analytics/data-catalog`, icon: BookOpen, description: "The objects and fields reports can use.", keywords: ["reports", "fields", "schema"] },
 
+    { group: "rewards", title: "Targets", href: `${base}/rewards/targets`, icon: Target, description: "Weekly and monthly numbers for people and teams.", keywords: ["goals", "quota", "kpi", "sales target", "monthly target", "weekly target"] },
     { group: "rewards", title: "Payout rules", href: `${base}/rewards/payout-cycles`, icon: Wallet, description: "Cycle length, tax and invoices, approvals and who sees payouts.", keywords: ["payout cycles", "gst", "invoice"], gate: { feature: "payoutsEnabled" } },
     { group: "rewards", title: "Commission rules", href: `${base}/rewards/commission-rules`, icon: Percent, description: "How commission is worked out.", gate: { feature: "payoutsEnabled" } },
     { group: "rewards", title: "Gamification", href: `${base}/rewards/gamification`, icon: Trophy, description: "Points, badges and rewards.", keywords: ["points", "badges", "leaderboard"], gate: { feature: "gamificationEnabled" } },

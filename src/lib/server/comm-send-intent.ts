@@ -61,9 +61,9 @@ import { checkSendingAllowance } from "@/lib/server/comm-reputation";
 import { writeSentSnapshot } from "@/lib/server/comm-sent-snapshots";
 import { assertNoAttachments, SnapshotError, type SentSnapshotInput } from "@/lib/communication-snapshots/format";
 import { effectiveModuleLevels } from "@/lib/module-access";
-import { isFieldHidden } from "@/lib/server/record-privacy";
+import { hideContactsInText, isFieldHidden } from "@/lib/server/record-privacy";
 import { mergedFieldsPayload, mergedVariableFields } from "@/lib/server/merged-fields";
-import { applyRecordScopeClause } from "@/lib/server/record-scope";
+import { addOpenLeadClause, applyRecordScopeClause } from "@/lib/server/record-scope";
 import { getTenantFeatureFlags } from "@/lib/server/admin";
 import { tenantProfileForCategory } from "@/lib/server/comm-rows";
 import {
@@ -492,7 +492,7 @@ async function loadContent(tx: Queryable, tenantId: string, input: SendIntentReq
   return { templateId: input.templateId, subject: row.subject, text: row.textBody ?? row.body ?? "", html, variables: variables.data, pipeline: true };
 }
 
-type RecordFacts = { lead: Record<string, unknown> | null; opportunity: Record<string, unknown> | null; owner: { name: string | null; email: string | null } | null };
+type RecordFacts = { lead: Record<string, unknown> | null; opportunity: Record<string, unknown> | null; owner: { name: string | null; email: string | null } | null; /** The opportunity's lead is one this person can't open. */ leadClosed?: boolean };
 
 /** Loads the record the message is about, through the actor's record scope (users) or the workspace (system actors). */
 async function loadRecord(tx: Queryable, tenantId: string, record: { entityType: "LEAD" | "OPPORTUNITY"; entityId: string } | undefined, actor: SendIntentActor): Promise<RecordFacts> {
@@ -505,12 +505,22 @@ async function loadRecord(tx: Queryable, tenantId: string, record: { entityType:
   if (!row) throw new SendIntentError("RECORD_NOT_FOUND");
   let lead: Record<string, unknown> | null = record.entityType === "LEAD" ? row : null;
   const opportunity = record.entityType === "OPPORTUNITY" ? row : null;
+  let leadClosed = false;
   if (opportunity) {
-    lead = (await tx.query<Record<string, unknown>>(`select * from "Lead" where "tenantId" = $1 and id = $2 and "deletedAt" is null`, [tenantId, opportunity.leadId])).rows[0] ?? null;
+    // The opportunity's phone and email are its lead's, whether or not this person can open that lead (owner
+    // decision, 27 Dec 2026). The lead's other fields are for people who can.
+    const open: string[] = [], given: unknown[] = [tenantId, opportunity.leadId];
+    if (actor.kind === "USER") addOpenLeadClause(open, given, { ...actor.user, tenantId } as never, "l");
+    const found = (await tx.query<Record<string, unknown>>(`select l.*${open.length ? `, (${open.join(" and ")}) as "leadOpen"` : ""} from "Lead" l where l."tenantId" = $1 and l.id = $2 and l."deletedAt" is null`, given)).rows[0];
+    if (found) {
+      const { leadOpen, ...fields } = found;
+      lead = fields;
+      leadClosed = open.length > 0 && leadOpen !== true;
+    }
   }
   const ownerId = (row.ownerId as string | null) ?? null;
   const owner = ownerId ? (await tx.query<{ name: string | null; email: string | null }>(`select name, email from "User" where "tenantId" = $1 and id = $2`, [tenantId, ownerId])).rows[0] ?? null : null;
-  return { lead, opportunity, owner };
+  return { lead, opportunity, owner, ...(leadClosed ? { leadClosed } : {}) };
 }
 
 function printable(value: unknown): string | null {
@@ -526,8 +536,11 @@ function printable(value: unknown): string | null {
  * read (Role / PermissionTemplate field permissions) arrives as hidden, so the renderer uses the
  * declared default or refuses (TEMPLATE_VARIABLE_UNAVAILABLE): its value never reaches the message.
  * Custom fields are not read on this path yet (hidden: default or refusal) - P3 WP-3C/WP-3F.
+ * `shown`: the values are for the person's own eyes (a preview, the composer). An opportunity's lead they
+ * can't open then keeps its fields, except the name, phone and email the opportunity has too (owner decision,
+ * 27 Dec 2026); the message itself is filled as usual.
  */
-function variableValues(variables: readonly TemplateVariable[], facts: RecordFacts, tenantName: string | null, actor: SendIntentActor): Record<string, VariableValue> {
+function variableValues(variables: readonly TemplateVariable[], facts: RecordFacts, tenantName: string | null, actor: SendIntentActor, shown = false): Record<string, VariableValue> {
   const user = actor.kind === "USER" ? actor.user : null;
   // Opportunity fields are hidden per type: the record's own type decides, not only the workspace-wide rule.
   const typeId = facts.opportunity ? (facts.opportunity.opportunityTypeId as string | null) ?? null : undefined;
@@ -535,7 +548,8 @@ function variableValues(variables: readonly TemplateVariable[], facts: RecordFac
   const values: Record<string, VariableValue> = {};
   for (const variable of variables) {
     const field = findTemplateField(STANDARD_TEMPLATE_FIELDS, variable.source, variable.fieldId);
-    if (!field || field.custom || (field.permissionModule && hidden(field.permissionModule, field.key))) {
+    const closed = shown && !!field && facts.leadClosed === true && field.source === "lead" && !["name", "email", "phone"].includes(field.key);
+    if (!field || field.custom || closed || (field.permissionModule && hidden(field.permissionModule, field.key))) {
       values[variable.key] = { state: "hidden" };
       continue;
     }
@@ -544,14 +558,17 @@ function variableValues(variables: readonly TemplateVariable[], facts: RecordFac
     else if (field.source === "opportunity") value = printable(facts.opportunity?.[field.key]);
     else if (field.source === "owner") value = printable(field.key === "name" ? facts.owner?.name : facts.owner?.email);
     else if (field.source === "tenant") value = printable(tenantName);
-    values[variable.key] = value === null ? { state: "empty" } : { state: "value", value };
+    // A name with a number in it that this person may not see is treated like a hidden name.
+    const readable = user ? hideContactsInText(user as never, value) : value;
+    values[variable.key] = value === null ? { state: "empty" } : field.permissionModule && readable !== value ? { state: "hidden" } : { state: "value", value };
   }
   return values;
 }
 
 /**
  * Piece 2 (record email composer): a simple template's variable values for one record, exactly as a
- * send would resolve them (the actor's record scope and field permissions; hidden fields stay hidden).
+ * send would resolve them (the actor's record scope and field permissions; hidden fields stay hidden, and
+ * so do the fields of a lead they can't open).
  * Throws SendIntentError("RECORD_NOT_FOUND") for a record outside the actor's scope.
  */
 export async function templateVariableValuesForRecord(
@@ -563,7 +580,7 @@ export async function templateVariableValuesForRecord(
 ): Promise<Record<string, VariableValue>> {
   const facts = await loadRecord(tx, tenantId, record, actor);
   const tenantName = (await tx.query<{ name: string | null }>(`select name from "Tenant" where id = $1`, [tenantId])).rows[0]?.name ?? null;
-  return variableValues(variables, facts, tenantName, actor);
+  return variableValues(variables, facts, tenantName, actor, true);
 }
 
 type Rendered = { subject: string; text: string; html: string | null; footerText: string | null; footerHtml: string | null };

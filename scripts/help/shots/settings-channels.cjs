@@ -49,6 +49,7 @@ module.exports = [
     id: 'settings-whatsapp-connect', path: `${messaging}/whatsapp`, size: [1280, 900],
     steps: async (page) => { await page.getByRole('button', { name: 'Connect an account' }).first().click(); await page.getByRole('dialog').getByText('App ID (optional)').waitFor(); }, clip: dialog,
   },
+  { id: 'settings-sms-blocked', path: `${messaging}/sms?section=blocked`, ready: (page) => page.getByText('They replied STOP').first(), clip: main },
   {
     id: 'settings-sms-template', path: `${messaging}/sms?section=templates`,
     steps: async (page) => {

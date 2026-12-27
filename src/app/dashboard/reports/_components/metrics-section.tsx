@@ -34,7 +34,7 @@ import { ReportTable } from "@/components/reports/report-table";
 import { SelectField } from "@/components/voice-bots/builder/select-field";
 import { PlainSelect, ReportFilterRows, fieldOptions, objectOptions, type ReportFilterRow } from "./report-filter-rows";
 import { PARTIAL_NOTE, ReportRows, type ReportRowsResult } from "./report-rows";
-import { OBJECTS_BY_ROOT, ROOT_OPTIONS, type ReportRoot } from "./report-shared";
+import { OBJECTS_BY_ROOT, METRIC_ROOT_OPTIONS, ROOT_OPTIONS, type ReportRoot } from "./report-shared";
 import { useReportLists } from "./use-report-lists";
 
 const CALCULATIONS: Record<string, string> = { COUNT: "Number of records", SUM: "Total", AVG: "Average", MIN: "Smallest", MAX: "Largest" };
@@ -391,7 +391,7 @@ function MetricDialog({ metric, teams, onClose, onSaved }: { metric: Metric | nu
                         <div className="min-w-0 space-y-1.5"><Label htmlFor="metric-name">Name<span aria-hidden className="text-destructive"> *</span></Label><Input id="metric-name" value={form.name} onChange={(event) => patch({ name: event.target.value })} placeholder="Value of open opportunities" aria-required /></div>
                         <div className="min-w-0 space-y-1.5"><Label htmlFor="metric-description">Description (optional)</Label><Input id="metric-description" value={form.description} onChange={(event) => patch({ description: event.target.value })} /></div>
                         <SelectField id="metric-root" label="Records" value={form.root} onValueChange={(root) => { patch({ root: root as ReportRoot, groupObject: NONE, groupField: "", aggregation: "COUNT", object: "", field: "" }); setFilters([]); }}>
-                            {ROOT_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+                            {METRIC_ROOT_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
                         </SelectField>
                         <SelectField id="metric-calculation" label="Work out" value={form.aggregation} onValueChange={(aggregation) => patch({ aggregation, ...(aggregation !== "COUNT" && !form.field ? chooseNumber(numberObjects.includes(form.root) ? form.root : numberObjects[0]) : {}) })}>
                             {Object.entries(CALCULATIONS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}

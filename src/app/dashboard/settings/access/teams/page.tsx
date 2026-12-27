@@ -16,14 +16,14 @@ import { Team } from "@/types/user";
 import { apiFetch } from "@/lib/api";
 
 import { CreateTeamDialog } from "./create-team-dialog";
-import { useConfirm } from "@/components/common/dialogs-provider";
+import { useConfirmDelete } from "@/components/common/used-by-note";
 import { ErrorState } from "@/components/common/error-state";
 import { countOf } from "@/lib/display/labels";
 import Link from "next/link";
 import { RowActionsMenu } from "@/components/communications/shared/row-actions-menu";
 
 export default function TeamsPage() {
-    const confirm = useConfirm();
+    const confirmDelete = useConfirmDelete();
     const router = useRouter();
     const [teams, setTeams] = useState<Team[]>([]);
     const [loading, setLoading] = useState(false);
@@ -73,7 +73,7 @@ export default function TeamsPage() {
     };
 
     const handleDelete = async (team: Team) => {
-        if (!(await confirm({ title: `Delete ${team.name}?`, confirmLabel: "Delete team", destructive: true }))) return;
+        if (!(await confirmDelete("team", team.id, { title: `Delete ${team.name}?`, description: "The people in it stay in the CRM.", confirmLabel: "Delete team" }, "All of these go on without this team."))) return;
 
         try {
             await apiFetch(`/teams/${team.id}`, { method: "DELETE" });

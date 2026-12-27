@@ -12,7 +12,18 @@ The application page shows one student's application. You see at once what is mi
 
 ![An application with its documents, eligibility and stages](sales-application)
 
-At the top are the links to the lead and the opportunity, and a **Call** button. The line below shows the university, program, intake, stage and owner.
+At the top are the links to the lead and the opportunity, and the buttons **Call**, **Email** and **WhatsApp** to reach the student. The line below shows the university, program, intake, stage and owner.
+
+## See what was said before
+
+Open the tab **Applicant's activity**. It shows the calls, messages and notes of the lead, newest first, so you don't have to leave the application. You see it when you may open the lead.
+
+## Give it to somebody else
+
+1. Press the name under **Owner**.
+2. Choose the **New owner**, and press **Change owner**.
+
+You need the manage permission for applications. The new owner gets a notification. The lead and the opportunity keep their own owners.
 
 ## Check if the student may apply
 
@@ -41,6 +52,10 @@ The next stage may need something first: all required [documents](sales/applicat
 ### I can't close or reopen an application
 
 Closing an application, marking it won and opening it again need the manage permission for applications. Ask your admin or manager.
+
+### Can the application move by itself?
+
+Yes. An admin can make [an automation](marketing/build-automation) for it, for example when the last document is verified. **Stage history** then says **Moved by an automation**.
 
 ### Does the opportunity move too?
 

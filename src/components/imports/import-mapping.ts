@@ -237,8 +237,8 @@ export function projectRows(rows: Record<string, string>[], headers: string[], m
     return rows.map((row) => Object.fromEntries(mapped.map((header) => [header, row[header] ?? ""])));
 }
 
-// The app's proxy buffers request bodies up to 10 MB (Next.js proxyClientMaxBodySize default);
-// a larger body is cut short and the server can't read it. Stay safely below.
+// The server refuses an import above 10 MB (MAX_IMPORT_BODY_BYTES in lib/server/import-body.ts); stay
+// safely below, so the person hears it here, before anything is sent.
 export const MAX_REQUEST_BYTES = 9 * 1024 * 1024;
 // Files bigger than this aren't read into the browser at all.
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -258,6 +258,8 @@ export interface ParsedCsvFile {
     fileName: string;
     headers: string[];
     rows: Record<string, string>[];
+    /** The row of the file each of them stands in. */
+    lines: number[];
 }
 
 export type CsvCheck = { ok: true; file: ParsedCsvFile } | { ok: false; error: string };
@@ -287,7 +289,7 @@ export function checkCsvText(fileName: string, text: string): CsvCheck {
         seen.add(header);
     }
     if (parsed.rows.length === 0) return { ok: false, error: "The file has a header row but no data rows." };
-    return { ok: true, file: { fileName: fileName, headers, rows: parsed.rows } };
+    return { ok: true, file: { fileName: fileName, headers, rows: parsed.rows, lines: parsed.lines } };
 }
 
 /** A sample file for the module: every field as a column, with example values in the first row. */

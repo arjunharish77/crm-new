@@ -4,6 +4,7 @@
  *     filtering used to stop) and are still found, with the exact total;
  *   - "owner: someone else" includes unowned leads, "owner: me" doesn't;
  *   - a filter the server can't apply is refused (strict), never skipped;
+ *   - "last activity" in the last / not in the last … days finds the right leads and opportunities;
  *   - activities search and sort on the server;
  *   - % and _ in a "contains" filter are literal characters.
  * Temporary tenant, removed afterwards.
@@ -14,6 +15,7 @@ import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
 import { listLeadsForTenant } from "../src/lib/repositories/leads-postgres";
+import { listOpportunitiesForTenantByType } from "../src/lib/repositories/opportunities-postgres";
 import { listActivitiesForTenant } from "../src/lib/repositories/activities-postgres";
 import { toServerQuery } from "../src/components/views/smart-view-server-query";
 
@@ -85,6 +87,46 @@ async function main() {
     }
     const activities = await listActivitiesForTenant(me, 50, null, 1, { search: "pricing", sort: { id: "dueAt", desc: false }, strictFilters: true });
     check(activities.meta.total === 2 && activities.data.map((row: any) => row.notes).join("|") === "Pricing follow-up|Called about pricing", "activities search and sort on the server");
+
+    // Last activity: one lead today, one 20 days ago, everyone else never.
+    const [recent, old] = (await q(`select id from "Lead" where "tenantId" = $1 and name in ('Lead 100', 'Lead 101') order by name`, [tenantId])).rows.map((row) => row.id as string);
+    const opportunityObject = randomUUID(), opportunityType = randomUUID(), stageId = randomUUID(), opportunityId = randomUUID();
+    await q(`insert into "ObjectDefinition" (id, "tenantId", name, label, "updatedAt") values ($1, $2, 'opportunity', 'Opportunity', now())`, [opportunityObject, tenantId]);
+    await q(`insert into "OpportunityType" (id, "tenantId", "objectId", name, "updatedAt") values ($1, $2, $3, 'Course', now())`, [opportunityType, tenantId, opportunityObject]);
+    await q(`insert into "StageDefinition" (id, "tenantId", "opportunityTypeId", name, "order", "updatedAt") values ($1, $2, $3, 'New', 1, now())`, [stageId, tenantId, opportunityType]);
+    await q(`insert into "Opportunity" (id, "tenantId", "objectId", "leadId", "opportunityTypeId", "stageId", title, "ownerId", "updatedAt") values ($1, $2, $3, $4, $5, $6, 'MBA', $7, now())`, [opportunityId, tenantId, opportunityObject, old, opportunityType, stageId, me.id]);
+    for (const [leadId, opportunity, days] of [[recent, null, 0], [recent, null, 40], [old, opportunityId, 20]] as const) {
+      await q(`insert into "Activity" (id, "tenantId", "objectId", "typeId", "leadId", "opportunityId", "createdBy", "createdAt", "updatedAt") values ($1, $2, $3, $4, $5, $6, $7, now() - make_interval(days => $8), now())`, [randomUUID(), tenantId, activityObject, typeId, leadId, opportunity, me.id, days]);
+    }
+    const quiet = (operator: string, value: unknown) => [{ logic: "AND", conditions: [{ field: "lastActivityAt", operator, value }] }] as any;
+    const total = (await list([], {}, 1)).meta.total;
+    const active = await list(quiet("in_last_days", 7));
+    check(active.meta.total === 1 && active.data[0].id === recent, "last activity in the last 7 days: only the lead with one");
+    check((await list(quiet("in_last_days", "30"))).meta.total === 2, "last activity in the last 30 days: both");
+    check((await list(quiet("not_in_last_days", 7), {}, 1)).meta.total === total - 1, "not in the last 7 days: the quiet lead and every lead that never had an activity");
+    check((await list([{ logic: "AND", conditions: [{ field: "lastActivityAt", operator: "is_not_empty" }, { field: "lastActivityAt", operator: "not_in_last_days", value: 7 }] }])).data.map((row: any) => row.id).join() === old, "together with \"is not empty\": only the quiet one");
+    await assert.rejects(() => list(quiet("not_in_last_days", "soon")), (error: any) => error?.message === "FILTER_UNSUPPORTED");
+    checks++; // a number that isn't one is refused, not skipped
+    // Is a follow-up planned? A finished task and another person's plans: only open tasks count, whoever has them.
+    const task = (leadId: string, status: string, days: number | null, opportunity: string | null = null) => q(
+      `insert into "Task" (id, "tenantId", title, status, "ownerId", "leadId", "opportunityId", "dueAt") values ($1, $2, 'Call back', $3, $4, $5, $6, now() + make_interval(days => $7::int))`,
+      [randomUUID(), tenantId, status, me.id, leadId, opportunity, days]);
+    const planned = async (value: string, viewer = me) => (await listLeadsForTenant(viewer, 1, 5, [{ logic: "AND", conditions: [{ field: "nextTaskState", operator: "equals", value }] }] as any));
+    const none = (await planned("NONE")).meta.total;
+    await task(recent, "COMPLETED", -3);
+    check((await planned("NONE")).meta.total === none, "a finished task plans nothing");
+    await task(recent, "OPEN", null);
+    await task(old, "IN_PROGRESS", 4, opportunityId);
+    check((await planned("NONE")).meta.total === none - 2 && (await planned("PLANNED")).data.map((row: any) => `${row.id} ${row.nextTaskState}`).sort().join() === [recent, old].map((id) => `${id} PLANNED`).sort().join(), "an open task, with or without a date, is a plan");
+    await task(old, "OPEN", -1);
+    check((await planned("OVERDUE")).data.map((row: any) => row.id).join() === old, "one late task makes it overdue");
+    const nextOfDeals = async (value: string) => (await listOpportunitiesForTenantByType(me, 10, null, [{ logic: "AND", conditions: [{ field: "nextTaskState", operator: "equals", value }] }] as any, 1, { strictFilters: true })).data.map((row: any) => row.nextTaskState).join();
+    check(await nextOfDeals("PLANNED") === "PLANNED" && await nextOfDeals("OVERDUE") === "", "an opportunity is judged by its own tasks, not by its lead's");
+    const withoutTasks = { ...me, isTenantAdmin: false, isPlatformAdmin: false, role: { permissions: { modules: { leads: "full", tasks: "none" }, dataScopes: { records: "ALL" } } } } as any;
+    const blind = await listLeadsForTenant(withoutTasks, 1, 200, null);
+    check(blind.data.every((row: any) => row.nextTaskState === null) && (await planned("OVERDUE", withoutTasks)).meta.total === 0, "a role without Tasks learns nothing from it");
+    const deals = async (operator: string, value: number) => (await listOpportunitiesForTenantByType(me, 10, null, quiet(operator, value), 1, { strictFilters: true })).meta.total;
+    check(await deals("in_last_days", 7) === 0 && await deals("in_last_days", 30) === 1 && await deals("not_in_last_days", 7) === 1, "opportunities filter on their own last activity");
 
     console.log(`smart-view-server-smoke: ${checks} checks passed`);
   } finally {

@@ -25,9 +25,11 @@ Migrations 0001–0011, 0013, 0034 (partner profile, commission rule, commission
 
 | Item | Status | Release |
 |---|---|---|
-| Levels on My points and the leaderboard; the leaderboard settings obeyed on the server (who is ranked, first period, hidden partner names never leave it); one control for who is ranked (27 Dec 2026) | implemented locally | next release |
-| Points above the review limit wait in Approvals for an admin or anyone above the person in the reporting line; yes or no with a note, audit log, notifications; `GamificationPointsReview` (0215) (27 Dec 2026) | implemented locally | next release |
-| Voucher code shown to the person who redeemed, with a copy button (27 Dec 2026) | implemented locally | next release |
+| **Points and badges from targets (27 Dec 2026):** points at steps of a target, taken back while its period runs if the number drops, redeemable once the week or month has ended; the leaderboard can rank by the share of a target reached — [reports-analytics](reports-analytics.md#pending) | locally tested | not released |
+| **A badge with a time window is given once per window (27 Dec 2026)**, not again at every event inside it. Badges already given stay. `src/lib/server/badges.ts` | locally tested | not released |
+| Levels on My points and the leaderboard; the leaderboard settings obeyed on the server (who is ranked, first period, hidden partner names never leave it); one control for who is ranked (27 Dec 2026) | committed 27 Dec 2026 (`964fea9`), not deployed | — |
+| Points above the review limit wait in Approvals for an admin or anyone above the person in the reporting line; yes or no with a note, audit log, notifications; `GamificationPointsReview` (0215) (27 Dec 2026) | committed 27 Dec 2026 (`964fea9`), not deployed | — |
+| Voucher code shown to the person who redeemed, with a copy button (27 Dec 2026) | committed 27 Dec 2026 (`964fea9`), not deployed | — |
 | Gamification + partner payouts (migrations 0001–0011), redemptions, enhancements (0034) | deployed | Jul–Sep 2026 |
 | Payouts workspace, payout tabs paged over every cycle | deployed | 5 Oct 2026 |
 | Gamification redemption fix; commission once per deal and partner | deployed | `c606f5e` |

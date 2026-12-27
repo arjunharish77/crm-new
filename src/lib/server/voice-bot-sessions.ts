@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "crypto";
 import { z } from "zod";
 import { execute, queryOne, queryOneAsSystem, executeAsSystem, query } from "@/lib/db/query";
+import { runInWorkspace } from "@/lib/db/tenant-context";
 import { VOICE_BOT_AI_OPTIONS, type FixedStep, type VoiceBotConfig, type VoiceBotStt } from "@/lib/voice-bot-config";
 import { callStartLanguage } from "@/lib/voice-bot-language";
 import { renderPlaceholders } from "@/lib/voice-bot-placeholders";
@@ -298,7 +299,8 @@ export async function claimVoiceBotSession(token: string) {
         const { getActivePlivoConfig, plivoCredentials } = await import("@/lib/server/plivo");
         return getActivePlivoConfig(tenantId).then((config) => plivoCredentials(config, tenantId)).catch(() => null);
     };
-    const [[groq, claude, google, azure, region, capReached, sarvam], plivo, knowledge] = await Promise.all([
+    // The service has no signed-in user: the session names the workspace whose keys and settings are read.
+    const [[groq, claude, google, azure, region, capReached, sarvam], plivo, knowledge] = await runInWorkspace(tenantId, () => Promise.all([
         Promise.all([
             providerKey(tenantId, "groq"), providerKey(tenantId, "claude"), providerKey(tenantId, "google"), providerKey(tenantId, "azure"), azureRegion(tenantId), claudeCapReached(tenantId),
             providerKey(tenantId, "sarvam"),
@@ -307,7 +309,7 @@ export async function claimVoiceBotSession(token: string) {
         // The bot's passages and their vectors, searched in memory during the call (wave D).
         knowledgeForCall(tenantId, String(row.botId)),
         loadAudio,
-    ]);
+    ]));
     return {
         sessionId: row.id,
         tenantId,
@@ -356,11 +358,13 @@ export async function recordVoiceBotSessionUsage(sessionId: string, input: unkno
     const costMicroUsd = usage.provider === "claude"
         ? claudeCostMicroUsd(usage.model ?? "claude-haiku-5-5", { input_tokens: usage.inputTokens, output_tokens: usage.outputTokens, cache_read_input_tokens: usage.cacheReadTokens, cache_creation_input_tokens: usage.cacheWriteTokens })
         : 0;
-    await recordProviderUsage(session.tenantId, usage.provider, {
-        botId: session.botId, costMicroUsd, requests: usage.requests, characters: usage.characters, audioSeconds: usage.audioSeconds, kind: usage.kind ?? null, model: usage.model ?? null,
-        inputTokens: usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens, outputTokens: usage.outputTokens,
+    return runInWorkspace(session.tenantId, async () => {
+        await recordProviderUsage(session.tenantId, usage.provider, {
+            botId: session.botId, costMicroUsd, requests: usage.requests, characters: usage.characters, audioSeconds: usage.audioSeconds, kind: usage.kind ?? null, model: usage.model ?? null,
+            inputTokens: usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens, outputTokens: usage.outputTokens,
+        });
+        return { claudeCapReached: await claudeCapReached(session.tenantId) };
     });
-    return { claudeCapReached: await claudeCapReached(session.tenantId) };
 }
 
 const endSchema = z.object({

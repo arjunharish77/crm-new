@@ -4,7 +4,7 @@ summary: Connect your WhatsApp Business account, choose your numbers, and set th
 for: Admins
 order: 510
 screens: /dashboard/settings/messaging/whatsapp
-keywords: meta, whatsapp business api, access token, app secret, webhook, callback url, verify token, phone number, connection log
+keywords: blocked numbers, stop, opt out, meta, whatsapp business api, access token, app secret, webhook, callback url, verify token, phone number, connection log
 related: messages/whatsapp-templates, messages/whatsapp-chat, marketing/marketing-campaigns
 module: WhatsApp
 ---
@@ -43,6 +43,10 @@ Next to a number, press **Teams** to choose who can start chats from it, and **T
 ## Chat rules
 
 In **Chat rules** you choose what happens when an unknown number writes: keep the chat in **Not leads yet**, or create a lead. You can also let partners chat with their own leads.
+
+## Numbers that get no WhatsApp
+
+**Blocked numbers** lists the people who replied STOP and the numbers an admin added. Campaigns and templates leave them out. When a student writes START, the block goes by itself. You can also press **Lift…** and type why. Do this only when the student asked for it.
 
 ## Common questions
 

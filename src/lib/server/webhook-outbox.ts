@@ -1,3 +1,4 @@
+import { backgroundStep } from "@/lib/server/background-step";
 import { formatPhonePayload, phonePayloadNeedsCountry, isPhoneFormat } from "@/lib/phone";
 import type { CountryCode, PhoneFormat } from "@/lib/phone-formats";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
@@ -21,6 +22,7 @@ import { credentialRef } from "@/lib/server/secret-locations";
 function subscriptionSecretContext(tenantId: string, subscriptionId: string): SecretContext {
   return { purpose: "webhook_subscription.secret", tenantId, ref: credentialRef("webhook_subscription.secret", subscriptionId) };
 }
+import { GROUP_PASS_MS, inGroups } from "@/lib/server/in-groups";
 import { TELEPHONY_DISPOSITION_EVENT, deliverDispositionPush } from "@/lib/server/telephony-disposition-push";
 
 type TenantUser = {
@@ -102,6 +104,12 @@ export async function enqueueWebhookEvent(
   client?: Queryable,
 ) {
   if (!tenantId) return;
+  // On the caller's transaction a failure rolls the save back, and the caller reports it.
+  if (client) return queueWebhookEvent(tenantId, eventType, payload, client);
+  return backgroundStep("webhook event", () => queueWebhookEvent(tenantId, eventType, payload), { eventType });
+}
+
+async function queueWebhookEvent(tenantId: string, eventType: WebhookEventType, payload: Record<string, unknown>, client?: Queryable) {
   const subscriptions = await query<{ id: string }>(
     `select id from "WebhookSubscription"
      where "tenantId" = $1 and "isActive" = true and events @> $2::jsonb`,
@@ -142,6 +150,11 @@ export async function enqueueAutomationWebhookDelivery(
   return id;
 }
 
+// "HOLD": this address takes no more for now (its own limit is reached, or it didn't answer); the rest of its
+// deliveries wait for a later tick.
+type DeliveryOutcome = "HOLD" | void;
+const notAnswering = (httpStatus: number | null | undefined) => !httpStatus || httpStatus === 429 || httpStatus >= 500;
+
 async function deliverOne(row: {
   id: string;
   tenantId: string;
@@ -150,7 +163,7 @@ async function deliverOne(row: {
   eventVersion: number;
   payload: any;
   retryCount: number;
-}) {
+}): Promise<DeliveryOutcome> {
   const subscription = await queryOne<{ id: string; url: string; secret: string | null; isActive: boolean; rateLimitPerMinute: number; phoneFormat?: string }>(
     `select id, url, secret, "isActive", "rateLimitPerMinute", "phoneFormat" from "WebhookSubscription" where id = $1`,
     [row.subscriptionId],
@@ -180,7 +193,7 @@ async function deliverOne(row: {
       `update "WebhookOutbox" set status = 'PENDING', "nextRetryAt" = $1, "leaseExpiresAt" = null, "updatedAt" = $1 where id = $2`,
       [new Date(Date.now() + 60_000).toISOString(), row.id],
     );
-    return;
+    return "HOLD";
   }
 
   const timestamp = Math.floor(Date.now() / 1000).toString();
@@ -235,13 +248,14 @@ async function deliverOne(row: {
         category: "INTEGRATIONS",
       }).catch(() => undefined);
     }
-    return;
+    return notAnswering(httpStatus) ? "HOLD" : undefined;
   }
 
   await execute(
     `update "WebhookOutbox" set status = 'PENDING', "retryCount" = $1, "nextRetryAt" = $2, "httpStatus" = $3, "responseBody" = $4, error = $5, "leaseExpiresAt" = null, "updatedAt" = $6 where id = $7`,
     [nextRetryCount, new Date(Date.now() + backoffMs(nextRetryCount)).toISOString(), httpStatus, responseBody, errorMessage, now, row.id],
   );
+  return notAnswering(httpStatus) ? "HOLD" : undefined;
 }
 
 type AutomationDeliveryRow = {
@@ -260,7 +274,7 @@ type AutomationDeliveryRow = {
 // (AUTOMATION_WEBHOOK_RETRY_MINUTES); each try is appended to "attemptLog". x-webhook-id is the
 // row id, so it is the same on every retry, including one after a lost lease. A refused address
 // fails at once. After the last try the run's history and the workspace admins are told.
-async function deliverAutomationWebhook(row: AutomationDeliveryRow) {
+async function deliverAutomationWebhook(row: AutomationDeliveryRow): Promise<DeliveryOutcome> {
   // The workspace switched Automations off since the run: cancelled, like its delayed steps.
   if (!(await isModuleEnabledForTenant(row.tenantId, "AUTOMATIONS"))) {
     await execute(`update "WebhookOutbox" set status = 'CANCELLED', "leaseExpiresAt" = null, "updatedAt" = $1 where id = $2`, [new Date().toISOString(), row.id]);
@@ -294,7 +308,7 @@ async function deliverAutomationWebhook(row: AutomationDeliveryRow) {
        where id = $7`,
       [attemptNumber, nextRetryAt, attempt.status, code, entry, now, row.id],
     );
-    return;
+    return notAnswering(attempt.status) ? "HOLD" : undefined;
   }
   await execute(
     `update "WebhookOutbox" set status = 'FAILED', "retryCount" = $1, "httpStatus" = $2, error = $3,
@@ -303,6 +317,7 @@ async function deliverAutomationWebhook(row: AutomationDeliveryRow) {
     [attemptNumber, attempt.status, code, entry, now, row.id],
   );
   await reportAutomationWebhookFailure(row, attemptNumber, code);
+  return notAnswering(attempt.status) ? "HOLD" : undefined;
 }
 
 async function reportAutomationWebhookFailure(row: AutomationDeliveryRow, attempts: number, code: string) {
@@ -353,6 +368,10 @@ const LEASE_DURATION_MS = 5 * 60 * 1000;
 // Claims one due row (PENDING, or SENDING with an expired lease) and delivers it: an automation's
 // background webhook (it has a targetUrl), a call outcome for the dialler, or a subscription delivery. Exported for the smoke test.
 export async function processWebhookOutboxRow(id: string) {
+  return (await claimAndDeliver(id)) !== null;
+}
+
+async function claimAndDeliver(id: string): Promise<DeliveryOutcome | null> {
   const claimTime = new Date().toISOString();
   const leaseExpiresAt = new Date(Date.now() + LEASE_DURATION_MS).toISOString();
   const claimed = await queryOneAsSystem<any>(
@@ -364,13 +383,12 @@ export async function processWebhookOutboxRow(id: string) {
                "automationId", "automationExecutionId", "automationNodeId", "targetUrl", "httpMethod"`,
     [leaseExpiresAt, claimTime, id],
   );
-  if (!claimed) return false;
+  if (!claimed) return null;
   // As the event's own workspace: the worker has no request to take it from.
-  await runWithTenantContext({ tenantId: claimed.tenantId, userId: null, roleId: null }, () =>
+  return runWithTenantContext({ tenantId: claimed.tenantId, userId: null, roleId: null }, (): Promise<DeliveryOutcome> =>
     claimed.eventType === TELEPHONY_DISPOSITION_EVENT ? deliverDispositionPush(claimed)
       : claimed.targetUrl ? deliverAutomationWebhook(claimed)
         : deliverOne(claimed));
-  return true;
 }
 
 // Worker-invoked recurring job: claims due rows (PENDING-and-due, OR SENDING-with-an-expired-
@@ -381,19 +399,52 @@ export async function processWebhookOutboxRow(id: string) {
 // WP07 (F04): BACKGROUND_JOB, disposition B -- worker-invoked recurring job with no ambient
 // tenant context; discovers/claims due deliveries across every tenant at once.
 export async function processWebhookOutbox(limit = 25) {
+  return { processed: (await deliverDueWebhooks(limit, new Set())).processed };
+}
+
+async function deliverDueWebhooks(limit: number, hold: Set<string>, groupMs?: number) {
   const now = new Date().toISOString();
-  const due = await queryAsSystem<{ id: string }>(
-    `select w.id from "WebhookOutbox" w
-     join "Tenant" t on t.id = w."tenantId" and t.status = 'ACTIVE'
-     where (w.status = 'PENDING' and (w."nextRetryAt" is null or w."nextRetryAt" <= $1))
-        or (w.status = 'SENDING' and w."leaseExpiresAt" is not null and w."leaseExpiresAt" <= $1)
-     -- By when each may go: events held back by an address's own limit don't stay ahead of everyone else's.
-     order by coalesce(w."nextRetryAt", w."createdAt") asc limit $2`,
-    [now, limit],
+  const due = await queryAsSystem<{ id: string; address?: string }>(
+    // Addresses take turns: an import of 50,000 leads, or an address that is down, doesn't hold up the others.
+    `select due.id, due.address from (
+       select w.id, w.at, w.address, row_number() over (partition by w.address order by w.at, w.id) as turn
+       from (select o.id, o."tenantId", o.status, o."nextRetryAt", o."leaseExpiresAt", coalesce(o."nextRetryAt", o."createdAt") as at,
+                    o."tenantId" || ':' || coalesce(o."subscriptionId"::text, o."targetUrl", o."eventType") as address from "WebhookOutbox" o where o.status in ('PENDING', 'SENDING')) w
+       join "Tenant" t on t.id = w."tenantId" and t.status = 'ACTIVE'
+       where ((w.status = 'PENDING' and (w."nextRetryAt" is null or w."nextRetryAt" <= $1))
+          or (w.status = 'SENDING' and w."leaseExpiresAt" is not null and w."leaseExpiresAt" <= $1))
+         and w.address <> all($3::text[])
+     ) due
+     order by due.turn, due.at, due.id limit $2`,
+    [now, limit, [...hold]],
   );
   let processed = 0;
-  for (const item of due) if (await processWebhookOutboxRow(item.id)) processed += 1;
-  return { processed };
+  const cut = await inGroups(due, (item) => item.address ?? item.id, WEBHOOK_ADDRESSES_AT_ONCE, async (item) => {
+    const outcome = await claimAndDeliver(item.id);
+    if (outcome !== null) processed += 1;
+    if (outcome === "HOLD" && item.address) { hold.add(item.address); return "STOP"; }
+  }, groupMs);
+  return { processed, more: cut || due.length >= limit };
+}
+
+const WEBHOOK_ADDRESSES_AT_ONCE = 5;
+let drainingWebhooks = false;
+/** The worker's tick: delivers what is due until nothing is left or the time is up (it used to be 25 a minute, BE-6). */
+export async function drainWebhookOutbox({ timeBudgetMs = 40_000, batch = 50 } = {}) {
+  if (drainingWebhooks) return { processed: 0, busy: true };
+  drainingWebhooks = true;
+  try {
+    const stopAt = Date.now() + timeBudgetMs;
+    const hold = new Set<string>();
+    let processed = 0;
+    while (true) {
+      const pass = await deliverDueWebhooks(batch, hold, GROUP_PASS_MS);
+      processed += pass.processed;
+      if (!pass.more || Date.now() >= stopAt) return { processed, busy: false };
+    }
+  } finally {
+    drainingWebhooks = false;
+  }
 }
 
 export async function listWebhookDeliveriesForSubscription(user: TenantUser, subscriptionId: string, limit = 50) {

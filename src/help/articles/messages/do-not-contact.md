@@ -32,6 +32,10 @@ The change is saved at once. The line then says what is off, for example "No cal
 
 Turn **Do not Email** off. If a note says that the address is on the suppression list, an admin must also lift it there. See [Email setup](settings/email-setup).
 
+### The switch is off, but it says the number is blocked
+
+The phone number is on your workspace's list of blocked numbers. This happens when a student replied STOP, or after a privacy request, also if the lead was added again later. The note tells an admin where to lift the block.
+
 ### Who changed the switch?
 
 Press **Recent changes** under the switches.

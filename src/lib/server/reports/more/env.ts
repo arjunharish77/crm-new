@@ -2,7 +2,7 @@ import type { MoreReportKey } from "@/lib/more-report-keys";
 import { query } from "@/lib/db/query";
 import { getTenantTimeZone } from "@/lib/server/date-format";
 import { fieldPermissionMap } from "@/lib/server/field-permissions";
-import { HIDDEN_NAME } from "@/lib/server/record-privacy";
+import { HIDDEN_NAME, hideContactsInText } from "@/lib/server/record-privacy";
 import { recordAccessLevel } from "@/lib/server/record-scope";
 import { NO_REPORT_FILTERS, scopedRecordsSql, type ReportFilters, type ReportRecordKind } from "@/lib/server/report-scope";
 import { canSeePayoutFigures } from "@/lib/server/reports/access";
@@ -124,9 +124,19 @@ export class ReportSql {
   run<T = Row>(text: string) {
     return query<T & Row>(text, this.values) as Promise<T[]>;
   }
+
+  /** Rows with an opportunity's title, without the numbers and addresses this person may not see. */
+  async runTitled(text: string) {
+    return (await this.run(text)).map((row): Row => ({ ...row, title: hideContactsInText(this.env.user as any, row.title as string | null) }));
+  }
 }
 
-async function typesWithHidden(env: MoreEnv, field: "amount" | "title"): Promise<string[]> {
+/** The opportunity types whose field this person may not see, and whether that covers opportunities without a type. */
+export async function hiddenForTypes(env: MoreEnv, field: string) {
+  return { types: await typesWithHidden(env, field), untyped: fieldPermissionMap(env.user as any, "opportunities", null)[field] === "hidden" };
+}
+
+async function typesWithHidden(env: MoreEnv, field: string): Promise<string[]> {
   const types = await query<{ id: string }>(`select id from "OpportunityType" where "tenantId" = $1`, [env.tenantId]);
   return types.map((type) => type.id).filter((id) => fieldPermissionMap(env.user as any, "opportunities", id)[field] === "hidden");
 }

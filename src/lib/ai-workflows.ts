@@ -6,3 +6,13 @@ export const AI_RECORD_WORKFLOWS = [
   { key: "prepare_handoff", label: "Rep handoff brief", description: "Prepare context, open commitments and a checklist for the next owner." },
 ] as const;
 export type AiRecordWorkflow = typeof AI_RECORD_WORKFLOWS[number]["key"];
+
+/** The other AI actions of a record: the buttons of the AI window and the names on the usage page. */
+export const AI_RECORD_ACTIONS = [
+  { key: "summarize_record", label: "Summarize" },
+  { key: "explain_timeline", label: "Explain timeline" },
+  { key: "prepare_call_notes", label: "Prepare call notes" },
+  { key: "suggest_next_task", label: "Suggest next task" },
+  { key: "explain_predictive_score", label: "Explain predictive score" },
+  { key: "prepare_manager_review", label: "Prepare manager review" },
+] as const;

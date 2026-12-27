@@ -1,6 +1,8 @@
 import { query, queryOne } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
+import { bestEffort } from "@/lib/db/transaction-safety";
 import { managesPeople } from "@/lib/navigation-access";
+import { evaluateBadgesForEvent } from "@/lib/server/badges";
 import { createAuditLog } from "@/lib/server/crm";
 import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/entitlements";
 import { writeGamificationPointsLedgerEntry } from "@/lib/server/gamification";
@@ -98,6 +100,13 @@ export async function decidePointsReview(user: Approver, id: string, decision: "
         id: row.id, userId: row.userId, gamificationRuleId: row.gamificationRuleId, points: row.points, entryType: "EARNED",
         sourceEntityType: row.sourceEntityType, sourceEntityId: row.sourceEntityId, triggerEvent: row.triggerEvent,
       }, tx);
+      // A badge counts the points written for an event. These weren't there yet when the event itself was
+      // worked out, so a badge they complete is given now. A fault here never stops the approval.
+      const event = row.triggerEvent;
+      if (event) await bestEffort(tx, "gamification_points_review_badges", async (db) => {
+        const partner = await queryOne('select id from "PartnerProfile" where "tenantId" = $1 and "userId" = $2 limit 1', [user.tenantId, row.userId], db);
+        return evaluateBadgesForEvent(user as Parameters<typeof evaluateBadgesForEvent>[0], row.userId, !!partner, event, new Date(), { client: db });
+      });
     }
     await createAuditLog(user as any, "UPDATE", "GAMIFICATION_POINTS_REVIEW", row.id, waiting, row, { status: { before: "PENDING", after: row.status } }, tx);
     return row;

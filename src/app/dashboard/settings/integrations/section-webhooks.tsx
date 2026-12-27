@@ -108,7 +108,7 @@ export function WebhooksSection({ s }: { s: IntegrationsSettings }) {
                             {webhooks.map((wh) => (
                                 <TableRow key={wh.id}>
                                     <TableCell className="min-w-56 max-w-0 w-1/2 whitespace-normal">
-                                        <span className="font-medium">{wh.name}</span>
+                                        <div className="font-medium wrap-anywhere">{wh.name}</div>
                                         <div className="min-w-0 break-all text-xs text-muted-foreground">{wh.url}</div>
                                     </TableCell>
                                     <TableCell className="whitespace-normal">

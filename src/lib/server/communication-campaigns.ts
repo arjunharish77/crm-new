@@ -20,6 +20,7 @@ import {
   type CampaignTransitionErrorCode,
   type CampaignUserAction,
 } from "@/lib/communication-campaigns/state-machine";
+import { audienceRefusal, sameAudience } from "@/lib/server/campaign-audience-access";
 import { campaignContentHash, campaignVersionContent, CAMPAIGN_VERSION_SCHEMA, type CampaignDraft, type CampaignVersionContent } from "@/lib/communication-campaigns/version";
 import { AB_VARIANT_KEYS, abDraftErrors, newAbSeed, type AbTestDraft } from "@/lib/communication-campaigns/ab-test";
 import {
@@ -159,7 +160,7 @@ export const CAMPAIGN_ERROR_MESSAGES: Record<CampaignErrorCode, string> = {
   SCHEDULE_IN_PAST: "The send time has already passed. Edit the campaign and choose a later time.",
   VERSION_REQUIRED: "Submit the campaign first.",
   VALIDATION_FAILED: "The campaign isn't ready to submit.",
-  REFERENCE_NOT_FOUND: "A chosen template, sender, list or view isn't in this workspace.",
+  REFERENCE_NOT_FOUND: "A chosen template, sender, list or view can't be used.",
   APPROVAL_NOT_FOUND: "This campaign has no approval waiting.",
   APPROVAL_NOT_PENDING: "This approval was already decided or withdrawn.",
   APPROVAL_STALE: "The campaign changed after this approval was requested. Reload it and review the current version.",
@@ -177,6 +178,19 @@ export const CAMPAIGN_ERROR_MESSAGES: Record<CampaignErrorCode, string> = {
   RESEND_CAVEAT_NOT_ACKNOWLEDGED: "Confirm that you understand opens are unreliable: some people who read the email will get it again.",
   RUN_NOT_CANCELLABLE: "Only a resend or the A/B remainder that hasn't finished can be cancelled here. Cancel the campaign to stop everything.",
 };
+
+/** Refusals of one chosen thing, said as themselves. The email campaign screen shows the same words at the field (VALIDATION_TEXT). */
+export const CAMPAIGN_REFUSAL_WORDS: Record<string, string> = {
+  TEMPLATE_NOT_APPROVED: "The chosen template isn't approved yet. Get it approved, or choose another one.",
+  AUDIENCE_OPPORTUNITIES_NOT_OPEN: "Your role doesn't include opportunities, so you can't send to them. Choose another audience.",
+  AUDIENCE_VIEW_NOT_OPEN: "You can't open the chosen view. Choose another one.",
+  AUDIENCE_LIST_NOT_OPEN: "You can't open the chosen list. Choose another one.",
+};
+
+export function campaignErrorMessage(error: CampaignServiceError): string {
+  const known = [...new Set((error.details?.errors ?? []).map(code => CAMPAIGN_REFUSAL_WORDS[code]).filter(Boolean))];
+  return known.length ? known.join(" ") : CAMPAIGN_ERROR_MESSAGES[error.code];
+}
 
 export class CampaignServiceError extends Error {
   readonly status: number;
@@ -365,31 +379,35 @@ function parse<T>(schema: { safeParse: (value: unknown) => { success: true; data
 // ---------------------------------------------------------------------------------------------
 type ReferenceInput = { templateId?: string | null; senderIdentityId?: string | null; audience?: CampaignAudienceInput | null; abTest?: { variants?: Array<{ templateId?: string | null; senderIdentityId?: string | null }> } | null };
 
-async function referenceErrors(tx: Queryable, tenantId: string, input: ReferenceInput): Promise<string[]> {
+/**
+ * What the campaign may name. `user` chooses or sends it; `madeBy`: see audienceRefusal. `kept`: what the stored
+ * campaign already has, so saving it again isn't refused for it (submitting is).
+ */
+type ReferenceCheck = { user: CampaignUser; madeBy?: Array<string | null | undefined>; kept?: { templateIds: Set<string | null | undefined>; audience: CampaignAudienceInput | null }; anyTemplate?: boolean };
+
+const templateIdsOf = (row: Record<string, any>) => new Set<string | null | undefined>([row.templateId, ...((row.abTest as ReferenceInput["abTest"])?.variants ?? []).map(variant => variant.templateId)]);
+
+async function referenceErrors(tx: Queryable, tenantId: string, input: ReferenceInput, check: ReferenceCheck): Promise<string[]> {
   const errors: string[] = [];
   // WP-3I: variants B-E name templates and senders of this workspace too.
   for (const variant of input.abTest?.variants ?? []) {
-    for (const error of await referenceErrors(tx, tenantId, { templateId: variant.templateId ?? null, senderIdentityId: variant.senderIdentityId ?? null })) {
+    for (const error of await referenceErrors(tx, tenantId, { templateId: variant.templateId ?? null, senderIdentityId: variant.senderIdentityId ?? null }, check)) {
       if (!errors.includes(error)) errors.push(error);
     }
   }
   if (input.templateId) {
-    const found = await tx.query(`select 1 from "CommunicationTemplate" where "tenantId" = $1 and id = $2 and channel = 'EMAIL'`, [tenantId, input.templateId]);
+    const found = await tx.query(`select "approvalStatus" from "CommunicationTemplate" where "tenantId" = $1 and id = $2 and channel = 'EMAIL'`, [tenantId, input.templateId]);
     if (!found.rowCount) errors.push("TEMPLATE_NOT_FOUND");
+    // Email campaigns always need an approved version (the picker offers no other).
+    else if (found.rows[0].approvalStatus !== "APPROVED" && !check.anyTemplate && !check.kept?.templateIds.has(input.templateId)) errors.push("TEMPLATE_NOT_APPROVED");
   }
   if (input.senderIdentityId) {
     // Only Communications senders (P2 WP-G kind SHARED/PERSONAL), never a legacy provider sender.
     const found = await tx.query(`select 1 from "SenderIdentity" where "tenantId" = $1 and id = $2 and channel = 'EMAIL' and kind is not null and status = 'ACTIVE'`, [tenantId, input.senderIdentityId]);
     if (!found.rowCount) errors.push("SENDER_NOT_FOUND");
   }
-  if (input.audience?.type === "LEAD_LIST") {
-    const found = await tx.query(`select 1 from "LeadList" where "tenantId" = $1 and id::text = $2`, [tenantId, input.audience.leadListId]);
-    if (!found.rowCount) errors.push("AUDIENCE_LIST_NOT_FOUND");
-  }
-  if (input.audience?.type === "SAVED_VIEW") {
-    const found = await tx.query(`select 1 from "CustomReport" where "tenantId" = $1 and id = $2 and "chartType" = 'SAVED_VIEW' and "deletedAt" is null`, [tenantId, input.audience.savedViewId]);
-    if (!found.rowCount) errors.push("AUDIENCE_VIEW_NOT_FOUND");
-  }
+  const refused = await audienceRefusal({ ...check.user, tenantId }, input.audience, check.madeBy, tx);
+  if (refused && !(refused.endsWith("_NOT_OPEN") && check.kept && sameAudience(input.audience, check.kept.audience))) errors.push(refused);
   return errors;
 }
 
@@ -539,12 +557,13 @@ function contentColumns(input: Partial<CreateCampaignInput & UpdateCampaignInput
   return set;
 }
 
-export async function createCampaign(user: CampaignUser, body: unknown) {
+/** `anyTemplate`: an AI app may prepare a draft with a template that still waits for approval; it can't be submitted before that. */
+export async function createCampaign(user: CampaignUser, body: unknown, options: { anyTemplate?: boolean } = {}) {
   const input = parse(createCampaignSchema, body);
   return inTenant(user, async tx => {
     await assertAccess(tx, user, "manage");
     const tenantId = user.tenantId!;
-    const missing = await referenceErrors(tx, tenantId, input);
+    const missing = await referenceErrors(tx, tenantId, input, { user, anyTemplate: options.anyTemplate });
     if (missing.length) throw new CampaignServiceError("REFERENCE_NOT_FOUND", { errors: missing });
     const id = randomUUID();
     const set = {
@@ -566,7 +585,7 @@ export async function createCampaign(user: CampaignUser, body: unknown) {
 
 const EDIT_BACK_TO_DRAFT: CampaignStatus[] = ["PENDING_APPROVAL", "APPROVED", "SCHEDULED", "REJECTED"];
 
-export async function updateCampaign(user: CampaignUser, id: string, body: unknown) {
+export async function updateCampaign(user: CampaignUser, id: string, body: unknown, options: { anyTemplate?: boolean } = {}) {
   const input = parse(updateCampaignSchema, body);
   return inTenant(user, async tx => {
     await assertAccess(tx, user, "manage");
@@ -577,7 +596,7 @@ export async function updateCampaign(user: CampaignUser, id: string, body: unkno
     const existing = (row.abTest as AbTestDraft | null)?.seed;
     const set = contentColumns(input, typeof existing === "string" && /^[0-9a-f]{64}$/.test(existing) ? existing : null);
     if (input.name !== undefined) set.name = input.name;
-    const missing = await referenceErrors(tx, tenantId, input);
+    const missing = await referenceErrors(tx, tenantId, input, { user, anyTemplate: options.anyTemplate, kept: { templateIds: templateIdsOf(row), audience: audienceOf(row) } });
     if (missing.length) throw new CampaignServiceError("REFERENCE_NOT_FOUND", { errors: missing });
 
     // Material = changes the frozen content hash. Name and description never are.
@@ -922,7 +941,15 @@ export async function requestCampaignTransition(user: CampaignUser, campaignId: 
       const result = await decideCampaignApproval(tx, user, row, { decision: input.action === "approve" ? "APPROVE" : "REJECT", expectedLockVersion: input.expectedLockVersion, reason: input.reason ?? null, now });
       return { campaign: publicCampaign(result.campaign, campaignRightsFor(user)), ...(result.approval ? { approval: publicApprovalRequest(result.approval) } : {}) };
     }
+    const chosen = { templateId: row.templateId, senderIdentityId: row.senderIdentityId, audience: audienceOf(row), abTest: row.abTest ?? null };
+    const madeBy = [row.createdBy, row.updatedBy, row.submittedBy];
     if (input.action !== "submit") {
+      // Started from approved: an older campaign, or a view that was made private since. One that is already
+      // scheduled or running carries on.
+      if ((input.action === "launch" || input.action === "schedule") && row.status === "APPROVED" && decideCampaignTransition(await stateOf(tx, row), base).ok) {
+        const refused = (await referenceErrors(tx, tenantId, chosen, { user, madeBy })).filter(code => code in CAMPAIGN_REFUSAL_WORDS);
+        if (refused.length) throw new CampaignServiceError("VALIDATION_FAILED", { errors: refused });
+      }
       const updated = await applyTransition(tx, user, row, base);
       return { campaign: publicCampaign(updated, campaignRightsFor(user)) };
     }
@@ -931,7 +958,7 @@ export async function requestCampaignTransition(user: CampaignUser, campaignId: 
     // PENDING_APPROVAL when an enabled policy matches the frozen version (WP-3H) or a review was requested.
     const precheck = decideCampaignTransition(await stateOf(tx, row), base);
     if (!precheck.ok) throw new CampaignServiceError(precheck.code);
-    const errors = [...draftValidationErrors(row, now, { intentKeys: await sendIntentVariantKeys(), workspaceTimeZone: row.recurrence && !row.scheduleTimezone ? await getTenantTimeZone(tenantId, tx) : (row.scheduleTimezone ?? "UTC") }), ...(await referenceErrors(tx, tenantId, { templateId: row.templateId, senderIdentityId: row.senderIdentityId, audience: audienceOf(row), abTest: row.abTest ?? null }))];
+    const errors = [...draftValidationErrors(row, now, { intentKeys: await sendIntentVariantKeys(), workspaceTimeZone: row.recurrence && !row.scheduleTimezone ? await getTenantTimeZone(tenantId, tx) : (row.scheduleTimezone ?? "UTC") }), ...(await referenceErrors(tx, tenantId, chosen, { user, madeBy }))];
     if (errors.length) throw new CampaignServiceError("VALIDATION_FAILED", { errors });
     const version = await freezeVersion(tx, user, row);
     // WP-3D, same transaction: freeze the audience definition (field permissions of the submitter, strict

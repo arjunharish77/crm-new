@@ -13,7 +13,7 @@ import { WHATSAPP_STEP } from "@/lib/whatsapp/automation-step";
 import { TRIGGER_TYPES, stepName } from "@/components/automations/trigger-types";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
 import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
-import { VOICE_BOT_CALL_FIELDS, ACTIVITY_FIELDS, APP_EVENT_FIELDS, COMMUNICATION_FIELDS, LEAD_FIELDS, NODE_TYPES, OPPORTUNITY_FIELDS, OPPORTUNITY_TRIGGER_SCOPES, TASK_FIELDS, branchIdForLabel, configForNode, initialEdges, initialNodes, layoutWorkflow, multiIfLabels, nodeAllowedForScope, normalizeMultiIfElseBranches, sameConfig, samePosition, summarizeAutomationChanges } from "./builder-shared";
+import { VOICE_BOT_CALL_FIELDS, ACTIVITY_FIELDS, APPLICATION_FIELDS, APP_EVENT_FIELDS, COMMUNICATION_FIELDS, LEAD_FIELDS, NODE_TYPES, OPPORTUNITY_FIELDS, OPPORTUNITY_TRIGGER_SCOPES, TASK_FIELDS, branchIdForLabel, configForNode, initialEdges, initialNodes, layoutWorkflow, multiIfLabels, nodeAllowedForScope, normalizeMultiIfElseBranches, sameConfig, samePosition, summarizeAutomationChanges } from "./builder-shared";
 
 // The automation builder's state and handlers, moved here from page.tsx unchanged so the page
 // and its panels and dialogs can share them.
@@ -61,6 +61,7 @@ export function useAutomationBuilder() {
     const [triggerType, setTriggerType] = useState('LEAD_CREATED');
     const opportunityEnabled = useFeature("opportunityEnabled");
     const serviceDeskEnabled = useModuleEnabled("SERVICE_DESK");
+    const applicationsEnabled = useModuleEnabled("PRODUCT_CATALOG");
     // Voice bots (voice bot plan wave F): the "Call with voice bot" step and its outcome.
     const voiceBotModuleOn = useModuleEnabled("VOICE_BOT");
     const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
@@ -77,7 +78,8 @@ export function useAutomationBuilder() {
         TRIGGER_TYPES.filter(
             (trigger) =>
                 (opportunityEnabled || !OPPORTUNITY_TRIGGER_SCOPES.includes(trigger.scope) || trigger.value === currentValue) &&
-                (serviceDeskEnabled || trigger.scope !== "case" || trigger.value === currentValue)
+                (serviceDeskEnabled || trigger.scope !== "case" || trigger.value === currentValue) &&
+                (applicationsEnabled || trigger.scope !== "application" || trigger.value === currentValue)
         );
     const [tabValue, setTabValue] = useState(0); // 0: Designer, 1: History
     const [executions, setExecutions] = useState<any[]>([]);
@@ -100,6 +102,12 @@ export function useAutomationBuilder() {
     const [availableAutomationApps, setAvailableAutomationApps] = useState<Array<{ appId: string; appName: string }>>([]);
     const [maxExecutionsPerRecord, setMaxExecutionsPerRecord] = useState(10);
     const [maxStepsPerRun, setMaxStepsPerRun] = useState(100);
+    // "Use up-to-date details": on for a new automation. One saved without it keeps running as it did, and
+    // shows the switch, until somebody turns it on.
+    const [currentValues, setCurrentValues] = useState(true);
+    const [currentValuesOffered, setCurrentValuesOffered] = useState(false);
+    const [applicationStages, setApplicationStages] = useState<Array<{ name: string }>>([]);
+    const [programmes, setProgrammes] = useState<Array<{ id: string; name: string }>>([]);
     const [exitConditionLogic, setExitConditionLogic] = useState<"AND" | "OR">("OR");
     const [exitConditions, setExitConditions] = useState<Array<Record<string, any>>>([]);
     const [leadCustomFields, setLeadCustomFields] = useState<any[]>([]);
@@ -154,6 +162,12 @@ export function useAutomationBuilder() {
         apiFetch<{ bots: Array<{ id: string; name: string; description: string }> }>("/voice-bots/callable").then((data) => setVoiceBots(Array.isArray(data?.bots) ? data.bots : [])).catch(() => setVoiceBots([]));
     }, [voiceBotsEnabled]);
 
+    useEffect(() => {
+        if (!applicationsEnabled) return;
+        apiFetch<Array<{ name: string }>>("/catalog/application-stages").then((data) => setApplicationStages(Array.isArray(data) ? data : [])).catch(() => undefined);
+        apiFetch<Array<{ id: string; name: string }>>("/catalog/programs").then((data) => setProgrammes(Array.isArray(data) ? data : [])).catch(() => undefined);
+    }, [applicationsEnabled]);
+
     const fetchExecutions = async () => {
         try {
             const data = await apiFetch<any[]>(`/automation-v2/${automationId}/executions`);
@@ -177,6 +191,8 @@ export function useAutomationBuilder() {
         const workflowConfig = definition?.workflow?.config ?? {};
         setMaxExecutionsPerRecord(Number(workflowConfig.maxExecutionsPerRecord ?? 10));
         setMaxStepsPerRun(Number(workflowConfig.maxStepsPerRun ?? 100));
+        setCurrentValues(workflowConfig.currentValues === true);
+        if (workflowConfig.currentValues !== true) setCurrentValuesOffered(true);
         setExitConditionLogic(workflowConfig.exitConditionLogic === "AND" ? "AND" : "OR");
         setExitConditions(Array.isArray(workflowConfig.exitConditions) ? workflowConfig.exitConditions : []);
         const loadedNodes = Array.isArray(definition?.workflow?.nodes)
@@ -505,7 +521,7 @@ export function useAutomationBuilder() {
             includeSuspectedAutomated: (triggerType === "COMMUNICATION_OPENED" || triggerType === "COMMUNICATION_CLICKED") && triggerIncludeSuspected ? true : undefined,
         },
         workflow: {
-            config: { maxExecutionsPerRecord, maxStepsPerRun, exitConditionLogic, exitConditions },
+            config: { maxExecutionsPerRecord, maxStepsPerRun, exitConditionLogic, exitConditions, ...(currentValues ? { currentValues } : {}) },
             nodes: nodes.map(n => ({
                 ...n,
                 data: Object.fromEntries(Object.entries(n.data).filter(([_, value]) => typeof value !== 'function')),
@@ -1025,6 +1041,16 @@ export function useAutomationBuilder() {
         label: `Communication: ${field.label}`,
     }));
     const appEventConditionFields = APP_EVENT_FIELDS;
+    const applicationStageNames = [...new Set(applicationStages.map((stage) => stage.name))].sort((a, b) => a.localeCompare(b));
+    const applicationConditionFields = APPLICATION_FIELDS.map((field) => ({
+        ...field,
+        key: `application.${field.key}`,
+        label: `Application: ${field.label}`,
+        options: field.key === "stageName" || field.key === "fromStageName" ? applicationStageNames
+            : field.key === "programId" ? programmes.map((programme) => ({ label: programme.name, value: programme.id }))
+            : field.key === "ownerId" ? users.map((user) => ({ label: user.name || user.email, value: user.id }))
+            : (field as any).options,
+    }));
 
     const isOpportunityScopedTrigger = triggerScope === "opportunity" || triggerScope === "activity_opportunity" || triggerScope === "task_opportunity";
     const isActivityScopedTrigger = triggerScope === "activity_lead" || triggerScope === "activity_opportunity" || triggerScope === "activity_activity";
@@ -1032,6 +1058,8 @@ export function useAutomationBuilder() {
         ? [...communicationConditionFields, ...leadConditionFields, ...opportunityConditionFields]
         : triggerScope === "app_event"
         ? appEventConditionFields
+        : triggerScope === "application"
+        ? [...applicationConditionFields, ...leadConditionFields, ...opportunityConditionFields, ...leadActivityConditionFields]
         : triggerScope === "opportunity" || triggerScope === "task_opportunity"
         ? [...(triggerScope === "task_opportunity" ? taskConditionFields : []), ...leadConditionFields, ...opportunityConditionFields, ...leadActivityConditionFields]
         : triggerScope === "activity_opportunity"
@@ -1044,7 +1072,7 @@ export function useAutomationBuilder() {
     const allConditionFields = triggerScope === "communication" || triggerScope === "app_event" ? scopeConditionFields : [...scopeConditionFields, ...voiceBotConditionFields];
     const defaultConditionField = allConditionFields[0]?.key ?? "lead.source";
 
-    const fieldMetaForValue = (fieldKey: string, source = allConditionFields) => source.find((field) => field.key === fieldKey || field.key.replace(/^(lead|opportunity|activity|task|communication)\./, "") === fieldKey);
+    const fieldMetaForValue = (fieldKey: string, source = allConditionFields) => source.find((field) => field.key === fieldKey || field.key.replace(/^(lead|opportunity|activity|task|communication|application)\./, "") === fieldKey);
     const fieldOptionsForValue = (fieldKey: string, source = allConditionFields) =>
         (fieldMetaForValue(fieldKey, source)?.options ?? []).map((option: any) =>
             typeof option === "string" ? { label: option, value: option } : { label: option.label ?? option.value, value: option.value ?? option.label }
@@ -1159,6 +1187,10 @@ export function useAutomationBuilder() {
         setMaxExecutionsPerRecord,
         maxStepsPerRun,
         setMaxStepsPerRun,
+        currentValues,
+        setCurrentValues,
+        currentValuesOffered,
+        applicationStageNames,
         exitConditionLogic,
         setExitConditionLogic,
         exitConditions,

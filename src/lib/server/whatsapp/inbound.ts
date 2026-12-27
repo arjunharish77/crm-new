@@ -5,14 +5,16 @@ import { eventKindOf } from "@/lib/whatsapp/connection-log";
 import { PRIVACY_DO_NOT_CONTACT_REASON } from "@/lib/privacy-requests";
 import { parseMetaWebhook, readWebhookBody, type WhatsAppEvent } from "@/lib/whatsapp/meta-events";
 import { logEvent } from "@/lib/server/logger";
-import { asWorkspace, inWorkspace, whatsAppState } from "@/lib/server/whatsapp/access";
+import { getActingUserById } from "@/lib/server/acting-user";
+import { backgroundStep } from "@/lib/server/background-step";
+import { asWorkspace, chatScopeSql, closedLeads, inWorkspace, leadOpenSql, mayUseWhatsApp, partnersAllowed, whatsAppState, type WhatsAppUser } from "@/lib/server/whatsapp/access";
 import { forgetUploads } from "@/lib/server/whatsapp/template-files";
 import { WITHOUT_SEALED_SQL } from "@/lib/server/whatsapp/template-send";
 import { openConnectionSecrets, sameToken, type ConnectionRow } from "@/lib/server/whatsapp/connections";
 import { applyBatch, doneItems, failureCode } from "@/lib/server/whatsapp/event-batch";
 import { signatureMatches } from "@/lib/server/whatsapp/meta-client";
 import { chatRecipients, ensureConversation, findConversation, leadsWithPhone, linkLead, loadConversation, lockNumber, notifyNewMessage, signalChat, syncTimeline, updateContact, type Conversation } from "@/lib/server/whatsapp/store";
-import { syncWaiting } from "@/lib/server/whatsapp/waiting";
+import { answerSql, syncWaiting } from "@/lib/server/whatsapp/waiting";
 
 // Receiving. The route checks the signature over the raw body and stores the event before it answers;
 // processing happens right after, or in the worker, and is safe to repeat.
@@ -162,7 +164,7 @@ async function applyEvent(stored: StoredEvent, event: WhatsAppEvent) {
       [tenantId, connectionId, event.name, event.language, event.type === "TEMPLATE_STATUS" ? event.status : event.category]));
     return;
   }
-  const createLeadFor = await inWorkspace(tenantId, async (tx) => {
+  const received = await inWorkspace(tenantId, async (tx) => {
     // A number that isn't this connection's is not this workspace's message.
     const number = (await tx.query<{ id: string }>(`select id from public."WhatsAppNumber" where "tenantId" = $1 and "connectionId" = $2 and "externalId" = $3 and "isActive"`, [tenantId, connectionId, event.numberId])).rows[0];
     if (!number) return null;
@@ -175,10 +177,40 @@ async function applyEvent(stored: StoredEvent, event: WhatsAppEvent) {
     }
     return null;
   });
-  if (createLeadFor) await createLead(createLeadFor);
+  if (!received) return;
+  // The message is stored: a problem here must not have it handled again.
+  await backgroundStep("whatsapp-tell-writer", () => tellLastWriter(received.conversation, received.told), { tenantId }).catch(() => undefined);
+  if (received.makeLead) await createLead(received.conversation);
 }
 
-async function applyMessage(tx: Queryable, tenantId: string, numberId: string, event: Extract<WhatsAppEvent, { type: "MESSAGE" }>): Promise<Conversation | null> {
+/**
+ * The person of ours who wrote to this customer last is told of the answer too, beside the lead's owner
+ * (owner, 27 Dec 2026), when they may still open the chat. Unread stays with the lead's owner. Read after
+ * the message is saved: their role and records are read anew, on a connection of their own.
+ */
+async function tellLastWriter(conversation: Conversation, told: readonly string[]) {
+  const { tenantId, id } = conversation;
+  const writer = (await inWorkspace(tenantId, (tx) => tx.query<{ userId: string }>(
+    `select m."sentBy" as "userId" from public."WhatsAppMessage" m where m."tenantId" = $1 and m."conversationId" = $2 and m."sentBy" is not null and ${answerSql("m")} order by m."occurredAt" desc, m.id desc limit 1`, [tenantId, id]))).rows[0]?.userId;
+  if (!writer || told.includes(writer)) return;
+  const user = (await asWorkspace(tenantId, () => getActingUserById(writer))) as (WhatsAppUser & { status?: string | null }) | null;
+  if (!user || user.tenantId !== tenantId || (user.status ?? "ACTIVE") !== "ACTIVE") return;
+  await inWorkspace(tenantId, async (tx) => {
+    if (!mayUseWhatsApp(user, "read", await partnersAllowed(tx, tenantId))) return;
+    const values: unknown[] = [tenantId, id];
+    const open = chatScopeSql(user, values);
+    const chat = (await tx.query<{ leadId: string | null; leadOpen: boolean }>(
+      `select c."leadId", (${leadOpenSql(user, values)}) as "leadOpen" from public."WhatsAppConversation" c where c."tenantId" = $1 and c.id = $2 and ${open}`, values)).rows[0];
+    if (!chat) return;
+    const closed = chat.leadId ? (await closedLeads(tx, user, [chat])).get(chat.leadId) : undefined;
+    await notifyNewMessage(tx, conversation, [writer], closed?.opportunityId);
+  });
+}
+
+/** A stored message's chat, who was told of it, and whether its number becomes a lead. */
+type Received = { conversation: Conversation; told: string[]; makeLead: boolean };
+
+async function applyMessage(tx: Queryable, tenantId: string, numberId: string, event: Extract<WhatsAppEvent, { type: "MESSAGE" }>): Promise<Received | null> {
   const known = (await tx.query(`select 1 from public."WhatsAppMessage" where "tenantId" = $1 and "providerMessageId" = $2`, [tenantId, event.providerId])).rows[0];
   if (known) return null;
   const conversation = await ensureConversation(tx, tenantId, numberId, event.contact);
@@ -204,11 +236,12 @@ async function applyMessage(tx: Queryable, tenantId: string, numberId: string, e
   await signalChat(tx, conversation, recipients);
   if ((await whatsAppState(tx, tenantId)) === "OFF") return null;
   await notifyNewMessage(tx, conversation, recipients);
-  if (conversation.leadId || !conversation.contactPhone) return null;
+  const received: Received = { conversation, told: recipients, makeLead: false };
+  if (conversation.leadId || !conversation.contactPhone) return received;
   const settings = (await tx.query<{ unknownNumbers: string }>(`select "unknownNumbers" from public."WhatsAppSettings" where "tenantId" = $1`, [tenantId])).rows[0];
-  if (settings?.unknownNumbers !== "CREATE_LEAD") return null;
+  if (settings?.unknownNumbers !== "CREATE_LEAD") return received;
   // A number two leads already share stayed unlinked on purpose; a third lead would only be a duplicate.
-  return makesLead(settings.unknownNumbers, conversation, (await leadsWithPhone(tx, tenantId, conversation.contactPhone)).length) ? conversation : null;
+  return { ...received, makeLead: makesLead(settings.unknownNumbers, conversation, (await leadsWithPhone(tx, tenantId, conversation.contactPhone)).length) };
 }
 
 // "STOP": no more templates, until the customer writes "START" or an admin lifts the block on the

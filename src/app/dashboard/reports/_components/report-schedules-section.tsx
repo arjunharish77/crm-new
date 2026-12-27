@@ -36,7 +36,7 @@ type Schedule = {
     id: string; reportKey?: string | null; frequency: string; dayOfWeek?: number | null; dayOfMonth?: number | null; format: string;
     recipients?: string[] | null; isActive: boolean; nextRunAt?: string | null; lastRunAt?: string | null; lastStatus?: string | null;
 };
-type SavedReport = { id: string; name: string; config?: { queryDefinition?: unknown } | null };
+type SavedReport = { id: string; name: string; config?: unknown };
 
 export function scheduleWhen(schedule: Pick<Schedule, "frequency" | "dayOfWeek" | "dayOfMonth">): string {
     if (schedule.frequency === "WEEKLY") return `Every ${WEEKDAYS[Number(schedule.dayOfWeek ?? 1)] ?? "week"}`;
@@ -174,12 +174,10 @@ function NewScheduleDialog({ savedReports, onClose, onCreated }: { savedReports:
     const create = async () => {
         setSaving(true);
         try {
-            const saved = reportKey.startsWith("custom:") ? savedReports.find((report) => `custom:${report.id}` === reportKey) : null;
             await apiFetch("/reports/schedules", {
                 method: "POST",
                 body: JSON.stringify({
                     reportKey,
-                    queryDefinition: saved?.config?.queryDefinition ?? null,
                     frequency,
                     dayOfWeek: frequency === "WEEKLY" ? Number(dayOfWeek) : null,
                     dayOfMonth: frequency === "MONTHLY" ? Number(dayOfMonth) : null,

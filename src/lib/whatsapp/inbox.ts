@@ -1,4 +1,4 @@
-import type { ChatNumber, ChatSummary } from "@/lib/whatsapp/chat-types";
+import type { ChatNumber, ChatSummary, ClosedLeadView } from "@/lib/whatsapp/chat-types";
 
 // The WhatsApp inbox page (owner decision W10, 25 Dec 2026): which lists a person gets, what "waiting for
 // a reply" means and how it is worded. Pure and browser-safe; the server's SQL in
@@ -102,11 +102,11 @@ export function latestOnly() {
 // ---- What the inbox API returns, as the browser sees it ------------------------------------------------
 
 export type InboxChat = ChatSummary & {
-  /** The lead's owner; null for a chat that isn't a lead yet, a lead without an owner, or a hidden owner. */
+  /** The lead's owner; null for a chat that isn't a lead yet, a lead without an owner, a hidden owner, or a lead closed to this person. */
   ownerId: string | null;
   /** This person is the one the chat belongs to (its lead's owner; an admin for a chat nobody owns). */
   mine: boolean;
-  /** Whether whoever the chat belongs to has read the customer's last message. Null: the customer has never written. */
+  /** Whether whoever the chat belongs to has read the customer's last message. Null: the customer has never written, or the lead is closed to this person. */
   ownerSeen: boolean | null;
   /** Since when the customer has been waiting for a reply: their first message nobody answered. Null: not waiting. */
   waitingSince: string | null;
@@ -126,12 +126,14 @@ export type InboxOptions = {
   numbers: ChatNumber[];
   sendFrom: ChatNumber[];
   canSend: boolean;
+  /** May choose or link a lead; someone with Opportunities only starts a chat from the opportunity. */
+  canUseLeads: boolean;
   /** May change a lead's owner (the same rule as on the lead). */
   canAssign: boolean;
   /** May add a lead (for a chat that isn't a lead yet). */
   canAddLead: boolean;
 };
-export type ChatAssignment = {
+export type ChatAssignment = ClosedLeadView & {
   /** The signal to listen to for this chat. */
   ref: string;
   leadId: string | null;

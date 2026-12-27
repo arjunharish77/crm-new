@@ -2,8 +2,10 @@ import { byMost, GROUP_LIMIT, loadPeople, personCells, ReportSql, trend, type Mo
 
 // Points and rewards (#251), from the points ledger, badges and reward requests. A declined request
 // gives its points back as an adjustment; here that is taken off what was spent, so "given by hand"
-// is only what a person added or took away.
+// is only what a person added or took away. Points a target took back are taken off what was earned.
 
+const BACK = `"triggerEvent" = 'TARGET_TAKEN_BACK'`;
+const EARNED = `("entryType" = 'EARNED' or ${BACK})`;
 const REFUND = `"triggerEvent" = 'REDEMPTION_FAILED_REFUND'`;
 
 export async function gamificationActivity(env: MoreEnv) {
@@ -12,20 +14,20 @@ export async function gamificationActivity(env: MoreEnv) {
   const day = days.dayOf(`"createdAt"`);
   const ruleTenant = rules.bind(env.tenantId);
   const [pointRows, dayRows, ruleRows, badgeRows, badgePeople, requestRows] = await Promise.all([
-    points.run(`select grouping("userId") as "all", "userId", coalesce(sum(points) filter (where "entryType" = 'EARNED' and ${period}), 0)::int as earned,
+    points.run(`select grouping("userId") as "all", "userId", coalesce(sum(points) filter (where ${EARNED} and ${period}), 0)::int as earned,
         count(*) filter (where "entryType" = 'EARNED' and ${period})::int as awards,
-        coalesce(sum(points) filter (where "entryType" = 'MANUAL_ADJUSTMENT' and ${REFUND} is not true and ${period}), 0)::int as adjusted,
+        coalesce(sum(points) filter (where "entryType" = 'MANUAL_ADJUSTMENT' and ${REFUND} is not true and ${BACK} is not true and ${period}), 0)::int as adjusted,
         -coalesce(sum(points) filter (where ("entryType" = 'REDEEMED' or ${REFUND}) and ${period}), 0)::int as spent,
         count(distinct "userId") filter (where "entryType" = 'EARNED' and ${period})::int as earners,
         sum(points)::int as balance, max("createdAt") filter (where "entryType" = 'EARNED') as "lastEarnedAt"
       from "GamificationPointsLedger" where "tenantId" = ${points.bind(env.tenantId)} and ${points.ownWork(`"userId"`)} group by grouping sets ((), ("userId"))`),
     days.run(`select ${day} as day, sum(points)::int as earned from "GamificationPointsLedger"
-      where "tenantId" = ${days.bind(env.tenantId)} and "entryType" = 'EARNED' and ${days.ownWork(`"userId"`)} and ${days.inPeriod(`"createdAt"`)} group by 1`),
+      where "tenantId" = ${days.bind(env.tenantId)} and ${EARNED} and ${days.ownWork(`"userId"`)} and ${days.inPeriod(`"createdAt"`)} group by 1`),
     // Every rule that is on, so one that never gave a point shows as 0; others only when they gave some.
     rules.run(`with given as (
-        select "gamificationRuleId" as id, count(*)::int as awards, sum(points)::int as points, count(distinct "userId")::int as people from "GamificationPointsLedger"
-        where "tenantId" = ${ruleTenant} and "entryType" = 'EARNED' and ${rules.ownWork(`"userId"`)} and ${rules.inPeriod(`"createdAt"`)} group by 1)
-      select rule.id as "ruleId", rule.name, coalesce(rule."isActive", false) as on, coalesce(given.awards, 0) as awards, coalesce(given.points, 0) as points, coalesce(given.people, 0) as people
+        select case when "sourceEntityType" = 'TARGET_STEP' then 'TARGETS' else "gamificationRuleId" end as id, count(*) filter (where "entryType" = 'EARNED')::int as awards, sum(points)::int as points, count(distinct "userId")::int as people from "GamificationPointsLedger"
+        where "tenantId" = ${ruleTenant} and ${EARNED} and ${rules.ownWork(`"userId"`)} and ${rules.inPeriod(`"createdAt"`)} group by 1)
+      select rule.id as "ruleId", given.id as "givenId", rule.name, coalesce(rule."isActive", false) as on, coalesce(given.awards, 0) as awards, coalesce(given.points, 0) as points, coalesce(given.people, 0) as people
       from (select * from "GamificationRule" where "tenantId" = ${ruleTenant}) rule full join given on given.id = rule.id where given.awards > 0 or rule."isActive"`),
     badges.run(`select badge.name as badge, count(*)::int as earned, count(distinct award."userId")::int as people from "UserBadge" award join "Badge" badge on badge.id = award."badgeId" and badge."tenantId" = award."tenantId"
       where award."tenantId" = ${badges.bind(env.tenantId)} and ${badges.ownWork(`award."userId"`)} and ${badges.inPeriod(`award."earnedAt"`)} group by badge.id, badge.name`),
@@ -50,7 +52,7 @@ export async function gamificationActivity(env: MoreEnv) {
     },
     people: people.map(({ all: _all, userId, earners: _earners, ...row }): Row => ({ ...personCells(names, userId), ...row, badges: badgesOf.get(userId) ?? 0 })).sort(byMost("earned")),
     trend: trend(env, dayRows, ["earned"]),
-    rules: ruleRows.map((row): Row => ({ rule: row.ruleId ? row.name : "Deleted rule", on: row.on, awards: row.awards, points: row.points, people: row.people })).sort(byMost("points", "rule")).slice(0, GROUP_LIMIT),
+    rules: ruleRows.map((row): Row => ({ rule: row.givenId === "TARGETS" ? "Targets reached" : row.ruleId ? row.name : "Deleted rule", on: row.givenId === "TARGETS" || row.on, awards: row.awards, points: row.points, people: row.people })).sort(byMost("points", "rule")).slice(0, GROUP_LIMIT),
     badges: badgeRows.sort(byMost("earned", "badge")).slice(0, GROUP_LIMIT),
     rewards: requestRows.filter((row) => Number(row.all) === 0).map(reward).sort(byMost("requests", "reward")).slice(0, GROUP_LIMIT),
   };

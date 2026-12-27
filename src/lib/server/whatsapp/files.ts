@@ -6,7 +6,7 @@ import { upsertFileObjectForTenant } from "@/lib/repositories/files-postgres";
 import { assertAccountActiveForDownload } from "@/lib/server/file-download-guards";
 import { logEvent } from "@/lib/server/logger";
 import { assertStorageAvailable, UsageLimitError } from "@/lib/server/usage-limits";
-import { asWorkspace, inTenant, inWorkspace, requireWhatsApp, WhatsAppError, type WhatsAppUser } from "@/lib/server/whatsapp/access";
+import { asWorkspace, closedLeads, inTenant, inWorkspace, requireWhatsApp, WhatsAppError, type WhatsAppUser } from "@/lib/server/whatsapp/access";
 import { openConnectionSecrets, type ConnectionRow } from "@/lib/server/whatsapp/connections";
 import { requireChat } from "@/lib/server/whatsapp/conversations";
 import { hiddenBlanksFor, opportunityTypeSql } from "@/lib/server/whatsapp/shown-message";
@@ -134,12 +134,12 @@ async function notDownloaded(row: { id: string; tenantId: string; conversationId
 export async function readChatFile(user: WhatsAppUser, conversationId: string, messageId: string, part?: string | null) {
   const media = await inTenant(user, async (tx) => {
     const tenantId = await requireWhatsApp(tx, user, "read");
-    await requireChat(tx, user, conversationId);
+    const chat = await requireChat(tx, user, conversationId);
     const row = (await tx.query<{ media: (StoredFile & { state?: string; downloadName?: string }) | null; files: Record<string, StoredFile> | null; templateSnapshot: unknown; source: string | null; opportunityTypeId: string | null }>(
       `select m.media, m."templateSnapshot" -> 'files' as files, m."templateSnapshot", m.source, ${opportunityTypeSql("m")} as "opportunityTypeId" from public."WhatsAppMessage" m where m."tenantId" = $1 and m."conversationId" = $2 and m.id = $3`, [tenantId, conversationId, messageId])).rows[0];
     if (!part) return row?.media;
     // A file that came from a field hidden from this person is not theirs to open (as its text is not theirs to read).
-    if (row && hiddenBlanksFor(user, row).has(part)) return null;
+    if (row && hiddenBlanksFor(user, row, (await closedLeads(tx, user, [chat])).get(chat.leadId ?? "")).has(part)) return null;
     const file = row?.files && Object.hasOwn(row.files, part) ? row.files[part] : null;
     return file?.storageKey ? { ...file, state: "READY" } : null;
   });

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { applyFilterCondition, buildGroupedFilterClause, resolveRelativeDateRange } from "@/lib/query-filters";
+import { applyFilterCondition, buildGroupedFilterClause, daysInFilter, lastDaysRange, resolveRelativeDateRange } from "@/lib/query-filters";
 
 const TZ = "Asia/Kolkata"; // UTC+5:30, no DST -- deterministic for exact-instant assertions.
 
@@ -142,6 +142,34 @@ describe("applyFilterCondition", () => {
     applyFilterCondition(clauses, values, "score", "less_than_or_equal", 90, "number");
     applyFilterCondition(clauses, values, "score", "lte", 90, "number");
     expect(clauses).toEqual([`"score" >= $1`, `"score" >= $2`, `"score" <= $3`, `"score" <= $4`]);
+  });
+});
+
+describe("in the last … days, not in the last … days", () => {
+  it("counts whole days in the workspace's time zone, as 'Last 7 days' does", () => {
+    const now = new Date("2026-03-15T10:00:00Z");
+    expect(lastDaysRange(7, TZ, now)).toEqual(resolveRelativeDateRange("@last_7_days", TZ, now));
+    // London's clocks go forward on 29 March 2026: the day 7 days back still starts at its own midnight.
+    expect(lastDaysRange(7, "Europe/London", new Date("2026-04-01T10:00:00Z"))).toEqual({ start: "2026-03-25T00:00:00.000Z", end: "2026-04-01T23:00:00.000Z" });
+  });
+
+  it("'not in the last' also finds records with no date; 'in the last' doesn't", () => {
+    const clauses: string[] = [];
+    const values: unknown[] = [];
+    applyFilterCondition(clauses, values, "lastActivityAt", "not_in_last_days", 7, "date", TZ);
+    applyFilterCondition(clauses, values, "lastActivityAt", "in_last_days", "7", "date", TZ, "(select 1)");
+    const { start, end } = lastDaysRange(7, TZ);
+    expect(clauses).toEqual(['("lastActivityAt" is null or "lastActivityAt" < $1)', "(select 1) >= $2 and (select 1) < $3"]);
+    expect(values).toEqual([start, start, end]);
+  });
+
+  it("takes whole numbers from 1 to 3650 only, and only on dates", () => {
+    expect([1, "30", 3650].map(daysInFilter)).toEqual([1, 30, 3650]);
+    expect([0, -1, 1.5, 3651, "", "7 days", "1e2", null, undefined, [7]].map(daysInFilter)).toEqual(Array(10).fill(null));
+    const clauses: string[] = [];
+    applyFilterCondition(clauses, [], "createdAt", "in_last_days", "abc", "date");
+    applyFilterCondition(clauses, [], "score", "in_last_days", 7, "number");
+    expect(clauses).toEqual([]);
   });
 });
 

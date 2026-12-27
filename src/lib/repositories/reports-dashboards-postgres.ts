@@ -7,6 +7,7 @@ import { savedReportRights } from "@/lib/module-access";
 import { isPartnerUser } from "@/lib/navigation-access";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { AccessDeniedError } from "@/lib/server/module-access-error";
+import { sharedWithTeamOfSql } from "@/lib/server/team-lists";
 
 type TenantUser = {
   id: string;
@@ -86,10 +87,7 @@ function formatWidgetRecord(record: any) {
 export async function listDashboardWidgetsForTenant(user: TenantUser) {
   const tenant = tenantWhere(user, 2);
   // Sharing (item 3): a viewer sees their own PRIVATE widgets, plus any widget shared TENANT-
-  // wide, plus TEAM-shared widgets from their own team (resolved via a direct subquery against
-  // User.teamId -- getCurrentUserById's returned user object doesn't carry teamId today, and
-  // widening that central, heavily-read function was a larger, riskier change than this widget-
-  // scoped lookup needs).
+  // wide, plus widgets shared with a team they are in (either of its two lists, see team-lists.ts).
   const rows = await query<any>(
     `select id, title, type, config, w, h, x, y, visibility, "sharedWithTeamId", "tabId", "userId", "createdAt", "updatedAt"
      from "DashboardWidget"
@@ -97,7 +95,7 @@ export async function listDashboardWidgetsForTenant(user: TenantUser) {
        and (
          "userId" = $1
          or visibility = 'TENANT'
-         or (visibility = 'TEAM' and "sharedWithTeamId" = (select "teamId" from "User" where id::text = $1))
+         or (visibility = 'TEAM' and ${sharedWithTeamOfSql('"DashboardWidget"."sharedWithTeamId"', "$1")})
        )
      order by y asc, x asc, "createdAt" asc`,
     [user.id, ...tenant.values],
@@ -185,7 +183,7 @@ export async function getDashboardWidgetForTenant(user: TenantUser, id: string) 
        and (
          "userId" = $3
          or visibility = 'TENANT'
-         or (visibility = 'TEAM' and "sharedWithTeamId" = (select "teamId" from "User" where id::text = $3))
+         or (visibility = 'TEAM' and ${sharedWithTeamOfSql('"DashboardWidget"."sharedWithTeamId"', "$3")})
        )
      limit 1`,
     [id, ...tenant.values, user.id],
@@ -242,12 +240,19 @@ export async function listCustomReportsForTenant(user: TenantUser) {
 
 /**
  * A saved report as the browser gets it. Someone who can't change it doesn't get its owner's unpublished
- * draft, nor the conditions an AI app gave it: they can name people and values this person may not see.
+ * draft, nor its conditions: they can name people and values this person may not see. They get its records
+ * and columns; its rows are worked out here (runCustomReportForTenant).
  */
 export function savedReportForViewer<T extends { config?: any; draft?: unknown; createdBy?: string | null; currentVersion?: unknown }>(user: TenantUser, report: T): T {
   if (savedReportRights(user as any, report).change) return report;
   const design = designOf(report.config);
-  return { ...report, ...(report.draft && Number(report.currentVersion ?? 0) > 0 ? { draft: null } : {}), ...(design ? { config: { design: designForViewers(design) } } : {}) };
+  return { ...report, ...(report.draft && Number(report.currentVersion ?? 0) > 0 ? { draft: null } : {}), config: design ? { design: designForViewers(design) } : columnsForViewers(report.config) };
+}
+
+function columnsForViewers(config: any) {
+  const definition = config?.queryDefinition;
+  if (!definition?.root || !Array.isArray(definition.fields)) return {};
+  return { queryDefinition: { root: definition.root, fields: definition.fields.map((item: any) => ({ object: item?.object, field: item?.field, label: item?.label })) } };
 }
 
 /** A partner's login can't open a report an AI app designed (as with the built-in ones), so it isn't listed either. */
@@ -494,9 +499,11 @@ export async function cloneCustomReportForTenant(user: TenantUser, reportId: str
   if (!source) throw new Error("CUSTOM_REPORT_NOT_FOUND");
   if (!savedReportListed(user, source)) throw new Error("CUSTOM_REPORT_NOT_FOUND");
   // Their copy shows them its conditions, so none of it may be closed to them.
-  if (source.config?.design && !savedReportRights(user as any, source).change) {
-    const { designClosedTo } = await import("@/lib/server/designed-reports");
-    if (await designClosedTo(user, source.config.design)) throw new AccessDeniedError("This report uses something that your role can't see, so you can't make a copy of it.");
+  if (!savedReportRights(user as any, source).change) {
+    const closed = source.config?.design
+      ? await (await import("@/lib/server/designed-reports")).designClosedTo(user, source.config.design)
+      : await (await import("@/lib/server/report-hidden-filters")).reportConditionsClosedTo(user as any, source);
+    if (closed) throw new AccessDeniedError("This report uses something that your role can't see, so you can't make a copy of it.");
   }
 
   const now = new Date().toISOString();

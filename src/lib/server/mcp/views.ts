@@ -65,12 +65,12 @@ async function withoutDueSegment(tenantId: string | null, filters: Row | null | 
   if (!segments.length) return { filters, groups: [] as Group[] };
   if (filters?.logic === "OR" && conditions.length > 1) return null;
   const { end } = await getTenantTodayRange(tenantId, now);
-  const open = { field: "status", operator: "not_equals", value: "COMPLETED" };
+  const open = ["COMPLETED", "CANCELLED"].map((value) => ({ field: "status", operator: "not_equals", value }));
   const due = (operator: string, value: string) => ({ field: "dueAt", operator, value });
   const meaning: Record<string, Group["conditions"]> = {
-    overdue: [due("less_than", now.toISOString()), open],
-    today: [due("gte", now.toISOString()), due("less_than", end), open],
-    upcoming: [due("gte", end), open],
+    overdue: [due("less_than", now.toISOString()), ...open],
+    today: [due("gte", now.toISOString()), due("less_than", end), ...open],
+    upcoming: [due("gte", end), ...open],
     completed: [{ field: "status", operator: "equals", value: "COMPLETED" }],
   };
   const groups: Group[] = [];
@@ -252,7 +252,7 @@ async function assertNobodyIsReachedByIt(tenantId: string, viewId: string) {
 }
 
 export async function changeView({ caller, reader, writer }: { caller: McpCaller; reader: McpCaller["user"]; writer: McpCaller["user"] }, id: string, input: { name?: string; tabs?: TabInput[] }): Promise<Row> {
-  // Looked up among the views this person can open: the CRM's own update would let an admin change any view by its id.
+  // Looked up among the views this person can open, so a view they can't open reads as not found.
   const view = (await listSavedViewsForTenant(reader as User, "ALL")).find((item: Row) => item.id === id && !item.isArchived) as Row | undefined;
   if (!view) throw new Error("VIEW_NOT_FOUND");
   if (view.ownerId !== writer.id && !writer.isTenantAdmin && !writer.isPlatformAdmin) throw nothingSaved("only the view's owner or an admin can change it. Make a new view with create_view instead.");

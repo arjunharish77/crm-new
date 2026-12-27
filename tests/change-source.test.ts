@@ -14,7 +14,7 @@ const priya = { name: "Priya Nair", email: "priya@example.com" };
 describe("describeChangeSource", () => {
   it("names the person when no system made the change", () => {
     expect(describeChangeSource(null, priya)).toEqual({ text: "Priya Nair", href: null, kind: "USER", isPerson: true });
-    expect(describeChangeSource({ kind: "USER" }, { name: null, email: "x@y.z" }).text).toBe("x@y.z");
+    expect(describeChangeSource({ kind: "USER" }, { name: null, email: "x@y.z" }).text).toBe("No name");
     expect(describeChangeSource(null, null).text).toBe("Unknown user");
   });
 

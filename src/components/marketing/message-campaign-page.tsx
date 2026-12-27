@@ -21,7 +21,7 @@ import { WhatsAppAudienceCheck, type WhatsAppCampaignOptions, type WhatsAppCheck
 import { WhatsAppCampaignResults } from "@/components/marketing/whatsapp-campaign-results";
 import { PageTabs, usePageTab, type PageTab } from "@/components/common/page-tabs";
 import { templateTitle } from "@/lib/whatsapp/chat-types";
-import { campaignHoldMessage, campaignPace, canTestCampaign, LEFT_OUT_NOTE, TEST_SEND_NOTE, whatsAppCampaignRoute } from "@/lib/whatsapp/campaigns";
+import { campaignHoldMessage, campaignPace, campaignRecords, canTestCampaign, leftOutNote, recordWord, testSendNote, whatsAppCampaignRoute } from "@/lib/whatsapp/campaigns";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -136,14 +136,15 @@ export function MessageCampaignPage({ campaignId }: { campaignId: string }) {
         } catch {
             check = undefined;
         }
+        const records = campaignRecords(current);
         if (!check) return void toast.error("Couldn't check the audience, so nothing was sent. Try again.");
         if (check.problems.length) return void toast.error(check.problems[0]);
-        if (check.check.willGet === 0) return void toast.error(check.check.checked ? "Nobody in this audience would get the message. Open Edit, then Preview, to see why." : "This campaign's audience has no leads");
-        const leads = `${formatCount(check.check.willGet)} lead${check.check.willGet === 1 ? "" : "s"}`;
+        if (check.check.willGet === 0) return void toast.error(check.check.checked ? "Nobody in this audience would get the message. Open Edit, then Preview, to see why." : `This campaign's audience has no ${recordWord(records, false)}`);
+        const recipients = `${formatCount(check.check.willGet)} ${recordWord(records, check.check.willGet === 1)}`;
         const ok = await confirm({
             title: "Launch campaign?",
             description: "Template messages go out from your WhatsApp number and can't be recalled. You can pause or stop the campaign; what hasn't gone yet then isn't sent.",
-            confirmLabel: `Send to ${leads}`,
+            confirmLabel: `Send to ${recipients}`,
             body: <WhatsAppAudienceCheck check={check} compact />,
         });
         if (!ok) return;
@@ -166,11 +167,12 @@ export function MessageCampaignPage({ campaignId }: { campaignId: string }) {
             toast.error("This campaign's audience has no recipients");
             return;
         }
-        const recipients = `${formatCount(count)} recipient${count === 1 ? "" : "s"}`;
+        const opportunities = campaignRecords(current) === "OPPORTUNITIES";
+        const recipients = opportunities ? `${formatCount(count)} ${recordWord("OPPORTUNITIES", count === 1)}` : `${formatCount(count)} recipient${count === 1 ? "" : "s"}`;
         const steps = current.campaignType === "DRIP" && Array.isArray(current.steps) ? current.steps.length : 1;
         const ok = await confirm({
             title: "Launch campaign?",
-            description: "Messages are sent now and can't be recalled.",
+            description: `Messages are sent now and can't be recalled.${opportunities ? " Several opportunities of one lead get one message." : ""}`,
             confirmLabel: `Send to ${recipients}`,
             body: (
                 <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
@@ -230,21 +232,22 @@ export function MessageCampaignPage({ campaignId }: { campaignId: string }) {
         }
     };
 
-    // Through the WhatsApp account (owner's answer 13): the campaign's real message to one lead this person may
-    // open. It is a real, billed message, so it asks first.
-    // One key a lead until its test has gone: a second press after a time-out finds the first message.
-    const testKey = (leadId: string) => {
-        if (!testKeys.current.has(leadId)) testKeys.current.set(leadId, crypto.randomUUID());
-        return testKeys.current.get(leadId);
+    // Through the WhatsApp account (owner's answer 13): the campaign's real message to one lead (or, for a
+    // campaign to opportunities, one opportunity) this person may open. It is a real, billed message, so it asks first.
+    // One key a record until its test has gone: a second press after a time-out finds the first message.
+    const records = campaignRecords(campaign), testOne = recordWord(records, true);
+    const testKey = (recordId: string) => {
+        if (!testKeys.current.has(recordId)) testKeys.current.set(recordId, crypto.randomUUID());
+        return testKeys.current.get(recordId);
     };
     const sendLeadTest = async () => {
         if (!testLead || busy) return;
-        if (!(await confirm({ title: `Send a test to ${testLead.label}?`, description: TEST_SEND_NOTE, confirmLabel: "Send test" }))) return;
+        if (!(await confirm({ title: `Send a test to ${testLead.label}?`, description: testSendNote(records), confirmLabel: "Send test" }))) return;
         setBusy("test");
         try {
-            const sent = await apiFetch<{ testsToday?: number; testsAllowed?: number }>(`/marketing/campaigns/${campaignId}/test-send`, { method: "POST", body: JSON.stringify({ leadId: testLead.id, requestKey: testKey(testLead.id) }) });
+            const sent = await apiFetch<{ testsToday?: number; testsAllowed?: number }>(`/marketing/campaigns/${campaignId}/test-send`, { method: "POST", body: JSON.stringify({ [records === "OPPORTUNITIES" ? "opportunityId" : "leadId"]: testLead.id, requestKey: testKey(testLead.id) }) });
             const left = Number(sent.testsAllowed) - Number(sent.testsToday);
-            toast.success(`Test sent to ${testLead.label}`, { description: `It is in their WhatsApp chat, marked as a test.${Number.isFinite(left) ? ` ${left} more test ${left === 1 ? "send" : "sends"} for this campaign today.` : ""}` });
+            toast.success(`Test sent to ${testLead.label}`, { description: `It is in the WhatsApp chat, marked as a test.${Number.isFinite(left) ? ` ${left} more test ${left === 1 ? "send" : "sends"} for this campaign today.` : ""}` });
             testKeys.current.delete(testLead.id);
             setTestLead(null);
         } catch (error) {
@@ -296,7 +299,7 @@ export function MessageCampaignPage({ campaignId }: { campaignId: string }) {
             {waitingMessage ? <p role="status" className="rounded-lg bg-muted px-3 py-2 text-sm">Waiting: {waitingMessage}</p> : null}
             {viaAccount && (campaign.launchState?.startedAt || campaign.whatsapp?.recipients) ? <PageTabs tabs={ACCOUNT_TABS} value={shownTab} onChange={setAccountTab} label="Campaign" /> : null}
             {viaAccount && shownTab === "results" && campaign.whatsapp ? (
-                <div role="tabpanel" aria-labelledby="tab-results"><WhatsAppCampaignResults campaignId={campaign.id} results={campaign.whatsapp} refreshKey={loadedAt} /></div>
+                <div role="tabpanel" aria-labelledby="tab-results"><WhatsAppCampaignResults campaignId={campaign.id} records={records} results={campaign.whatsapp} refreshKey={loadedAt} /></div>
             ) : null}
             {figures.length ? (
                 <dl className="flex flex-wrap gap-x-5 gap-y-3 rounded-xl border bg-card p-4">
@@ -307,12 +310,12 @@ export function MessageCampaignPage({ campaignId }: { campaignId: string }) {
                 <Section title="Message" description={viaAccount ? [accountTemplate ? `Template: ${templateTitle(accountTemplate.name)}` : "An approved WhatsApp template", accountNumber ? `sent from ${accountNumber.phone}` : null].filter(Boolean).join(", ") : undefined}>
                     {campaign.subject ? <p className="mb-2 text-sm font-medium">{campaign.subject}</p> : null}
                     <pre className="whitespace-pre-wrap break-words font-sans text-sm">{campaign.body || "No message yet"}</pre>
-                    {viaAccount ? <p className="text-xs text-muted-foreground">Each blank is filled from the lead&apos;s own fields. {LEFT_OUT_NOTE}</p> : null}
+                    {viaAccount ? <p className="text-xs text-muted-foreground">Each blank is filled from the {testOne}&apos;s own fields. {leftOutNote(records)}</p> : null}
                 </Section>
                 <div className="min-w-0 space-y-4">
                     <Section title="Details">
                         <DescriptionList items={[
-                            { label: "Audience", value: audienceTypeLabel(campaign.audienceType) },
+                            { label: "Audience", value: `${audienceTypeLabel(campaign.audienceType)}${records === "OPPORTUNITIES" ? " (opportunities)" : ""}` },
                             { label: "Type", value: campaign.campaignType === "DRIP" ? "Several messages over time" : "One message" },
                             ...(viaAccount ? [{ label: "Sent through", value: "Your WhatsApp account" }, { label: "Pace", value: `${formatCount(campaignPace(campaign.throttlePerMinute))} messages a minute` }] : []),
                             ...(campaign.launchState?.startedAt ? [{ label: "Started", value: formatWorkspaceDateTime(campaign.launchState.startedAt) }] : []),
@@ -320,18 +323,18 @@ export function MessageCampaignPage({ campaignId }: { campaignId: string }) {
                         ]} />
                     </Section>
                     {viaAccount && canTestCampaign(campaign) ? (
-                        <Section title="Send a test to one of my leads">
+                        <Section title={`Send a test to one of my ${recordWord(records, false)}`}>
                             <div className="space-y-1.5">
-                                <Label htmlFor="campaign-test-lead">Lead</Label>
+                                <Label htmlFor="campaign-test-lead">{records === "OPPORTUNITIES" ? "Opportunity" : "Lead"}</Label>
                                 <div className="flex min-w-0 flex-wrap gap-2">
-                                    <RecordPicker id="campaign-test-lead" className="min-w-0 flex-1 basis-48" entity="lead" value={testLead?.id ?? null} placeholder="Find a lead" disabled={busy !== null} describedBy="campaign-test-lead-help" onChange={(_, record) => setTestLead(record)} />
+                                    <RecordPicker id="campaign-test-lead" className="min-w-0 flex-1 basis-48" entity={records === "OPPORTUNITIES" ? "opportunity" : "lead"} value={testLead?.id ?? null} placeholder={records === "OPPORTUNITIES" ? "Find an opportunity" : "Find a lead"} disabled={busy !== null} describedBy="campaign-test-lead-help" onChange={(_, record) => setTestLead(record)} />
                                     <Button variant="outline" disabled={!testLead || busy !== null} isLoading={busy === "test"} onClick={() => void sendLeadTest()}>Send test</Button>
                                 </div>
-                                <p id="campaign-test-lead-help" className="text-xs text-muted-foreground">{TEST_SEND_NOTE}</p>
+                                <p id="campaign-test-lead-help" className="text-xs text-muted-foreground">{testSendNote(records)}</p>
                             </div>
                         </Section>
                     ) : viaAccount ? (
-                        !ended ? <Section title="Trying it first"><p className="text-sm text-muted-foreground">To see the template on a phone, send it to yourself from a lead&apos;s chat. Edit, then Preview, shows it with a real lead&apos;s values and how many leads get it.</p></Section> : null
+                        !ended ? <Section title="Trying it first"><p className="text-sm text-muted-foreground">To see the template on a phone, send it to yourself from a WhatsApp chat. Edit, then Preview, shows it with real values and how many {recordWord(records, false)} get it.</p></Section> : null
                     ) : !ended ? (
                         <Section title="Send a test">
                             <form className="space-y-1.5" onSubmit={(event) => { event.preventDefault(); void sendTest(); }}>

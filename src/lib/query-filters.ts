@@ -14,6 +14,7 @@ import { DEFAULT_SERVER_TIME_ZONE } from "@/lib/timezone";
 export type FilterValueKind = "text" | "number" | "date" | "select" | "tags" | "boolean" | "user";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+export const MAX_FILTER_DAYS = 3650;
 
 function zonedMidnightUTC(year: number, month1to12: number, day: number, timeZone: string): Date {
   const guess = new Date(Date.UTC(year, month1to12 - 1, day, 0, 0, 0));
@@ -121,6 +122,23 @@ export function resolveRelativeDateRange(
   return null;
 }
 
+/** The number of days in "in the last … days", or null when it isn't a whole number a filter can use. */
+export function daysInFilter(value: unknown): number | null {
+  const days = typeof value === "number" ? value : typeof value === "string" && /^\d{1,4}$/.test(value.trim()) ? Number(value) : NaN;
+  return Number.isInteger(days) && days >= 1 && days <= MAX_FILTER_DAYS ? days : null;
+}
+
+/** From the start of the day `days` days ago to the end of today, as "@last_7_days" counts it. */
+export function lastDaysRange(days: number, timeZone: string = DEFAULT_SERVER_TIME_ZONE, now: Date = new Date()): { start: string; end: string } {
+  // The calendar day first, then its midnight: right on the days the clocks change too.
+  const from = zonedYearMonthDay(now, timeZone);
+  const midnight = (shift: number) => {
+    const day = new Date(Date.UTC(from.year, from.month - 1, from.day + shift));
+    return zonedMidnightUTC(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), timeZone).toISOString();
+  };
+  return { start: midnight(-days), end: midnight(1) };
+}
+
 // A literal date/datetime value (from the plain `<input type="date">` fallback) resolves to
 // "that whole calendar day" too -- the same real fix relative dates needed anyway, since an
 // exact-instant equality check against a full timestamp column would otherwise almost never
@@ -180,6 +198,16 @@ export function applyFilterCondition(
   if (op === "is_not_empty") {
     if (kind === "tags") clauses.push(`(${quoted} is not null and array_length(${quoted}, 1) > 0)`);
     else clauses.push(`(${quoted} is not null and ${quoted}::text <> '')`);
+    return;
+  }
+
+  if (op === "in_last_days" || op === "not_in_last_days") {
+    const days = kind === "date" ? daysInFilter(rawValue) : null;
+    if (days === null) return;
+    const { start, end } = lastDaysRange(days, timeZone);
+    if (op === "in_last_days") pushClause(clauses, values, `${quoted} >= ? and ${quoted} < ?`, start, end);
+    // "No activity in the last 7 days" is also true of a record that never had one.
+    else pushClause(clauses, values, `(${quoted} is null or ${quoted} < ?)`, start);
     return;
   }
 

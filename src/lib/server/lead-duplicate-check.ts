@@ -70,7 +70,7 @@ export async function checkDuplicateLead(user: Parameters<typeof buildLeadWhere>
       queryOne<{ matched: boolean[] }>(`select array[${same.map((sql) => `exists(select 1 ${open(sql)})`).join(", ")}] as matched`, all),
     ])
     : [[], null];
-  const owners = leads.length ? await query<{ id: string; name: string | null }>('select id, coalesce(name, email) as name from "User" where "tenantId" = $1 and id = any($2::text[])', [tenantId, leads.map((lead: any) => lead.ownerId).filter(Boolean)]) : [];
+  const owners = leads.length ? await query<{ id: string; name: string | null }>(`select id, coalesce(nullif(btrim(name), ''), 'No name') as name from "User" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, leads.map((lead: any) => lead.ownerId).filter(Boolean)]) : [];
   const ownerNames = new Map(owners.map((owner) => [owner.id, owner.name]));
 
   return {

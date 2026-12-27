@@ -33,6 +33,7 @@ import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { useAuth } from "@/providers/auth-provider";
 import { PageSkeleton } from "@/components/common/skeletons";
 import type { CaseCreateOptions } from "@/lib/case-defaults";
+import { personName } from "@/lib/person-name";
 
 const ALL = "__all__";
 
@@ -182,7 +183,7 @@ function CasesList() {
             header: "Owner",
             size: 160,
             enableSorting: true,
-            cell: ({ row }) => <span className="text-sm">{userById.get(row.original.ownerId)?.name ?? userById.get(row.original.ownerId)?.email ?? "Unassigned"}</span>,
+            cell: ({ row }) => <span className="text-sm">{personName(userById.get(row.original.ownerId), "Unassigned")}</span>,
         },
         {
             accessorKey: "resolutionDueAt",
@@ -250,7 +251,7 @@ function CasesList() {
     if (list.state) chips.push({ id: "state", label: list.state === "open" ? "Open cases" : "Closed cases", onRemove: () => updateList({ state: "" }) });
     if (list.owner) {
         const owner = userById.get(list.owner);
-        chips.push({ id: "owner", label: list.owner === CASE_NONE ? "No owner" : `Owner: ${list.owner === "me" ? "me" : owner?.name ?? owner?.email ?? "a user"}`, onRemove: () => updateList({ owner: "" }) });
+        chips.push({ id: "owner", label: list.owner === CASE_NONE ? "No owner" : `Owner: ${list.owner === "me" ? "me" : personName(owner, "a user")}`, onRemove: () => updateList({ owner: "" }) });
     }
     if (list.team && !teamFilterOn) chips.push({ id: "team", label: "One team's cases (your access doesn't include team filters)", onRemove: () => updateList({ team: "" }) });
     if (list.type) chips.push({ id: "type", label: `Type: ${types.find((type) => type.id === list.type)?.name ?? "a type"}`, onRemove: () => updateList({ type: "" }) });
@@ -338,7 +339,7 @@ function CasesList() {
                                 {row.requesterName ? <div className="truncate text-sm text-muted-foreground">{row.requesterName}</div> : null}
                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                                     {priority ? <Badge tone={PRIORITY_TONE[priority] ?? "neutral"}>{priority}</Badge> : null}
-                                    <span>{owner?.name ?? owner?.email ?? "Unassigned"}</span>
+                                    <span>{personName(owner, "Unassigned")}</span>
                                     {row.resolutionDueAt ? <SlaBadge due={row.resolutionDueAt} resolvedAt={row.resolvedAt} /> : null}
                                 </div>
                             </div>

@@ -17,6 +17,9 @@ vi.mock("@/lib/server/module-entitlements", () => ({ isModuleEnabledForTenant: m
 const tx = vi.hoisted(() => ({ query: vi.fn(async () => ({ rows: [] })) }));
 vi.mock("@/lib/db/transaction", () => ({ withTransaction: async (_user: unknown, run: (client: unknown) => unknown) => run(tx) }));
 
+const badges = vi.hoisted(() => ({ evaluateBadgesForEvent: vi.fn(async (..._args: unknown[]) => []) }));
+vi.mock("@/lib/server/badges", () => badges);
+
 import { awardPointsForEvent } from "@/lib/server/gamification";
 import { decidePointsReview, listPointsReviewsForApprover } from "@/lib/server/gamification-reviews";
 import { rejectReasonRequest } from "@/lib/approval-inbox-ui";
@@ -101,6 +104,17 @@ describe("deciding", () => {
     for (const call of mocks.createAuditLog.mock.calls as any[]) expect(call[7]).toBe(tx);
     expect(mocks.createAuditLog.mock.calls.map((call: any) => call[2])).toEqual(["GAMIFICATION_POINTS_LEDGER", "GAMIFICATION_POINTS_REVIEW"]);
     expect(mocks.createUserNotification.mock.calls.map(([input]: any) => [input.userId, input.data.event])).toEqual([["rep-1", "POINTS_REVIEW_DECIDED"]]);
+  });
+
+  it("a yes also works out the badges of that event, in the same transaction; a no doesn't, and a fault there keeps the points", async () => {
+    await decidePointsReview(admin, "review-1", "APPROVE", null);
+    expect(badges.evaluateBadgesForEvent.mock.calls).toEqual([[admin, "rep-1", false, "STAGE_CHANGED", expect.any(Date), { client: tx }]]);
+    badges.evaluateBadgesForEvent.mockClear();
+    await decidePointsReview(admin, "review-1", "REJECT", "No");
+    expect(badges.evaluateBadgesForEvent).not.toHaveBeenCalled();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    badges.evaluateBadgesForEvent.mockRejectedValueOnce(new Error("boom"));
+    await expect(decidePointsReview(admin, "review-1", "APPROVE", null)).resolves.toMatchObject({ status: "APPROVED" });
   });
 
   it("a no keeps the note and gives nothing", async () => {

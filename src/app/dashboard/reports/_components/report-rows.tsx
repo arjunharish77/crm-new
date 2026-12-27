@@ -13,7 +13,7 @@ import { ReportTable } from "@/components/reports/report-table";
 export type ReportRowsResult = {
     columns: Array<{ key: string; label: string; object: string; field: string }>;
     rows: Array<Record<string, unknown>>;
-    links?: Array<{ type: "lead" | "opportunity"; id: string } | null>;
+    links?: Array<{ type: "lead" | "opportunity" | "target"; id: string } | null>;
     meta: { totalRows: number; returnedRows: number; generatedAt?: string; partial?: boolean };
 };
 
@@ -37,7 +37,7 @@ export function reportRowsTable(result: ReportRowsResult, title: string, leadSta
             const cells = statusKeys.length ? { ...row, ...Object.fromEntries(statusKeys.map((key) => [key, row[key] ? leadStatus(row[key]) : row[key]])) } : row;
             return {
                 id: String(index), cells,
-                ...(link ? { href: `/dashboard/${link.type === "lead" ? "leads" : "opportunities"}/${link.id}`, hrefLabel: `Open the ${link.type}` } : {}),
+                ...(link ? { href: `/dashboard/${link.type === "lead" ? "leads" : link.type === "target" ? "targets" : "opportunities"}/${link.id}`, hrefLabel: `Open the ${link.type}` } : {}),
             };
         }),
     };

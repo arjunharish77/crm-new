@@ -147,7 +147,39 @@ It prints one line: how many workspaces it looked at and how many chats it corre
 
 **The release with migration 0214** (MCP version 2, deployed 27 Dec 2026): one new empty table, nothing to do before or after. On a rollback the table can stay.
 
-**The release with migration 0215** (help centre, points approval and the fixes of 27 Dec 2026; not released): two new tables, `"PlatformSettings"` (one row, help centre shown) and `"GamificationPointsReview"` (empty). It changes no existing table. It has to run before the new image starts, which `deploy.sh` does: without the second table the automation step "Award gamification points" fails, and without the first one the help links stay hidden. After the deploy: Super Admin → Platform settings shows the switch. On a rollback both tables can stay; points that wait for approval stay waiting until the new version is back.
+**The release with migration 0215** (help centre, points approval and the fixes of 27 Dec 2026; committed in `964fea9`, CI green, not released): two new tables, `"PlatformSettings"` (one row, help centre shown) and `"GamificationPointsReview"` (empty). It changes no existing table. It has to run before the new image starts, which `deploy.sh` does: without the second table the automation step "Award gamification points" fails, and without the first one the help links stay hidden. After the deploy: Super Admin → Platform settings shows the switch. On a rollback both tables can stay; points that wait for approval stay waiting until the new version is back.
+
+**The release with migrations 0216 and 0217** (targets, journeys, stage rules, applications, blocked numbers, API reference and many faults; not committed; **both approved for production by the owner, 27 Dec 2026**). It goes out after `964fea9` (0215) or together with it.
+
+- **0216:** one new column on `"MarketingJourney"`; eight new tables; triggers on `"Lead"`, `"Opportunity"`, `"Application"` and `"User"` that note status, stage, owner and team changes from then on; eight small indexes on `"Activity"`, `"Task"`, `"Lead"`, `"Opportunity"` and `"OpportunityStageHistory"`. No existing row is changed. It takes a short lock on those tables (gives up after 5 seconds and can simply be run again).
+- **0217:** one new column each on `"StageDefinition"` and `"OpportunityStageHistory"`. No existing row is changed.
+- *Before the deploy: how large is `"Activity"`?* Run the read-only query of 0212 above with `"Activity"` instead of `"AuditLog"`. Up to a million rows: nothing to do. More: build `"Activity_lead_link"` and `"Activity_opportunity_link"` beforehand with `create index concurrently`, exactly as written in the migration, and check that both are valid. That is a change to the production database and needs the owner's yes.
+- *After the deploy:* `/api/health`, and that the jobs run (`sudo $DC logs worker --since 5m`), among them the new `targets.refresh`.
+- *On a rollback* everything can stay: the older version ignores the tables and columns, and the triggers go on noting changes.
+
+*What people notice without anybody switching something on. Tell the admins before the release:*
+
+| What changes | What to do |
+|---|---|
+| **Times typed in automation steps** ("Due at", "Reminder at", "Resume at") are the workspace's time. They were read as UTC, so 10:00 happened at 15:30 in India | Open automations with a typed time. If somebody typed an earlier time on purpose, correct it |
+| **"Before" and "after" a day in conditions** start at the workspace's midnight, no longer at 05:30 in India. The same for the start and end dates of assignment rules | Nothing; a record dated between 00:00 and 05:30 can now match differently |
+| **A shared report or metric that filters by a field hidden from the person** shows "This report uses something that your role can't see, so it can't be shown to you.", and its scheduled sends for them stop working; its rows were wrong before | Nothing; if somebody needs the report, make the field visible to them or take the filter out |
+| **Pipeline by stage, Where deals get stuck, Lead groups over time and Leads being missed** are closed to people from whom the stage or the lead's status is hidden, and so are stage widgets on their dashboards | Nothing; look at permission templates that hide Stage if somebody misses a report |
+| **"On" a day in a condition works** ("Is" with a date in automations). It never matched before, so a points rule, commission rule or automation that uses it can begin to act | Before the release, look for active rules and automations with "On" or "Is" and a date, and switch off what shouldn't start |
+| **An automation whose "No" or "Else" path was deleted ends there.** People went down the other path before, so some messages stop | Look at automations with If/else and only one path |
+| **Journeys start everybody who joins later.** People who joined earlier without getting a step are only counted; a button starts them | Decide per journey |
+| **Messages and webhooks go out faster**; each campaign keeps its limit per minute | Nothing |
+| **Admins get a daily notice** when three or more calls (and a fifth of all) couldn't be started | Open **Connection health** |
+| **Phone numbers typed into names, companies and titles are hidden** for people who may not see numbers | Nothing |
+| **Scheduled reports ask for approval again** when their view was changed after the approval | Approve once |
+| **An application's owner** can be changed only by somebody with the "manage" right | Check the permission template of whoever hands applications over |
+| **Automations from before December 2026** show the switch **Use up-to-date details**, off | Turn it on one by one after reading the conditions |
+| **Opportunities show the student's name, phone and email** to everyone who can open the opportunity, also to roles without Leads; files of opportunities have two new columns, phone and email, and their Lead column is filled in for them too | Where that isn't wanted, hide Name, Phone and Email for **Lead** in the permission template of those people **before** the deploy (today a role without Leads doesn't see them) |
+| **WhatsApp from an opportunity:** who can open an opportunity reads the student's whole WhatsApp chat, colleagues' messages included, and writes in it when they may change the opportunity. A role with Leads "none" that says nothing about Opportunities gets this too | Look at the roles that shouldn't: set Opportunities to "none" or "read" for them **before** the deploy |
+| **Campaigns to opportunities:** a view with both tabs asks "Leads" or "Opportunities"; what is sent about an opportunity counts towards that lead's limits | Nothing to do; campaigns made before still go to leads |
+| **A rejected template never sends,** also while "Send only approved templates" is off (SMS, older email campaigns, WhatsApp through another provider, automations) | Look for templates marked Rejected that are still in use; correct and save them, then choose the new version |
+
+*Off until an admin sets it up:* targets and stage rules.
 
 ### Communications containers
 Deployed separately with `sudo deploy/vps/scripts/deploy-communications.sh <sha> --build` (built on the VPS from the same checkout; `--with-provisioner` includes the provisioner; `--allow-unready crm_ping` before the internal API is on). Running image: `unnatify-comm:sha-f99273c` (22 Dec 2026; previous `sha-f0458a2`). Settings in `deploy/vps/.env.communications` (from `communications.env.example`); secrets in `/opt/unnatify-secrets/comm/` (uid 10010, 0400) switched on by `COMM_*_HOST_FILE` lines in `.env`. Readiness: `readyz() { sudo $DC --profile comm exec -T "$1" node -e "fetch('http://127.0.0.1:8080/readyz').then(r=>r.text()).then(console.log)"; }`. Credential check: `apps/communications/src/ops/credential-check.ts` in the container. Kill switches (T1–T13 in the archived P2/P3 runbook) include `COMM_SES_SEND_MODE=off`, `COMM_TENANT_SEND_ENABLED=false`, `COMM_TENANT_DISPATCH_ENABLED=false`, platform route back to SMTP in the P1-4.7 console, per-workspace routing, the platform emergency stop.

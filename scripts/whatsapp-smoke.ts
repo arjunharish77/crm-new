@@ -142,8 +142,8 @@ async function main() {
     const adminRole = await role(tenantId, "Admin", { recordAccess: "ALL", modules: { admin: "full" } });
     const agentRole = await role(tenantId, "Agent", { recordAccess: "OWN", modules: { leads: "write" } });
     const maskedRole = await role(tenantId, "Masked", { recordAccess: "OWN", modules: { leads: "write" }, fieldPermissions: { leads: { phone: "hidden" } } });
-    const readerRole = await role(tenantId, "Reader", { recordAccess: "ALL", modules: { leads: "read", automations: "read" } });
-    const closedRole = await role(tenantId, "Closed", { recordAccess: "ALL", modules: { leads: "none" } });
+    const readerRole = await role(tenantId, "Reader", { recordAccess: "ALL", modules: { leads: "read", opportunities: "read", automations: "read" } });
+    const closedRole = await role(tenantId, "Closed", { recordAccess: "ALL", modules: { leads: "none", opportunities: "none" } });
     const admin = await person(tenantId, "Asha Admin", adminRole, true);
     const nikhil = await person(tenantId, "Nikhil Owner", agentRole);
     const ravi = await person(tenantId, "Ravi Other", agentRole);
@@ -257,14 +257,40 @@ async function main() {
     await refused(() => as(ravi, () => getChat(ravi, chatId)), "CHAT_NOT_FOUND", "another agent can't open the chat");
     equal((await as(ravi, () => listChats(ravi, {}))).chats.length, 0, "nor see it in a list");
     await refused(() => as(otherAdmin, () => getChat(otherAdmin, chatId)), "CHAT_NOT_FOUND", "nor another workspace");
-    await refused(() => as(closed, () => listChats(closed, {})), "NOT_ALLOWED", "no leads permission, no chats");
+    await refused(() => as(closed, () => listChats(closed, {})), "NOT_ALLOWED", "neither Leads nor Opportunities: no chats");
     equal((await as(reader, () => listChats(reader, {}))).chats.length, 1, "a read-only role can read");
     await refused(() => as(reader, () => sendChatMessage(reader, chatId, { kind: "TEXT", body: "x", idempotencyKey: "reader-key-1" })), "NOT_ALLOWED", "but not send");
     await deliver(inbound({ phone: minaLead.phone, name: minaLead.phone }, "Call me"));
     const minaChat = (await q(`select id from "WhatsAppConversation" where "leadId" = $1`, [minaLead.id]))[0].id;
     const hidden = JSON.stringify([await as(masked, () => listChats(masked, {})), await as(masked, () => getChat(masked, minaChat))]);
     ok(!hidden.includes(minaLead.phone.slice(3)) && hidden.includes('"phoneHidden":true'), "a masked user never gets the phone number");
+
+    // ---- Older messages: 120 of one millisecond, by their microseconds, none left out and none twice ----
+    const burst: string[] = Array.from({ length: 120 }, () => randomUUID());
+    for (const [index, id] of burst.entries()) await q(`insert into "WhatsAppMessage" (id, "tenantId", "conversationId", direction, kind, body, status, source, "occurredAt") values ($1, $2, $3, 'IN', 'TEXT', 'Burst', 'RECEIVED', 'CUSTOMER', timestamptz '2020-01-01 10:00:00.123' + $4 * interval '1 microsecond')`, [id, tenantId, minaChat, index * 7]);
+    const paged: string[] = [];
+    let place: { at: string; id: string } | null = null;
+    for (let page = 0; page < 5; page++) {
+      const part: Awaited<ReturnType<typeof getChat>> = await as(admin, () => getChat(admin, minaChat, place));
+      paged.unshift(...part.messages.map((message) => message.id));
+      // As the browser gives the place back: whole milliseconds.
+      place = { at: new Date(part.messages[0].at).toISOString(), id: part.messages[0].id };
+      if (!part.hasMore) break;
+    }
+    equal(paged.filter((id) => burst.includes(id)), burst, "paging back shows every message once, in order");
+    equal(new Set(paged).size, paged.length, "and repeats none");
+    await q(`delete from "WhatsAppMessage" where id = any($1::text[])`, [burst]);
     equal((await as(masked, () => listChats(masked, { search: minaLead.phone.slice(-6) }))).chats.length, 0, "nor finds it by searching for the number");
+    // Short pieces too (27 Dec 2026): the WhatsApp name here is the number itself, then an email address.
+    const found = async (user: any, search: string) => (await as(user, () => listChats(user, { search }))).chats.length;
+    equal([await found(masked, minaLead.phone.slice(-3)), await found(masked, minaLead.phone.slice(-1)), await found(admin, minaLead.phone.slice(-3))], [0, 0, 1], "nor by one to three of its digits, which find it for an admin");
+    await q(`update "WhatsAppConversation" set "contactName" = 'kiran.hidden@example.test' where id = $1`, [minaChat]);
+    const noEmail = { ...masked, role: { permissions: { ...maskedRole.permissions, fieldPermissions: { leads: { email: "hidden" } } } } } as any;
+    equal([await found(noEmail, "kiran.hid"), await found(noEmail, "example"), await found(noEmail, "n@e"), await found(masked, "kiran.hid")], [0, 0, 0, 1], "a hidden email address isn't found by a part of it");
+    equal([await found(noEmail, "kiran r"), await found(masked, "kiran r")], [1, 1], "the name still finds the chat");
+    const noName = { ...masked, role: { permissions: { ...maskedRole.permissions, fieldPermissions: { leads: { name: "hidden" } } } } } as any;
+    equal([await found(noName, "kiran"), await found(noName, minaLead.phone.slice(-6))], [0, 1], "a hidden name isn't found, the number they may see is");
+    await q(`update "WhatsAppConversation" set "contactName" = $2 where id = $1`, [minaChat, minaLead.phone]);
     equal((await as(admin, () => listChats(admin, { search: priya.phone.slice(-6) }))).chats.length, 1, "an admin finds a chat by number");
     equal([(await as(admin, () => unreadChats(admin))).isAdmin, (await as(nikhil, () => unreadChats(nikhil))).isAdmin, (await as(admin, () => listChats(admin, { view: "ALL" }))).chats.length], [true, false, 2], "an admin's list has every owner's chats");
 
@@ -352,7 +378,7 @@ async function main() {
     ok(written.created && written.template.status === "PENDING" && written.template.variables["body.1"]?.source === "lead.firstName" && written.template.blockedReason, "kept like a synced template, waiting for Meta, with its mapping");
     equal([createdTemplates[0].name, createdTemplates[0].components[0].example, createdTemplates[0].components[1].example], ["fee_reminder", { header_text: ["MBA"] }, { body_text: [["Asha"]] }], "Meta gets the examples");
     equal(await as(admin, () => createTemplate(admin, connection.id, { ...draft, name: "taken_name" })), { created: false, reason: "Name already used: Pick another name." }, "Meta's refusal comes back in its own words");
-    equal((await q(`select count(*)::int as n from "WhatsAppTemplate" where name in ('fee_reminder', 'taken_name')`))[0].n, 1, "a refused template isn't kept");
+    equal((await q(`select count(*)::int as n from "WhatsAppTemplate" where "tenantId" = $1 and name in ('fee_reminder', 'taken_name')`, [tenantId]))[0].n, 1, "a refused template isn't kept");
     equal((await q(`select count(*)::int as n from "AuditLog" where "entityType" = 'WHATSAPP_TEMPLATE' and action = 'CREATE'`))[0].n, 1, "writing a template is in the audit log");
     const template = (user: any, id: string, templateId: string, values: Record<string, string>) => as(user, () => sendChatMessage(user, id, { kind: "TEMPLATE", templateId, values, idempotencyKey: randomUUID() }));
     await refused(() => template(nikhil, chatId, welcome.id, { "body.1": "Priya" }), "FIELDS_REQUIRED", "every blank must be filled");

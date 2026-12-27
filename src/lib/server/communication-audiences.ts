@@ -4,6 +4,7 @@ import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
 import type { Queryable } from "@/lib/db/query";
 import { writeAuditRow } from "@/lib/server/audit-write";
 import { checkRateLimit } from "@/lib/server/rate-limit";
+import { canUseModule } from "@/lib/module-access";
 import { isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { CommGateError, evaluateCommunicationAction, loadTenantCommunicationGateSnapshot } from "@/lib/server/comm-gates";
 import { campaignRoleRightsFor } from "@/lib/communication-campaigns/state-machine";
@@ -63,6 +64,7 @@ export const AUDIENCE_ERROR_STATUS = {
   CAMPAIGN_NOT_FOUND: 404,
   VERSION_NOT_FOUND: 404,
   AUDIENCE_REQUIRED: 422,
+  AUDIENCE_OPPORTUNITIES_NOT_OPEN: 422,
   AUDIENCE_SOURCE_NOT_FOUND: 422,
   AUDIENCE_SOURCE_UNSUPPORTED: 422,
   FIELD_NOT_PERMITTED: 422,
@@ -78,6 +80,7 @@ export const AUDIENCE_ERROR_MESSAGES: Record<AudienceErrorCode, string> = {
   CAMPAIGN_NOT_FOUND: "That email campaign doesn't exist.",
   VERSION_NOT_FOUND: "That campaign version doesn't exist.",
   AUDIENCE_REQUIRED: "Choose an audience made of CRM records.",
+  AUDIENCE_OPPORTUNITIES_NOT_OPEN: "Your role doesn't include opportunities, so you can't send to them. Choose another audience.",
   AUDIENCE_SOURCE_NOT_FOUND: "That list or saved view no longer exists.",
   AUDIENCE_SOURCE_UNSUPPORTED: "This audience has a filter that can't be applied exactly, so it can't be used for email.",
   FIELD_NOT_PERMITTED: "This audience or its personalisation uses a field you can't see.",
@@ -144,6 +147,8 @@ export type AudienceValidation = {
 export async function validateAudienceFields(tx: Queryable, user: AudienceUser, source: AudienceSource, personalisation: { templateIds: readonly string[]; texts: readonly string[] }): Promise<AudienceValidation> {
   const tenantId = requireTenant(user);
   const resolved = await resolveSource(tx, tenantId, source).catch(fromSourceError);
+  // Opportunities need their own part of the role, and never the Leads part (owner decision, 27 Dec 2026).
+  if (resolved.module === "OPPORTUNITY" && !canUseModule(user as Parameters<typeof canUseModule>[0], "opportunities")) throw new AudienceServiceError("AUDIENCE_OPPORTUNITIES_NOT_OPEN");
   const personal = await personalisationFields(tx, tenantId, personalisation);
   const fields = audienceFieldRefs({ module: resolved.module, filters: resolved.filters, personalisation: personal });
   const refused = refusedFields(fields, fieldAccessFor(user));

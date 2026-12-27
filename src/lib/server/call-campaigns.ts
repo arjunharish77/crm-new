@@ -4,6 +4,7 @@ import { randomUUID } from "crypto";
 import { query, queryOne, execute, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
 import { createAuditLog } from "@/lib/server/crm";
+import { assertAudienceOpen } from "@/lib/server/campaign-audience-access";
 import { forEachJourneyAudienceBatch } from "@/lib/server/marketing-journeys";
 import { canOpenLinked } from "@/lib/server/open-links";
 import { getLeadForTenant } from "@/lib/repositories/leads-postgres";
@@ -11,6 +12,7 @@ import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgr
 import { checkTelephonyComplianceForCall } from "@/lib/server/telephony-webhook";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { reportsTo } from "@/lib/server/reporting-line";
+import { teamIdsOfUser } from "@/lib/server/team-lists";
 import { CALL_SQL } from "@/lib/server/reports/calls/definitions";
 
 type TenantUser = {
@@ -21,7 +23,7 @@ type TenantUser = {
   role?: { permissions?: any } | string | null;
 };
 
-const CAMPAIGN_COLUMNS = `id, name, description, module, "audienceType", "audienceConfig", "callScriptId", "dispositionGroupId", "assignedTeamId", "retryPolicy", "callbackPolicy", status, "dialledBy", "voiceBotId", "createdAt", "updatedAt"`;
+const CAMPAIGN_COLUMNS = `id, name, description, module, "audienceType", "audienceConfig", "callScriptId", "dispositionGroupId", "assignedTeamId", "retryPolicy", "callbackPolicy", status, "dialledBy", "voiceBotId", "createdBy", "createdAt", "updatedAt"`;
 
 export const CAMPAIGN_DIALLING_MESSAGES: Record<string, string> = {
   CAMPAIGN_DIALLER_LOCKED: "Pause the campaign to change who dials it.",
@@ -88,9 +90,8 @@ function isQueueSupervisor(user: TenantUser, team: { leadId?: string | null } | 
   return !!team?.leadId && team.leadId === user.id;
 }
 
-async function isTeamMember(user: TenantUser, teamId: string) {
-  const row = await queryOne<any>('select "teamId" from "User" where id::text = $1', [user.id]);
-  return row?.teamId != null && String(row.teamId) === String(teamId);
+async function isTeamMember(user: TenantUser, tenantId: string, teamId: string) {
+  return (await teamIdsOfUser(tenantId, user.id)).has(String(teamId));
 }
 
 export async function listCallCampaignsForTenant(user: TenantUser) {
@@ -129,12 +130,12 @@ export async function listMyCallCampaigns(user: TenantUser) {
      order by c.name`,
     [tenantId],
   );
-  const userTeam = await queryOne<any>('select "teamId" from "User" where id::text = $1', [user.id]);
+  const ownTeams = await teamIdsOfUser(tenantId, user.id);
   return campaigns
     .filter((campaign) =>
       !campaign.assignedTeamId ||
       isQueueSupervisor(user, { leadId: campaign.teamLeadId }) ||
-      (userTeam?.teamId != null && String(userTeam.teamId) === String(campaign.assignedTeamId)))
+      ownTeams.has(String(campaign.assignedTeamId)))
     .map(({ teamLeadId: _teamLeadId, ...campaign }) => campaign);
 }
 
@@ -154,6 +155,7 @@ export async function createCallCampaignForTenant(user: TenantUser, input: Recor
   if (!name) throw new Error("NAME_REQUIRED");
   const campaignModule = input.module === "OPPORTUNITY" ? "OPPORTUNITY" : "LEAD";
   const audienceType = ["MANUAL", "LEAD_LIST", "SAVED_VIEW"].includes(String(input.audienceType)) ? String(input.audienceType) : "MANUAL";
+  await assertAudienceOpen({ ...user, tenantId }, { ...((input.audienceConfig as Record<string, unknown> | null) ?? {}), type: audienceType });
   const dialling = await resolveDialling(tenantId, input, null, "DRAFT");
   const now = new Date().toISOString();
   const row = await queryOne<any>(
@@ -206,6 +208,7 @@ async function changedAudience(user: TenantUser, tenantId: string, existing: Cam
   };
   if (audienceKey(next) === audienceKey(existing)) return null;
   if ((next.audienceType === "LEAD_LIST" && !next.audienceConfig.leadListId) || (next.audienceType === "SAVED_VIEW" && !next.audienceConfig.savedViewId)) throw new Error("CAMPAIGN_AUDIENCE_REQUIRED");
+  await assertAudienceOpen({ ...user, tenantId }, { ...next.audienceConfig, type: next.audienceType });
 
   const members = await queryOne<{ people: number }>(`select count(*)::int as people from "CallCampaignMember" where "tenantId" = $1 and "campaignId" = $2`, [tenantId, existing.id]);
   const hasPeople = Number(members?.people ?? 0) > 0;
@@ -253,6 +256,10 @@ async function moveMembersToAudience(tenantId: string, campaignId: string, audie
   return { joined: await addMembers(tenantId, campaignId, audience.module, audience.recordIds, client), left };
 }
 
+// The view may also be the campaign author's own: a colleague can start the campaign or add its people.
+const assertAudienceStillOpen = (user: TenantUser, tenantId: string, campaign: CampaignAudience & { createdBy?: string | null }) =>
+  assertAudienceOpen({ ...user, tenantId }, { ...(campaign.audienceConfig ?? {}), type: campaign.audienceType }, [campaign.createdBy]);
+
 export async function updateCallCampaignForTenant(user: TenantUser, id: string, input: Record<string, unknown>) {
   await assertTenantModule(user, "TELEPHONY");
   const tenantId = requireTenantId(user);
@@ -266,6 +273,8 @@ export async function updateCallCampaignForTenant(user: TenantUser, id: string, 
   const nextStatus = "status" in input ? String(input.status) : existing.status;
   const dialling = await resolveDialling(tenantId, input, existing, nextStatus);
   const audience = await changedAudience(user, tenantId, existing, input);
+  // Starting it. A paused campaign only carries on with the people it already has.
+  if (!audience && existing.status === "DRAFT" && nextStatus === "ACTIVE") await assertAudienceStillOpen(user, tenantId, existing);
 
   const now = new Date().toISOString();
   const save = (client?: Queryable) => queryOne<any>(
@@ -326,6 +335,7 @@ export async function addAudienceToCallCampaign(user: TenantUser, campaignId: st
   if (!hasCallCampaignAdminAccess(user)) throw new Error("FORBIDDEN");
   const campaign = await queryOne<any>(`select ${CAMPAIGN_COLUMNS} from "CallCampaign" where "tenantId" = $1 and id = $2`, [tenantId, campaignId]);
   if (!campaign) throw new Error("CALL_CAMPAIGN_NOT_FOUND");
+  await assertAudienceStillOpen(user, tenantId, campaign);
 
   let requested = 0;
   let added = 0;
@@ -452,7 +462,7 @@ export async function getNextCampaignCallForAgent(user: TenantUser, campaignId: 
     // A role without the module gets the member, not the record (27 Dec 2026).
     const mayOpen = await canOpenLinked(user as any, claimed.leadId ? "LEAD" : "OPPORTUNITY", claimed.leadId ?? claimed.opportunityId);
     const record = !mayOpen ? null : claimed.leadId ? await getLeadForTenant(user, claimed.leadId) : await getOpportunityForTenant(user, claimed.opportunityId);
-    const phone = claimed.leadId ? record?.phone : record?.lead?.phone;
+    const phone = record?.phone;
     if (phone) {
       const compliance = await checkTelephonyComplianceForCall(tenantId, phone, {
         entityType: claimed.leadId ? "LEAD" : "OPPORTUNITY",
@@ -496,20 +506,21 @@ export function campaignMemberOutcomeAllowed(facts: { isAdmin: boolean; assigned
 export const CAMPAIGN_MEMBER_MESSAGES: Record<string, string> = {
   CALL_CAMPAIGN_MEMBER_NOT_FOUND: "This campaign call wasn't found.",
   CALL_CAMPAIGN_MEMBER_FORBIDDEN: "This campaign call is with someone else, so you can't log its outcome. Only they, their manager or an admin can.",
+  CALL_CAMPAIGN_MEMBER_OTHER_RECORD: "This campaign call is for a different lead or opportunity, so its outcome can't be saved here.",
 };
 
-async function mayTakeCampaignCalls(user: TenantUser, tenantId: string, assignedTeamId: string | null) {
+export async function mayTakeCampaignCalls(user: TenantUser, tenantId: string, assignedTeamId: string | null) {
   if (!assignedTeamId) return true;
   const team = await getTeamForTenant(tenantId, assignedTeamId);
-  return isQueueSupervisor(user, team) || (await isTeamMember(user, assignedTeamId));
+  return isQueueSupervisor(user, team) || (await isTeamMember(user, tenantId, assignedTeamId));
 }
 
 /** Throws CALL_CAMPAIGN_MEMBER_NOT_FOUND (also for another workspace's member) or CALL_CAMPAIGN_MEMBER_FORBIDDEN. */
 export async function assertCanLogCampaignMemberOutcome(user: TenantUser, memberId: string) {
   await assertTenantModule(user, "TELEPHONY");
   const tenantId = requireTenantId(user);
-  const member = await queryOne<{ id: string; campaignId: string; assignedTo: string | null; assignedTeamId: string | null }>(
-    `select m.id, m."campaignId", m."assignedTo", c."assignedTeamId"
+  const member = await queryOne<{ id: string; campaignId: string; assignedTo: string | null; assignedTeamId: string | null; leadId: string | null; opportunityId: string | null }>(
+    `select m.id, m."campaignId", m."assignedTo", c."assignedTeamId", m."leadId", m."opportunityId"
      from "CallCampaignMember" m join "CallCampaign" c on c."tenantId" = m."tenantId" and c.id = m."campaignId"
      where m."tenantId" = $1 and m.id = $2`,
     [tenantId, String(memberId)],

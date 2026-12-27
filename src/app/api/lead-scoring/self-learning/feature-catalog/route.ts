@@ -32,7 +32,7 @@ export async function PUT(request: Request) {
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return userMessage("Only workspace admins can change predictive scoring settings.", 403);
-    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Predictive Scoring module is disabled for this tenant");
+    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Predictive scoring is not enabled for this workspace");
     return serverError("Failed to update scoring feature catalog", error);
   }
 }
@@ -46,7 +46,7 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return userMessage("Only workspace admins can change predictive scoring settings.", 403);
-    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Predictive Scoring module is disabled for this tenant");
+    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Predictive scoring is not enabled for this workspace");
     return serverError("Failed to profile scoring feature catalog", error);
   }
 }

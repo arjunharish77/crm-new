@@ -5,6 +5,7 @@
  *   - "Calculate partner commission" records one EARNED row per deal and partner, however often the
  *     automation runs (the ledger is append-only, so this is enforced by a check, not an update);
  *   - a "wait" webhook to a refused address stops the run at that step and keeps the earlier step's change;
+ *   - a time set in a step ("Due at", "Resume at", a date-time field) is the workspace's time, not the server's;
  *   - "Award points" and "Evaluate badges" write points and a badge for the record's owner.
  * Temporary tenant, removed afterwards (the append-only ledgers are cleared with triggers skipped).
  * Run: tsx scripts/automation-step-handlers-smoke.ts
@@ -13,9 +14,14 @@ import { createRequire } from "module";
 import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
-import { processDueAutomationJobs, runAutomationsForEvent } from "../src/lib/repositories/automations-postgres";
+import { runWithTenantContext } from "../src/lib/db/tenant-context";
+import { processDueAutomationJobs, runAutomationsForEvent as runForEvent } from "../src/lib/repositories/automations-postgres";
 import { listStagesForType } from "../src/lib/repositories/stages-postgres";
 import { createOpportunityTypeConfigForTenant } from "../src/lib/server/admin-modules";
+
+// As in production, whatever this computer is set to: the server and its database sessions run in UTC.
+process.env.TZ = "UTC";
+process.env.PGOPTIONS = `${process.env.PGOPTIONS ?? ""} -c timezone=UTC`.trim();
 
 const require = createRequire(import.meta.url);
 const d = require("./db-utils.js");
@@ -27,6 +33,10 @@ async function main() {
   let checks = 0;
   const check = (value: unknown, label: string) => { assert.ok(value, label); checks++; };
   const tenantId = randomUUID();
+  // What a person's request does runs in that person's workspace, as the server does it, so the checks also
+  // hold with row security on. The worker's sweep has no workspace of its own and runs without one.
+  const asUser = <T>(user: any, work: () => Promise<T>) => runWithTenantContext({ tenantId, userId: user.id, roleId: null }, work);
+  const runAutomationsForEvent = (...args: Parameters<typeof runForEvent>) => asUser(args[0], () => runForEvent(...args));
   try {
     await q(`insert into "Tenant" (id, name, "updatedAt") values ($1, 'Step handlers smoke', now())`, [tenantId]);
     const roleId = randomUUID();
@@ -44,8 +54,8 @@ async function main() {
       await q(`insert into "ObjectDefinition" (id, "tenantId", name, label, "updatedAt") values ($1, $2, $3, $4, now())`, [randomUUID(), tenantId, name, label]);
     }
     const objectId = (name: string) => q(`select id from "ObjectDefinition" where "tenantId" = $1 and name = $2`, [tenantId, name]).then((r) => r.rows[0].id as string);
-    const type = await createOpportunityTypeConfigForTenant(admin, { name: "Smoke type" });
-    const stageId = (await listStagesForType(admin, type.id))[0].id;
+    const type = await asUser(admin, () => createOpportunityTypeConfigForTenant(admin, { name: "Smoke type" }));
+    const stageId = (await asUser(admin, () => listStagesForType(admin, type.id)))[0].id;
     const leadId = randomUUID();
     await q(`insert into "Lead" (id, "tenantId", "objectId", name, source, "createdBy", "updatedAt", tags) values ($1, $2, $3, 'Steps lead', 'Website', $4, now(), '{}')`, [leadId, tenantId, await objectId("lead"), adminId]);
     const opportunityId = randomUUID();
@@ -84,6 +94,21 @@ async function main() {
       check((await q(`select "ownerId" from "Lead" where id = $1`, [leadId])).rows[0].ownerId === repId, "the lead is assigned to the rule's target");
       check(/^Assigned to /.test(run.executionLog.steps.at(-1).result), "run history shows who got it");
       await q(`delete from "AutomationV2" where id = $1`, [distribute]);
+    }
+
+    // A step with nothing to do says so in the run history, and the run goes on.
+    {
+      const nothing = await automation("LEAD_CREATED", [
+        { type: "apply_task_playbook", label: "Playbook", playbookId: randomUUID(), taskPlaybookId: randomUUID() },
+        { type: "tag_lead", label: "Tag after", value: "AFTER_NOTHING" },
+      ]);
+      await runAutomationsForEvent(admin, "LEAD_CREATED", "LEAD", leadId, { id: leadId });
+      const run = await lastExecution(nothing);
+      const step = run.executionLog.steps.find((item: any) => item.node === "s0");
+      check(run.status === "COMPLETED", "a step with nothing to do doesn't fail the run");
+      check(step.status === "SKIPPED" && /playbook/i.test(step.result), "the run history says the playbook is gone");
+      check(((await q(`select tags from "Lead" where id = $1`, [leadId])).rows[0].tags as string[]).includes("AFTER_NOTHING"), "and the next step still runs");
+      await q(`delete from "AutomationV2" where id = $1`, [nothing]);
     }
 
     // Commission: once per deal and partner.
@@ -161,6 +186,32 @@ async function main() {
       check(tags.includes("BEFORE_LIST") && tags.includes("NESTED_RAN"), "the automation the add triggered ran after the commit and wrote the lead");
       await q(`delete from "AutomationV2" where id::text = any($1::text[])`, [[caseless, nested]]);
       await q(`delete from "LeadListMember" where "listId" = $1`, [listId]);
+    }
+
+    // Times set in a step are the workspace's own time, whatever zone the server runs in (production: UTC).
+    {
+      await q(`insert into "TenantConfig" (id, "tenantId", "featureFlags") values ($1, $2, '{"generalSettings":{"timezone":"Asia/Kolkata"}}') on conflict ("tenantId") do update set "featureFlags" = excluded."featureFlags"`, [randomUUID(), tenantId]);
+      const fieldId = randomUUID();
+      await q(`insert into "FieldDefinition" (id, "tenantId", "objectId", key, label, type, "isCustom", "isActive", "updatedAt") values ($1, $2, $3, 'visit_at', 'Visit at', 'DATETIME', true, true, now())`, [fieldId, tenantId, await objectId("lead")]);
+      const resumeDay = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
+      const timed = await automation("LEAD_CREATED", [
+        { type: "create_task", label: "Task", title: "Timed task", dueAt: "2027-01-05T10:00", reminderAt: "2027-01-05T09:30" },
+        { type: "update_lead", label: "Update", updates: [{ field: "visit_at", value: "2027-01-06T10:00" }] },
+        { type: "wait", label: "Wait", runAt: `${resumeDay}T10:00` },
+        { type: "tag_lead", label: "Tag", value: "LATER" },
+      ]);
+      await runAutomationsForEvent(admin, "LEAD_CREATED", "LEAD", leadId, { id: leadId });
+      const run = await lastExecution(timed);
+      check(run.status === "WAITING", `the timed automation waits (${run.status} ${run.error ?? ""})`);
+      const utc = (column: string) => `to_char(${column} at time zone 'UTC', 'YYYY-MM-DD HH24:MI')`;
+      const task = (await q(`select ${utc('"dueAt"')} due, ${utc('"reminderAt"')} reminder from "Task" where "tenantId" = $1 and title = 'Timed task'`, [tenantId])).rows[0];
+      check(task.due === "2027-01-05 04:30" && task.reminder === "2027-01-05 04:00", `a task due at 10:00 is due at 10:00 in India (${JSON.stringify(task)})`);
+      const visit = (await q(`select ${utc('"valueDate"')} at from "CustomFieldValue" where "tenantId" = $1 and "fieldDefinitionId" = $2`, [tenantId, fieldId])).rows[0];
+      check(visit?.at === "2027-01-06 04:30", `a date-time field set by a step is in the workspace's time (${visit?.at})`);
+      const resume = (await q(`select ${utc('"runAt"')} at from "AutomationQueue" where "automationId" = $1`, [timed])).rows[0];
+      check(resume?.at === `${resumeDay} 04:30`, `"Resume at" 10:00 resumes at 10:00 in India (${resume?.at})`);
+      await q(`delete from "AutomationQueue" where "automationId" = $1`, [timed]);
+      await q(`delete from "AutomationV2" where id = $1`, [timed]);
     }
 
     // Points and badges.

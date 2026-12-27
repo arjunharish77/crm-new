@@ -17,9 +17,14 @@ import { toServerQuery } from "@/components/views/smart-view-server-query";
 import { countOpportunityAudienceForTenant, listOpportunityAudienceIdsForTenant } from "@/lib/repositories/opportunities-postgres";
 import { getActingUserById } from "@/lib/server/acting-user";
 import { hideContactsInValue, isFieldHidden } from "@/lib/server/record-privacy";
+import { assertAudienceOpen, sameAudience } from "@/lib/server/campaign-audience-access";
 import { isSuppressed, isOptedOut } from "@/lib/server/communications";
 import { createUserNotification } from "@/lib/server/notifications";
 import { toldRecently } from "@/lib/server/told-recently";
+import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
+import { redactForLog } from "@/lib/log-redaction";
+import { openRecordIds, type LinkReader } from "@/lib/server/open-links";
+import { WHATSAPP_STEP } from "@/lib/whatsapp/automation-step";
 
 type TenantUser = {
   id: string;
@@ -49,7 +54,7 @@ export type JourneyInput = {
 
 const JOURNEY_COLUMNS = `id, "tenantId", "automationId", name, description, "targetModule", status, "audienceType",
   "audienceConfig", "continuousEnrollment", "scheduledAt", priority, "currentVersion", "createdBy", "createdAt", "updatedAt",
-  "enrollmentPending"`;
+  "enrollmentPending", "runsAs"`;
 
 // Only forward transitions are ever allowed automatically -- PAUSED can return to ACTIVE
 // (a deliberate exception, since pausing is meant to be reversible), but nothing skips
@@ -81,11 +86,12 @@ export async function getJourneyForTenant(user: TenantUser, id: string) {
 export async function createJourneyForTenant(user: TenantUser, input: JourneyInput) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   await assertModuleEnabled(user.tenantId, "JOURNEY_ORCHESTRATION", { isPlatformAdmin: user.isPlatformAdmin });
+  await assertAudienceOpen({ ...user, tenantId: user.tenantId }, { ...(input.audienceConfig ?? {}), type: input.audienceType ?? "LEAD_LIST", ...recordsOf(input.targetModule) });
   const automation = await createAutomationForTenant(user, {
     name: `[Journey] ${input.name}`,
     description: input.description ?? null,
     trigger: { type: "MANUAL" },
-    workflow: { nodes: [], edges: [] },
+    workflow: { config: { currentValues: true }, nodes: [], edges: [] },
     isActive: false,
   });
 
@@ -107,6 +113,9 @@ export async function createJourneyForTenant(user: TenantUser, input: JourneyInp
   return journey;
 }
 
+/** A journey's records, for the check of its audience: one for opportunities needs that part of the role, never Leads. */
+const recordsOf = (targetModule: JourneyModule) => (targetModule === "OPPORTUNITY" ? { module: "OPPORTUNITIES" } : {});
+
 const AUDIENCE_FIELDS = ["audienceType", "audienceConfig", "continuousEnrollment"] as const;
 
 export async function updateJourneyForTenant(user: TenantUser, id: string, input: Partial<JourneyInput>) {
@@ -121,6 +130,9 @@ export async function updateJourneyForTenant(user: TenantUser, id: string, input
   if (existing.status === "ACTIVE" && AUDIENCE_FIELDS.some((field) => input[field] !== undefined)) {
     throw new Error("MARKETING_JOURNEY_PAUSE_BEFORE_EDITING_AUDIENCE");
   }
+  // Only a newly chosen view or list: a journey that already goes to one can still be edited.
+  const audience = { ...(input.audienceConfig ?? existing.audienceConfig ?? {}), type: input.audienceType ?? existing.audienceType, ...recordsOf(existing.targetModule) };
+  if (!sameAudience(audience, { ...(existing.audienceConfig ?? {}), type: existing.audienceType, ...recordsOf(existing.targetModule) })) await assertAudienceOpen({ ...user, tenantId: user.tenantId }, audience);
 
   const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
   for (const key of ["name", "description", "audienceType", "audienceConfig", "continuousEnrollment", "scheduledAt", "priority"] as const) {
@@ -158,13 +170,18 @@ export async function transitionJourneyStatus(user: TenantUser, id: string, next
   // actually deactivate the automation.
   // Going ACTIVE (launch, or resume from PAUSED) switches the automation on: admins and Marketing
   // Journeys = Full only. Switching it off is always allowed.
-  if (nextStatus === "ACTIVE") assertCanLaunchJourneys(user);
+  if (nextStatus === "ACTIVE") {
+    assertCanLaunchJourneys(user);
+    await assertAudienceOpen({ ...user, tenantId: user.tenantId }, { ...(existing.audienceConfig ?? {}), type: existing.audienceType, ...recordsOf(existing.targetModule) }, [existing.createdBy, existing.runsAs]);
+  }
   await updateAutomationForTenant(user, existing.automationId, { isActive: nextStatus === "ACTIVE" || nextStatus === "PAUSED" }, { publishChecked: true });
 
   const now = new Date().toISOString();
   const data = await queryOne<any>(
-    `update "MarketingJourney" set status = $1, "updatedAt" = $2 where "tenantId" = $3 and id = $4 returning ${JOURNEY_COLUMNS}`,
-    [nextStatus, now, user.tenantId, id],
+    `update "MarketingJourney" set status = $1, "updatedAt" = $2, "runsAs" = case when $1 = 'ACTIVE' then $5 else "runsAs" end
+     where "tenantId" = $3 and id = $4 returning ${JOURNEY_COLUMNS}`,
+    // New people are added in the background as whoever switched it on last.
+    [nextStatus, now, user.tenantId, id, user.id],
   );
   if (!data) return null;
   await createAuditLog(user as any, "UPDATE", "MARKETING_JOURNEY", id, existing, data, { status: { before: existing.status, after: nextStatus } });
@@ -392,12 +409,129 @@ async function resolveJourneyEnrollmentCollision(
   return true;
 }
 
+// The journey's steps for these records, and its line in their history.
+async function startJourneySteps(user: TenantUser, journey: { id: string; automationId: string; targetModule: JourneyModule }, recordIds: string[]) {
+  await enrollRecordsInAutomation(user, journey.automationId, journey.targetModule, recordIds);
+  for (const recordId of recordIds) {
+    await recordAttributionTouch(user, { recordType: journey.targetModule, recordId, channel: "JOURNEY_ENROLLMENT", journeyId: journey.id, touchType: "TOUCH" });
+  }
+}
+
+// An enrolment ("e") of this workspace ($1) and journey ($2) whose steps never ran: no run of the
+// journey's automation, no step waiting, and no line in the record's history. All three, so nobody
+// whose history was tidied away or merged is taken for new and gets the messages a second time.
+const NEVER_STARTED_SQL = `e."tenantId" = $1 and e."journeyId" = $2 and e.status = 'ACTIVE'
+  and not exists (select 1 from "MarketingJourney" j join "AutomationExecution" x on x."tenantId" = e."tenantId" and x."automationId" = j."automationId" and x."entityType" = e."recordType" and x."entityId" = e."recordId" where j.id = e."journeyId")
+  and not exists (select 1 from "MarketingJourney" j join "AutomationQueue" q on q."tenantId" = e."tenantId" and q."automationId" = j."automationId" and q."entityType" = e."recordType" and q."entityId" = e."recordId" where j.id = e."journeyId")
+  and not exists (select 1 from "MarketingAttributionTouch" t where t."tenantId" = e."tenantId" and t."journeyId" = e."journeyId" and t."recordType" = e."recordType" and t."recordId" = e."recordId" and t.channel = 'JOURNEY_ENROLLMENT')`;
+// A run adds people a moment before it starts their steps; those aren't stuck.
+const SETTLED_SQL = `e."enrolledAt" < now() - interval '15 minutes'`;
+
+// People the journey took in without starting its steps: the background job did that to every
+// continuous journey until the fix of 27 Dec 2026. Only a person starts them (owner, 27 Dec 2026, "A").
+async function neverStartedByJourney(tenantId: string, journeyIds: string[]) {
+  const counts = new Map<string, number>();
+  for (const id of journeyIds) {
+    const row = await queryOne<{ count: number }>(`select count(*)::int as count from "MarketingJourneyEnrollment" e where ${NEVER_STARTED_SQL} and ${SETTLED_SQL}`, [tenantId, id]);
+    if (row?.count) counts.set(id, Number(row.count));
+  }
+  return counts;
+}
+
+/**
+ * Starts the steps for the people who are in the journey but never got any. The audience is read, and the
+ * steps run, as the person the journey runs as, not as whoever presses: somebody who sees only their own
+ * records would otherwise take everybody else for people who no longer match. Those who really don't match
+ * leave instead, and can join again later. "remaining" is what a run out of time leaves for the next press.
+ */
+export async function startNeverStartedEnrollments(user: TenantUser, journeyId: string, options: { timeBudgetMs?: number } = {}) {
+  if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
+  await assertModuleEnabled(user.tenantId, "JOURNEY_ORCHESTRATION", { isPlatformAdmin: user.isPlatformAdmin });
+  const journey = await getJourneyForTenant(user, journeyId);
+  if (!journey) throw new Error("MARKETING_JOURNEY_NOT_FOUND");
+  if (journey.status !== "ACTIVE") throw new Error("MARKETING_JOURNEY_NOT_ACTIVE");
+  const waiting = async (ids: string[]) => new Set((await query<{ recordId: string }>(
+    `select e."recordId" from "MarketingJourneyEnrollment" e where ${NEVER_STARTED_SQL} and ${SETTLED_SQL} and e."recordId" = any($3::text[])`,
+    [user.tenantId, journeyId, ids],
+  )).map((row) => row.recordId));
+
+  const startedAt = Date.now();
+  const actor = (await journeyActor(journey)) ?? user;
+  const audience = await journeyAudience(actor, journey.targetModule, journey.audienceType, journey.audienceConfig);
+  // Its list or view is gone: that says nothing about who matches, so nobody is taken out.
+  if (audience.kind === "none") throw new Error("MARKETING_JOURNEY_AUDIENCE_GONE");
+  const outOfTime = () => Date.now() - startedAt > (options.timeBudgetMs ?? 20_000);
+  let started = 0;
+  let afterId: string | null = null;
+  let complete = false;
+  while (true) {
+    const batch = await journeyAudienceBatch(actor, audience, afterId, ENROLL_BATCH);
+    const stuck = batch.ids.length ? [...await waiting(batch.ids)] : [];
+    let stopped = false;
+    for (let from = 0; from < stuck.length && !stopped; from += START_GROUP) {
+      // The new time claims them: a second press at the same moment finds nobody left.
+      const claimed = (await query<{ recordId: string }>(
+        `update "MarketingJourneyEnrollment" e set "enrolledAt" = now() where ${NEVER_STARTED_SQL} and ${SETTLED_SQL} and e."recordId" = any($3::text[]) returning e."recordId"`,
+        [user.tenantId, journeyId, stuck.slice(from, from + START_GROUP)],
+      )).map((row) => row.recordId);
+      if (claimed.length) {
+        try {
+          await startJourneySteps(actor, journey, claimed);
+        } catch (error) {
+          await execute(
+            `update "MarketingJourneyEnrollment" e set "enrolledAt" = now() - interval '1 hour' where ${NEVER_STARTED_SQL} and e."recordId" = any($3::text[])`,
+            [user.tenantId, journeyId, claimed],
+          );
+          throw error;
+        }
+        started += claimed.length;
+      }
+      stopped = from + START_GROUP < stuck.length && outOfTime();
+    }
+    if (stopped) break;
+    if (!batch.lastId) { complete = true; break; }
+    afterId = batch.lastId;
+    if (outOfTime()) break;
+  }
+  // The whole audience was read, so whoever is still waiting isn't in it.
+  const left = complete
+    ? await execute(`delete from "MarketingJourneyEnrollment" e where ${NEVER_STARTED_SQL} and ${SETTLED_SQL}`, [user.tenantId, journeyId])
+    : 0;
+  const remaining = complete ? 0 : (await neverStartedByJourney(user.tenantId, [journeyId])).get(journeyId) ?? 0;
+  await createAuditLog(user as any, "UPDATE", "MARKETING_JOURNEY", journeyId, null, null, { neverStarted: { started, left, remaining } });
+  return { started, left, remaining };
+}
+
 // Enrols the whole audience, a batch at a time (§8 #24). Records already enrolled are skipped in
 // bulk, so a repeat run only works on new ones. A run that reaches `timeBudgetMs` stops and is
-// marked pending; the worker finishes it as the same person (processDueJourneyEnrollmentRefresh).
+// marked pending with the last record it dealt with; the worker carries on from there as the same
+// person (processDueJourneyEnrollmentRefresh). Starting again from the first record each time, a
+// very large audience was never finished: reading past those already in took the whole run (BE-14).
 const ENROLL_BATCH = 200;
+// People are added and their steps started this many at a time: a workflow that waits for a slow web address
+// must not leave the rest of a batch in the journey without steps for long (SETTLED_SQL), and a worker that
+// stops half-way loses at most these.
+const START_GROUP = 10;
+const ENROLL_PAGE = 1000;
 
-export async function enrollAudienceIntoJourney(user: TenantUser, journeyId: string, options: { timeBudgetMs?: number } = {}) {
+// The place to carry on from, unless the journey was changed since: it may have another audience.
+const journeyVersion = (journey: { updatedAt?: unknown }) => new Date(journey.updatedAt as string).getTime();
+function enrollmentCursor(journey: any): string | null {
+  const pending = journey.enrollmentPending;
+  return pending && typeof pending.afterId === "string" && pending.journeyVersion === journeyVersion(journey) ? pending.afterId : null;
+}
+
+// Which of these are in another running journey for the same kind of record.
+async function recordsInOtherJourneys(user: TenantUser, journeyId: string, targetModule: JourneyModule, recordIds: string[]) {
+  if (!recordIds.length) return new Set<string>();
+  return new Set((await query<{ recordId: string }>(
+    `select distinct e."recordId" from "MarketingJourneyEnrollment" e join "MarketingJourney" j on j.id = e."journeyId"
+     where e."tenantId" = $1 and e."recordType" = $2 and e."recordId" = any($3::text[]) and e.status = 'ACTIVE' and e."journeyId" <> $4 and j.status = 'ACTIVE'`,
+    [user.tenantId, targetModule, recordIds, journeyId],
+  )).map((row) => row.recordId));
+}
+
+export async function enrollAudienceIntoJourney(user: TenantUser, journeyId: string, options: { timeBudgetMs?: number; resume?: boolean } = {}) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   await assertModuleEnabled(user.tenantId, "JOURNEY_ORCHESTRATION", { isPlatformAdmin: user.isPlatformAdmin });
   const journey = await getJourneyForTenant(user, journeyId);
@@ -410,66 +544,73 @@ export async function enrollAudienceIntoJourney(user: TenantUser, journeyId: str
   const journeyPriority = Number(journey.priority ?? 0);
   let enrolled = 0;
   let skipped = 0;
-  let afterId: string | null = null;
+  let afterId: string | null = options.resume ? enrollmentCursor(journey) : null;
   let complete = false;
-  while (true) {
-    const batch = await journeyAudienceBatch(user, audience, afterId, ENROLL_BATCH);
-    if (batch.ids.length) {
-      const existing = new Set((await query<{ recordId: string }>(
-        `select "recordId" from "MarketingJourneyEnrollment" where "tenantId" = $1 and "journeyId" = $2 and "recordType" = $3 and "recordId" = any($4::text[])`,
-        [user.tenantId, journeyId, journey.targetModule, batch.ids],
-      )).map((row) => row.recordId));
-      skipped += existing.size;
+  const outOfTime = () => Date.now() - startedAt > timeBudgetMs;
+  while (!complete) {
+    const page = await journeyAudienceBatch(user, audience, afterId, ENROLL_PAGE);
+    const existing = page.ids.length ? new Set((await query<{ recordId: string }>(
+      `select "recordId" from "MarketingJourneyEnrollment" where "tenantId" = $1 and "journeyId" = $2 and "recordType" = $3 and "recordId" = any($4::text[])`,
+      [user.tenantId, journeyId, journey.targetModule, page.ids],
+    )).map((row) => row.recordId)) : new Set<string>();
+    skipped += existing.size;
+    const fresh = page.ids.filter((id) => !existing.has(id));
 
+    let stopped = false;
+    for (let from = 0; from < fresh.length && !stopped; from += ENROLL_BATCH) {
+      const chunk = fresh.slice(from, from + ENROLL_BATCH);
+      const elsewhere = await recordsInOtherJourneys(user, journeyId, journey.targetModule, chunk);
       // The INSERT's own ON CONFLICT DO NOTHING is the real, atomic dedup gate -- the bulk
       // check above only saves work. Two concurrent callers (the continuous-enrollment worker
       // and a manual "Enroll Audience Now" click) could both pass it before either write
       // commits, then both call enrollRecordsInAutomation (which has no idempotency of its own
       // and runs real side effects like sending email) for the same records. Only records this
       // call actually wins the insert race for are passed on.
-      const now = new Date().toISOString();
-      const newIds: string[] = [];
-      for (const recordId of batch.ids) {
-        if (existing.has(recordId)) continue;
-        const canEnroll = await resolveJourneyEnrollmentCollision(user, journeyId, journeyPriority, journey.targetModule, recordId);
-        if (!canEnroll) { skipped += 1; continue; }
-        const inserted = await queryOne<{ id: string }>(
-          `insert into "MarketingJourneyEnrollment" (id, "tenantId", "journeyId", "recordType", "recordId", status, "enrolledAt")
-           values ($1, $2, $3, $4, $5, 'ACTIVE', $6)
-           on conflict ("journeyId", "recordType", "recordId") do nothing
-           returning id`,
-          [randomUUID(), user.tenantId, journeyId, journey.targetModule, recordId, now],
-        );
-        if (inserted) newIds.push(recordId);
-        else skipped += 1;
-      }
-      if (newIds.length) {
-        // At most ENROLL_BATCH (200) here; enrollRecordsInAutomation takes up to 500 at a time.
-        await enrollRecordsInAutomation(user, journey.automationId, journey.targetModule, newIds);
-        for (const recordId of newIds) {
-          await recordAttributionTouch(user, {
-            recordType: journey.targetModule,
-            recordId,
-            channel: "JOURNEY_ENROLLMENT",
-            journeyId,
-            touchType: "TOUCH",
-          });
+      for (let at = 0; at < chunk.length && !stopped; at += START_GROUP) {
+        const group = chunk.slice(at, at + START_GROUP);
+        const now = new Date().toISOString();
+        const newIds: string[] = [];
+        for (const recordId of group) {
+          if (elsewhere.has(recordId) && !(await resolveJourneyEnrollmentCollision(user, journeyId, journeyPriority, journey.targetModule, recordId))) { skipped += 1; continue; }
+          const inserted = await queryOne<{ id: string }>(
+            `insert into "MarketingJourneyEnrollment" (id, "tenantId", "journeyId", "recordType", "recordId", status, "enrolledAt")
+             values ($1, $2, $3, $4, $5, 'ACTIVE', $6)
+             on conflict ("journeyId", "recordType", "recordId") do nothing
+             returning id`,
+            [randomUUID(), user.tenantId, journeyId, journey.targetModule, recordId, now],
+          );
+          if (inserted) newIds.push(recordId);
+          else skipped += 1;
         }
-        enrolled += newIds.length;
+        if (newIds.length) {
+          try {
+            await startJourneySteps(user, journey, newIds);
+          } catch (error) {
+            // The steps couldn't start: whoever got none leaves again, so the next run takes them.
+            await execute(
+              `delete from "MarketingJourneyEnrollment" e where ${NEVER_STARTED_SQL} and e."recordId" = any($3::text[])`,
+              [user.tenantId, journeyId, newIds],
+            );
+            throw error;
+          }
+          enrolled += newIds.length;
+        }
+        afterId = group[group.length - 1];
+        stopped = from + at + START_GROUP < fresh.length && outOfTime();
       }
     }
-    if (!batch.lastId) {
-      complete = true;
-      break;
+    if (stopped) break;
+    if (!page.lastId) complete = true;
+    else {
+      afterId = page.lastId;
+      if (outOfTime()) break;
     }
-    afterId = batch.lastId;
-    if (Date.now() - startedAt > timeBudgetMs) break;
   }
 
-  // Not finished: the worker carries on as this person. Finished: nothing pending.
+  // Not finished: the worker carries on as this person, from this record. Finished: nothing pending.
   await execute(
     `update "MarketingJourney" set "enrollmentPending" = $3 where "tenantId" = $1 and id = $2`,
-    [user.tenantId, journeyId, complete ? null : { by: user.id, since: new Date().toISOString() }],
+    [user.tenantId, journeyId, complete ? null : { by: user.id, since: new Date().toISOString(), afterId, journeyVersion: journeyVersion(journey) }],
   );
   return { enrolled, skipped, complete };
 }
@@ -534,17 +675,19 @@ export async function recordAttributionTouch(
   );
 }
 
-export type MarketingTouch = { id: string; source: string | null; medium: string | null; campaign: string | null; channel: string; touchType: "TOUCH" | "CONVERSION"; journeyName: string | null; campaignName: string | null; occurredAt: string };
+export type MarketingTouch = { id: string; source: string | null; medium: string | null; campaign: string | null; channel: string; touchType: "TOUCH" | "CONVERSION"; journeyName: string | null; campaignName: string | null; formName?: string | null; first?: boolean; occurredAt: string };
 
 // The newest 50 forms, website visits, journeys and message clicks of a record. The caller checks that
 // the person can open it. Nothing for someone who can't see where leads come from.
 export async function listAttributionTouchesForRecord(user: TenantUser, recordType: JourneyModule, recordId: string) {
   if (!user.tenantId || isFieldHidden(user as any, "leads", "source")) return [];
   return query<MarketingTouch>(
-    `select t.id, t.source, t.medium, t.campaign, t.channel, t."touchType", j.name as "journeyName", c.name as "campaignName", t."occurredAt"
+    `select t.id, t.source, t.medium, t.campaign, t.channel, t."touchType", j.name as "journeyName", c.name as "campaignName", f.name as "formName", t."occurredAt",
+            not exists (select 1 from "MarketingAttributionTouch" o where o."tenantId" = t."tenantId" and o."recordType" = t."recordType" and o."recordId" = t."recordId" and (o."occurredAt", o.id) < (t."occurredAt", t.id)) as first
      from "MarketingAttributionTouch" t
      left join "MarketingJourney" j on j.id = t."journeyId" and j."tenantId" = t."tenantId"
      left join "MarketingCampaign" c on c.id = t."campaignId" and c."tenantId" = t."tenantId"
+     left join "Form" f on t.channel = 'FORM_SUBMISSION' and f.id::text = t.metadata ->> 'formId' and f."tenantId" = t."tenantId"
      where t."tenantId" = $1 and t."recordType" = $2 and t."recordId" = $3
      order by t."occurredAt" desc, t.id desc limit 50`,
     [user.tenantId, recordType, recordId],
@@ -934,17 +1077,25 @@ export async function simulateJourneyAudience(user: TenantUser, journeyId: strin
   if (!automation) throw new Error("MARKETING_JOURNEY_AUTOMATION_NOT_FOUND");
 
   const sampleSize = Math.min(Math.max(1, Number(options.sampleSize ?? 20)), 100);
-  const { total, recordIds } = await resolveJourneyAudienceRecordIds(
+  const { total, recordIds: sample } = await resolveJourneyAudienceRecordIds(
     user,
     journey.targetModule,
     journey.audienceType,
     journey.audienceConfig,
     sampleSize
   );
+  // Ids typed into the journey, or a colleague's list, can be records this person can't open: they count, and nothing is told about them.
+  const open = await openRecordIds(user as LinkReader, journey.targetModule === "OPPORTUNITY" ? "OPPORTUNITY" : "LEAD", sample);
+  const recordIds = sample.filter((id) => open.has(id));
 
   const workflow = (automation.workflow ?? {}) as { nodes?: any[] };
-  const sendNodes = (Array.isArray(workflow.nodes) ? workflow.nodes : []).filter((node: any) => (node?.data?.type ?? node?.type) === "send_email");
-  const channelsUsed = [...new Set(sendNodes.map((node: any) => String((node.data ?? node).channel ?? "EMAIL").toUpperCase()))];
+  const nodes = Array.isArray(workflow.nodes) ? workflow.nodes : [];
+  const stepType = (node: any) => node?.data?.type ?? node?.type;
+  const sendNodes = nodes.filter((node: any) => stepType(node) === "send_email");
+  const channelsUsed = [...new Set([
+    ...sendNodes.map((node: any) => String((node.data ?? node).channel ?? "EMAIL").toUpperCase()),
+    ...(nodes.some((node: any) => stepType(node) === WHATSAPP_STEP) ? ["WHATSAPP"] : []),
+  ])];
   const templateText = sendNodes
     .map((node: any) => `${(node.data ?? node).subject ?? ""}\n${(node.data ?? node).message ?? (node.data ?? node).body ?? ""}`)
     .join("\n");
@@ -964,14 +1115,20 @@ export async function simulateJourneyAudience(user: TenantUser, journeyId: strin
     const record = await loadAutomationTestRecord(user, journey.targetModule, recordId);
     const log = await executeAutomationWorkflow(user, automation, journey.targetModule, recordId, record, "TEST");
 
+    // An opportunity's phone and email are its lead's, read live whether or not this person can open the lead (owner decision, 27 Dec 2026).
+    const leadId = (record as any).leadId;
+    const person: any = journey.targetModule !== "OPPORTUNITY" ? record : leadId
+      ? await queryOne<any>(`select email, phone, "doNotEmail", "doNotSms", "doNotWhatsapp" from "Lead" where "tenantId" = $1 and id = $2`, [user.tenantId, leadId])
+      : null;
     const blocked: Array<{ channel: string; reason: string }> = [];
     for (const channel of channelsUsed) {
-      const recipient = channel === "EMAIL" ? String((record as any).email ?? "") : String((record as any).phone ?? "");
+      const recipient = String((channel === "EMAIL" ? person?.email : person?.phone) ?? "");
       if (!recipient) {
         blocked.push({ channel, reason: "NO_RECIPIENT" });
         continue;
       }
-      if (await isSuppressed(user.tenantId, channel as any, recipient)) blocked.push({ channel, reason: "SUPPRESSED" });
+      if (person[channel === "EMAIL" ? "doNotEmail" : channel === "WHATSAPP" ? "doNotWhatsapp" : "doNotSms"] === true) blocked.push({ channel, reason: "DO_NOT_CONTACT" });
+      else if (await isSuppressed(user.tenantId, channel as any, recipient)) blocked.push({ channel, reason: "SUPPRESSED" });
       else if (await isOptedOut(user.tenantId, channel as any, journey.targetModule, recordId)) blocked.push({ channel, reason: "OPTED_OUT" });
     }
     if (blocked.length) blockedCount += 1;
@@ -998,6 +1155,7 @@ export async function simulateJourneyAudience(user: TenantUser, journeyId: strin
     journeyId,
     audienceTotal: total,
     sampled: recordIds.length,
+    notOpen: sample.length - recordIds.length,
     channelsUsed,
     summary: { blocked: blockedCount, overlapping: overlapCount },
     results,
@@ -1060,6 +1218,7 @@ export async function getJourneyHealthForTenant(user: TenantUser, journeyId: str
     enrollment: { byStatus: Object.fromEntries(enrollmentCounts.map((row) => [row.status, Number(row.count)])) },
     automationQueue: { pending: Number(queueStats?.pending ?? 0), stuck, failed: failedJobs },
     delivery: { sent: Number(outboxStats?.sent ?? 0), failed: failedSends, suppressed: Number(outboxStats?.suppressed ?? 0) },
+    neverStarted: (await neverStartedByJourney(user.tenantId, [journeyId])).get(journeyId) ?? 0,
   };
 }
 
@@ -1146,8 +1305,9 @@ export async function alertDegradedJourneys(limit = 200) {
 
 // WP07 (F04): BACKGROUND_JOB, disposition B -- worker-invoked recurring job, discovers active
 // continuous-enrollment journeys across every tenant at once.
-// Continuous journeys refresh their enrolment; an "Enroll audience now" that ran out of time
-// (enrollmentPending) is finished as the person who started it.
+// Continuous journeys refresh their enrolment as the person who switched them on last (before 0216:
+// who made them); an "Enroll audience now" that ran out of time (enrollmentPending) is finished as
+// the person who started it. Never as a made-up user: the rows this writes must name a real one.
 export async function processDueJourneyEnrollmentRefresh() {
   const journeys = await queryAsSystem<any>(
     `select ${JOURNEY_COLUMNS} from "MarketingJourney" where status = 'ACTIVE' and ("continuousEnrollment" = true or "enrollmentPending" is not null)
@@ -1155,11 +1315,50 @@ export async function processDueJourneyEnrollmentRefresh() {
     [],
   );
   let processed = 0;
+  let failed = 0;
   for (const journey of journeys) {
-    const pendingBy = journey.enrollmentPending?.by ? await getActingUserById(String(journey.enrollmentPending.by)) : null;
-    const actor = pendingBy && pendingBy.tenantId === journey.tenantId ? (pendingBy as TenantUser) : { id: "journey-worker", tenantId: journey.tenantId };
-    await enrollAudienceIntoJourney(actor, journey.id, { timeBudgetMs: 45_000 }).catch(() => undefined);
-    processed += 1;
+    try {
+      const actor = await journeyActor(journey);
+      if (!actor) {
+        await tellJourneyStopped(journey, "The person who switched it on no longer has an active account. Pause the journey and activate it again, and it goes on in your name.");
+        continue;
+      }
+      await runWithTenantContext({ tenantId: journey.tenantId, userId: actor.id, roleId: null }, () => enrollAudienceIntoJourney(actor, journey.id, { timeBudgetMs: 45_000, resume: true }));
+      processed += 1;
+    } catch (error) {
+      failed += 1;
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", msg: "JOURNEY_ENROLLMENT_FAILED", tenantId: journey.tenantId, journeyId: journey.id, error: redactForLog(message) }));
+      await tellJourneyStopped(journey, "Its steps couldn't be started. It is tried again every minute; open the journey's workflow and its audience to see what is wrong.").catch(() => undefined);
+    }
   }
-  return { processed };
+  return { processed, failed };
+}
+
+async function journeyActor(journey: any): Promise<TenantUser | null> {
+  for (const id of [journey.enrollmentPending?.by, journey.runsAs, journey.createdBy]) {
+    const person: any = id ? await getActingUserById(String(id)) : null;
+    if (person && person.tenantId === journey.tenantId && !person.deletedAt && (person.status ?? "ACTIVE") === "ACTIVE") return person;
+  }
+  return null;
+}
+
+// Once a week per journey, to its maker when they are still here and otherwise to the admins.
+async function tellJourneyStopped(journey: any, why: string) {
+  await runWithTenantContext({ tenantId: journey.tenantId, userId: null, roleId: null }, async () => {
+    const people = await query<{ id: string }>(
+      `select u.id from "User" u left join "Role" r on r.id = u."roleId"
+       where u."tenantId" = $1 and u."deletedAt" is null and coalesce(u.status, 'ACTIVE') = 'ACTIVE' and (u.id = $2 or ${TENANT_ADMIN_ROLE_SQL}) limit 50`,
+      [journey.tenantId, journey.createdBy],
+    );
+    const maker = people.filter((person) => person.id === journey.createdBy);
+    for (const { id } of maker.length ? maker : people) {
+      if (await toldRecently({ userId: id, type: "JOURNEY_NOT_ADDING", key: "entityId", id: journey.id, hours: 7 * 24 })) continue;
+      await createUserNotification({
+        tenantId: journey.tenantId, userId: id, category: "MARKETING", title: "A journey isn't adding new people",
+        message: `The journey "${journey.name}" can't add new people. ${why}`,
+        data: { event: "JOURNEY_NOT_ADDING", entityType: "MARKETING_JOURNEY", entityId: journey.id },
+      });
+    }
+  });
 }

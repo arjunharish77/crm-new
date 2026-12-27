@@ -4,7 +4,7 @@ summary: Read the case, write comments, add files, hand it over and close it whe
 for: Everyone who can open Cases
 order: 30
 screens: /dashboard/cases/[id]
-keywords: case page, reply, comment, internal note, macro, reassign, close case, resolve, attachment, sla, pause
+keywords: case page, reply, answer by email, comment, internal note, macro, reassign, close case, resolve, attachment, sla, pause
 related: service/cases, service/knowledge-base, messages/send-email
 module: Service desk
 ---
@@ -25,9 +25,18 @@ Open a case to see the whole question in one place: who asked, what was done and
 2. For a note to your colleagues, leave **Internal note** ticked and press **Save note**.
 3. For an answer you gave the student, for example on the phone, take the tick away and press **Save without sending**.
 
-> Important: a comment you type is saved on the case. It isn't sent to the student. To send your answer, [write an email](messages/send-email) from the lead page.
+## Answer by email
 
-Above each answer you read what happened to it: **Saved, not sent**, or **Sent** when a macro or an automation sent a message.
+1. Type your answer in the comment box and take the tick away from **Internal note**.
+2. Press **Email this answer**. The email window opens with your text and the subject of the case.
+   ![Email this answer](service-case-email)
+3. Read it once more and press **Send**.
+
+The answer goes to the lead of the case and is kept as a comment. When the student writes back, their email joins the same case.
+
+> Important: **Save without sending** only saves your text on the case. The student doesn't get it.
+
+Above each answer you read what happened to it, such as **Email sent to the lead** or **Saved, not sent**.
 
 If your workspace has ready-made replies, choose one under **Apply a macro…** and press **Apply**. Some of these do send a message.
 
@@ -45,6 +54,10 @@ Press **Add file** under **Attachments**. A file can be up to 25 MB.
 You may lose sight of the case after this. The window warns you.
 
 ## Common questions
+
+### Why can't I email my answer?
+
+Move your mouse over the button to read why. The lead may have no email address, or may not want emails. Or the question came from another address than the lead's. The button only shows when the case belongs to a lead you can open.
 
 ### What do First response and Resolution mean?
 

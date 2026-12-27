@@ -44,7 +44,7 @@ async function everyPage(read: (page: number) => Promise<any[]>): Promise<any[]>
 async function namesOf(tenantId: string, table: "CaseStatus" | "CasePriority" | "CaseType" | "CaseQueue" | "User", ids: unknown[]) {
   const wanted = [...new Set(ids.filter(Boolean).map(String))];
   if (!wanted.length) return new Map<string, string>();
-  const name = table === "User" ? "coalesce(nullif(btrim(name), ''), email)" : "name";
+  const name = table === "User" ? "coalesce(nullif(btrim(name), ''), 'No name')" : "name";
   const rows = await query<{ id: string; name: string }>(`select id::text as id, ${name} as name from "${table}" where "tenantId" = $1 and id::text = any($2::text[])`, [tenantId, wanted]);
   return new Map(rows.map((row) => [row.id, row.name]));
 }
@@ -78,7 +78,8 @@ const TABLES: Record<TableExportKey, Table> = {
     allowed: async (user) => (await import("@/lib/application-access")).canUseApplications(user as any, "read"),
     async rows(user, params, chosen) {
       const { listApplications } = await import("@/lib/repositories/applications-postgres");
-      const rows = onlyChosen(await everyPage(async (page) => (await listApplications(user, params.get("search") ?? "", page, { leadId: params.get("leadId"), opportunityId: params.get("opportunityId"), limit: PAGE })).data), chosen);
+      const filters = (await import("@/lib/application-list")).applicationListFilters(params, user.id);
+      const rows = onlyChosen(await everyPage(async (page) => (await listApplications(user, params.get("search") ?? "", page, { ...filters, limit: PAGE })).data), chosen);
       return rows.map((row) => ({
         Application: row.applicationNumber, Applicant: row.applicantName ?? null, University: row.universityName, Program: row.programName, Course: row.courseName ?? null, Intake: row.intakeName ?? null,
         Stage: row.stageName, Owner: row.ownerName ?? null, Opportunity: row.opportunityTitle ?? null, Created: row.createdAt,

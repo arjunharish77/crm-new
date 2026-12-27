@@ -1,7 +1,7 @@
 import { randomUUID, timingSafeEqual } from "crypto";
 import { asUuidOrNull } from "@/lib/server/uuid";
 import { queryOne, queryOneAsSystem } from "@/lib/db/query";
-import { runWithTenantContext } from "@/lib/db/tenant-context";
+import { runInWorkspace, runWithTenantContext } from "@/lib/db/tenant-context";
 import { phoneKey } from "@/lib/phone";
 import type { CountryCode } from "@/lib/phone-formats";
 import {
@@ -351,7 +351,7 @@ export async function authorizeSecretTelephonyUrl(settingId: string, token: stri
   if (!expected || !tokensMatch(expected, String(token ?? ""))) return { ok: false, reason: "INVALID_TOKEN" };
   if (!setting.isActive) return { ok: false, reason: "INACTIVE" };
   if (telephonyProviderKind(setting.config?.provider) !== "custom") return { ok: false, reason: "WRONG_PROVIDER" };
-  if (!(await isModuleEnabledForTenant(setting.tenantId, "TELEPHONY"))) return { ok: false, reason: "MODULE_OFF" };
+  if (!(await runInWorkspace(setting.tenantId, () => isModuleEnabledForTenant(setting.tenantId, "TELEPHONY")))) return { ok: false, reason: "MODULE_OFF" };
   const limit = await checkRateLimit({ key: `${rateKey}:${setting.id}`, limit: 600, windowSeconds: 60 });
   if (!limit.allowed) return { ok: false, reason: "RATE_LIMITED" };
   return { ok: true, setting };

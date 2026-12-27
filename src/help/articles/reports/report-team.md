@@ -1,11 +1,11 @@
 ---
 title: Team reports
-summary: What each person did, who waits too long, which leads are missed, and how tasks and points go.
+summary: What each person did, who reached their target, who waits too long, which leads are missed, and how tasks and points go.
 for: Counsellors and managers
 order: 40
 screens: /dashboard/reports/standard/[key]
-keywords: counsellor report, daily report, performance, missed leads, callbacks, first response, overdue tasks, reassign, fairness, points report, suggested actions
-related: reports/read-report, reports/report-calls, my-work/tasks, settings/call-outcomes
+keywords: targets report, target achievement, counsellor report, daily report, performance, missed leads, callbacks, first response, overdue tasks, reassign, fairness, points report, suggested actions
+related: rewards/targets, reports/read-report, reports/report-calls, my-work/tasks, settings/call-outcomes
 ---
 These reports show how the work goes, person by person. A counsellor sees their own row. A manager sees their team.
 
@@ -52,6 +52,10 @@ Press a number to get the list, and give those leads out again.
 ### Rep performance
 
 **Who brings in what?** One row for each person: **Leads**, **Opportunities**, **Won**, **Won value**, **Activities**, **Calls**, **Dispositions** and **Average first response**.
+
+### Targets
+
+**Who reached their target?** One row for each target, person and period, with **Result**, **Target** and the share reached. It has past weeks and months too. Press a result to see the records behind it. See [See your targets](rewards/targets).
 
 ### First response
 

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { workspaceDateTimeInputToIso } from "@/lib/date-format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,15 +14,17 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { CalendarClock, CheckCircle2, ExternalLink, ListPlus, ListTodo, Mail, MoreHorizontal, Phone, UserCog, Workflow } from "lucide-react";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { WhatsAppMenuItem } from "@/components/leads/whatsapp-menu-item";
 import { useClickToCall } from "@/hooks/use-click-to-call";
 import { useModuleAccess } from "@/hooks/use-module-access";
+import { useStageMove } from "@/components/opportunities/stage-move-dialog";
 import { CreateTaskDialog } from "@/components/tasks/create-task-dialog";
 import { SmartViewModule } from "@/types/smart-views";
 
 type UserOption = { id: string; name?: string | null; email?: string | null };
 type LeadListOption = { id: string; name: string };
 type ActivityTypeOption = { id: string; name: string };
-type StageOption = { id: string; label?: string | null; name?: string | null };
+type StageOption = { id: string; label?: string | null; name?: string | null; isClosed?: boolean; isWon?: boolean; rules?: { required: string[] } | null };
 
 type ActionKey =
     | "create_task"
@@ -66,14 +69,20 @@ export function viewRecordLabel(record: any): string {
     return String(record?.name || record?.title || record?.subject || record?.applicationNumber || [record?.firstName, record?.lastName].filter(Boolean).join(" ") || record?.email || "this record");
 }
 
-/** Whom "Call" rings for a row: the lead itself, or the lead an opportunity, activity or task belongs to. Null without a number that can be called. */
-export function viewRowCallTarget(module: SmartViewModule, record: any): { phone: string | null; leadId: string; opportunityId: string | null; label: string } | null {
+/** Whom "Call" rings for a row: the lead or opportunity itself, or the one an activity or task belongs to. Null without a number that can be called. */
+export function viewRowCallTarget(module: SmartViewModule, record: any): { phone: string | null; leadId?: string; opportunityId: string | null; label: string } | null {
+    // An opportunity has its own number, also where its lead is closed to this person (owner, 27 Dec 2026).
+    if (module === "OPPORTUNITIES") {
+        if (!record?.id || record.phoneReviewReason || (!record.phone && !record.phoneHidden)) return null;
+        return { phone: record.phone || null, ...(record.lead?.id ? { leadId: record.lead.id } : {}), opportunityId: record.id, label: record.leadName || viewRecordLabel(record.lead ?? record) };
+    }
+    if (!record?.lead && record?.opportunity?.canBeCalled) return { phone: null, opportunityId: record.opportunity.id, label: record.leadName || viewRecordLabel(record.opportunity) };
     const lead = module === "LEADS" ? record : record?.lead;
     const leadId = module === "LEADS" ? record?.id : record?.lead?.id ?? record?.leadId;
     // A number this person may not see is dialled by the server, from the record.
     // Activities and tasks only say whether there is one (canBeCalled).
     if (!lead || !leadId || lead.phoneReviewReason || (!lead.phone && !lead.phoneHidden && !lead.canBeCalled)) return null;
-    return { phone: lead.phone || null, leadId, opportunityId: module === "OPPORTUNITIES" ? record.id : record.opportunityId ?? null, label: viewRecordLabel(lead) };
+    return { phone: lead.phone || null, leadId, opportunityId: record.opportunityId ?? null, label: viewRecordLabel(lead) };
 }
 
 export function ViewRowActionsMenu({
@@ -105,6 +114,7 @@ export function ViewRowActionsMenu({
     const [reassignPreviewLoading, setReassignPreviewLoading] = useState(false);
     const [listId, setListId] = useState("");
     const [stageId, setStageId] = useState("");
+    const [stageMoveDialog, askStageMove] = useStageMove();
     const [dueAtInput, setDueAtInput] = useState("");
     const [messageSubject, setMessageSubject] = useState("");
     const [messageBody, setMessageBody] = useState("");
@@ -118,10 +128,11 @@ export function ViewRowActionsMenu({
     const has = (action: ActionKey) => quickActions.includes(action);
     const close = () => setActiveAction(null);
 
-    const run = async (fn: () => Promise<void>) => {
+    // `false`: nothing was done, the window stays.
+    const run = async (fn: () => Promise<void | false>) => {
         setSubmitting(true);
         try {
-            await fn();
+            if ((await fn()) === false) return;
             onDone();
             close();
         } catch (error: any) {
@@ -160,7 +171,7 @@ export function ViewRowActionsMenu({
             ? record.opportunityId ? `/dashboard/opportunities/${record.opportunityId}` : record.leadId ? `/dashboard/leads/${record.leadId}` : null
             : null;
 
-    const recipientEmail = module === "LEADS" ? record.email : record.lead?.email;
+    const recipientEmail = module === "LEADS" || module === "OPPORTUNITIES" ? record.email : record.lead?.email;
     const hasItems = !!detailRoute || !!relatedRoute || !!callTarget || quickActions.some((action) => WORKING_ROW_ACTIONS.has(action));
     const opportunityStages = module === "OPPORTUNITIES" ? stagesByOpportunityTypeId.get(record.opportunityTypeId) ?? [] : [];
 
@@ -169,6 +180,7 @@ export function ViewRowActionsMenu({
 
     return (
         <>
+            {stageMoveDialog}
             <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                     <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${viewRecordLabel(record)}`}>
@@ -190,6 +202,7 @@ export function ViewRowActionsMenu({
                             Call
                         </DropdownMenuItem>
                     )}
+                    {module === "LEADS" ? <WhatsAppMenuItem lead={record} /> : module === "OPPORTUNITIES" && record.leadId ? <WhatsAppMenuItem lead={{ ...record, id: record.leadId }} opportunityId={record.id} /> : null}
                     {has("create_task") && (
                         <DropdownMenuItem onSelect={() => setActiveAction("create_task")}>
                             <ListTodo className="size-4" />
@@ -276,7 +289,7 @@ export function ViewRowActionsMenu({
                     open
                     onClose={close}
                     onCreated={onDone}
-                    recordName={module === "ACTIVITIES" ? record.opportunity?.title || record.lead?.name : viewRecordLabel(record)}
+                    recordName={module === "ACTIVITIES" ? record.opportunity?.title || record.lead?.name || record.leadName : viewRecordLabel(record)}
                     leadId={module === "LEADS" ? record.id : record.leadId || null}
                     opportunityId={module === "OPPORTUNITIES" ? record.id : record.opportunityId || null}
                     activityId={module === "ACTIVITIES" ? record.id : null}
@@ -477,7 +490,11 @@ export function ViewRowActionsMenu({
                         <Button
                             disabled={submitting || !stageId}
                             onClick={() => run(async () => {
-                                await apiFetch(`/opportunities/${record.id}`, { method: "PATCH", body: JSON.stringify({ stageId }) });
+                                const stage = opportunityStages.find((item) => item.id === stageId)!;
+                                const answer = await askStageMove(record, stage);
+                                // Cancelled: back to choosing a stage.
+                                if (answer === null) return false;
+                                if (answer === "plain") await apiFetch(`/opportunities/${record.id}`, { method: "PATCH", body: JSON.stringify({ stageId }) });
                                 toast.success("Stage updated");
                             })}
                         >
@@ -498,7 +515,7 @@ export function ViewRowActionsMenu({
                         <Button
                             disabled={submitting || !dueAtInput}
                             onClick={() => run(async () => {
-                                await apiFetch(`/tasks/${record.id}`, { method: "PATCH", body: JSON.stringify({ dueAt: new Date(dueAtInput).toISOString() }) });
+                                await apiFetch(`/tasks/${record.id}`, { method: "PATCH", body: JSON.stringify({ dueAt: workspaceDateTimeInputToIso(dueAtInput) }) });
                                 toast.success("Task rescheduled");
                             })}
                         >

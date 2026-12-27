@@ -58,7 +58,7 @@ type Redemption = {
 };
 
 type PointsReview = { id: string; ruleName: string; points: number; status: "PENDING" | "REJECTED"; note: string | null; createdAt: string };
-type PointsData = { ledger: LedgerEntry[]; balance: number; earned?: number; level?: LevelProgress | null; reviews?: PointsReview[] };
+type PointsData = { ledger: LedgerEntry[]; balance: number; /** What can be spent now, and what waits for a target's week or month to close. */ redeemable?: number; waiting?: number; earned?: number; level?: LevelProgress | null; reviews?: PointsReview[] };
 const NO_POINTS: PointsData = { ledger: [], balance: 0 };
 
 const REDEMPTION_STATUS: Record<Redemption["status"], { label: string; tone: "warning" | "success" | "danger" }> = {
@@ -70,6 +70,8 @@ const LEDGER_LABEL: Record<string, string> = {
     REDEEMED: "Reward redeemed",
     REDEMPTION_FAILED_REFUND: "Refund for a declined reward",
     MANUAL_ADJUSTMENT: "Adjusted by an admin",
+    TARGET_REACHED: "Target reached",
+    TARGET_TAKEN_BACK: "Taken back: a target's number dropped",
     EARNED: "Points earned",
 };
 const REWARD_TYPE_LABEL: Record<RewardCatalogItem["rewardType"], string> = {
@@ -84,6 +86,8 @@ export default function MyPointsPage() {
     const gamificationEnabled = useFeature("gamificationEnabled");
     const [ledger, setLedger] = useState<LedgerEntry[]>([]);
     const [balance, setBalance] = useState(0);
+    const [redeemable, setRedeemable] = useState(0);
+    const [waiting, setWaiting] = useState(0);
     const [earned, setEarned] = useState(0);
     const [level, setLevel] = useState<LevelProgress | null>(null);
     const [reviews, setReviews] = useState<PointsReview[]>([]);
@@ -108,6 +112,8 @@ export default function MyPointsPage() {
             .then(([pointsData, badgesData, settingsData, redemptionsData]) => {
                 setLedger(pointsData.ledger ?? []);
                 setBalance(pointsData.balance ?? 0);
+                setRedeemable(pointsData.redeemable ?? pointsData.balance ?? 0);
+                setWaiting(pointsData.waiting ?? 0);
                 setEarned(pointsData.earned ?? 0);
                 setLevel(pointsData.level ?? null);
                 setReviews(pointsData.reviews ?? []);
@@ -179,6 +185,7 @@ export default function MyPointsPage() {
                         <div className="min-w-0">
                             <p className="text-sm text-muted-foreground">Your balance</p>
                             <p className="mt-1 text-2xl font-semibold tabular-nums">{balance.toLocaleString()} <span className="text-base font-normal text-muted-foreground">points</span></p>
+                            {waiting > 0 ? <p className="mt-1 text-xs text-muted-foreground">{redeemable.toLocaleString()} can be redeemed now. {waiting.toLocaleString()} from targets can be redeemed once their week or month has closed.</p> : null}
                         </div>
                         {level ? <LevelCard level={level} earned={earned} /> : null}
                     </div>
@@ -216,7 +223,7 @@ export default function MyPointsPage() {
                                 {rewards.map((reward, index) => {
                                     const catalogItemKey = reward.key || `${reward.rewardType}:${reward.name}:${index}`;
                                     const cost = Number(reward.pointsCost ?? 0);
-                                    const canRedeem = balance >= cost;
+                                    const canRedeem = redeemable >= cost;
                                     return (
                                         <div key={catalogItemKey} className="flex flex-col rounded-xl border bg-card p-4">
                                             <div className="flex items-start justify-between gap-3">
@@ -237,7 +244,7 @@ export default function MyPointsPage() {
                                                     isLoading={redeemingKey === catalogItemKey}
                                                     onClick={() => handleRedeem(reward, index)}
                                                 >
-                                                    {canRedeem ? "Redeem" : `${(cost - balance).toLocaleString()} more points needed`}
+                                                    {canRedeem ? "Redeem" : balance >= cost ? "Waiting for a target to close" : `${(cost - balance).toLocaleString()} more points needed`}
                                                 </Button>
                                             </div>
                                         </div>

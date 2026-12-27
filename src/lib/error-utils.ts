@@ -8,6 +8,23 @@ export interface ApiError {
     statusText?: string;
 }
 
+const TECHNICAL = /_|--|[a-z][A-Z]|\b(?:undefined|null|NaN|Error|Exception|SQL|JSON|jwt|query|column|relation|constraint)\b/;
+// Words of whoever calls our API, or of a checking library: only looked at in text without a full stop.
+const FOR_PROGRAMS = /\b(?:tenant|payload|ids|array|items array|Idempotency-Key|cron|signature|timestamp|request body|Body must|not accessible|expected|received|unexpected|Invalid input|token)\b/i;
+
+/**
+ * A refusal written for the person reading it, ready to show: whole sentences, no codes or field names.
+ * Our routes mostly end those with a full stop ("Pause the campaign to change who dials it."); one without
+ * ("This download link has expired") gets its full stop here. Null for technical text ("queueId is
+ * required", CASE_NOT_FOUND, what the database or a parser says).
+ */
+export function plainSentence(message: string): string | null {
+    if (message.length > 400 || !/^["“\p{Lu}\d]/u.test(message) || TECHNICAL.test(message)) return null;
+    const words = message.split(/\s+/).length;
+    if (/[.!?]$/.test(message)) return words >= 3 ? message : null;
+    return words >= 4 && /[\p{L}\d)"”]$/u.test(message) && !FOR_PROGRAMS.test(message) ? `${message}.` : null;
+}
+
 /**
  * Maps HTTP status codes and error messages to user-friendly text
  */
@@ -30,6 +47,11 @@ export function getUserFriendlyError(error: ApiError | Error | any): string {
     }
 
     const status = error?.status;
+
+    // Our own words say more than the general text for the status. Not for a sign-out (401) or a fault of
+    // the server (5xx), whose text may be anything.
+    const ours = status >= 400 && status < 500 && status !== 401 ? plainSentence(message) : null;
+    if (ours) return ours;
 
     // Check for specific error patterns in message
     if (message.includes('already exists') || message.includes('duplicate') || message.includes('Unique constraint')) {

@@ -9,12 +9,14 @@ import { formatCount } from "@/lib/display/format";
 import { IMPORT_STATUS_CLASSNAMES, type ImportJob } from "@/app/dashboard/settings/integrations/integrations-shared";
 import { IMPORT_HISTORY_HREF, MODULE_NOUN, type WizardModule } from "./import-mapping";
 import { ACTIVE_JOB_STATUSES, jobStatusText } from "./wizard-state";
+import { UndoImportButton } from "./undo-import";
+import { canUndoImport, undoNoun } from "@/lib/import-undo";
 
 const REPORT_STATUSES = new Set(["COMPLETED", "COMPLETED_WITH_ERRORS", "CANCELLED", "FAILED"]);
 
 // Step 5: the import job: its status (polled while it runs), counts, the approval state for an
 // import that updates existing records, then the row report and the way back.
-export function ImportStep({ module, job, canApprove, busy, downloading, onApprove, onReject, onCancel, onDownloadReport, onStartOver }: {
+export function ImportStep({ module, job, canApprove, busy, downloading, onApprove, onReject, onCancel, onDownloadReport, onStartOver, onUndone }: {
     module: WizardModule;
     job: ImportJob;
     canApprove: boolean;
@@ -25,6 +27,7 @@ export function ImportStep({ module, job, canApprove, busy, downloading, onAppro
     onCancel: () => void;
     onDownloadReport: () => void;
     onStartOver: () => void;
+    onUndone: () => void;
 }) {
     const noun = MODULE_NOUN[module];
     const stats = job.stats ?? { total: 0, processed: 0, created: 0, updated: 0, skipped: 0, failed: 0 };
@@ -96,12 +99,13 @@ export function ImportStep({ module, job, canApprove, busy, downloading, onAppro
                 <Alert variant="info">
                     <CheckCircle2 />
                     <AlertDescription>
-                        <span>The row report lists every row’s outcome (created, updated, skipped or failed) and the reason.</span>
+                        <span>The row report lists every row’s outcome (created, updated, skipped or failed) and the reason.{job.stats?.undone ? ` Undone: ${undoNoun(module, job.stats.undone)} moved to the recycle bin.` : ""}</span>
                         <span className="mt-2 flex flex-wrap gap-2">
                             <Button type="button" size="sm" variant="outline" disabled={downloading} onClick={onDownloadReport}>
                                 <Download className="size-4" />
                                 {downloading ? "Downloading…" : "Download row report"}
                             </Button>
+                            {canUndoImport(job) ? <UndoImportButton jobId={job.id} variant="outline" onDone={onUndone} /> : null}
                         </span>
                     </AlertDescription>
                 </Alert>

@@ -45,7 +45,7 @@ It is printed at the bottom of marketing emails. Without it, emails made with th
 
 ### Must every template be approved?
 
-Only if you turn on **Send only approved templates** under **Approvals**. Email campaigns always need an approved version.
+Only if you turn on **Send only approved templates** under **Approvals**. Email campaigns always need an approved version. A rejected template can never be sent, until somebody corrects it and saves it again.
 
 ### A student is on the suppression list by mistake
 

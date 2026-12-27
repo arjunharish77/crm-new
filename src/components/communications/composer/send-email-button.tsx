@@ -17,9 +17,11 @@ export type SendEmailButtonProps = {
   loading?: boolean;
   onOpen: () => Promise<string | null> | void;
   variant?: "header" | "bar";
+  /** The button's words, where "Email" alone doesn't say what is sent (a case's answer). */
+  label?: string;
 };
 
-export function SendEmailButton({ blockedReason, loading = false, onOpen, variant = "header" }: SendEmailButtonProps) {
+export function SendEmailButton({ blockedReason, loading = false, onOpen, variant = "header", label = "Email" }: SendEmailButtonProps) {
   const reasonId = useId();
   const disabled = !!blockedReason;
   const click = async () => {
@@ -31,8 +33,8 @@ export function SendEmailButton({ blockedReason, loading = false, onOpen, varian
     if (reason) toast.info(reason);
   };
   const content = variant === "bar"
-    ? <><Mail className="size-5" aria-hidden />Email</>
-    : <><Mail className="size-4" aria-hidden />Email</>;
+    ? <><Mail className="size-5" aria-hidden />{label}</>
+    : <><Mail className="size-4" aria-hidden />{label}</>;
   const button = variant === "bar" ? (
     <button
       type="button"

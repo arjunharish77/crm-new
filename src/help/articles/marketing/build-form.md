@@ -18,6 +18,8 @@ Build a form for your website, or one that your team fills in inside the CRM. On
 5. In **Data mapping**, choose the **Module field** that the answer goes to, such as the lead's phone.
 6. Press **Publish** and check what changes. Then press **Publish** again.
 
+If a question sets when a task or an activity is due, the answer is read in your workspace's time. An answer with only a day is due at the end of that day.
+
 Your changes save as a draft while you work. People see them only after you publish.
 
 ## Settings of the form

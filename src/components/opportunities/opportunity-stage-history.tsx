@@ -28,7 +28,7 @@ export function OpportunityStageHistoryList({ history }: OpportunityStageHistory
                             {item.changedBy?.name ? `${item.changedBy.name} · ` : ""}{formatWorkspaceRelativeTime(item.changedAt)}
                         </span>
                     </div>
-                    {item.notes ? <p className="mt-1 break-words text-sm text-muted-foreground">{item.notes}</p> : null}
+                    {item.reason || item.notes ? <p className="mt-1 break-words text-sm text-muted-foreground">{item.reason ? <span className="text-foreground">{item.reason}</span> : null}{item.reason && item.notes ? ": " : null}{item.notes}</p> : null}
                 </li>
             ))}
         </ol>

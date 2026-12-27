@@ -1,7 +1,8 @@
 /**
  * Local-only real-database check that a case says of each comment whether it was sent (owner, 27 Dec 2026):
  * a typed comment, a macro's message (waiting, sent, for approval), the requester's own message, an internal note.
- * Nothing is sent. Temporary workspace, removed afterwards. Run: npx tsx scripts/case-comment-delivery-smoke.ts
+ * Also: only a colleague's comment is the first reply; reopening a case clears its solved time; and the message
+ * history leaves out the messages of a lead the reader can't open. Nothing is sent. Temporary workspace, removed afterwards. Run: npx tsx scripts/case-comment-delivery-smoke.ts
  */
 import { createRequire } from "module";
 import { randomUUID } from "crypto";
@@ -11,7 +12,7 @@ import { runWithTenantContext } from "../src/lib/db/tenant-context";
 import { createTenantWithAdmin, getCurrentUserById } from "../src/lib/repositories/auth-admin-postgres";
 import { applyCaseMacro, createCaseMacroForTenant } from "../src/lib/repositories/case-macros-postgres";
 import { captureInboundCaseMessage } from "../src/lib/repositories/case-inbound-postgres";
-import { addCommentToCase, getCaseForTenant } from "../src/lib/repositories/cases-postgres";
+import { addCommentToCase, getCaseCommunicationHistoryForTenant, getCaseForTenant, updateCaseForTenant } from "../src/lib/repositories/cases-postgres";
 
 const require = createRequire(import.meta.url);
 const d = require("./db-utils.js");
@@ -37,9 +38,10 @@ async function main() {
       const caseId = first.caseId as string;
       await addCommentToCase(admin, caseId, { body: "Looking into it", isInternal: true });
       equal((await getCaseForTenant(admin, caseId)).firstRespondedAt, null, "an internal note isn't the first reply");
+      equal(((await mail("Any news?")) as any).caseId, caseId, "the requester's next message joins the case");
+      equal((await getCaseForTenant(admin, caseId)).firstRespondedAt, null, "and isn't our first reply");
       await addCommentToCase(admin, caseId, { body: "Told by phone", isInternal: false });
       equal(!!(await getCaseForTenant(admin, caseId)).firstRespondedAt, true, "a saved comment counts as the first reply");
-      equal(((await mail("Any news?")) as any).caseId, caseId, "the next one joins it");
       const macro: any = await createCaseMacroForTenant(admin, { name: "Receipt", bodyTemplate: "Here is your receipt", channel: "EMAIL", isInternalNote: false });
       const asked: any = await createCaseMacroForTenant(admin, { name: "Asked", bodyTemplate: "Needs a yes", channel: "EMAIL", isInternalNote: false, requiresApprovalForExternalReply: true });
       await applyCaseMacro(admin, caseId, macro.id);
@@ -54,6 +56,35 @@ async function main() {
       await q(`update "CommunicationOutbox" set status = 'SENT' where "tenantId" = $1`, [tenantId]);
       await q(`update "PrivilegedActionRequest" set status = 'REJECTED' where "tenantId" = $1`, [tenantId]);
       equal(await told(), { ...expected, "Here is your receipt": "SENT", "Needs a yes": "REFUSED" }, "and follows the message and the approval");
+
+      // Reopened: no longer solved, and solved again later at a new time.
+      const statuses = (await q(`select id, "isClosedStatus" as closed from "CaseStatus" where "tenantId" = $1 order by "order"`, [tenantId])).rows;
+      const [open, closed] = [statuses.find((row) => !row.closed)!.id, statuses.find((row) => row.closed)!.id];
+      const solved = await updateCaseForTenant(admin, caseId, { statusId: closed });
+      const reopened = await updateCaseForTenant(admin, caseId, { statusId: open });
+      equal([!!solved.resolvedAt, reopened.resolvedAt, reopened.closedAt, reopened.reopenedCount], [true, null, null, 1], "reopening clears the solved time");
+      equal(new Date((await updateCaseForTenant(admin, caseId, { statusId: closed })).resolvedAt) > new Date(solved.resolvedAt), true, "and it is solved anew");
+
+      // The case belongs to someone who can't open its lead.
+      const [leadId, roleId, agentId] = [randomUUID(), randomUUID(), randomUUID()];
+      const objectId = (await q(`select id from "ObjectDefinition" where "tenantId" = $1 and name = 'lead'`, [tenantId])).rows[0].id;
+      await q(`insert into "Lead" (id, "tenantId", "objectId", name, status, "ownerId", "updatedAt") values ($1, $2, $3, 'Smoke lead', 'NEW', $4, now())`, [leadId, tenantId, objectId, userId]);
+      await q(`insert into "Role" (id, "tenantId", name, permissions, "updatedAt") values ($1, $2, 'Smoke desk', $3, now())`, [roleId, tenantId, { recordAccess: "OWN" }]);
+      await q(`insert into "User" (id, "tenantId", email, name, password, "roleId", "updatedAt") values ($1, $2, $3, 'Smoke agent', 'x', $4, now())`, [agentId, tenantId, `ccd.${agentId.slice(0, 8)}@smoke.invalid`, roleId]);
+      await q(`update "Case" set "relatedLeadId" = $2, "ownerId" = $3 where id = $1`, [caseId, leadId, agentId]);
+      const outboxId = randomUUID();
+      await q(`insert into "CommunicationOutbox" (id, "tenantId", channel, recipient, subject, body, status, "entityType", "entityId", "updatedAt") values ($1, $2, 'EMAIL', 'demo.student1@example.com', 'About the lead', 'x', 'SENT', 'LEAD', $3, now())`, [outboxId, tenantId, leadId]);
+      await q(`insert into "CommunicationDeliveryEvent" (id, "tenantId", "outboxId", channel, "eventType", "entityType", "entityId", "occurredAt") values ($1, $2, $3, 'EMAIL', 'DELIVERED', 'LEAD', $4, now())`, [randomUUID(), tenantId, outboxId, leadId]);
+      await q(`insert into "CommunicationConsent" (id, "tenantId", channel, status, "entityType", "entityId", "updatedAt") values ($1, $2, 'EMAIL', 'OPTED_IN', 'LEAD', $3, now())`, [randomUUID(), tenantId, leadId]);
+      const seen = async (user: any) => {
+        const history: any = await getCaseCommunicationHistoryForTenant(user, caseId);
+        return [history.events.length, history.outbox.some((row: any) => row.subject === "About the lead"), history.outbox.length > 0, history.consent.length, history.leftOut];
+      };
+      const agent: any = await getCurrentUserById(agentId);
+      equal(await seen(admin), [1, true, true, 1, false], "someone who can open the lead sees its messages");
+      equal(await seen(agent), [0, false, true, 0, true], "the case's owner who can't open the lead sees the case's messages, not the lead's");
+      await q(`update "Lead" set "ownerId" = $2 where id = $1`, [leadId, agentId]);
+      equal(await seen(agent), [1, true, true, 1, false], "once the lead is theirs, they do");
     });
     console.log(`case-comment-delivery-smoke: ${checks} checks passed`);
   } finally {

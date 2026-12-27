@@ -30,6 +30,7 @@ import {
   computeDueMetricGrainSnapshots,
   createMetricForTenant,
   getMetricGrainSeriesForTenant,
+  resolveLastCompletedPeriod,
   updateMetricDefinitionForTenant,
 } from "@/lib/server/metrics";
 
@@ -110,11 +111,31 @@ describe("metric grain", () => {
     });
   });
 
+  describe("resolveLastCompletedPeriod", () => {
+    // 02:00 on Monday 1 June in India is still Sunday 31 May in UTC.
+    const now = new Date("2026-05-31T20:30:00.000Z");
+    it.each([
+      ["DAILY", "2026-05-31", "2026-05-30T18:30:00.000Z", "2026-05-31T18:30:00.000Z"],
+      ["WEEKLY", "2026-05-25", "2026-05-24T18:30:00.000Z", "2026-05-31T18:30:00.000Z"],
+      ["MONTHLY", "2026-05-01", "2026-04-30T18:30:00.000Z", "2026-05-31T18:30:00.000Z"],
+    ] as const)("%s is the workspace's own days", (grain, periodDate, start, end) => {
+      const period = resolveLastCompletedPeriod(grain, "Asia/Kolkata", now);
+      expect([period.periodDate, period.start.toISOString(), period.end.toISOString()]).toEqual([periodDate, start, end]);
+    });
+
+    it("follows the clock change where there is one, and the year", () => {
+      const spring = resolveLastCompletedPeriod("DAILY", "America/New_York", new Date("2026-03-09T12:00:00.000Z"));
+      expect([spring.periodDate, spring.end.getTime() - spring.start.getTime()]).toEqual(["2026-03-08", 23 * 3_600_000]);
+      expect(resolveLastCompletedPeriod("MONTHLY", "Asia/Kolkata", new Date("2027-01-10T00:00:00.000Z")).periodDate).toBe("2026-12-01");
+    });
+  });
+
   describe("computeDueMetricGrainSnapshots", () => {
     it("computes and upserts a snapshot for a metric with no existing period row", async () => {
       queryMock.mockResolvedValueOnce([
         { id: "metric-1", tenantId: "tenant-1", root: "opportunity", aggregation: "COUNT", aggregateObject: null, aggregateField: null, filters: [], grain: "DAILY" },
       ]);
+      queryOneMock.mockResolvedValueOnce(null); // the workspace's time zone: the default
       queryOneMock.mockResolvedValueOnce(null); // no existing DailyMetric row for this period
       executeMetricQueryMock.mockResolvedValueOnce({ value: 7 });
 
@@ -137,6 +158,7 @@ describe("metric grain", () => {
       queryMock.mockResolvedValueOnce([
         { id: "metric-1", tenantId: "tenant-1", root: "opportunity", aggregation: "COUNT", aggregateObject: null, aggregateField: null, filters: [], grain: "DAILY" },
       ]);
+      queryOneMock.mockResolvedValueOnce(null); // the workspace's time zone: the default
       queryOneMock.mockResolvedValueOnce({ id: "existing-snapshot" });
 
       const result = await computeDueMetricGrainSnapshots(50);

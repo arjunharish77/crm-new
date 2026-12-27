@@ -1,5 +1,6 @@
 "use client";
 
+import { afterDayNote } from "@/lib/after-day-note";
 import { isModelScoreField } from "@/lib/display/score";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -163,6 +164,7 @@ export function ConditionBuilder({
             const operator = condition.operator || defaultOperatorFor(selectedField);
             const valueDisabled = operator === "contains_data" || operator === "not_contains_data";
             const values = selectedValues(condition.value);
+            const dayNote = afterDayNote({ ...condition, operator }, selectedField?.type);
 
             return (
               <div key={index} className="grid gap-2 rounded-lg border bg-surface-container-low p-2 @min-[640px]/conditions:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_auto] @min-[640px]/conditions:items-end">
@@ -250,6 +252,7 @@ export function ConditionBuilder({
                 <Button type="button" variant="ghost" size="icon-sm" onClick={() => removeCondition(index)} aria-label="Remove condition">
                   <Trash2 className="size-4" />
                 </Button>
+                {dayNote ? <p className="col-span-full text-xs text-muted-foreground">{dayNote}</p> : null}
               </div>
             );
           })}

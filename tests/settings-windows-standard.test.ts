@@ -50,7 +50,6 @@ describe("Integrations › External push", () => {
     it("saving answers true or false, so the window can close only when it worked", () => {
         const hook = read("integrations/use-integrations-settings.tsx");
         expect(hook).toContain("const handleSaveExternalIntegration = async (): Promise<boolean> =>");
-        expect(hook).toContain("const handleAddDoNotCallNumber = async (): Promise<boolean> =>");
         expect(read("integrations/section-external-push.tsx")).toContain("if (await handleSaveExternalIntegration()) setOpen(false);");
     });
 });
@@ -72,21 +71,10 @@ describe("Integrations › Webhooks", () => {
 });
 
 describe("Phone system", () => {
-    const tabProps = (doNotCallList: unknown[]): PhoneSystemTabProps => {
-        const draft = draftFromServer({ config: { provider: "plivo" } });
-        return {
-            draft, onChange: noop, providerKind: "plivo", savedDraft: draft, hasUnsavedChanges: false, tenantId: "t",
-            settings: { teams: [{ id: "t1", name: "Sales" }], doNotCallList, newDoNotCallNumber: "", setNewDoNotCallNumber: noop, handleAddDoNotCallNumber: async () => true, handleRemoveDoNotCallNumber: noop } as never,
-        };
-    };
-    it("shows the do-not-call list as a table and adds a number in a window", () => {
-        const out = render(createElement(ComplianceQueuesTab, tabProps([{ id: "d1", address: "+919876543210", reason: null, createdAt: "2026-12-01T10:00:00.000Z" }])));
-        expect(out).toContain("<table");
-        expect(out).toContain("Added by hand");
-        expect(out).toContain('aria-label="Remove +919876543210 from the do-not-call list"');
-        expect(out).toContain("Add number");
-        // The phone number box is in the window, not on the page.
-        expect(out).not.toMatch(/<input[^>]*type="tel"/);
+    it("keeps the blocked numbers in one shared list for calls, SMS and WhatsApp", () => {
+        expect(read("integrations/phone-system/compliance-queues-tab.tsx")).toContain('<BlockedNumbers channel="PHONE" />');
+        expect(read("messaging/sms/page.tsx")).toContain('<BlockedNumbers channel="SMS" />');
+        expect(read("messaging/whatsapp/page.tsx")).toContain('<BlockedNumbers channel="WHATSAPP" />');
     });
     it("has Provider as the first tab, the call log as the last, and its Save in the page header", () => {
         const section = read("integrations/section-phone-system.tsx");
