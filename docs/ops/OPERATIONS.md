@@ -67,6 +67,7 @@ Images are built **on the VPS** (owner never publishes to GHCR; CI publishes onl
    ```
 
    (This is the command given to the owner for the 21 Dec releases and the one `deploy.sh` names in its LOCAL_IMAGE comment: `sudo CRM_VERSION=$SHA docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env build web`. Check `docker images unnatify-crm` afterwards.)
+   The build may use up to 6 GB of memory beside the live CRM (it needed about 4.5 GB on 28 Dec 2026; the limit is in the `Dockerfile`). Look at `free -h` first: **available** should be 7 GB or more. With less, ask before building.
 4. Deploy: `sudo LOCAL_IMAGE=1 deploy/vps/scripts/deploy.sh $V`. `deploy.sh` checks the image exists locally (no pull), refuses if the G5 keyring isn't configured, asks the image which migrations are pending (DRIFT stops it), and with pending migrations takes an off-server pre-deploy backup, holds the backup lock, stops web and worker (Caddy maintenance page), migrates with `crm_owner` (`migrate` service), starts the new version, waits for health, and starts the previous version again on failure. History in `deploy/vps/.deploy-history`.
 5. Read back: `curl -s https://app.unnatify.com/api/health` shows the version; paste output to the ledger.
 6. After the release: any post-release steps from the module doc (for example a secrets rewrap: dry run → `--apply` → dry run) and from §2.2.
@@ -149,7 +150,7 @@ It prints one line: how many workspaces it looked at and how many chats it corre
 
 **The release with migration 0215** (help centre, points approval and the fixes of 27 Dec 2026; committed in `964fea9`, CI green, not released): two new tables, `"PlatformSettings"` (one row, help centre shown) and `"GamificationPointsReview"` (empty). It changes no existing table. It has to run before the new image starts, which `deploy.sh` does: without the second table the automation step "Award gamification points" fails, and without the first one the help links stay hidden. After the deploy: Super Admin → Platform settings shows the switch. On a rollback both tables can stay; points that wait for approval stay waiting until the new version is back.
 
-**The release with migrations 0216 and 0217** (targets, journeys, stage rules, applications, blocked numbers, API reference and many faults; not committed; **both approved for production by the owner, 27 Dec 2026**). It goes out after `964fea9` (0215) or together with it.
+**The release with migrations 0216 and 0217** (targets, journeys, stage rules, applications, blocked numbers, API reference and many faults; committed in `e7f4b08`, whose image build failed for lack of memory, fixed in the commit after it; **both approved for production by the owner, 27 Dec 2026**). It goes out after `964fea9` (0215) or together with it.
 
 - **0216:** one new column on `"MarketingJourney"`; eight new tables; triggers on `"Lead"`, `"Opportunity"`, `"Application"` and `"User"` that note status, stage, owner and team changes from then on; eight small indexes on `"Activity"`, `"Task"`, `"Lead"`, `"Opportunity"` and `"OpportunityStageHistory"`. No existing row is changed. It takes a short lock on those tables (gives up after 5 seconds and can simply be run again).
 - **0217:** one new column each on `"StageDefinition"` and `"OpportunityStageHistory"`. No existing row is changed.

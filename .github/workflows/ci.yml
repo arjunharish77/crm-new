@@ -164,8 +164,9 @@ jobs:
           FILE_STORAGE_ROOT="$RUNNER_TEMP/branding-restricted" ENFORCE_TENANT_RLS=true npx tsx scripts/tenant-branding-smoke.ts
       - name: Production build
         env:
-          # The webpack build needs more than Node's default heap on some machines (final gate).
-          NODE_OPTIONS: --max-old-space-size=8192
+          # The webpack build needs more than Node's default heap. The same number as in the Dockerfile,
+          # so a build that outgrows it fails here first (tests/build-memory.test.ts).
+          NODE_OPTIONS: --max-old-space-size=6144
         run: npm run build
       # Final gate C2: production refuses to start without SECRET_KEYRING_FILE (G5). A keyring for this run
       # only: a fresh random current key, the key the development keyring derives from the CI test secret

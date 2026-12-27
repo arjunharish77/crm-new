@@ -15,6 +15,10 @@ COPY . .
 # link-share image). The running containers get APP_URL from deploy/vps/.env as usual.
 ARG APP_URL=http://localhost:3000
 ENV APP_URL=$APP_URL
+# The build needs more memory than Node allows by default (about 4 GB): the image build of 28 Dec 2026
+# stopped with "heap out of memory". The limit is for this build stage only, not for the running
+# containers. The same number as the "Production build" step of CI (tests/build-memory.test.ts).
+ENV NODE_OPTIONS=--max-old-space-size=6144
 RUN npm run build
 
 # Communications P1 (WP-1, p1-1 Task P1-1.7): the communications service image, built only with
