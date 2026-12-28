@@ -211,5 +211,17 @@ describe("metric grain", () => {
       expect(result.grain).toBe("DAILY");
       expect(result.series.map((point) => point.date)).toEqual(["2026-01-01", "2026-01-02", "2026-01-03"]);
     });
+
+    it("isn't given to somebody who can't see what it adds up or is narrowed by", async () => {
+      const shy = { ...managerUser, permissionTemplates: [{ permissions: { fieldPermissions: { opportunity: { amount: "hidden" } } } }] };
+      const read = (over: object) => {
+        queryOneMock.mockImplementation(async (sql: string) => (String(sql).includes('from "Metric"') ? { ...baseMetricRow, grain: "DAILY", ...over } : null));
+        queryMock.mockResolvedValue([]);
+        return getMetricGrainSeriesForTenant(shy as any, "metric-1");
+      };
+      await expect(read({ aggregation: "SUM", aggregateObject: "opportunity", aggregateField: "amount" })).rejects.toThrow("REPORT_USES_HIDDEN_FIELD");
+      await expect(read({ filters: [{ object: "opportunity", field: "amount", operator: "gte", value: 1 }] })).rejects.toThrow("REPORT_USES_HIDDEN_FIELD");
+      await expect(read({ filters: [{ object: "opportunity", field: "priority", operator: "equals", value: "HIGH" }] })).resolves.toMatchObject({ grain: "DAILY" });
+    });
   });
 });

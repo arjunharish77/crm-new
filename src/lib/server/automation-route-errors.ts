@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { triggerLabel } from "@/components/automations/trigger-types";
 import { WEBHOOK_STEP_PROBLEM_TEXT } from "@/lib/automation-webhook-step";
 import { WHATSAPP_STEP_PROBLEMS } from "@/lib/whatsapp/automation-step";
 import { badRequest, forbidden, notFound, serverError, unauthorized, userMessage } from "@/lib/server/http";
@@ -6,6 +7,8 @@ import { badRequest, forbidden, notFound, serverError, unauthorized, userMessage
 const FIELD_NOT_WRITABLE = "AUTOMATION_FIELD_NOT_WRITABLE:";
 const WEBHOOK_STEP_INVALID = "AUTOMATION_WEBHOOK_STEP_INVALID:";
 const WHATSAPP_STEP_INVALID = "AUTOMATION_WHATSAPP_STEP_INVALID:";
+const TRIGGER_NEVER_STARTS = "AUTOMATION_TRIGGER_NEVER_STARTS:";
+const DRAFT_CHANGED = "AUTOMATION_DRAFT_CHANGED";
 const LEAD_STATUS_UNKNOWN = "AUTOMATION_LEAD_STATUS_UNKNOWN:";
 
 // Shared error mapping for the automation draft, publish and version routes (decision 29).
@@ -17,6 +20,9 @@ export function automationRouteError(error: unknown, fallback: string) {
   if (message === "AUTOMATION_NOT_FOUND") return notFound("Automation not found");
   if (message === "AUTOMATION_VERSION_NOT_FOUND") return notFound("That version doesn't exist");
   if (message === "AUTOMATION_ARCHIVED") return NextResponse.json({ message: "This automation is archived. Restore it to make changes." }, { status: 409 });
+  // `reason` tells the builder to offer Reload.
+  if (message === DRAFT_CHANGED) return NextResponse.json({ code: "USER_MESSAGE", reason: "DRAFT_CHANGED", message: "Somebody changed this draft after you opened it. Reload to see the changes." }, { status: 409 });
+  if (message.startsWith(TRIGGER_NEVER_STARTS)) return userMessage(`Nothing in the CRM starts "${triggerLabel(message.slice(TRIGGER_NEVER_STARTS.length))}" yet, so this automation would never run. Choose another trigger, then publish it.`);
   if (message === "AUTOMATION_NOTHING_TO_PUBLISH") return NextResponse.json({ message: "There are no unpublished changes." }, { status: 409 });
   if (message === "AUTOMATION_NAME_REQUIRED") return badRequest("Give the automation a name before publishing");
   if (message === "AUTOMATION_TRIGGER_REQUIRED") return badRequest("Choose what starts the automation before publishing");
@@ -47,5 +53,5 @@ export function automationRouteError(error: unknown, fallback: string) {
 // has a specific answer for this error that those routes don't.
 export function isAutomationValidationError(error: unknown) {
   const message = error instanceof Error ? error.message : "";
-  return message.startsWith(FIELD_NOT_WRITABLE) || message.startsWith(LEAD_STATUS_UNKNOWN) || message.startsWith(WEBHOOK_STEP_INVALID) || message.startsWith(WHATSAPP_STEP_INVALID) || message === "AUTOMATION_PUBLISH_FORBIDDEN";
+  return message.startsWith(FIELD_NOT_WRITABLE) || message.startsWith(LEAD_STATUS_UNKNOWN) || message.startsWith(WEBHOOK_STEP_INVALID) || message.startsWith(WHATSAPP_STEP_INVALID) || message.startsWith(TRIGGER_NEVER_STARTS) || message === DRAFT_CHANGED || message === "AUTOMATION_PUBLISH_FORBIDDEN";
 }

@@ -16,7 +16,7 @@ export type CallOutcome = {
   outcome: string | null; subOutcome: string | null; notes: string | null; nextAction: string | null; callbackAt: Date | null; interestLevel: string | null; reasonLost: string | null; loggedAt: Date;
 };
 export type Call = {
-  id: string; direction: string | null; status: string | null; duration: number | null; startedAt: Date | string | null; endedAt: Date | string | null;
+  id: string; direction: string | null; status: string | null; duration: number | null; ringSeconds: number | null; startedAt: Date | string | null; endedAt: Date | string | null;
   agentId: string | null; agent: string | null; recorded: boolean; outcomes: CallOutcome[];
 };
 
@@ -48,7 +48,7 @@ export async function listRecordCalls(user: User, type: RecordType, recordId: st
   const [rows, outcomes] = await Promise.all([listCallRecordingsForTenant(user as never, link) as Promise<any[]>, outcomesByCall(user, link)]);
   const names = await namesOf(user, rows.map((row) => row.agentId));
   return rows.map((row) => ({
-    id: String(row.id), direction: row.direction, status: row.status, duration: row.duration, startedAt: row.startedAt, endedAt: row.endedAt,
+    id: String(row.id), direction: row.direction, status: row.status, duration: row.duration, ringSeconds: row.ringSeconds ?? null, startedAt: row.startedAt, endedAt: row.endedAt,
     agentId: row.agentId, agent: names.get(row.agentId) ?? null, recorded: !!row.hasRecording && !row.isExpired, outcomes: outcomes.get(String(row.id)) ?? [],
   }));
 }
@@ -69,7 +69,7 @@ export async function readCall(user: User, id: string) {
   const agentId = extra?.agentId ?? null;
   const [names, outcomes] = await Promise.all([namesOf(user, [agentId]), outcomesByCall(user, { callLogId: call.id })]);
   return {
-    call: { id: call.id, direction: call.direction, status: call.status, duration: call.duration, startedAt: call.startedAt, endedAt: call.endedAt, agentId, agent: agentId ? names.get(agentId) ?? null : null, recorded: !!extra?.recorded, outcomes: outcomes.get(call.id) ?? [] } satisfies Call,
+    call: { id: call.id, direction: call.direction, status: call.status, duration: call.duration, ringSeconds: call.ringSeconds ?? null, startedAt: call.startedAt, endedAt: call.endedAt, agentId, agent: agentId ? names.get(agentId) ?? null : null, recorded: !!extra?.recorded, outcomes: outcomes.get(call.id) ?? [] } satisfies Call,
     from: call.fromNumber, to: call.toNumber, leadId: lead ? call.leadId : null, opportunityId: opportunity ? call.opportunityId : null,
   };
 }

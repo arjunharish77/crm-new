@@ -3,7 +3,8 @@ import { failedJobsLastDay, healthSummary } from "@/lib/server/system-health";
 import { getMigrationStatus } from "@/lib/server/schema-governance";
 import { listModuleHealthAcrossTenants } from "@/lib/server/module-health";
 import { getCommunicationsPlatformHealth } from "@/lib/server/comm-platform-health";
-import { queueAgeTone } from "@/lib/communication-reports/health";
+import { queueAgeTone, quotaTone } from "@/lib/communication-reports/health";
+import { waitingQueues } from "@/lib/communication-reports/problems";
 import { errorDetail, logEvent } from "@/lib/server/logger";
 
 // Super Admin › Overview: everything that needs a look, on one page, each with a link to the page that
@@ -50,17 +51,19 @@ export async function modules(): Promise<Found> {
 }
 
 export async function email(): Promise<Found> {
-  const health = await getCommunicationsPlatformHealth();
+  const health = await getCommunicationsPlatformHealth({ workspaces: false });
   const beats = health.service.heartbeats ?? [];
   const silent = beats.filter((beat) => beat.status === "DOWN");
   if (beats.length && silent.length === beats.length) return { state: "problem", text: "The email service hasn't reported in: emails are waiting." };
+  if (health.quota?.accountPaused) return { state: "problem", text: "Amazon has paused email sending for the whole account." };
   const both = [health.stuck.tenant, health.stuck.platform];
   const undecided = both.reduce((sum, part) => sum + (part?.needsManualDecision ?? 0), 0);
   const lost = both.reduce((sum, part) => sum + (part?.unknownAcceptanceOverAnHour ?? 0), 0);
   const held = (health.quarantine.projectionQuarantined ?? 0) + (health.quarantine.projectionFailed ?? 0);
   const said = [
     silent.length ? `${some(silent.length, "part", "parts")} of the email service silent` : null,
-    health.queues.some((queue) => queueAgeTone(queue.oldestAgeMs) !== "OK") ? "messages or delivery reports have waited for more than 5 minutes" : null,
+    waitingQueues(health).some((queue) => queueAgeTone(queue.oldestAgeMs) !== "OK") ? "messages or delivery reports have waited for more than 5 minutes" : null,
+    quotaTone(health.quota?.usagePercent ?? null) === "ALERT" ? `${Math.floor(health.quota!.usagePercent!)}% of the emails allowed in 24 hours are used` : null,
     undecided ? `${some(undecided, "email needs", "emails need")} a decision` : null,
     lost ? `${some(lost, "email", "emails")} without an answer for over an hour` : null,
     held ? `${some(held, "delivery report", "delivery reports")} set aside` : null,

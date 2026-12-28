@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createAutomationForTenant, listAutomationsForTenant } from "@/lib/server/crm";
 import { badRequest, forbidden, serverError, unauthorized, userMessage } from "@/lib/server/http";
 import { requireInternalUser } from "@/lib/server/auth";
+import { withDraftVersion } from "@/lib/repositories/automations-postgres";
 import { automationRouteError, isAutomationValidationError } from "@/lib/server/automation-route-errors";
 
 export async function GET(request: Request) {
@@ -24,7 +25,7 @@ export async function POST(request: Request) {
     const body = await request.json().catch(() => null);
     if (!body?.name) return badRequest("Automation name is required");
     const automation = await createAutomationForTenant(user, body);
-    return NextResponse.json(automation);
+    return NextResponse.json(withDraftVersion(automation));
   } catch (error) {
     if (isAutomationValidationError(error)) return automationRouteError(error, "Failed to create automation");
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();

@@ -2,7 +2,7 @@
 
 import { automationRunStatusLabel, describeAutomationRunError, describeWebhookDelivery } from "@/lib/automation-run-errors";
 import { afterDayNote } from "@/lib/after-day-note";
-import { stepName } from "@/components/automations/trigger-types";
+import { TRIGGERS_NOTHING_STARTS, stepName } from "@/components/automations/trigger-types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -78,6 +78,7 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                                 ))}
                                             </SelectContent>
                                         </Select>
+                                        {TRIGGERS_NOTHING_STARTS.has(triggerType) ? <p className="text-xs text-destructive">Nothing in the CRM starts this yet. Choose another trigger.</p> : null}
                                     </div>
                                     {isOpportunityScopedTrigger && (
                                         <div className="space-y-1.5">

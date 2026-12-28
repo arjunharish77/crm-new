@@ -8,6 +8,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { useState } from "react";
+import { NotificationBell } from "@/components/layout/notification-bell";
 import { PLATFORM_NAV_GROUPS } from "@/components/layout/platform-nav";
 import { PAGE_CONTENT_ID, SkipLink } from "@/components/layout/skip-link";
 import { PageTitleProvider } from "@/components/app-states/page-title";
@@ -18,14 +19,16 @@ export default function PlatformAdminLayout({ children }: { children: React.Reac
     const pathname = usePathname();
     const [mobileOpen, setMobileOpen] = useState(false);
 
-    const drawerContent = (
+    // The bell is on the page itself on a small screen, so it isn't in the menu that opens there.
+    const drawer = (withBell: boolean) => (
         <div className="flex h-full min-h-0 flex-col border-r border-sidebar-border bg-sidebar">
             <div className="flex items-center gap-2.5 px-4 py-4">
                 <span className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground"><ShieldCheck className="size-4" aria-hidden /></span>
-                <div>
+                <div className="min-w-0 flex-1">
                     <div className="text-sm font-semibold leading-tight">Platform</div>
                     <div className="text-xs text-muted-foreground">Administration</div>
                 </div>
+                {withBell ? <NotificationBell /> : null}
             </div>
 
             <nav aria-label="Platform navigation" className="min-h-0 flex-1 space-y-4 overflow-y-auto px-2 pb-4">
@@ -78,21 +81,22 @@ export default function PlatformAdminLayout({ children }: { children: React.Reac
                     <SheetContent side="left" className="w-[min(280px,calc(100vw-2rem))] gap-0 p-0 lg:hidden">
                         <SheetTitle className="sr-only">Platform navigation</SheetTitle>
                         <SheetDescription className="sr-only">Choose an administration page.</SheetDescription>
-                        {drawerContent}
+                        {drawer(false)}
                     </SheetContent>
                 </Sheet>
 
                 <div className="hidden shrink-0 lg:block" style={{ width: DRAWER_WIDTH }}>
                     <div className="fixed inset-y-0 left-0" style={{ width: DRAWER_WIDTH }}>
-                        {drawerContent}
+                        {drawer(true)}
                     </div>
                 </div>
 
                 <main id={PAGE_CONTENT_ID} tabIndex={-1} className="focus:outline-none min-w-0 flex-1 p-4 lg:p-4">
-                    <div className="mb-4 lg:hidden">
+                    <div className="mb-4 flex items-center justify-between lg:hidden">
                         <Button variant="ghost" size="icon" aria-label="Open platform navigation" onClick={() => setMobileOpen(true)}>
                             <MenuIcon />
                         </Button>
+                        <NotificationBell />
                     </div>
 
                     {children}

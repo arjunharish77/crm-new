@@ -98,6 +98,8 @@ export const PLATFORM_ACTION_LABELS: Record<string, string> = {
   IMPERSONATION_STARTED: "Signed in as someone else",
   IMPERSONATION_ENDED: "Stopped acting as someone else",
   IMPERSONATION_REVIEWED: "Impersonation reviewed",
+  USER_INVITATION_RESENT_BY_PLATFORM: "Invitation sent again",
+  USER_TWO_FACTOR_RESET_BY_PLATFORM: "Two-factor sign-in reset",
   SIGN_IN_NETWORKS_CHANGED: "Sign-in networks changed",
   SECURITY_POLICY_CHANGED: "Security policy changed",
   TENANT_USAGE_LIMITS_CHANGED: "Workspace limits changed",

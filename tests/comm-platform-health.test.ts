@@ -12,6 +12,7 @@ const pg = vi.hoisted(() => ({
   missing: new Set<string>(),
   commUsable: true,
   released: 0,
+  account: { lastPaused: null, lastAccepted: null } as { lastPaused: Date | null; lastAccepted: Date | null },
 }));
 
 function answer(text: string, values: unknown[] = []) {
@@ -19,7 +20,7 @@ function answer(text: string, values: unknown[] = []) {
   if (text === "begin read only" || text === "rollback") return { rows: [] };
   if (/^select now\(\) as now/.test(text)) return { rows: [{ now: new Date("2026-12-14T06:00:00Z") }] };
   if (/from unnest\(\$1::text\[\]\) as name/.test(text)) return { rows: (values[0] as string[]).map(name => ({ name, ok: !pg.missing.has(name) })) };
-  if (/has_schema_privilege\(current_user, 'comm', 'USAGE'\) from pg_namespace/.test(text)) return { rows: [{ ok: pg.commUsable }] };
+  if (/has_schema_privilege\(current_user, 'comm', 'USAGE'\) from pg_namespace/.test(text)) return { rows: [{ ok: pg.commUsable, installed: true }] };
   if (/from comm.service_heartbeat order by worker/.test(text)) {
     return { rows: [
       { worker: "comm-sender", seenAt: new Date("2026-12-14T05:59:40Z"), queueAgesMs: { interactive: 1200, bogus: "x" }, version: "contract-1" },
@@ -33,7 +34,7 @@ function answer(text: string, values: unknown[] = []) {
       window24hMinAccepted: 100, warmupBaseCap: 500, warmupHealthyDays: 2, warmupAccountSharePpm: 300000, warmupMinAcceptedPerDay: 1, warmupMaxStage: 20, accountDailyQuota: 50000, version: 1 }] };
   }
   if (/has_table_privilege\(current_user, 'comm.attempt'/.test(text)) return { rows: [{ ok: pg.commUsable }] };
-  if (/from comm.attempt_result ar join comm.attempt a/.test(text)) return { rows: [{ accepted: 40000, tenantAccepted: 39000, platformAccepted: 1000, paused: 0, lastPaused: null }] };
+  if (/from comm.attempt_result ar join comm.attempt a/.test(text)) return { rows: [{ accepted: 40000, tenantAccepted: 39000, platformAccepted: 1000, paused: 0, ...pg.account }] };
   if (/select worker, "seenAt" from comm.service_heartbeat/.test(text)) return { rows: [] };
   if (/from "CommunicationEventProjection"$/.test(text) || /as retrying/.test(text)) return { rows: [{ quarantined: 2, failed: 1, retrying: 4 }] };
   if (/from "JobDeadLetter"/.test(text)) return { rows: [{ n: 1 }] };
@@ -134,11 +135,38 @@ describe("service", () => {
     expect(sql).not.toContain('"createdAt"');
   });
 
+  // 28 Dec 2026: one that can't leave is put back a few minutes ahead each time, so it never looked late.
+  it("sign-in email is aged from when it was made", async () => {
+    await getCommunicationsPlatformHealth();
+    const sql = pg.statements.find(s => s.includes(`from "PlatformMessageIntent" where route = 'SES' and status = 'QUEUED'`))!;
+    expect(sql).toContain('min("createdAt") as oldest');
+    expect(sql).not.toContain('"nextAttemptAt"');
+  });
+
+  it("the account counts as paused until Amazon accepts an email again", async () => {
+    const paused = async (lastPaused: string | null, lastAccepted: string | null) => {
+      pg.account = { lastPaused: lastPaused ? new Date(lastPaused) : null, lastAccepted: lastAccepted ? new Date(lastAccepted) : null };
+      return (await getCommunicationsPlatformHealth()).quota?.accountPaused;
+    };
+    expect(await paused("2026-12-14T02:00:00Z", "2026-12-14T01:00:00Z")).toBe(true);
+    expect(await paused("2026-12-14T02:00:00Z", null)).toBe(true);
+    expect(await paused("2026-12-14T02:00:00Z", "2026-12-14T03:00:00Z")).toBe(false);
+    expect(await paused(null, null)).toBe(false);
+  });
+
+  it("leaves out the list per workspace when only the totals are judged", async () => {
+    const view = await getCommunicationsPlatformHealth({ workspaces: false });
+    expect(view.tenants).toEqual([]);
+    expect(pg.statements.some(s => s.includes('from "Tenant" t'))).toBe(false);
+    expect(view.queues.length).toBeGreaterThan(0);
+  });
+
   it("missing tables or no comm grant: not available (null), never zero", async () => {
     pg.commUsable = false;
     pg.missing = new Set(['public."PlatformMessageIntent"', 'public."CommunicationEventProjection"', 'public."CommunicationReputationSettings"', 'public."JobDeadLetter"', 'public."TenantEmailRouting"', 'public."CommunicationSendingState"']);
     const view = await getCommunicationsPlatformHealth();
-    expect(view.service).toEqual({ readable: false, heartbeats: null });
+    expect(view.service).toEqual({ readable: false, installed: true, heartbeats: null });
+    expect(view.signInExpired).toBeNull();
     expect(view.queues.find(q => q.key === "platformIntents")).toMatchObject({ count: null, oldestAgeMs: null });
     expect(view.queues.find(q => q.key === "eventIntake")).toMatchObject({ count: null });
     expect(view.quota).toBeNull();

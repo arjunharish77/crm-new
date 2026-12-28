@@ -702,6 +702,13 @@ export async function listPermissionTemplatesForTenant(tenantId: string) {
   );
 }
 
+export async function getPermissionTemplateById(tenantId: string, templateId: string) {
+  return queryOne<any>(
+    'select id, name, description, permissions, "isActive", "createdAt", "updatedAt" from "PermissionTemplate" where "tenantId"::text = $1 and id::text = $2 limit 1',
+    [tenantId, templateId],
+  );
+}
+
 export async function createPermissionTemplateForTenant(tenantId: string, input: PermissionTemplateInput) {
   const now = new Date().toISOString();
   return insertReturning("PermissionTemplate", {

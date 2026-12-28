@@ -2034,12 +2034,12 @@ async function getLeadCampaignLookup(user: TenantUser) {
     return { fieldFound: false, valuesByLeadId: new Map<string, string>() };
   }
 
-  const [field, touches] = await Promise.all([
-    pgQueryOne<{ id: string; key: string }>(
-      `select id, key
-       from "FieldDefinition"
-       where "tenantId" = $1 and key = any($2::text[])
-       limit 1`,
+  const [fields, touches] = await Promise.all([
+    pgQuery<{ id: string; key: string }>(
+      `select fd.id, fd.key
+       from "FieldDefinition" fd join "ObjectDefinition" od on od.id = fd."objectId"
+       where fd."tenantId" = $1 and fd.key = any($2::text[]) and lower(od.name) = 'lead' and fd."deletedAt" is null
+       order by array_position($2::text[], fd.key), fd.id`,
       [user.tenantId, ["campaign", "utm_campaign", "lead_campaign"]],
     ),
     pgQuery<{ leadId: string; campaign: string }>(
@@ -2050,6 +2050,9 @@ async function getLeadCampaignLookup(user: TenantUser) {
       [user.tenantId],
     ),
   ]);
+  // A role that can't see the campaign on a lead doesn't get it here either, also not from the first visit.
+  if (fields.some(({ key }) => isFieldHidden(user as any, "leads", key))) return { fieldFound: false, valuesByLeadId: new Map<string, string>() };
+  const [field] = fields;
   const valuesByLeadId = new Map(touches.map((touch) => [touch.leadId, touch.campaign]));
   if (field) {
     for (const [leadId, value] of await fetchCustomFieldValuesByEntityId(user.tenantId, field.id)) {

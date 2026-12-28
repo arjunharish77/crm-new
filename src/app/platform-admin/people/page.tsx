@@ -1,19 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ColumnDef } from "@tanstack/react-table";
-import { UserSearch } from "lucide-react";
+import { MoreHorizontal, Send, ShieldOff, UserSearch } from "lucide-react";
+import { toast } from "sonner";
 import { ErrorState } from "@/components/common/error-state";
 import { EmptyState } from "@/components/common/empty-state";
 import { ListToolbar } from "@/components/common/list-toolbar";
 import { StatusBadge } from "@/components/common/status-badge";
+import { useReasonDialog } from "@/components/common/reason-dialog";
 import { PageHeader } from "@/components/layout/page-header";
+import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
-import { PEOPLE_MIN_LETTERS, signInState, type PersonFound } from "@/lib/platform-people";
+import { PEOPLE_MIN_LETTERS, peopleActions, signInState, type PersonFound } from "@/lib/platform-people";
 
 type Found = { people: PersonFound[]; more: boolean };
 
@@ -24,12 +28,32 @@ function Workspace({ person }: { person: PersonFound }) {
     return <Link href={`/platform-admin/tenants/${person.workspace.id}`} className="block truncate hover:underline" title={person.workspace.name}>{person.workspace.name}</Link>;
 }
 
+type PeopleAction = "RESEND_INVITATION" | "RESET_TWO_FACTOR";
+
+function PersonMenu({ person, busy, onAction }: { person: PersonFound; busy: boolean; onAction: (person: PersonFound, action: PeopleAction) => void }) {
+    const can = peopleActions(person);
+    if (!can.resendInvitation && !can.resetTwoFactor) return null;
+    return (
+        <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={`Actions for ${person.name || person.email}`}><MoreHorizontal className="size-4" /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+                {can.resendInvitation && <DropdownMenuItem onSelect={() => onAction(person, "RESEND_INVITATION")}><Send className="size-4" />Send invitation again</DropdownMenuItem>}
+                {can.resetTwoFactor && <DropdownMenuItem onSelect={() => onAction(person, "RESET_TWO_FACTOR")}><ShieldOff className="size-4" />Reset two-factor sign-in</DropdownMenuItem>}
+            </DropdownMenuContent>
+        </DropdownMenu>
+    );
+}
+
 // Super Admin › People: "I can't sign in, which workspace am I in?" answered without entering a workspace.
 export default function PeoplePage() {
     const [search, setSearch] = useState("");
     const term = useDebouncedValue(search.trim(), 300);
     const [answer, setAnswer] = useState<{ term: string; found?: Found; failed?: boolean } | null>(null);
     const [again, setAgain] = useState(0);
+    const [busyId, setBusyId] = useState<string | null>(null);
+    const [reasonDialog, askReason] = useReasonDialog();
     const ready = term.length >= PEOPLE_MIN_LETTERS;
 
     useEffect(() => {
@@ -40,6 +64,36 @@ export default function PeoplePage() {
             .catch(() => { if (current) setAnswer({ term, failed: true }); });
         return () => { current = false; };
     }, [term, ready, again]);
+
+    const act = useCallback(async (person: PersonFound, action: PeopleAction) => {
+        const who = person.name || person.email;
+        const invite = action === "RESEND_INVITATION";
+        const reason = await askReason({
+            title: invite ? `Send ${who}'s invitation again?` : `Reset two-factor sign-in for ${who}?`,
+            description: invite
+                ? `${person.email} gets a new link that works for 72 hours. The earlier link stops working.`
+                : "Check first that it's really them asking. They're signed out everywhere, told by email, and can sign in with only their password until they set two-factor up again.",
+            label: "Reason (the workspace's admins can see it in their audit log)",
+            confirmLabel: invite ? "Send invitation" : "Reset two-factor",
+            required: true,
+            destructive: !invite,
+            validate: (value) => (value.length < 5 ? "At least 5 letters." : value.length > 500 ? "At most 500 letters." : null),
+        });
+        if (reason === null) return;
+        setBusyId(person.id);
+        try {
+            const answer = await apiFetch<{ delivery?: string | null }>(`/platform-admin/people/${person.id}`, { method: "POST", body: JSON.stringify({ action, reason }) });
+            if (!invite) toast.success(`${who} can sign in with their password and set two-factor up again`);
+            else if (answer.delivery === "FAILED") toast.error("The new link was made, but the email couldn't be sent. Try again in a few minutes.");
+            else if (answer.delivery === "NOT_SENT") toast.warning("The new link was made, but invitation emails are switched off on this server.");
+            else toast.success(`Invitation sent to ${person.email}`);
+        } catch (error) {
+            toast.error((error as { message?: string })?.message || "That didn't work. Try again.");
+        } finally {
+            setBusyId(null);
+            setAgain((count) => count + 1);
+        }
+    }, [askReason]);
 
     const shown = ready && answer?.term === term ? answer : null;
     const columns = useMemo<ColumnDef<PersonFound, any>[]>(() => [
@@ -56,7 +110,7 @@ export default function PeoplePage() {
         { accessorKey: "role", header: "Role", size: 150, cell: ({ row }) => <span className="block truncate text-muted-foreground">{row.original.role ?? "None"}</span> },
         {
             id: "signIn", accessorFn: (row) => signInState(row).label, header: "Sign-in", size: 300,
-            cell: ({ row }) => { const state = signInState(row.original); return <div className="min-w-0"><StatusBadge tone={state.tone} label={state.label} />{state.help && <span className="block truncate text-xs text-muted-foreground" title={state.help}>{state.help}</span>}</div>; },
+            cell: ({ row }) => { const state = signInState(row.original); return <div className="min-w-0"><StatusBadge tone={state.tone} label={state.label} />{state.help && <span className="block max-w-72 whitespace-normal text-xs text-muted-foreground" title={state.help}>{state.help}</span>}</div>; },
         },
         { id: "twoStep", accessorFn: (row) => row.twoStep ? "On" : "Off", header: "Two-factor", size: 100, cell: ({ row }) => <span className="text-muted-foreground">{row.original.twoStep ? "On" : "Off"}</span> },
         { accessorKey: "lastSignInAt", header: "Last sign-in", size: 170, cell: ({ row }) => <span className="text-muted-foreground">{lastSignIn(row.original)}</span> },
@@ -64,7 +118,8 @@ export default function PeoplePage() {
 
     return (
         <div className="min-w-0">
-            <PageHeader title="People" description="Find somebody in any workspace, and see why they can't sign in." />
+            {reasonDialog}
+            <PageHeader title="People" description="Find somebody in any workspace, see why they can't sign in, and help them back in." />
             <div className="mb-3"><ListToolbar search={{ value: search, onChange: setSearch, placeholder: "Name or email address", label: "Search people in all workspaces", inputId: "people-search" }} /></div>
             {!ready ? (
                 <EmptyState icon={<UserSearch />} title="Who are you looking for?" description={`Type at least ${PEOPLE_MIN_LETTERS} letters of a name or an email address.`} />
@@ -80,6 +135,7 @@ export default function PeoplePage() {
                         loading={!shown}
                         getRowId={(row) => row.id}
                         clientSort
+                        rowActions={(person) => <PersonMenu person={person} busy={busyId === person.id} onAction={act} />}
                         mobileCard={(person) => {
                             const state = signInState(person);
                             return (

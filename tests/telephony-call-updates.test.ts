@@ -25,7 +25,7 @@ const CRM_ID = "6f9619ff-8b86-4011-b42d-00c04fc964ff";
 
 const blank: NormalizedCallUpdate = {
   crmCallId: null, providerCallId: null, direction: null, fromNumber: null, toNumber: null, status: null, rawStatus: null,
-  duration: null, recordingUrl: null, agentKey: null, startedAt: null, endedAt: null,
+  duration: null, ringSeconds: null, recordingUrl: null, agentKey: null, startedAt: null, endedAt: null,
 };
 
 // Rows are returned by the SQL that asks for them.
@@ -86,9 +86,18 @@ describe("normalizeCallUpdate", () => {
     expect(update).toEqual({
       crmCallId: CRM_ID, providerCallId: "C1", direction: "OUTBOUND",
       fromNumber: "+919876543210", toNumber: "+918045000000", status: "completed", rawStatus: "ANSWER",
-      duration: 95, recordingUrl: "https://rec.example.com/C1.mp3", agentKey: "201",
+      duration: 95, ringSeconds: null, recordingUrl: "https://rec.example.com/C1.mp3", agentKey: "201",
       startedAt: "2026-12-08T08:35:00.000Z", endedAt: null,
     });
+  });
+  it("reads the ring time under any spelling of its name, and nothing that isn't one", () => {
+    const ring = (payload: Record<string, unknown>) => normalizeCallUpdate({ callid: "C1", duration: "40", ...payload }, options);
+    expect(ring({ ring_time: "18" })).toMatchObject({ duration: 40, ringSeconds: 18 });
+    expect(ring({ RingTime: "00:00:07" }).ringSeconds).toBe(7);
+    expect(ring({ ring_time: 0 }).ringSeconds).toBe(0);
+    for (const value of ["", "2026-12-28 14:05:00", "1766900000", "-5", null]) expect(ring({ ring_time: value }).ringSeconds).toBeNull();
+    const named = { ...options, fieldMap: { ...options.fieldMap, ringTime: "wait.secs" } };
+    expect(normalizeCallUpdate({ callid: "C1", wait: { secs: 12 }, ring_time: "99" }, named).ringSeconds).toBe(12);
   });
   it("keeps an unknown status word as raw, with no CRM status", () => {
     expect(normalizeCallUpdate({ dialstatus: "CUSTOMER-HUNGUP" }, options)).toMatchObject({ status: null, rawStatus: "CUSTOMER-HUNGUP" });

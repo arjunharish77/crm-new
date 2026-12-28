@@ -8,7 +8,7 @@ import {
 import { badRequest, forbidden, notFound, serverError, unauthorized, userMessage } from "@/lib/server/http";
 import { requireInternalUser } from "@/lib/server/auth";
 import { automationRouteError, isAutomationValidationError } from "@/lib/server/automation-route-errors";
-import { saveAutomationDraftForTenant } from "@/lib/repositories/automations-postgres";
+import { saveAutomationDraftForTenant, withDraftVersion } from "@/lib/repositories/automations-postgres";
 
 export async function GET(
   request: Request,
@@ -19,7 +19,7 @@ export async function GET(
     const { id } = await params;
     const automation = await getAutomationForTenant(user, id);
     if (!automation) return notFound("Automation not found");
-    return NextResponse.json(automation);
+    return NextResponse.json(withDraftVersion(automation));
   } catch (error) {
     if (isAutomationValidationError(error)) return automationRouteError(error, "Failed to save automation");
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
@@ -37,9 +37,10 @@ export async function PATCH(
     const body = await request.json().catch(() => null);
     const { id } = await params;
     // { draft: {...} } is the builder's autosave (decision 29): it never changes what runs.
-    if (body && typeof body.draft === "object" && body.draft) return NextResponse.json(await saveAutomationDraftForTenant(user, id, body.draft));
+    // `version` is what the builder last saw. A tab opened before that was sent has none and saves as it did.
+    if (body && typeof body.draft === "object" && body.draft) return NextResponse.json(withDraftVersion(await saveAutomationDraftForTenant(user, id, body.draft, { expected: typeof body.version === "string" ? body.version : null })));
     const automation = await updateAutomationForTenant(user, id, body ?? {});
-    return NextResponse.json(automation);
+    return NextResponse.json(withDraftVersion(automation));
   } catch (error) {
     if (isAutomationValidationError(error)) return automationRouteError(error, "Failed to update automation");
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();

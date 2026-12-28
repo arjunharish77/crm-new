@@ -12,6 +12,7 @@ export const PEOPLE_LIMIT = 50;
 export async function findPeople(term: string): Promise<{ people: PersonFound[]; more: boolean }> {
   const rows = await queryAsSystem<any>(
     `select u.id, u.name, u.email, u.status, u."deletedAt", u."mfaEnabled", u."mustChangePassword", u."tenantId",
+            exists (select 1 from "PlatformAdmin" pa where pa."userId" = u.id and pa."isActive" = true) as "platformAdmin",
             t.name as "workspaceName", t.status as "workspaceStatus", r.name as "roleName",
             s."lastSignInAt", i."expiresAt" as "inviteExpiresAt", i."usedAt" as "inviteUsedAt", i."invalidatedReason" as "inviteEndedBy"
      from "User" u
@@ -33,7 +34,7 @@ export async function findPeople(term: string): Promise<{ people: PersonFound[];
       id: row.id, name: row.name, email: row.email, role: row.roleName ?? null,
       workspace: row.tenantId ? { id: row.tenantId, name: row.workspaceName ?? "", suspended: row.workspaceStatus === "SUSPENDED" } : null,
       active: row.status === "ACTIVE" && !row.deletedAt, deleted: !!row.deletedAt,
-      twoStep: row.mfaEnabled === true, mustChangePassword: row.mustChangePassword === true,
+      platformAdmin: row.platformAdmin === true, twoStep: row.mfaEnabled === true, mustChangePassword: row.mustChangePassword === true,
       lastSignInAt: row.lastSignInAt ? new Date(row.lastSignInAt).toISOString() : null,
       invitation: row.inviteExpiresAt ? invitationStatusOf({ expiresAt: row.inviteExpiresAt, usedAt: row.inviteUsedAt, invalidatedReason: row.inviteEndedBy }) : null,
     })),

@@ -345,6 +345,7 @@ const ADMIN_PAGES: Record<string, string> = {
   MCP_SETTINGS: `${SETTINGS}/integrations/ai-apps?section=settings`,
   NBA_RULE: `${SETTINGS}/automation/recommended-actions`,
   NEXT_BEST_ACTION_RULE: `${SETTINGS}/automation/recommended-actions`,
+  PERMISSION_TEMPLATE: `${SETTINGS}/access/roles?tab=templates`,
   PRIVACY_REQUEST: `${SETTINGS}/security/privacy-requests`,
   ROLE: `${SETTINGS}/access/roles`,
   SECURITY_POLICY: `${SETTINGS}/security/networks`,

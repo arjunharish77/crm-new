@@ -110,6 +110,9 @@ export const PLATFORM_AUDIT_ACTIONS: Readonly<Record<string, Rule>> = {
   IMPERSONATION_STARTED: tenantAdmin(["userId", "sessionId", "expiresAt"], true),
   IMPERSONATION_ENDED: tenantAdmin(["userId", "sessionId"]),
   IMPERSONATION_REVIEWED: { actors: ADMIN, tenant: "optional", tenantClient: true, fields: ["sessionId", "reviewedAt", "reviewNote"] },
+  // Super Admin › People (platform-people-actions.ts): somebody let in again, always with a reason.
+  USER_INVITATION_RESENT_BY_PLATFORM: tenantAdmin(["invitationId", "expiresAt"], true),
+  USER_TWO_FACTOR_RESET_BY_PLATFORM: tenantAdmin(["twoFactor"], true),
   SIGN_IN_NETWORKS_CHANGED: tenantAdmin(NETWORK_FIELDS),
   SECURITY_POLICY_CHANGED: { actors: ADMIN, tenant: "optional", tenantClient: true, fields: SECURITY_POLICY_FIELDS },
   TENANT_USAGE_LIMITS_CHANGED: tenantAdmin(USAGE_LIMIT_FIELDS),

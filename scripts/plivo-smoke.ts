@@ -94,6 +94,7 @@ async function main() {
     await send("event", { callId: answered, source: "hangup" }, { CallUUID: "a-1", CallStatus: "completed", Duration: "95" });
     const [completed] = await call(answered);
     equal([completed.status, completed.duration], ["completed", 42], "an answered call is completed with the customer leg's talk time");
+    check(completed.ringSeconds !== null && completed.ringSeconds >= 0 && completed.ringSeconds < 60, "with how long the customer's phone rang");
     check(completed.endedAt, "the end time is recorded");
     check((await q(`select 1 from "TelephonyWebhookNonce" where "tenantId" = $1 and nonce = $2`, [tenantId, hangupNonce])).rowCount === 1, "a handled callback's nonce is kept");
     const replay = await send("event", { callId: answered, source: "dial" }, { DialAction: "hangup", DialBLegDuration: "999" }, { nonce: hangupNonce });
@@ -109,6 +110,7 @@ async function main() {
     await send("event", { callId: unanswered, source: "hangup" }, { CallUUID: "a-2", CallStatus: "completed", Duration: "40" });
     const [missedOut] = await call(unanswered);
     equal([missedOut.status, missedOut.duration, missedOut.metadata.outcomeReason], ["no-answer", null, "CUSTOMER_NO_ANSWER"], "an unanswered call stays no-answer with no talk time");
+    check(missedOut.ringSeconds !== null, "and how long it rang");
 
     // Inbound: two callbacks for a call the CRM hasn't logged yet arrive together.
     const inbound = `in-${randomUUID()}`;

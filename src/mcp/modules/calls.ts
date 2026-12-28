@@ -14,7 +14,7 @@ const DIRECTIONS: Record<string, string> = { INBOUND: "incoming", OUTBOUND: "out
 
 function callShape(call: Call) {
   return compact({
-    id: call.id, direction: DIRECTIONS[String(call.direction ?? "").toUpperCase()], status: callStatusLabel(call.status), seconds: call.duration, length: formatCallDuration(call.duration),
+    id: call.id, direction: DIRECTIONS[String(call.direction ?? "").toUpperCase()], status: callStatusLabel(call.status), seconds: call.duration, length: formatCallDuration(call.duration), ringSeconds: call.ringSeconds,
     startedAt: call.startedAt, endedAt: call.endedAt, agent: call.agentId ? compact({ id: call.agentId, name: call.agent }) : null, recordingInCrm: call.recorded || null,
     logged: call.outcomes.map((entry) => compact({ ...entry, notes: cut(entry.notes, 2_000) })),
   });

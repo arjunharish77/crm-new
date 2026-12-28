@@ -227,7 +227,13 @@ async function main() {
     const none = await run(asNoLeads, bySource);
     check(!none.tables.length && none.notes.length === 2 && !/Student|Google/.test(JSON.stringify(none)), "a role without leads gets nothing of a report on leads");
     const viaDeals = JSON.stringify(await open(asNoLeads));
-    check(!/Student|Google|Walk in/.test(viaDeals), "nor through the deals' leads");
+    check(/Student/.test(viaDeals) && !/Google|Walk in/.test(viaDeals), "of a deal they can open, the student's name and nothing else of the lead");
+    const students: ReportDesign = { version: 1, period: "ALL_TIME", sets: [{ key: "o", label: "Deals", records: "opportunity", date: null }], lists: [{ title: "Students", set: "o", columns: ["title", "lead", "phone", "email", "leadSource"] }] } as any;
+    const [dealsNoLeads, dealsNoPhone] = [JSON.stringify(await run(asNoLeads, students)), JSON.stringify(await run(asNoPhone, students))];
+    check(/student5@smoke\.invalid/.test(dealsNoLeads) && /9198000000/.test(dealsNoLeads) && !/Google|Walk in/.test(dealsNoLeads), "a deal has its student's phone and email, without access to leads");
+    check(!/student\d+@|9198000000/.test(dealsNoPhone) && /Phone/.test(dealsNoPhone), "and the Leads field rules still hide them");
+    check(!/9198000001"|student1@/.test(JSON.stringify(await run(asRep, students))), "only of deals the person can open");
+    check(/can't be used in a condition/.test(await problems(asAdmin, { ...students, figures: [{ set: "o", label: "N", of: "count", where: [{ field: "phone", operator: "contains", value: "98" }] }] })), "a number can't be searched for piece by piece");
 
     // "Me" and "my team" are the person looking.
     const mine = await design(asAdmin, { sets: [{ key: "m", label: "Mine", records: "lead", date: null, conditions: [{ field: "ownerId", operator: "is", value: "@me" }] }, { key: "t", label: "Team", records: "lead", date: null, conditions: [{ field: "ownerId", operator: "is", value: "@myteam" }] }], figures: [{ set: "m", label: "Mine", of: "count" }, { set: "t", label: "Team", of: "count" }] });
@@ -306,6 +312,9 @@ async function main() {
     const rule = (moduleName: string, fieldKey: string) => q(`insert into "ExportSensitiveFieldRule" (id, "tenantId", "moduleName", "fieldKey") values ($1, $2, $3, $4)`, [randomUUID(), tenantId, moduleName, fieldKey]).catch(async () => q(`insert into "ExportSensitiveFieldRule" (id, "tenantId", "moduleName", "fieldKey", "createdBy", "updatedAt") values ($1, $2, $3, $4, $5, now())`, [randomUUID(), tenantId, moduleName, fieldKey, admin.id]));
     const contacts = await within(asAdmin, () => createCustomReportForTenant(asAdmin, { name: "Contacts", module: "LEADS", config: { design: bySource as any } }));
     same(await asks(custom(contacts.id)), ["phone"], "and so does a list with phones");
+
+    const studentList = await within(asAdmin, () => createCustomReportForTenant(asAdmin, { name: "Students of deals", module: "OPPORTUNITIES", config: { design: students as any } }));
+    same(await asks(custom(studentList.id)), ["phone"], "and a list of deals with their phones");
 
     await rule("OPPORTUNITIES", "amount");
     await rule("LEADS", "Fee");

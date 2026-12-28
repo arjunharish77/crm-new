@@ -11,6 +11,7 @@
  * A temporary tenant, removed afterwards.
  * Run: tsx scripts/report-builder-smoke.ts
  */
+import { processExportRequest, sensitiveColumnsForExport } from "../src/lib/server/exports";
 import { createRequire } from "module";
 import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
@@ -91,6 +92,49 @@ async function main() {
     const newest = await executeReportQueryForTenant(admin, { ...withTasks, relatedRows: "LATEST" });
     equal([newest.rows.map((row) => row["task.title"]), newest.links], [["Third"], [{ type: "lead", id: leads[repAId][0] }]], "one row, with the newest task and a link to the lead");
     equal((await executeReportQueryForTenant(admin, { root: "activity", fields: [{ object: "activity", field: "createdAt" }], filters: [{ object: "lead", field: "id", operator: "equals", value: leads[repAId][1] }] } as any)).links, [{ type: "lead", id: leads[repAId][1] }], "an activity's row opens its lead");
+
+    // --- An opportunity's own name, phone and email (28 Dec 2026).
+    await q(`update "Lead" set phone = '+919800000001', email = 'asha@smoke.invalid', name = 'Asha' where id = $1`, [leads[repAId][0]]);
+    const contacts = { root: "opportunity", fields: ["title", "leadName", "phone", "email"].map((field) => ({ object: "opportunity", field })), orderBy: { object: "opportunity", field: "leadName", direction: "asc" } } as any;
+    const asha = { "opportunity.title": "Smoke deal", "opportunity.leadName": "Asha", "opportunity.phone": "+919800000001", "opportunity.email": "asha@smoke.invalid" };
+    const noLeads = await load(await person("No leads", "ALL", null, { leads: "none" }));
+    for (const [who, count, label] of [[admin, 7, "an admin"], [noLeads, 7, "a role without leads"], [repA, 3, "a counsellor, only of theirs"]] as const) {
+      const found = await executeReportQueryForTenant(who, contacts);
+      equal([found.rows.length, found.rows[0]], [count, asha], `the student's name, phone and email of an opportunity: ${label}`);
+    }
+    equal((await executeReportQueryForTenant(noLeads, { ...contacts, fields: [...contacts.fields, { object: "lead", field: "name" }, { object: "lead", field: "source" }] })).rows[0], { ...asha, "lead.name": null, "lead.source": null }, "the lead itself stays closed");
+    equal((await executeReportQueryForTenant(noLeads, { ...contacts, filters: [{ object: "opportunity", field: "phone", operator: "equals", value: "98000 00001" }] })).rows.length, 1, "a typed number is found however it is written");
+    equal((await executeReportQueryForTenant(noLeads, { root: "activity", fields: [{ object: "opportunity", field: "leadName" }] } as any)).rows.every((row) => row["opportunity.leadName"] === null), true, "an activity without an opportunity has none");
+    const hidden = randomUUID();
+    await q(`insert into "PermissionTemplate" (id, "tenantId", name, permissions, "updatedAt") values ($1, $2, 'No numbers', $3, now())`, [hidden, tenantId, { fieldPermissions: { lead: { phone: "hidden", email: "hidden" } } }]);
+    const shyId = await person("No numbers", "ALL", null);
+    await q(`update "User" set "permissionTemplateId" = $2 where id = $1`, [shyId, hidden]);
+    const shy = await load(shyId);
+    const shyRow = (await executeReportQueryForTenant(shy, contacts)).rows[0];
+    equal([shyRow["opportunity.leadName"], /98000|asha@/.test(JSON.stringify(shyRow))], ["Asha", false], "the Leads field rules hide the phone and email here too");
+    await refused(executeReportQueryForTenant(shy, { ...contacts, filters: [{ object: "opportunity", field: "phone", operator: "contains", value: "98" }] }), /REPORT_USES_HIDDEN_FIELD|can't see/, "nor can a filter find them out");
+    await q(`insert into "ExportSensitiveFieldRule" (id, "tenantId", "moduleName", "fieldKey", "createdAt") values ($1, $2, 'LEADS', 'phone', now())`, [randomUUID(), tenantId]);
+    const fileOf = async (fields: Array<[string, string]>) => {
+      const id = randomUUID();
+      await q(`insert into "CustomReport" (id, "tenantId", name, module, config, "chartType", "isPublic", "currentVersion", "createdBy", "createdAt", "updatedAt") values ($1, $2, 'File', 'OPPORTUNITIES', $3, 'TABLE', false, 1, $4, now(), now())`, [id, tenantId, { queryDefinition: { root: "opportunity", fields: fields.map(([object, field]) => ({ object, field })) } }, adminId]);
+      const asked = await sensitiveColumnsForExport(tenantId, "REPORTS", { reportKind: "CUSTOM", customReportId: id });
+      await q(`delete from "CustomReport" where id = $1`, [id]);
+      return asked;
+    };
+    equal([await fileOf([["opportunity", "title"]]), await fileOf([["opportunity", "phone"]]), await fileOf([["lead", "phone"]])], [[], ["phone"], ["phone"]], "a file with the number asks for approval where an admin set that");
+    // The report gets the number after the file was asked for (28 Dec 2026).
+    const changed = async (approved: string[]) => {
+      const [report, file] = [randomUUID(), randomUUID()];
+      const design = (field: string) => ({ queryDefinition: { root: "opportunity", fields: [{ object: "opportunity", field }] } });
+      await q(`insert into "CustomReport" (id, "tenantId", name, module, config, "chartType", "isPublic", "currentVersion", "createdBy", "createdAt", "updatedAt") values ($1, $2, 'Changed', 'OPPORTUNITIES', $3, 'TABLE', false, 1, $4, now(), now())`, [report, tenantId, design("title"), adminId]);
+      await q(`insert into "ExportRequest" (id, "tenantId", "userId", "moduleName", "exportType", status, filters, columns, metadata, "queuedAt", "updatedAt") values ($1, $2, $3, 'REPORTS', 'CSV', 'QUEUED', $4, '[]', $5, now(), now())`,
+        [file, tenantId, adminId, { reportKind: "CUSTOM", customReportId: report }, approved.length ? { sensitiveColumns: approved } : {}]);
+      await q(`update "CustomReport" set config = $2 where id = $1`, [report, design("phone")]);
+      const answer = await processExportRequest(file).then((done: any) => done.status, (error: Error) => error.message);
+      await q(`delete from "CustomReport" where id = $1`, [report]);
+      return answer;
+    };
+    equal([/changed after the file was asked for/.test(await changed([])), await changed(["phone"])], [true, "COMPLETED"], "a report that gets the number after the file was asked for gives no file without approval");
 
     const metric = async (input: any) => (await createMetricForTenant(admin, { visibility: "TENANT", ...input })).id;
     const taskLeads = await metric({ name: "Leads with a task", root: "lead", aggregation: "COUNT", filters: withTasks.filters });

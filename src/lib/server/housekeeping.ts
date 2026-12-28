@@ -35,6 +35,13 @@ export const VOICE_BOT_SESSION_CLOSING = [
    where status = 'ACTIVE' and "claimedAt" < now() - interval '45 minutes'`,
 ];
 
+// An import that failed, was rejected or was cancelled keeps its counts, errors and row report, but not
+// the rows of the file: names, phones and emails (owner, 28 Dec 2026). Today they go at once (crm.ts);
+// this takes the older ones, and those the queue itself gave up on (scripts/worker.ts).
+export const ENDED_IMPORT_ROWS = `update "ImportJob" set rows = null
+   where id in (select id from "ImportJob" where status in ('FAILED', 'REJECTED', 'CANCELLED') and rows is not null and "updatedAt" < now() - interval '14 days' order by "updatedAt" limit $1)
+     and status in ('FAILED', 'REJECTED', 'CANCELLED')`;
+
 export async function runHousekeeping(limit = 5000) {
   const removed: Record<string, number> = {};
   for (const statement of VOICE_BOT_SESSION_CLOSING) await executeAsSystem(statement, []);
@@ -45,5 +52,6 @@ export async function runHousekeeping(limit = 5000) {
     );
     removed[`${rule.table}: ${rule.label}`] = count;
   }
+  removed["ImportJob: rows of ended imports"] = await executeAsSystem(ENDED_IMPORT_ROWS, [limit]);
   return removed;
 }

@@ -3,6 +3,7 @@ import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { AGENT_WARN_DAYS } from "@/lib/mcp/agents";
 import { errorDetail, logEvent } from "@/lib/server/logger";
 import { createUserNotification } from "@/lib/server/notifications";
+import { closeForgottenImports } from "@/lib/server/mcp/imports";
 import { parseCidr } from "@/lib/server/workspace-networks";
 
 // What MCP needs done by itself (worker job "mcp.upkeep"): old rows go, requests nobody decided are closed,
@@ -102,5 +103,5 @@ export async function runMcpUpkeep() {
   const requests = await closeOldRequests();
   const removed: Record<string, number> = {};
   for (const { table, where } of MCP_CLEAN_UP) removed[table] = await executeAsSystem(`delete from "${table}" where ctid = any(array(select ctid from "${table}" where ${where} limit $1))`, [BATCH]);
-  return { ...requests, removed, reminded: await remindAboutAgents(), listsRead: await refreshAppAddresses() };
+  return { ...requests, importsClosed: await closeForgottenImports(), removed, reminded: await remindAboutAgents(), listsRead: await refreshAppAddresses() };
 }

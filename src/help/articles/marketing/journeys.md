@@ -17,8 +17,9 @@ A journey takes a group of students through steps over time. For example: send t
    ![A new journey](marketing-journey-new)
 4. Press **Create journey**.
 5. Press **Edit workflow**. A new tab opens, where you add the steps. It works like [an automation](marketing/build-automation).
-6. Come back and press **Approve**, and then **Activate**.
-7. Press **Enroll Audience Now**. The CRM shows how many students will start. Confirm it.
+6. Press **Publish** in that tab. A journey without published steps can't start.
+7. Come back and press **Approve**, and then **Activate**.
+8. Press **Enroll Audience Now**. The CRM shows how many students will start. Confirm it.
 
 > Important: the steps start as soon as you confirm, and so do the messages.
 

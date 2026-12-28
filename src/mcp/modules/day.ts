@@ -29,7 +29,7 @@ export const dayModule: McpModule = {
     defineTool({
       name: "my_day",
       title: "My day",
-      description: "What the signed-in person has to do today, as on the CRM's My day: overdue tasks, tasks due today, follow-ups due, their leads of the last 7 days and their open opportunities by closing date. The first 5 of each, with the total. Also their targets for this week and month, and how many of their people reached theirs.",
+      description: "What the signed-in person has to do today, as on the CRM's My day: overdue tasks, tasks due today, follow-ups due, their leads of the last 7 days and their open opportunities by closing date. The first 5 of each, with the total. Also their targets for this week and month, and how many of their people reached theirs (check_targets has the details).",
       version: 1, level: "read", callers: ["PERSON"],
       permission: { none: "Each part follows the role's level for tasks, activities, leads and opportunities." },
       input: z.strictObject({}),

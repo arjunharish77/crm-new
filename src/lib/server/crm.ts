@@ -1606,7 +1606,7 @@ export async function exportCustomReportFileForTenant(user: TenantUser, reportId
     const result = await executeReportQueryForTenant(user, queryDefinition, { everyRow: Number(queryDefinition.limit) >= 1000 });
     // Phone columns carry their calling code and national number beside them; the report builder's
     // own field list never offers those two.
-    const phoneColumns = new Set(["lead.phone", "telephonyCall.fromNumber", "telephonyCall.toNumber"]);
+    const phoneColumns = new Set(["lead.phone", "opportunity.phone", "telephonyCall.fromNumber", "telephonyCall.toNumber"]);
     const output: Array<{ header: string; value: (row: Record<string, unknown>) => unknown }> = [];
     // As on screen: what the workspace calls its lead statuses, not their stored codes.
     const isLeadStatus = (column: { object?: string; field?: string }) => column.object === "lead" && column.field === "status";
@@ -2036,13 +2036,22 @@ const IMPORT_REPORT_SAVE_ROWS = 500;
 
 const IMPORT_JOB_COLUMNS = 'id, module, "filePath", status, stats, errors, "createdAt", "userId"';
 
+/**
+ * An import an AI app prepared (lib/server/mcp/imports.ts), kept in the job's `mapping`: which app, and
+ * what its check found (`foreign`: the numbers of the rows whose phone was read as another country's).
+ * Such a job always waits for a person. Nothing from the rows themselves belongs in here.
+ */
+export type PreparedImport = { app: string; add: number; skip: number; fail: number; foreign: number[] };
+
+/** The latest 50, and every one that still waits for somebody, however old it is. */
 export async function listImportJobsForTenant(user: TenantUser) {
+  const own = user.tenantId ? '"tenantId" = $1' : '"tenantId" is null';
   return query(
-    `select ${IMPORT_JOB_COLUMNS}
+    `select ${IMPORT_JOB_COLUMNS}, (mapping->'prepared') - 'foreign' as prepared,
+            case when mapping->'prepared' is not null then (select u.name from "User" u where u.id = "ImportJob"."userId" and u."tenantId" = "ImportJob"."tenantId") end as "preparedBy"
      from "ImportJob"
-     where ${user.tenantId ? '"tenantId" = $1' : '"tenantId" is null'}
-     order by "createdAt" desc
-     limit 50`,
+     where ${own} and (status = 'PENDING_APPROVAL' or id in (select id from "ImportJob" where ${own} order by "createdAt" desc limit 50))
+     order by "createdAt" desc`,
     user.tenantId ? [user.tenantId] : [],
   );
 }
@@ -2062,7 +2071,8 @@ export async function getImportJobReportForTenant(user: TenantUser, jobId: strin
 // against the exact same mapping + duplicate-detection logic the real run uses, without
 // writing anything -- lets an admin catch a bad mapping or an unexpectedly large
 // duplicateMode=UPDATE blast radius before committing to it.
-export async function previewImportForTenant(user: TenantUser, input: ImportInput) {
+// `everyFailure`: failReasons names every row that won't be imported, instead of a few for each reason.
+export async function previewImportForTenant(user: TenantUser, input: ImportInput, { everyFailure = false }: { everyFailure?: boolean } = {}) {
   const importModule = normalizeImportModule(input.module);
   const rows = Array.isArray(input.rows) ? input.rows : [];
   const duplicateMode = input.duplicateMode === "UPDATE" || input.duplicateMode === "CREATE" ? input.duplicateMode : "SKIP";
@@ -2161,7 +2171,7 @@ export async function previewImportForTenant(user: TenantUser, input: ImportInpu
     isDestructive: duplicateMode === "UPDATE" && wouldUpdate > 0,
     sampleErrors: rowErrors.slice(0, 10).map(({ row, message }) => ({ row, message })),
     // Every row that won't be imported, by reason, with a few example rows.
-    failReasons: groupImportFailures(rowErrors),
+    failReasons: everyFailure ? groupImportFailures(rowErrors, rowErrors.length) : groupImportFailures(rowErrors),
     flagCellsSkipped,
     phonesReadAsInternational,
     sampleWarnings: rowWarnings.slice(0, 10),
@@ -2178,16 +2188,17 @@ export function importFileLabel(name: unknown) {
 // duplicateMode=UPDATE overwrites existing records in bulk -- the one genuinely destructive
 // shape an import can take (CREATE-only and SKIP-duplicates are purely additive) -- so it
 // starts life gated behind an explicit approval step instead of going straight to the queue.
-export async function queueImportForTenant(user: TenantUser, input: ImportInput) {
+// So does every import an AI app prepared (`prepared`), whatever it does: it is never queued here.
+export async function queueImportForTenant(user: TenantUser, input: ImportInput, { prepared, client }: { prepared?: PreparedImport; client?: Queryable } = {}) {
   const importModule = normalizeImportModule(input.module);
   if (importModule === "LEAD") assertLeadAction(user as any, "import");
   const rows = Array.isArray(input.rows) ? input.rows : [];
   const duplicateMode = input.duplicateMode === "UPDATE" || input.duplicateMode === "CREATE" ? input.duplicateMode : "SKIP";
   const now = new Date().toISOString();
   const jobId = randomUUID();
-  const defaultPhoneCountry = importModule === "LEAD" ? await getTenantPhoneCountry(user.tenantId) : undefined;
-  const isDestructive = duplicateMode === "UPDATE";
-  const initialStatus = isDestructive ? "PENDING_APPROVAL" : "QUEUED";
+  const defaultPhoneCountry = importModule === "LEAD" ? await getTenantPhoneCountry(user.tenantId, client) : undefined;
+  const waits = duplicateMode === "UPDATE" || !!prepared;
+  const initialStatus = waits ? "PENDING_APPROVAL" : "QUEUED";
 
   await execute(
     `insert into "ImportJob" (
@@ -2199,22 +2210,26 @@ export async function queueImportForTenant(user: TenantUser, input: ImportInput)
       user.id,
       importModule,
       initialStatus,
-      jsonbParam({ fields: input.mappings ?? [], duplicateMode, defaultPhoneCountry }),
+      jsonbParam({ fields: input.mappings ?? [], duplicateMode, defaultPhoneCountry, ...(prepared ? { prepared } : {}) }),
       jsonbParam(rows),
       jsonbParam({ total: rows.length, processed: 0, created: 0, updated: 0, skipped: 0, failed: 0 }),
       jsonbParam([]),
       now,
       importFileLabel(input.fileName),
     ],
+    client,
   );
-  await createAuditLog(user, "CREATE", "IMPORT_JOB", jobId, null, { module: importModule, duplicateMode, rowCount: rows.length, status: initialStatus }, null);
+  await createAuditLog(user, "CREATE", "IMPORT_JOB", jobId, null, { module: importModule, duplicateMode, rowCount: rows.length, status: initialStatus, ...(prepared ? { preparedWith: prepared.app } : {}) }, null, client);
 
-  if (!isDestructive) await enqueueImportJob(jobId, user.tenantId).catch(() => undefined);
+  if (!waits) await enqueueImportJob(jobId, user.tenantId).catch(() => undefined);
 
-  return queryOne<any>(`select ${IMPORT_JOB_COLUMNS} from "ImportJob" where id = $1`, [jobId]);
+  return queryOne<any>(`select ${IMPORT_JOB_COLUMNS} from "ImportJob" where id = $1`, [jobId], client);
 }
 
 export async function approveImportJob(user: TenantUser, jobId: string) {
+  // One an AI app prepared runs with the rights of the person who prepared it: are those still there?
+  const { assertPreparedImportMayStart } = await import("@/lib/server/mcp/imports");
+  await assertPreparedImportMayStart(user, jobId);
   const job = await queryOne<any>(
     `update "ImportJob"
      set status = 'QUEUED', "updatedAt" = $1
@@ -2228,10 +2243,11 @@ export async function approveImportJob(user: TenantUser, jobId: string) {
   return job;
 }
 
+// Rejected, or cancelled before it started: it never runs, so the people in its rows aren't kept.
 export async function rejectImportJob(user: TenantUser, jobId: string) {
   const job = await queryOne<any>(
     `update "ImportJob"
-     set status = 'REJECTED', "updatedAt" = $1
+     set status = 'REJECTED', rows = null, "updatedAt" = $1
      where id = $2 and status = 'PENDING_APPROVAL' and ${user.tenantId ? '"tenantId" = $3' : '"tenantId" is null'}
      returning ${IMPORT_JOB_COLUMNS}`,
     user.tenantId ? [new Date().toISOString(), jobId, user.tenantId] : [new Date().toISOString(), jobId],
@@ -2247,7 +2263,7 @@ export async function rejectImportJob(user: TenantUser, jobId: string) {
 export async function cancelImportJob(user: TenantUser, jobId: string) {
   const queuedCancel = await queryOne<any>(
     `update "ImportJob"
-     set status = 'CANCELLED', "updatedAt" = $1
+     set status = 'CANCELLED', rows = null, "updatedAt" = $1
      where id = $2 and status = 'QUEUED' and ${user.tenantId ? '"tenantId" = $3' : '"tenantId" is null'}
      returning ${IMPORT_JOB_COLUMNS}`,
     user.tenantId ? [new Date().toISOString(), jobId, user.tenantId] : [new Date().toISOString(), jobId],
@@ -2456,10 +2472,13 @@ async function processClaimedImportJob(importJobId: string, claimed: any, attemp
 
 // An import that ran out of attempts: failed, with the counts it reached, and the requester told.
 // `neverStarted`: one that waited too long in the queue; none of its rows were imported.
+// Its rows (names, phones, emails) go with it, as when an import finishes: a failed import is never run
+// again, and its row report and its undo use `report`. (The counts below still see the rows: an update
+// reads the values from before it.)
 export async function failStaleImportJob(importJobId: string, attempts: number, neverStarted = false) {
   const job = await queryOneAsSystem<any>(
     `update "ImportJob"
-     set status = 'FAILED', "leaseExpiresAt" = null, "updatedAt" = now(),
+     set status = 'FAILED', rows = null, progress = null, "leaseExpiresAt" = null, "updatedAt" = now(),
          stats = jsonb_build_object('total', coalesce(jsonb_array_length(rows), 0), 'processed', coalesce((progress->>'next')::int, 0),
                                     'created', coalesce((progress->>'created')::int, 0), 'updated', coalesce((progress->>'updated')::int, 0),
                                     'skipped', coalesce((progress->>'skipped')::int, 0), 'failed', coalesce(jsonb_array_length(progress->'errors'), 0)),

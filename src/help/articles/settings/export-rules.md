@@ -19,7 +19,7 @@ An export rule says: "If this field is in the export, an admin must agree first.
 
 You find the key of your own fields in the **Key** column of [Objects & fields](settings/fields).
 
-> Note: a lead export always holds every field. So one rule on leads is enough: every export of leads then needs approval. The same is true for opportunities. A rule on reports or forms counts for all reports or all forms.
+> Note: a lead export always holds every field. So one rule on leads is enough: every export of leads then needs approval. The same is true for opportunities. A rule on reports or forms counts for all reports or all forms. The file of a report somebody built also waits when one of its columns has a rule, for example a list of opportunities with the student's phone number.
 
 ## Approve an export
 

@@ -12,9 +12,9 @@ export const OBJECT_LABELS: Record<string, string> = {
 };
 
 const FIELD_LABELS: Record<string, string> = {
-    ownerId: "Owner", amount: "Deal value", stageId: "Stage", typeId: "Type", opportunityTypeId: "Opportunity type", slaStatus: "Deadline status", slaTarget: "Deadline", createdBy: "Created by",
+    leadName: "Lead's name", ownerId: "Owner", amount: "Deal value", stageId: "Stage", typeId: "Type", opportunityTypeId: "Opportunity type", slaStatus: "Deadline status", slaTarget: "Deadline", createdBy: "Created by",
     createdAt: "Created on", updatedAt: "Last changed", assignedAt: "Assigned on", dueAt: "Due", completedAt: "Completed on", expectedCloseDate: "Expected close", isWon: "Is a won stage", isClosed: "Is a closed stage", isClosedStatus: "Is a closed status", isActive: "Is active",
-    order: "Position", defaultSLA: "Default deadline", defaultOutcome: "Default outcome", startedAt: "Started", endedAt: "Ended", duration: "Length in seconds", fromNumber: "From number", toNumber: "To number",
+    order: "Position", defaultSLA: "Default deadline", defaultOutcome: "Default outcome", startedAt: "Started", endedAt: "Ended", duration: "Length in seconds", ringSeconds: "Ring time in seconds", fromNumber: "From number", toNumber: "To number",
     firstResponseDueAt: "First response due", resolutionDueAt: "Resolution due", resolvedAt: "Resolved on", closedAt: "Closed on", entryType: "Kind of entry", baseAmount: "Amount it is based on", commissionAmount: "Commission",
     triggerEvent: "Earned when", totalCommissionAmount: "Total commission", approvedAt: "Approved on", paidAt: "Paid on", sentAt: "Sent on", enrolledAt: "Added on", exitedAt: "Left on", exitReason: "Reason for leaving",
     fitScore: "Fit score", conversionProbability: "Chance to convert", winProbability: "Chance to win", stallRisk: "Risk of stalling", scoreBand: "Score band", calculatedAt: "Scored on", entityType: "Record type", recipient: "Sent to", category: "Kind", level: "Level",

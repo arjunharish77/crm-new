@@ -5,6 +5,8 @@ export type PersonFound = {
   id: string; name: string; email: string; role: string | null;
   workspace: { id: string; name: string; suspended: boolean } | null;
   active: boolean; deleted: boolean; twoStep: boolean; mustChangePassword: boolean;
+  /** Also a Super Admin: never invited or reset from this page. */
+  platformAdmin: boolean;
   lastSignInAt: string | null;
   invitation: "PENDING" | "EXPIRED" | "ACCEPTED" | "REVOKED" | "SUPERSEDED" | null;
 };
@@ -15,8 +17,17 @@ export function signInState(person: PersonFound): { tone: "success" | "warning" 
   if (!person.active) return { tone: "danger", label: "Switched off", help: "An admin of the workspace can switch this person on again under Users." };
   if (person.workspace?.suspended) return { tone: "danger", label: "Workspace suspended", help: "Nobody can sign in until the workspace is unsuspended." };
   if (person.invitation === "PENDING") return { tone: "warning", label: "Invited", help: "The invitation is still open. The person has to use the link in the email." };
-  if (person.invitation === "EXPIRED" && !person.lastSignInAt) return { tone: "warning", label: "Invitation ran out", help: "An admin of the workspace can send it again under Users." };
-  if (person.invitation === "REVOKED" && !person.lastSignInAt) return { tone: "warning", label: "Invitation withdrawn", help: "An admin of the workspace can send a new one under Users." };
+  if (person.invitation === "EXPIRED" && !person.lastSignInAt) return { tone: "warning", label: "Invitation ran out", help: "Send it again from the menu, or an admin of the workspace can under Users." };
+  if (person.invitation === "REVOKED" && !person.lastSignInAt) return { tone: "warning", label: "Invitation withdrawn", help: "Send a new one from the menu, or an admin of the workspace can under Users." };
   if (person.mustChangePassword) return { tone: "warning", label: "Has to choose a password", help: "The CRM asks for a new password at the next sign-in." };
   return { tone: "success", label: "Can sign in", help: person.twoStep ? "Also needs the code from the authenticator app." : "" };
+}
+
+/** What Super Admin can do for this person, the same rules the server checks. */
+export function peopleActions(person: PersonFound): { resendInvitation: boolean; resetTwoFactor: boolean } {
+  const reachable = !!person.workspace && !person.deleted && !person.platformAdmin;
+  return {
+    resendInvitation: reachable && person.active && !person.workspace!.suspended && !!person.invitation && person.invitation !== "ACCEPTED",
+    resetTwoFactor: reachable && person.twoStep,
+  };
 }

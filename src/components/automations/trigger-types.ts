@@ -72,6 +72,26 @@ export const TRIGGER_TYPES = [
     { value: "APP_EVENT", label: "App event", scope: "app_event" },
 ];
 
+/**
+ * Triggers that no part of the CRM starts yet. They aren't offered any more and can't be published or switched on;
+ * an automation saved with one still shows its name.
+ */
+export const TRIGGERS_NOTHING_STARTS: ReadonlySet<string> = new Set(["LEAD_DATE", "OPPORTUNITY_DATE", "REGULAR_INTERVAL", "ACTIVITY_CREATED_ON_ACTIVITY"]);
+
+/**
+ * Activity and task triggers on an opportunity. They never started for a chosen opportunity type until 28 Dec 2026,
+ * so one that was switched on before may not begin to act by itself: it starts only after an admin publishes it
+ * again. Publishing writes this key, with its time, into the live trigger; nothing else does (automations-postgres.ts).
+ */
+export const PUBLISHED_FOR_OPPORTUNITY = "publishedForOpportunity";
+export const isOnOpportunityTrigger = (type: unknown) => /^(ACTIVITY|TASK)_[A-Z]+_ON_OPPORTUNITY$/.test(String(type ?? ""));
+
+/** For a published automation: it looks right and never starts until it is published again. */
+export const needsPublishingAgain = (liveTrigger: Record<string, any> | null | undefined) =>
+    isOnOpportunityTrigger(liveTrigger?.type) && !!liveTrigger?.opportunityTypeId && !liveTrigger[PUBLISHED_FOR_OPPORTUNITY];
+
+export const PUBLISH_AGAIN = "This automation doesn't start yet. Publish it again to make it work. Read its steps first, because messages may go out.";
+
 export function triggerLabel(type: string | null | undefined) {
     if (!type) return "Manual trigger";
     return TRIGGER_TYPES.find((trigger) => trigger.value === type)?.label ?? type.replaceAll("_", " ").toLowerCase().replace(/^./, (c) => c.toUpperCase());

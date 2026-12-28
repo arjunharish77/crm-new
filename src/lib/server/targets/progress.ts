@@ -99,8 +99,16 @@ export type ResultRow = {
   kind: "PERSON" | "TEAM"; id: string; name: string; teamId: string | null; team: string | null; value: number; goal: number | null; share: number | null; reached: boolean;
 };
 
-/** Results this person may see. `from` and `to`: the weeks and months that share a day with them. */
-export async function targetResults(user: Viewer, filters: { targetId?: string; type?: TargetPeriodType; start?: string; from?: string | null; to?: string | null; ownerIds?: string[] | null; teamId?: string | null } = {}, limit = 5000): Promise<ResultRow[]> {
+const RESULT_ORDER = {
+  screen: `r."periodStart" desc, r."periodType", lower(t.name), r.value desc, name`,
+  // By the part of the number that is reached, over all targets. Rows of one period: the time passed is the same.
+  behindFirst: `r.value / nullif(r.goal, 0) asc nulls last, r."subjectId", r."targetId"`,
+  aheadFirst: `r.value / nullif(r.goal, 0) desc nulls first, r."subjectId", r."targetId"`,
+};
+
+/** Results this person may see. `from` and `to`: the weeks and months that share a day with them. `order` decides
+ *  which rows are left out above the limit; `withNumber`: only rows with a number to reach, `current`: no deleted targets. */
+export async function targetResults(user: Viewer, filters: { targetId?: string; type?: TargetPeriodType; start?: string; from?: string | null; to?: string | null; ownerIds?: string[] | null; teamId?: string | null; withNumber?: boolean; current?: boolean } = {}, limit = 5000, order: keyof typeof RESULT_ORDER = "screen"): Promise<ResultRow[]> {
   const tenantId = tenantOf(user);
   const [seen, timeZone] = await Promise.all([seenBy(user), getTenantTimeZone(tenantId)]);
   const values: unknown[] = [tenantId];
@@ -116,6 +124,8 @@ export async function targetResults(user: Viewer, filters: { targetId?: string; 
   // One person or several chosen: their rows alone, as a team's number isn't theirs.
   if (filters.ownerIds) add((at) => `r."subjectType" = 'PERSON' and r."subjectId" = any(${at}::text[])`, filters.ownerIds);
   if (filters.teamId) add((at) => `r."teamId" = ${at}`, filters.teamId);
+  if (filters.withNumber) where.push("r.goal is not null");
+  if (filters.current) where.push(`t."archivedAt" is null`);
   const [rows, definitionIn] = await Promise.all([
     query<any>(`select r."targetId", t.name as target, t."archivedAt" is not null as archived, r."periodType", r."periodStart"::text as "periodStart", (p."finalAt" is not null or t."archivedAt" is not null) as closed,
         r."subjectType" as kind, r."subjectId" as id, coalesce(case when r."subjectType" = 'PERSON' then coalesce(nullif(btrim(u.name), ''), 'No name') else team.name end, case when r."subjectType" = 'PERSON' then 'Former user' else 'A team that was deleted' end) as name,
@@ -124,7 +134,7 @@ export async function targetResults(user: Viewer, filters: { targetId?: string; 
       left join "TargetPeriod" p on p."targetId" = r."targetId" and p."periodType" = r."periodType" and p."periodStart" = r."periodStart"
       left join "User" u on r."subjectType" = 'PERSON' and u.id = r."subjectId" and u."tenantId" = r."tenantId"
       left join "Team" team on team.id::text = r."teamId" and team."tenantId" = r."tenantId"
-     where ${where.join(" and ")} order by r."periodStart" desc, r."periodType", lower(t.name), r.value desc, name limit ${Math.floor(limit) + 1}`, values),
+     where ${where.join(" and ")} order by ${RESULT_ORDER[order]} limit ${Math.floor(limit) + 1}`, values),
     definitionsByTarget(tenantId, timeZone),
   ]);
   return rows.map((row): ResultRow => ({ ...row, unit: unitOf(definitionIn(row.targetId, row.periodStart)), label: periodLabel(row.periodStart, row.periodType), share: targetShare(row.value, row.goal), reached: row.goal !== null && row.value >= row.goal }));

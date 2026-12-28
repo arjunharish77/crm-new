@@ -5,6 +5,10 @@ const pgAdminMocks = vi.hoisted(() => ({
   updateTenantRole: vi.fn(),
   deleteTenantRole: vi.fn(),
   getTenantRoleById: vi.fn(),
+  createPermissionTemplateForTenant: vi.fn(),
+  updatePermissionTemplateForTenant: vi.fn(),
+  deletePermissionTemplateForTenant: vi.fn(),
+  getPermissionTemplateById: vi.fn(),
   updateTenantScopedUser: vi.fn(),
   getTenantScopedUserPermissionSummary: vi.fn(),
   impersonateTenantUser: vi.fn(),
@@ -53,13 +57,18 @@ vi.mock("@/lib/server/crm", () => ({ createAuditLog: crmMocks.createAuditLog }))
 vi.mock("@/lib/server/tenant-suspension", () => suspensionMocks);
 
 import {
+  createPermissionTemplateForTenant,
   createTenantRole,
+  deletePermissionTemplateForTenant,
   deleteTenantRole,
   impersonateTenantUser,
   setTenantStatusForPlatformAdmin,
+  updatePermissionTemplateForTenant,
   updateTenantRole,
   updateTenantScopedUser,
 } from "@/lib/server/admin";
+
+import { auditFieldChanges, auditHref } from "@/lib/display/audit";
 
 const actor = { id: "admin-1", tenantId: "tenant-a" };
 
@@ -250,5 +259,46 @@ describe("admin.ts audit logging", () => {
       expect(suspensionMocks.releaseWorkspaceAfterSuspension).not.toHaveBeenCalled();
       expect(pgAdminMocks.changeTenantStatus).toHaveBeenCalledWith("tenant-a", "ACTIVE", platformAuditMocks.tx);
     });
+  });
+});
+
+describe("permission templates in the audit log (28 Dec 2026)", () => {
+  const before = { id: "t1", name: "Callers", permissions: { fieldPermissions: {} } };
+  const after = { id: "t1", name: "Callers", permissions: { fieldPermissions: { lead: { phone: "hidden" } } } };
+  beforeEach(() => {
+    Object.values(pgAdminMocks).forEach((mock) => mock.mockReset());
+    crmMocks.createAuditLog.mockClear();
+  });
+
+  it("notes a new template, a change with what it was before, and a deletion", async () => {
+    pgAdminMocks.createPermissionTemplateForTenant.mockResolvedValue(before);
+    await createPermissionTemplateForTenant("tenant-a", before as any, actor);
+    expect(crmMocks.createAuditLog).toHaveBeenLastCalledWith(actor, "CREATE", "PERMISSION_TEMPLATE", "t1", null, before, null);
+
+    pgAdminMocks.getPermissionTemplateById.mockResolvedValue(before);
+    pgAdminMocks.updatePermissionTemplateForTenant.mockResolvedValue(after);
+    await updatePermissionTemplateForTenant("tenant-a", "t1", after as any, actor, { approvedBy: "admin-2" });
+    expect(crmMocks.createAuditLog).toHaveBeenLastCalledWith(actor, "UPDATE", "PERMISSION_TEMPLATE", "t1", before, after, { approvedBy: "admin-2" });
+
+    pgAdminMocks.getPermissionTemplateById.mockResolvedValue(after);
+    await deletePermissionTemplateForTenant("tenant-a", "t1", actor);
+    expect(crmMocks.createAuditLog).toHaveBeenLastCalledWith(actor, "DELETE", "PERMISSION_TEMPLATE", "t1", after, null, null);
+  });
+
+  it("notes nothing when the template isn't there, or its deletion is refused", async () => {
+    pgAdminMocks.getPermissionTemplateById.mockResolvedValue(null);
+    pgAdminMocks.updatePermissionTemplateForTenant.mockResolvedValue(null);
+    await updatePermissionTemplateForTenant("tenant-a", "gone", after as any, actor);
+    pgAdminMocks.getPermissionTemplateById.mockResolvedValue(after);
+    pgAdminMocks.deletePermissionTemplateForTenant.mockRejectedValue(new Error("in use"));
+    await expect(deletePermissionTemplateForTenant("tenant-a", "t1", actor)).rejects.toThrow("in use");
+    expect(crmMocks.createAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("says in words which field changed, with a link for admins", () => {
+    expect(auditFieldChanges({ before, after }).map((row) => [row.label, row.before, row.after])).toEqual([["Permissions › Field permissions › Lead", "—", "Phone: hidden"]]);
+    const row = { action: "UPDATE", entityType: "PERMISSION_TEMPLATE", entityId: "t1" };
+    expect(auditHref(row, { isAdmin: true })).toBe("/dashboard/settings/access/roles?tab=templates");
+    expect(auditHref(row, { isAdmin: false })).toBeNull();
   });
 });

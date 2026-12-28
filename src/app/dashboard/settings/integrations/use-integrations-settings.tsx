@@ -125,7 +125,7 @@ export function useIntegrationsSettings() {
     // Paused while the tab is hidden (round-2 plan P9).
     useVisibleInterval(() => {
         apiFetch('/integrations/csv/jobs').then((data) => setImports(data || [])).catch(() => undefined);
-    }, 4000, imports.some((job) => ACTIVE_IMPORT_STATUSES.has(job.status)));
+    }, 4000, imports.some((job) => ACTIVE_IMPORT_STATUSES.has(job.status) && !(job.prepared && job.status === 'PENDING_APPROVAL')));
 
     const fetchTelephony = () => {
         setSectionState(current => ({ ...current, telephony: 'loading' }));

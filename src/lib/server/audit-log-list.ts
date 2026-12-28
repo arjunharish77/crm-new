@@ -87,6 +87,7 @@ const RECORD_NAME = `case upper(p."entityType")
     when 'CALL_CAMPAIGN' then ${LOOKUP(`p."entityId"`, "CallCampaign")}
     when 'VOICE_BOT' then ${LOOKUP(`p."entityId"`, "VoiceBot")}
     when 'TEAM' then (select t.name from "Team" t where t.id::text = p."entityId" and t."tenantId" = p."tenantId")
+    when 'PERMISSION_TEMPLATE' then (select t.name from "PermissionTemplate" t where t.id::text = p."entityId" and t."tenantId" = p."tenantId")
     when 'LEAD_LIST' then (select l.name from "LeadList" l where l.id::text = p."entityId" and l."tenantId" = p."tenantId")
     else null end`;
 

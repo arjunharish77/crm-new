@@ -84,8 +84,15 @@ Record the date of each check in `docs/LEDGER.md`, without the URLs.
 | `platform-alerts:backlog>25` | in-app platform alerts not delivered | worker logs |
 | `comm:<svc>:not-ready:<check>=<code>` | a Communications container's /readyz fails, e.g. `tenant_sender=SES_ACCESS_DENIED` (the whole tenant sender is paused; it retries itself, 5 min doubling to 60 min) | `docker compose --profile comm logs --tail 100 <svc>`; Platform admin › Email health |
 | `comm:communications-sender:workspaces-paused:<n>` | n workspaces' SES setup failed (missing SES tenant, configuration set or MAIL FROM); only their mail waits, retried by itself | sender logs `ses_tenant_workspace_paused` (the SES tenant id); that workspace's Email domains page |
+| `email:service-silent` / `email:part-silent` | the email service, or the part that sends, hasn't reported in for 5 minutes | `docker compose --profile comm ps`, then its logs |
+| `email:sending-paused` | Amazon refused the last emails because the whole account is paused, and has accepted none since | the account in the Amazon SES console |
+| `email:sign-in-waiting` / `email:email-waiting` | sign-in or workspace email has waited 15 minutes or more, or sign-in email ran out of time before it could leave | Platform admin › Email health; sender logs |
+| `email:state-unreadable` | the CRM's database user may not read the email service's own tables (`comm`), so it can't tell whether the service runs | the database rights of the CRM's user; Platform admin › Email health |
+| `email:limit-near` | 95% or more of the emails allowed in 24 hours are used | Platform admin › Email health; hold back campaigns |
 | `dead-letters-24h>20` | many jobs failed for good in 24 h | Platform admin › Module health |
 | `metric:<name>:unreadable`, `db:unreadable`, `redis:unreadable`, `metrics:unavailable` | the check couldn't read a number (treated as a problem, never as healthy) | the service in question |
+
+**Switching the email service off on purpose:** its last heartbeats stay in the table `comm.service_heartbeat`, so `email:service-silent` keeps coming, and Super Admins get a notice every 24 hours, until it runs again or those rows are removed. Expect it for a planned stop; for good, remove the rows (a production database change: the owner's approval first).
 
 ## 5. Not built yet (phase B B3)
 

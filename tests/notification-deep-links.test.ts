@@ -10,6 +10,7 @@ describe("resolveNotificationLink", () => {
     expect(resolveNotificationLink({ event: "MCP_CONNECTED" })).toBe("/dashboard/account/ai-apps?section=connections");
     expect(resolveNotificationLink({ event: "MCP_DAILY_LIMIT" })).toBe("/dashboard/settings/integrations/ai-apps?section=activity");
   });
+  it("opens My day for a morning brief", () => expect(resolveNotificationLink({ event: "MCP_BRIEF", briefId: "b1" })).toBe("/dashboard"));
   it("opens Approvals for points that wait, and My points once they are decided", () => {
     expect(resolveNotificationLink({ event: "POINTS_REVIEW", reviewId: "r1" })).toBe("/dashboard/approvals");
     expect(resolveNotificationLink({ event: "POINTS_REVIEW_DECIDED", reviewId: "r1" })).toBe("/dashboard/my-points");

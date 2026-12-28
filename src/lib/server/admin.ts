@@ -163,16 +163,25 @@ export async function listPermissionTemplatesForTenant(tenantId: string) {
   return pgAdmin.listPermissionTemplatesForTenant(tenantId);
 }
 
-export async function createPermissionTemplateForTenant(tenantId: string, input: PermissionTemplateInput) {
-  return pgAdmin.createPermissionTemplateForTenant(tenantId, input);
+// Templates decide who sees which field, so each change is in the audit log like a role's (28 Dec 2026).
+export async function createPermissionTemplateForTenant(tenantId: string, input: PermissionTemplateInput, actor?: AuditActor) {
+  const template: any = await pgAdmin.createPermissionTemplateForTenant(tenantId, input);
+  if (actor) await createAuditLog(actor, "CREATE", "PERMISSION_TEMPLATE", template.id, null, template, null).catch(() => undefined);
+  return template;
 }
 
-export async function updatePermissionTemplateForTenant(tenantId: string, templateId: string, input: PermissionTemplateInput) {
-  return pgAdmin.updatePermissionTemplateForTenant(tenantId, templateId, input);
+/** `metadata`: who approved it, when the change waited for a second admin. */
+export async function updatePermissionTemplateForTenant(tenantId: string, templateId: string, input: PermissionTemplateInput, actor?: AuditActor, metadata: Record<string, unknown> | null = null) {
+  const before = actor ? await pgAdmin.getPermissionTemplateById(tenantId, templateId) : null;
+  const template = await pgAdmin.updatePermissionTemplateForTenant(tenantId, templateId, input);
+  if (actor && template) await createAuditLog(actor, "UPDATE", "PERMISSION_TEMPLATE", templateId, before, template, metadata).catch(() => undefined);
+  return template;
 }
 
-export async function deletePermissionTemplateForTenant(tenantId: string, templateId: string) {
-  return pgAdmin.deletePermissionTemplateForTenant(tenantId, templateId);
+export async function deletePermissionTemplateForTenant(tenantId: string, templateId: string, actor?: AuditActor) {
+  const before = actor ? await pgAdmin.getPermissionTemplateById(tenantId, templateId) : null;
+  await pgAdmin.deletePermissionTemplateForTenant(tenantId, templateId);
+  if (actor && before) await createAuditLog(actor, "DELETE", "PERMISSION_TEMPLATE", templateId, before, null, null).catch(() => undefined);
 }
 
 export async function listTenants() {

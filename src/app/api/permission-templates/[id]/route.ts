@@ -31,7 +31,7 @@ export async function PATCH(request: Request, context: RouteContext) {
       return NextResponse.json({ pendingApproval: true, requestId });
     }
 
-    const template = await updatePermissionTemplateForTenant(user.tenantId, id, body);
+    const template = await updatePermissionTemplateForTenant(user.tenantId, id, body, user);
     return NextResponse.json(template);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
@@ -45,7 +45,7 @@ export async function DELETE(request: Request, context: RouteContext) {
     const user = await requireTenantAdmin(request);
     if (!user.tenantId) return forbidden("Tenant context required");
     const { id } = await context.params;
-    await deletePermissionTemplateForTenant(user.tenantId, id);
+    await deletePermissionTemplateForTenant(user.tenantId, id, user);
     return NextResponse.json({ ok: true });
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();

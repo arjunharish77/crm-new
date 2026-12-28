@@ -21,7 +21,9 @@ import { processDueTaskReminders, processTaskReminderEscalations, processTaskSla
 import { alertStaleUnassignedCases, createCaseForTenant, processCaseSlaEscalations } from "../src/lib/repositories/cases-postgres";
 import { processDueNextBestActionRefresh } from "../src/lib/server/next-best-action";
 import { processDueCampaignLaunches, updateMarketingCampaignStatusForTenant } from "../src/lib/server/marketing-communications";
-import { processImportJob } from "../src/lib/server/crm";
+import { getImportJobReportForTenant, processImportJob } from "../src/lib/server/crm";
+import { ENDED_IMPORT_ROWS } from "../src/lib/server/housekeeping";
+import { executeAsSystem } from "../src/lib/db/query";
 import { alertDegradedJourneys } from "../src/lib/server/marketing-journeys";
 import { invalidateReportRollupsForTenant, processDueReportRollupRefreshes, processPendingReportRefreshJobs } from "../src/lib/repositories/report-rollups-postgres";
 import { dispatchCaseSurveys } from "../src/lib/repositories/case-survey-postgres";
@@ -220,6 +222,20 @@ async function main() {
     equal([job.stats.updated, job.stats.created], [1, 0], `the row updates a lead instead of adding one: ${JSON.stringify(job)}`);
     const company = async (id: string) => (await q(`select company from "Lead" where id::text = $1`, [id])).rows[0].company;
     equal([await company(asha), await company(merged)], ["School A", null], "the live lead, not the merged-away one");
+    // ---- the rows of failed, rejected and cancelled imports: gone 14 days later, the rest of the import stays
+    const ended = (status: string, days: number, values: Record<string, unknown> = {}) => insert("ImportJob", { userId: admin.id, module: "LEAD", filePath: "ended.csv", status, updatedAt: ago(days * 1440),
+      cancelRequested: false, mapping: {}, rows: JSON.stringify([{ Name: "Kiran", Email: "kiran@example.com" }]), stats: { total: 1, failed: 1 }, errors: JSON.stringify([{ row: 1, message: "Stopped" }]),
+      report: { version: 1, entries: [[1, "F", null, "Stopped"]], gaps: [], processedUntil: 1 }, ...values });
+    const [oldFailed, ...oldStopped] = [await ended("FAILED", 15), await ended("REJECTED", 15), await ended("CANCELLED", 15)];
+    const others = [await ended("FAILED", 13), await ended("REJECTED", 13), await ended("CANCELLED", 13), await ended("QUEUED", 15), await ended("PROCESSING", 15), await ended("PENDING_APPROVAL", 15)];
+    const stored = async (id: string) => (await q(`select status, rows, stats, errors, report, "updatedAt" from "ImportJob" where id::text = $1`, [id])).rows[0];
+    const [beforeOld, beforeOthers, reportBefore] = [await stored(oldFailed), await Promise.all(others.map(stored)), await as(admin, () => getImportJobReportForTenant(admin, oldFailed))];
+    await twice(() => executeAsSystem(ENDED_IMPORT_ROWS, [5000]));
+    equal(await stored(oldFailed), { ...beforeOld, rows: null }, "a failed import loses its rows after 14 days, and keeps its counts, errors and report");
+    equal((await Promise.all(oldStopped.map(stored))).map((row) => [row.status, row.rows, row.report.entries.length]), [["REJECTED", null, 1], ["CANCELLED", null, 1]], "so do a rejected and a cancelled one");
+    equal([beforeOld.rows.length, await as(admin, () => getImportJobReportForTenant(admin, oldFailed))], [1, reportBefore], "its row report is the same as before");
+    equal(await Promise.all(others.map(stored)), beforeOthers, "newer ones, and imports that wait or run, keep theirs");
+    await q(`delete from "ImportJob" where id::text = any($1::text[])`, [[oldFailed, ...oldStopped, ...others]]);
     if (process.env.REDIS_URL) {
       const lost = await insert("ImportJob", { userId: admin.id, module: "LEAD", filePath: "lost.csv", status: "QUEUED", updatedAt: ago(10), cancelRequested: false, mapping: {}, rows: "[]", stats: {}, errors: "[]" });
       const queue = getQueueByClass(jobRegistryEntry("imports.process").queueClass);

@@ -45,6 +45,10 @@ Fields yes: a hidden field is hidden from an admin who has the template. Actions
 
 Your workspace asks for a second admin. Read [admin approvals](settings/admin-approvals).
 
+### Who changed a template?
+
+Look in the [audit log](settings/audit-log). It shows who added, changed or deleted a template, and what was different before.
+
 ### What happens when I delete a template?
 
 You can only delete a template that nobody has. If people, roles or sales groups still have it, the window names them. Give them another template first, or none. This way, a phone number that the template hides doesn't suddenly show.

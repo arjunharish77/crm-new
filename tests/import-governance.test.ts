@@ -22,6 +22,7 @@ import {
   approveImportJob,
   cancelImportJob,
   createImportTemplateForTenant,
+  failStaleImportJob,
   previewImportForTenant,
   processImportJob,
   queueImportForTenant,
@@ -240,12 +241,50 @@ describe("import governance", () => {
     });
   });
 
+  it("an import an AI app prepared waits, whatever its duplicate mode, and is never enqueued", async () => {
+    for (const duplicateMode of ["SKIP", "CREATE", "UPDATE"] as const) {
+      dbMocks.execute.mockReset().mockResolvedValue(1);
+      dbMocks.queryOne.mockResolvedValue({ id: "job-1" });
+      await queueImportForTenant(user, { module: "LEAD", duplicateMode, rows: [{ name: "A" }] }, { prepared: { app: "Claude", add: 1, skip: 0, fail: 0, foreign: [] } });
+      const [sql, values] = dbMocks.execute.mock.calls[0];
+      expect(sql).toContain('insert into "ImportJob"');
+      expect(values).toContain("PENDING_APPROVAL");
+      expect(values).not.toContain("QUEUED");
+    }
+    expect(jobQueueMocks.enqueueImportJob).not.toHaveBeenCalled();
+  });
+
+  it("an import that fails for good keeps none of its rows, whether or not it started", async () => {
+    for (const neverStarted of [false, true]) {
+      dbMocks.queryOne.mockReset().mockResolvedValue({ tenantId: "tenant-a", userId: "user-1", module: "LEAD" });
+      await failStaleImportJob("job-1", 4, neverStarted);
+      expect(String(dbMocks.queryOne.mock.calls[0][0])).toContain("set status = 'FAILED', rows = null, progress = null,");
+    }
+  });
+
+  it("the preview names a few rows for each reason, or every one when asked", async () => {
+    dbMocks.query.mockResolvedValue([]);
+    const input = { module: "LEAD", duplicateMode: "SKIP" as const, rows: Array.from({ length: 6 }, () => ({ name: "A", phone: "123" })) };
+    const rowsOf = (preview: Awaited<ReturnType<typeof previewImportForTenant>>) => preview.failReasons.flatMap((group) => group.examples.map((example) => example.row));
+    expect(rowsOf(await previewImportForTenant(user, input))).toEqual([1, 2, 3]);
+    expect(rowsOf(await previewImportForTenant(user, input, { everyFailure: true }))).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
   describe("approve / reject", () => {
     it("approves a pending-approval job and enqueues it", async () => {
-      dbMocks.queryOne.mockResolvedValueOnce({ id: "job-1", status: "QUEUED" });
+      dbMocks.queryOne.mockResolvedValueOnce(null) // not one an AI app prepared
+        .mockResolvedValueOnce({ id: "job-1", status: "QUEUED" });
       const job = await approveImportJob(user, "job-1");
       expect(job.status).toBe("QUEUED");
       expect(jobQueueMocks.enqueueImportJob).toHaveBeenCalledWith("job-1", "tenant-a");
+    });
+
+    it("doesn't start one an AI app prepared when its preparer can't import any more", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce({ userId: "user-2", targets: ["name"] });
+      authAdminMocks.getCurrentUserById.mockResolvedValue(null);
+      await expect(approveImportJob(user, "job-1")).rejects.toThrow("IMPORT_PREPARER_NOT_ALLOWED");
+      expect(dbMocks.queryOne).toHaveBeenCalledTimes(1);
+      expect(jobQueueMocks.enqueueImportJob).not.toHaveBeenCalled();
     });
 
     it("rejects a pending-approval job without enqueueing it", async () => {

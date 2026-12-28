@@ -179,7 +179,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
         order by "createdAt" desc, id desc`,
       [tenantId, activityIds, noteIds],
     ),
-    query<any>(`select id, "activityId"::text as "activityId", direction, "fromNumber", "toNumber", duration, "recordingUrl", "agentId", status from "TelephonyCallLog" where "tenantId" = $1 and "activityId"::text = any($2::text[])`, [tenantId, activityIds]),
+    query<any>(`select id, "activityId"::text as "activityId", direction, "fromNumber", "toNumber", duration, "ringSeconds", "recordingUrl", "agentId", status from "TelephonyCallLog" where "tenantId" = $1 and "activityId"::text = any($2::text[])`, [tenantId, activityIds]),
     query<any>(`select id, "activityId", channel, recipient, subject, body, status, dispatcher, "deliveryState", "senderIdentityId", "entryPoint", error, "acceptedAt", "snapshotId", ${heldMessageColumn(user as any, '"CommunicationOutbox"')}
       from "CommunicationOutbox" where "tenantId" = $1 and "activityId" = any($2::text[])`, [tenantId, activityIds]),
     loadCustomFieldValues(tenantId, "ACTIVITY", activityIds),
@@ -336,6 +336,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
           ...(leadClosed || leadHidden.has("phone") ? [] : [...field("From", "TEXT", phone(call.fromNumber, ctx)), ...field("To", "TEXT", phone(call.toNumber, ctx))]),
           ...field("Agent", "TEXT", agent),
           ...field("Duration", "DURATION", call.duration ?? null),
+          ...field("Ring time", "DURATION", call.ringSeconds ?? null),
           ...(call.recordingUrl ? [{ label: "Recording", type: "TEXT" as const, value: "Play recording", href: `/api/telephony/call-recordings/${encodeURIComponent(call.id)}/media` }] : []),
         ] : []),
         ...field("Due", "DATETIME", iso(activity.dueAt)),

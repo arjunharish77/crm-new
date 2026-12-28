@@ -1,3 +1,4 @@
+import { aiMarkOf } from "@/lib/automation-ai-mark";
 import { assertModuleEnabled, assertTenantModule } from "@/lib/server/module-entitlements";
 import { randomUUID } from "crypto";
 import { createAuditLog } from "@/lib/server/crm";
@@ -71,7 +72,24 @@ const ALLOWED_STATUS_TRANSITIONS: Record<JourneyStatus, JourneyStatus[]> = {
 export async function listJourneysForTenant(user: TenantUser) {
   if (!user.tenantId) return [];
   await assertTenantModule(user, "JOURNEY_ORCHESTRATION");
-  return query<any>(`select ${JOURNEY_COLUMNS} from "MarketingJourney" where "tenantId" = $1 order by "createdAt" desc`, [user.tenantId]);
+  const journeys = await query<any>(`select ${JOURNEY_COLUMNS} from "MarketingJourney" where "tenantId" = $1 order by "createdAt" desc`, [user.tenantId]);
+  const automations = new Map((journeys.length ? await query<any>(
+    `select id, workflow, draft is not null as "hasDraft", draft->'writtenWithAi' as "writtenWithAi" from "AutomationV2" where "tenantId" = $1 and id = any($2::text[])`,
+    [user.tenantId, journeys.map((journey) => journey.automationId)]) : []).map((row) => [row.id, row]));
+  // For the panel: are there steps people would get, are there changes to them that nobody published, and did an AI app write those.
+  return journeys.map((journey) => {
+    const automation = automations.get(journey.automationId);
+    return { ...journey, steps: { published: workflowHasSteps(automation?.workflow), unpublished: automation?.hasDraft === true, writtenWithAi: aiMarkOf(automation) } };
+  });
+}
+
+/** Whether a run of this workflow would do anything: a step follows its start. */
+export function workflowHasSteps(workflow: unknown): boolean {
+  const { nodes, edges } = (workflow ?? {}) as { nodes?: any[]; edges?: any[] };
+  if (!Array.isArray(nodes) || !nodes.length) return false;
+  const start = nodes.find((node) => node?.data?.type === "trigger");
+  // Without a trigger the first step is where a run begins.
+  return !start || (Array.isArray(edges) && edges.some((edge) => edge?.source === start.id && nodes.some((node) => node?.id === edge.target)));
 }
 
 export async function getJourneyForTenant(user: TenantUser, id: string) {
@@ -156,6 +174,12 @@ export async function transitionJourneyStatus(user: TenantUser, id: string, next
   if (!existing) return null;
   if (!ALLOWED_STATUS_TRANSITIONS[existing.status as JourneyStatus]?.includes(nextStatus)) {
     throw new Error(`INVALID_JOURNEY_TRANSITION: ${existing.status} -> ${nextStatus}`);
+  }
+
+  // Without published steps everybody would join, get nothing, be done at once and never be able to join again.
+  if (nextStatus === "APPROVED" || nextStatus === "SCHEDULED" || nextStatus === "ACTIVE") {
+    const automation = await getAutomationForTenant(user, existing.automationId);
+    if (!workflowHasSteps(automation?.workflow)) throw new Error("JOURNEY_HAS_NO_STEPS");
   }
 
   // Deliberately keep the underlying automation "live" (isActive=true) for PAUSED, not

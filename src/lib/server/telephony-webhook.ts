@@ -434,11 +434,11 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
     const updated = await queryOne<any>(
       `update "TelephonyCallLog"
        set status = $1, duration = coalesce($2, duration), "recordingUrl" = coalesce($3, "recordingUrl"), "activityId" = coalesce($4, "activityId"), "endedAt" = coalesce($5, "endedAt"), metadata = coalesce(metadata, '{}'::jsonb) || $6::jsonb, "recordingExpiresAt" = coalesce($7, "recordingExpiresAt"),
-           "leadId" = coalesce($9, "leadId"), "opportunityId" = coalesce($10, "opportunityId"), "agentId" = coalesce($11, "agentId"), "fromNumber" = coalesce($12, "fromNumber"), "toNumber" = coalesce($13, "toNumber"), "providerCallId" = coalesce("providerCallId", $14)
+           "leadId" = coalesce($9, "leadId"), "opportunityId" = coalesce($10, "opportunityId"), "agentId" = coalesce($11, "agentId"), "fromNumber" = coalesce($12, "fromNumber"), "toNumber" = coalesce($13, "toNumber"), "providerCallId" = coalesce("providerCallId", $14), "ringSeconds" = coalesce($15, "ringSeconds")
        where id = $8
        returning id, provider, "callId", direction, "fromNumber", "toNumber", status, duration,
                  "recordingUrl", "agentId", "leadId", "opportunityId", "activityId", metadata,
-                 "startedAt", "endedAt", "createdAt", "recordingExpiresAt", transcript, "providerCallId"`,
+                 "startedAt", "endedAt", "createdAt", "recordingExpiresAt", transcript, "providerCallId", "ringSeconds"`,
       [
         status,
         input.duration == null ? null : Number(input.duration),
@@ -454,6 +454,7 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
         input.fromNumber ? String(input.fromNumber) : null,
         input.toNumber ? String(input.toNumber) : null,
         providerCallIdValue,
+        input.ringSeconds == null ? null : Number(input.ringSeconds),
       ],
     );
     await createAuditLog(actor, "UPDATE", "TELEPHONY_CALL_LOG", existing.id, null, updated, { status }).catch(() => undefined);
@@ -471,12 +472,12 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
   const inserted = await queryOne<any>(
     `insert into "TelephonyCallLog" (
        id, "tenantId", provider, "callId", direction, "fromNumber", "toNumber", status, duration,
-       "recordingUrl", "agentId", "leadId", "opportunityId", "activityId", metadata, "startedAt", "endedAt", "createdAt", "recordingExpiresAt", "providerCallId"
-     ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+       "recordingUrl", "agentId", "leadId", "opportunityId", "activityId", metadata, "startedAt", "endedAt", "createdAt", "recordingExpiresAt", "providerCallId", "ringSeconds"
+     ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
      on conflict ("tenantId", provider, "callId") do nothing
      returning id, provider, "callId", direction, "fromNumber", "toNumber", status, duration,
                "recordingUrl", "agentId", "leadId", "opportunityId", "activityId", metadata,
-               "startedAt", "endedAt", "createdAt", "recordingExpiresAt", transcript, "providerCallId"`,
+               "startedAt", "endedAt", "createdAt", "recordingExpiresAt", transcript, "providerCallId", "ringSeconds"`,
     [
       randomUUID(),
       tenantId,
@@ -498,6 +499,7 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
       now,
       newRecordingExpiresAt,
       providerCallIdValue,
+      input.ringSeconds == null ? null : Number(input.ringSeconds),
     ],
   );
   if (!inserted) {

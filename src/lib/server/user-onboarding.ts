@@ -51,6 +51,8 @@ export type InvitationSummary = { id: string; status: InvitationStatus; expiresA
 export class OnboardingError extends Error {}
 
 type Deps = { producer?: PlatformIntentProducer };
+/** Super Admin › People: its own audit row in the same transaction; what it returns joins the workspace's line. */
+type ResendDeps = Deps & { audit?: (tx: TransactionClient, details: { invitationId: string; expiresAt: string }) => Promise<Record<string, unknown>> };
 
 function tenantOf(admin: OnboardingAdmin) {
   if (!admin.tenantId) throw new OnboardingError("TENANT_CONTEXT_REQUIRED");
@@ -208,7 +210,7 @@ async function endOpenInvitations(tx: TransactionClient, admin: OnboardingAdmin,
   return ended;
 }
 
-export async function resendInvitation(admin: OnboardingAdmin, userId: string, deps: Deps = {}) {
+export async function resendInvitation(admin: OnboardingAdmin, userId: string, deps: ResendDeps = {}) {
   const tenantId = tenantOf(admin);
   const producer = deps.producer ?? invitationProducer();
   const issued = await withAdminUnit(admin, async ({ tx }) => {
@@ -222,8 +224,9 @@ export async function resendInvitation(admin: OnboardingAdmin, userId: string, d
     await assertInvitationRate(admin, target.email);
     const previous = await endOpenInvitations(tx, admin, userId, "SUPERSEDED", producer);
     const issuedNow = await issueInvitation(tx, admin, target, producer);
+    const extra = await deps.audit?.(tx, { invitationId: issuedNow.id, expiresAt: issuedNow.expiresAt.toISOString() });
     await createAuditLog(admin as any, "USER_INVITATION_RESENT", "USER", userId, null, null, {
-      invitationId: issuedNow.id, previousInvitationIds: previous, expiresAt: issuedNow.expiresAt.toISOString(), route: issuedNow.handoff.route,
+      invitationId: issuedNow.id, previousInvitationIds: previous, expiresAt: issuedNow.expiresAt.toISOString(), route: issuedNow.handoff.route, ...extra,
     }, tx);
     return issuedNow;
   });

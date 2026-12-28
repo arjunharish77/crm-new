@@ -120,6 +120,9 @@ export interface ImportJob {
     stats: { total: number; processed: number; created: number; updated: number; skipped: number; failed: number; undone?: number };
     errors?: { row: number; message: string }[];
     createdAt: string;
+    /** Prepared by an AI app: which one, and what it would do. It waits until a person starts it. */
+    prepared?: { app: string; add: number; skip: number; fail?: number } | null;
+    preparedBy?: string | null;
 }
 
 
@@ -172,6 +175,7 @@ export interface CallLog {
     toNumber?: string;
     status: string;
     duration?: number;
+    ringSeconds?: number | null;
     recordingUrl?: string;
     startedAt: string;
 }

@@ -28,7 +28,12 @@ type ReportUser = { id: string; tenantId: string | null; teamId?: string | null;
 const AUTOMATIC = ["AUTOMATION", "JOURNEY", "CAMPAIGN", "VOICE_BOT", "WEB_FORM", "ASSIGNMENT_RULE", "WEBSITE_TRACKING", "RETENTION", "SYSTEM", "AI_AGENT"];
 const AUTOMATIC_MESSAGE = [...AUTOMATIC, "API_KEY", "APP", "INBOUND_WEBHOOK", "MESSAGE_PROVIDER", "SCIM", "IMPORT"];
 
-export async function loadFirstResponses(user: ReportUser, filters: ReportFilters = NO_REPORT_FILTERS): Promise<Map<string, FirstResponse>> {
+/**
+ * `bounded`: for a few days' leads out of many (the morning brief). It looks up the calls, activities and
+ * chats of those leads, from the day the oldest of them was added, instead of reading the whole workspace.
+ * The answer is the same: a contact before a lead was added never counts (the last "where" below).
+ */
+export async function loadFirstResponses(user: ReportUser, filters: ReportFilters = NO_REPORT_FILTERS, { bounded = false }: { bounded?: boolean } = {}): Promise<Map<string, FirstResponse>> {
   if (!user.tenantId) return new Map();
   const types = await loadActivityTypes(user.tenantId);
   const typeIds = (kind: ActivityKind) => [...types.values()].filter((type) => type.kind === kind).map((type) => type.id);
@@ -41,6 +46,9 @@ export async function loadFirstResponses(user: ReportUser, filters: ReportFilter
   const tenant = bind(user.tenantId);
   const [calls, emails, whatsapps, meetings] = [bind(typeIds("CALL")), bind(typeIds("EMAIL")), bind(typeIds("WHATSAPP")), bind(typeIds("MEETING"))];
   const [automatic, automaticMessage] = [bind(AUTOMATIC), bind(AUTOMATIC_MESSAGE)];
+  // An array instead of a join: an index can look its values up. Call logs keep the ids as uuid.
+  const idsOf = (table: string, uuid = false) => `array(select id${uuid ? "::uuid" : ""} from ${table}${uuid ? ` where id ~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'` : ""})`;
+  const since = `(select min("createdAt") from scoped_leads)`;
   // Every step here reads a whole workspace, so nested loops never help. Without table statistics
   // (a new workspace, just after an import) PostgreSQL expects one lead, picks them, and rereads
   // every call for each lead: past 30 seconds on 1,000 leads and 4,000 calls.
@@ -48,12 +56,13 @@ export async function loadFirstResponses(user: ReportUser, filters: ReportFilter
     await tx.query("set local enable_nestloop = off");
     return query<{ leadId: string } & FirstResponse>(
     `with scoped_leads as (${leads.sql}),
-     deals as (select deal.id, deal."leadId" from "Opportunity" deal join scoped_leads lead on lead.id = deal."leadId" where deal."tenantId" = ${tenant}),
+     deals as (select deal.id, deal."leadId" from "Opportunity" deal join scoped_leads lead on lead.id = deal."leadId" where deal."tenantId" = ${tenant}${bounded ? ` and deal."leadId" = any(${idsOf("scoped_leads")})` : ""}),
      calls as (
        select coalesce(call."leadId"::text, deals."leadId") as "leadId", 'CALL' as kind, call."startedAt" as at
        from "TelephonyCallLog" call
        left join deals on deals.id = call."opportunityId"::text
        where call."tenantId"::text = ${tenant} and upper(call.direction) <> 'INBOUND' and call.metadata ->> 'voiceBotCallId' is null and lower(call.status) <> 'failed'
+         ${bounded ? `and call."startedAt" >= ${since} and (call."leadId" = any(${idsOf("scoped_leads", true)}) or call."opportunityId" = any(${idsOf("deals", true)}))` : ""}
      ),
      acts as (
        select coalesce(a."leadId", deals."leadId") as "leadId", a.id, a."typeId", a.outcome, a.notes,
@@ -64,7 +73,7 @@ export async function loadFirstResponses(user: ReportUser, filters: ReportFilter
        left join deals on deals.id = a."opportunityId"
        where a."tenantId" = ${tenant} and a."deletedAt" is null
          and a."typeId" = any(${calls}::text[] || ${emails}::text[] || ${whatsapps}::text[] || ${meetings}::text[])
-         and (a."leadId" in (select id from scoped_leads) or deals.id is not null)
+         and ${bounded ? `(a."leadId" = any(${idsOf("scoped_leads")}) or a."opportunityId" = any(${idsOf("deals")}))` : `(a."leadId" in (select id from scoped_leads) or deals.id is not null)`}
      ),
      events as (
        select "leadId", kind, at from calls
@@ -86,6 +95,7 @@ export async function loadFirstResponses(user: ReportUser, filters: ReportFilter
        select chat."leadId", 'WHATSAPP', message."occurredAt"
        from "WhatsAppMessage" message join "WhatsAppConversation" chat on chat."tenantId" = message."tenantId" and chat.id = message."conversationId"
        where message."tenantId" = ${tenant} and message.direction = 'OUT' and message.source = 'USER' and message.status <> 'FAILED'
+         ${bounded ? `and message."occurredAt" >= ${since} and chat."leadId" = any(${idsOf("scoped_leads")})` : ""}
      )
      select distinct on (events."leadId") events."leadId", events.kind, events.at
      from events join scoped_leads lead on lead.id = events."leadId"

@@ -14,11 +14,13 @@ import { DataTable } from '@/components/ui/data-table';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { triggerLabel } from '@/components/automations/trigger-types';
+import { aiMarkSentence } from '@/components/automations/ai-draft-notice';
+import { needsPublishingAgain, PUBLISH_AGAIN, triggerLabel } from '@/components/automations/trigger-types';
 import { useUrlState } from '@/hooks/use-url-state';
 import { useAuth } from '@/providers/auth-provider';
 import { formatCount } from '@/lib/display/format';
 import { formatWorkspaceDate } from '@/lib/date-format';
+import { aiMarkOf } from '@/lib/automation-ai-mark';
 
 interface Automation {
     id: string;
@@ -33,7 +35,21 @@ interface Automation {
     publishedVersion?: number;
     hasDraft?: boolean;
     draftName?: string | null;
+    writtenWithAi?: unknown;
     _count?: { executions: number };
+}
+
+/** Beside the status: an AI app wrote the draft that waits for a person. The whole sentence is in the tooltip. */
+function AiDraftText({ automation }: { automation: Automation }) {
+    const mark = aiMarkOf(automation);
+    if (!mark) return null;
+    return <span className="text-xs text-muted-foreground" title={aiMarkSentence(mark)}>{automation.publishedVersion ? 'AI draft waiting' : 'Written with AI'}</span>;
+}
+
+/** It is on, and its trigger starts only after an admin publishes it again. */
+function NotStartingText({ automation }: { automation: Automation }) {
+    if (!automation.isActive || !automation.publishedVersion || !needsPublishingAgain(automation.trigger)) return null;
+    return <span className="text-xs text-status-warning-foreground" title={PUBLISH_AGAIN}>Doesn&apos;t start yet: publish it again</span>;
 }
 
 const STATUS_FILTERS = ['all', 'active', 'off', 'archived'] as const;
@@ -134,10 +150,11 @@ export default function AutomationsV2Page() {
             cell: ({ row }) => row.original.deletedAt
                 ? <span className="flex items-center gap-1.5"><Badge tone="warning">Archived</Badge><span className="text-xs text-muted-foreground">Deleted on {purgeDate(row.original.deletedAt)}</span></span>
                 : !row.original.publishedVersion
-                    ? <Badge tone="info">Draft</Badge>
+                    ? <span className="flex items-center gap-1.5"><Badge tone="info">Draft</Badge><AiDraftText automation={row.original} /></span>
                     : <span className="flex items-center gap-1.5">
                         <Badge tone={row.original.isActive ? 'success' : 'neutral'}>{row.original.isActive ? 'On' : 'Off'}</Badge>
-                        {row.original.hasDraft ? <span className="text-xs text-muted-foreground">Unpublished changes</span> : null}
+                        <NotStartingText automation={row.original} />
+                        {aiMarkOf(row.original) ? <AiDraftText automation={row.original} /> : row.original.hasDraft ? <span className="text-xs text-muted-foreground">Unpublished changes</span> : null}
                     </span>,
         },
         {
@@ -238,6 +255,8 @@ export default function AutomationsV2Page() {
                         </div>
                         <p className="text-sm text-muted-foreground">Starts when: {triggerLabel(automation.trigger?.type)}</p>
                         <p className="text-xs text-muted-foreground">{formatCount(automation.workflow?.nodes?.length ?? 0)} steps · {formatCount(automation._count?.executions ?? 0)} runs</p>
+                        <NotStartingText automation={automation} />
+                        <AiDraftText automation={automation} />
                     </div>
                 )}
                 emptyState={showArchived && !search.trim() ? {

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({ query: vi.fn(), queryOne: vi.fn(), execute: vi.fn() }));
 vi.mock("@/lib/db/query", () => db);
 
-import { assertFiltersOpen, reportConditionsClosedTo } from "@/lib/server/report-hidden-filters";
+import { assertFiltersOpen, builderExportColumns, reportConditionsClosedTo } from "@/lib/server/report-hidden-filters";
 
 // A template keeps its rules under lead, opportunity and activity, or opportunity:<type>.
 const viewer = (fieldPermissions: Record<string, Record<string, string>>) => ({ id: "u1", tenantId: "t1", permissionTemplates: [{ permissions: { fieldPermissions } }] }) as any;
@@ -48,5 +48,19 @@ describe("the rows of a report that is narrowed by a hidden field", () => {
     const noOwner = viewer({ lead: { ownerId: "hidden" }, opportunity: { stageId: "hidden" } });
     for (const object of ["leadOwner", "stage"]) await expect(assertFiltersOpen(noOwner, [{ object, field: "name", operator: "equals", value: "x" }])).rejects.toThrow("REPORT_USES_HIDDEN_FIELD");
     await expect(assertFiltersOpen(noOwner, [{ object: "taskOwner", field: "name", operator: "equals", value: "x" }])).resolves.toBeUndefined();
+  });
+});
+
+describe("what the file of a built report gives away", () => {
+  const names = async (object: string, field: string) => (await builderExportColumns("t1", { fields: [{ object, field }] })).map(({ module, key }) => `${module}.${key}`);
+  it("counts the student's details of an opportunity as the lead's, and as the plain file of opportunities names them", async () => {
+    expect(await names("opportunity", "leadName")).toEqual(expect.arrayContaining(["LEADS.name", "OPPORTUNITIES.name", "OPPORTUNITIES.leadId"]));
+    expect(await names("opportunity", "phone")).toContain("LEADS.phone");
+    expect(await names("taskOwner", "name")).toEqual(["TASKS.ownerId"]);
+    expect(await names("telephonyCall", "toNumber")).toEqual(["LEADS.phone"]);
+  });
+  it("counts a custom field by its key and by its name", async () => {
+    db.query.mockResolvedValue([{ key: "fee_plan", label: "Fee plan", object: "opportunity" }]);
+    expect(await names("customField", "f1")).toEqual(["OPPORTUNITIES.fee_plan", "OPPORTUNITIES.Fee plan"]);
   });
 });

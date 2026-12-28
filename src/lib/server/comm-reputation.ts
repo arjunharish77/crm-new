@@ -773,6 +773,8 @@ export type AccountStatus = {
   platformAccepted24h: number | null;
   accountPausedErrors1h: number | null;
   lastAccountPausedAt: string | null;
+  /** Amazon refused a send because the account is paused, and has accepted none since (last 24 hours). */
+  accountPaused: boolean;
   configuredDailyQuota: number;
   usagePercent: number | null;
   serviceHeartbeats: Array<{ worker: string; seenAt: string | null }>;
@@ -785,14 +787,15 @@ export async function getAccountSendingStatus(client: Queryable, settings: Reput
   // helper since review I-4).
   const readable = await commTablesReadable(client, ["attempt_result", "attempt", "service_heartbeat"]);
   if (!readable) {
-    return { readable, accepted24h: null, tenantAccepted24h: null, platformAccepted24h: null, accountPausedErrors1h: null, lastAccountPausedAt: null,
+    return { readable, accepted24h: null, tenantAccepted24h: null, platformAccepted24h: null, accountPausedErrors1h: null, lastAccountPausedAt: null, accountPaused: false,
       configuredDailyQuota: settings.accountDailyQuota, usagePercent: null, serviceHeartbeats: [] };
   }
-  const row = (await client.query<{ accepted: number; tenantAccepted: number; platformAccepted: number; paused: number; lastPaused: Date | null }>(
+  const row = (await client.query<{ accepted: number; tenantAccepted: number; platformAccepted: number; paused: number; lastPaused: Date | null; lastAccepted?: Date | null }>(
     `select count(*) filter (where ar.outcome = 'ACCEPTED')::int as accepted,
             count(*) filter (where ar.outcome = 'ACCEPTED' and a.scope = 'TENANT')::int as "tenantAccepted",
             count(*) filter (where ar.outcome = 'ACCEPTED' and a.scope = 'PLATFORM')::int as "platformAccepted",
             count(*) filter (where ar."errorCode" in ('SES_ACCOUNT_SUSPENDED', 'SES_SENDING_PAUSED') and ar."finishedAt" >= now() - interval '1 hour')::int as paused,
+            max(ar."finishedAt") filter (where ar.outcome = 'ACCEPTED') as "lastAccepted",
             max(ar."finishedAt") filter (where ar."errorCode" in ('SES_ACCOUNT_SUSPENDED', 'SES_SENDING_PAUSED')) as "lastPaused"
        from comm.attempt_result ar join comm.attempt a on a.id = ar."attemptId"
       where ar."finishedAt" >= now() - interval '24 hours'`)).rows[0];
@@ -805,6 +808,7 @@ export async function getAccountSendingStatus(client: Queryable, settings: Reput
     platformAccepted24h: Number(row?.platformAccepted ?? 0),
     accountPausedErrors1h: Number(row?.paused ?? 0),
     lastAccountPausedAt: iso(row?.lastPaused ?? null),
+    accountPaused: !!row?.lastPaused && (!row.lastAccepted || new Date(row.lastPaused) > new Date(row.lastAccepted)),
     configuredDailyQuota: settings.accountDailyQuota,
     usagePercent: ratePercent(accepted, settings.accountDailyQuota),
     serviceHeartbeats: beats.map(b => ({ worker: b.worker, seenAt: iso(b.seenAt) })),

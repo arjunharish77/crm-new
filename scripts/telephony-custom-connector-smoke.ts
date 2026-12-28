@@ -141,14 +141,17 @@ async function main() {
     const post = (body: string, contentType: string, useToken = token) => callUpdatePost(
       new Request(`http://localhost/api/integrations/telephony/webhook/u/${settingId}/${useToken}`, { method: "POST", headers: { "content-type": contentType }, body }),
       { params: Promise.resolve({ settingId, token: useToken }) });
-    const outboundRows = async () => (await q(`select id, status, duration from "TelephonyCallLog" where "tenantId" = $1 and direction = 'OUTBOUND' order by "createdAt"`, [tenantId])).rows;
+    const outboundRows = async () => (await q(`select id, status, duration, "ringSeconds" from "TelephonyCallLog" where "tenantId" = $1 and direction = 'OUTBOUND' order by "createdAt"`, [tenantId])).rows;
 
     // ---- The echoed CRM call id (JSON); status mapped case-insensitively ----
-    let response = await post(JSON.stringify({ refid: result.callLogId, dialstatus: "answer", duration: "00:01:35" }), "application/json");
+    let response = await post(JSON.stringify({ refid: result.callLogId, dialstatus: "answer", duration: "00:01:35", ring_time: "12" }), "application/json");
     check(response.status === 200, "the echoed update is accepted");
     equal((await response.json()).callLogId, result.callLogId, "it answers with the same call");
     let rows = await outboundRows();
     check(rows.length === 1 && rows[0].status === "completed" && rows[0].duration === 95, "the same row is updated: answer -> completed, 95 s");
+    equal(rows[0].ringSeconds, 12, "the ring time is kept beside the length");
+    await post(JSON.stringify({ refid: result.callLogId, dialstatus: "answer" }), "application/json");
+    equal((await outboundRows())[0].ringSeconds, 12, "a later update without a ring time keeps it");
 
     // ---- A second call matched by the dialler's call id, from a form post; BUSY -> busy ----
     const second: any = await buildClickToCallPayloadForTenant(rep, { phoneNumber: "9123456780", leadId: raviLeadId });

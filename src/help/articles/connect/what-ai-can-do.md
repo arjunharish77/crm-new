@@ -5,7 +5,7 @@ for: People who use an AI app
 order: 90
 screens: /dashboard/account/ai-apps, /dashboard/ai-requests
 module: AI apps
-keywords: example questions, prompts, ask claude, ask chatgpt, ai limits, safe, undo, hidden phone number
+keywords: morning brief, target gap, course advice, clean up, draft automation, example questions, prompts, ask claude, ask chatgpt, ai limits, safe, undo, hidden phone number
 related: connect/connect-claude, my-work/ai-requests, connect/ai-apps, reports/build-report
 ---
 Write as you would to a colleague. The AI looks things up in the CRM and answers from your own records.
@@ -23,6 +23,13 @@ Write as you would to a colleague. The AI looks things up in the CRM and answers
 - "How did my calls go this week, compared with last week?"
 - "Which source brought the most won students this year?"
 - "Make a report of open opportunities by course, and save it in the CRM."
+- "Am I on track for my target this month?"
+
+**Advice for a student**
+
+- "This student finished 12th in commerce and has a budget of ₹80,000. Which of our courses fit?"
+
+The answer comes only from your own courses, fees and articles. When the CRM doesn't hold a fee or a rule, the AI says so.
 
 **Work it can do for you**
 
@@ -34,7 +41,16 @@ Write as you would to a colleague. The AI looks things up in the CRM and answers
 
 - "Which open leads has nobody followed up, and who should take them?"
 - "Give me a coaching summary for last week."
+- "Who in my team is behind on targets, and which open opportunities could close the gap?"
+- "Which source, campaign or email template brought the most admissions in the last 3 months?"
+- "Prepare a morning brief about my team."
 - "Write a handover note for Demo Counsellor 1."
+
+**For admins**
+
+- "What needs cleaning up in our CRM?" It lists unused fields, automations that fail and senders with problems, and where to fix them.
+- "Write an automation: when a new lead comes in, make a call task for the owner."
+- "Here is a list from an education fair. Clean it and prepare the import."
 
 Claude also shows ready questions you can pick. Your admin can add more.
 
@@ -46,12 +62,19 @@ Claude also shows ready questions you can pick. Your admin can add more.
 | Adding or changing one lead or opportunity | Starting a call |
 | Notes, tasks and activities | Changing the owner of records |
 | Saving a report or a view | Changing many records together, or exporting them |
+| Leaving a morning brief in your own notifications | |
 
 The left side also needs **Read and change**. With **Read only**, the AI only answers.
+
+## What it prepares, and a person starts
+
+- **Automations and journeys.** The AI writes a draft. It does nothing until somebody reads it in the CRM, publishes it and switches it on. See [Build an automation](marketing/build-automation).
+- **Imports of leads.** The list waits until an admin looks at the rows and starts it. See [Import leads from a file](sales/import-leads).
 
 ## What AI can never do
 
 - Delete anything
+- Switch on an automation, start a journey or start an import
 - Change people, roles or access
 - Touch commission and payouts, keys or security settings
 - See more than you can see

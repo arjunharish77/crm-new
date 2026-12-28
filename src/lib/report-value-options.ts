@@ -18,7 +18,7 @@ export type ReportLists = {
 };
 
 const PEOPLE = new Set(["leadOwner", "opportunityOwner", "activityCreator", "assignedTo", "taskOwner", "telephonyAgent", "caseOwner", "partner"]);
-const NUMBERS = new Set(["score", "order", "duration", "defaultSLA", "fitScore", "engagementScore", "conversionProbability", "winProbability", "stallRisk", "confidence", "value", "goal", "sharePercent"]);
+const NUMBERS = new Set(["score", "order", "duration", "ringSeconds", "defaultSLA", "fitScore", "engagementScore", "conversionProbability", "winProbability", "stallRisk", "confidence", "value", "goal", "sharePercent"]);
 const MONEY = new Set(["amount", "baseAmount", "commissionAmount", "totalCommissionAmount"]);
 const CODES = new Set(["status", "priority", "slaStatus", "direction", "channel", "category", "scoreBand", "entryType", "triggerEvent", "provider", "entityType", "outcome", "exitReason", "level"]);
 
@@ -26,7 +26,7 @@ export function reportFieldType(field: string): ReportValueType {
     if (/At$|Date$/.test(field) || field === "slaTarget") return "date";
     if (/^is[A-Z]/.test(field)) return "yesno";
     if (MONEY.has(field)) return "money";
-    if (field === "duration") return "seconds";
+    if (field === "duration" || field === "ringSeconds") return "seconds";
     if (NUMBERS.has(field)) return "decimal";
     if (CODES.has(field)) return "code";
     return "text";

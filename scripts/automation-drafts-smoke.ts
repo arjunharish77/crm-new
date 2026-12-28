@@ -17,6 +17,7 @@ import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
 import {
+  automationDraftVersion,
   createAutomationForTenant,
   discardAutomationDraftForTenant,
   getAutomationForTenant,
@@ -102,6 +103,29 @@ async function main() {
     const v3 = await publishAutomationForTenant(user, created.id, "Back to v1");
     check(v3.publishedVersion === 3 && (v3.workflow.nodes as any[]).length === 1, "publishing the restored draft makes it version 3");
     await rejects(() => restoreAutomationVersionAsDraftForTenant(user, created.id, 99), "AUTOMATION_VERSION_NOT_FOUND", "an unknown version can't be restored");
+
+    // Two people at once (28 Dec 2026): what somebody else changed is neither overwritten nor published unseen.
+    const draftOf = (name: string) => ({ name, trigger: { type: "LEAD_CREATED" }, workflow: workflowWith(["Step A"]) });
+    const loaded = automationDraftVersion(await getAutomationForTenant(user, created.id));
+    const mine = await saveAutomationDraftForTenant(user, created.id, draftOf("Mine"), { expected: loaded });
+    await rejects(() => saveAutomationDraftForTenant(user, created.id, draftOf("Theirs"), { expected: loaded }), "AUTOMATION_DRAFT_CHANGED", "an old version doesn't overwrite a newer draft");
+    await rejects(() => publishAutomationForTenant(user, created.id, null, { expected: loaded }), "AUTOMATION_DRAFT_CHANGED", "nor publishes it");
+    check((await getAutomationForTenant(user, created.id)).draft.name === "Mine", "the newer draft is still there");
+    check((await saveAutomationDraftForTenant(user, created.id, draftOf("Mine"), { expected: loaded })).draft.name === "Mine", "the same save sent twice is no conflict");
+    const next = await saveAutomationDraftForTenant(user, created.id, draftOf("Mine again"), { expected: automationDraftVersion(mine) });
+    const both = await Promise.allSettled(["One", "Two"].map((name) => saveAutomationDraftForTenant(user, created.id, draftOf(name), { expected: automationDraftVersion(next) })));
+    check(both.filter((entry) => entry.status === "fulfilled").length === 1, "of two saves at the same moment one arrives and one is told");
+    await publishAutomationForTenant(user, created.id, null, { expected: automationDraftVersion(await getAutomationForTenant(user, created.id)) });
+    check((await getAutomationForTenant(user, created.id)).publishedVersion === 4, "with the version on the screen it publishes");
+
+    // Triggers that nothing starts: kept as a draft, never made live.
+    for (const type of ["LEAD_DATE", "OPPORTUNITY_DATE", "REGULAR_INTERVAL", "ACTIVITY_CREATED_ON_ACTIVITY"]) {
+      const never = await createAutomationForTenant(user, { asDraft: true, name: type, trigger: { type }, workflow: workflowWith([]) });
+      await rejects(() => publishAutomationForTenant(user, never.id), `AUTOMATION_TRIGGER_NEVER_STARTS:${type}`, "it can't be published");
+      await q(`update "AutomationV2" set "publishedVersion" = 1, draft = null where id = $1`, [never.id]);
+      await rejects(() => updateAutomationForTenant(user, never.id, { isActive: true }), `AUTOMATION_TRIGGER_NEVER_STARTS:${type}`, "an old one can't be switched on");
+      check((await updateAutomationForTenant(user, never.id, { isActive: false })).isActive === false, "but can be switched off");
+    }
 
     // Created outside the builder: live as version 1; direct edits are versioned.
     const programmatic = await createAutomationForTenant(user, { name: "From the API", trigger: { type: "MANUAL" }, workflow: workflowWith([]) });

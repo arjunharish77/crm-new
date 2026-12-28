@@ -90,7 +90,9 @@ function summarizeNode(data: Record<string, any>) {
     if (data.type === "assign_owner") return data.ownerName ? `Assign to ${data.ownerName}` : "Select owner";
     if (data.type === "change_stage") return data.stageName ? `Move to ${data.stageName}` : "Select stage";
     if (data.type === "change_application_stage") return data.stageName ? `Move to ${data.stageName}` : "Select stage";
-    if (data.type === "wait") return data.duration ? `Wait ${data.duration} ${data.unit || "minutes"}` : "Configure wait time";
+    if (data.type === "wait") return data.duration ? `Wait ${data.duration} ${Number(data.duration) === 1 ? String(data.unit || "minutes").replace(/s$/, "") : data.unit || "minutes"}` : "Configure wait time";
+    if (["create_task", "send_email"].includes(data.type)) return [data.title, data.templateName, data.subject].find((text) => typeof text === "string" && text.trim()) || "";
+    if (["tag_lead", "remove_tag"].includes(data.type)) return data.value ? valueText(data.value) : "";
     if (data.type === "notify_user") return data.title || "Configure notification";
     if (data.type === "webhook") return data.url || "Configure webhook";
     if (data.type === "stop") return data.reason || "Stop this automation";

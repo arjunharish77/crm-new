@@ -108,6 +108,8 @@ describe("only reports read them", () => {
       "src/lib/call-report-settings.ts",
       "src/lib/server/call-report-settings.ts",
       "src/lib/server/inbuilt-reports.ts",
+      "src/lib/server/mcp/brief.ts", // the first response goal, for the reports' count of leads nobody contacted
+      "src/lib/server/mcp/marketing.ts", // the days a campaign gets credit for, as in the report on campaigns
       "src/lib/server/whatsapp/reports.ts", // the WhatsApp reply times report (owner's answer of 26 Dec 2026)
     ]);
     // Lead assignment reads no workspace settings at all, and none of the report code.

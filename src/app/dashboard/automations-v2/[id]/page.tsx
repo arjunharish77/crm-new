@@ -27,6 +27,8 @@ import { useAutomationBuilder } from "./use-automation-builder";
 import { BuilderSidebar } from "./builder-sidebar";
 import { StepSettingsDialog } from "./step-settings-dialog";
 import { AddStepDialog } from "./add-step-dialog";
+import { AiDraftNotice } from "@/components/automations/ai-draft-notice";
+import { PUBLISH_AGAIN } from "@/components/automations/trigger-types";
 import { nodeColor } from "@/components/automation/node-colors";
 
 function AutomationBuilderContent() {
@@ -39,7 +41,7 @@ function AutomationBuilderContent() {
     // Only workspace admins publish or switch on; everyone with access still builds drafts.
     const { user: currentUser } = useAuth();
     const canPublish = Boolean((currentUser as any)?.isTenantAdmin || (currentUser as any)?.isPlatformAdmin);
-    const { activePanel, setActivePanel, automationId, isNew, nodes, onNodesChange, edges, onEdgesChange, loading, setLoading, saving, showTestDialog, setShowTestDialog, showEnrollDialog, setShowEnrollDialog, setReactFlowInstance, name, setName, description, isActive, archivedAt, publishedVersion, hasDraft, loadError, setLoadError, fetchAutomation, onConnect, onNodeClick, onNodesChangeWithoutKeyboardDelete, snapshot, savedSnapshot, nameError, setNameError, restoreArchived, saveState, publishOpen, setPublishOpen, publishNotes, setPublishNotes, publishing, openPublish, publish, changeSummary, discardChanges, versionsOpen, setVersionsOpen, versions, versionsError, openVersions, restoreVersion, toggleActive, historyCounts, undo, redo, flowNodes, isOpportunityScopedTrigger, triggerScope } = s;
+    const { activePanel, setActivePanel, automationId, isNew, nodes, onNodesChange, edges, onEdgesChange, loading, setLoading, saving, showTestDialog, setShowTestDialog, showEnrollDialog, setShowEnrollDialog, setReactFlowInstance, name, setName, description, isActive, archivedAt, publishedVersion, hasDraft, loadError, setLoadError, fetchAutomation, onConnect, onNodeClick, onNodesChangeWithoutKeyboardDelete, snapshot, savedSnapshot, nameError, setNameError, restoreArchived, saveState, publishOpen, setPublishOpen, publishNotes, setPublishNotes, publishing, openPublish, publish, changeSummary, discardChanges, versionsOpen, setVersionsOpen, versions, versionsError, openVersions, restoreVersion, toggleActive, historyCounts, undo, redo, flowNodes, isOpportunityScopedTrigger, triggerScope, aiMark, conflict, publishAgain, dirty, reloadAutomation } = s;
     if (loadError) {
         return (
             <div className="p-4">
@@ -72,6 +74,12 @@ function AutomationBuilderContent() {
                     <Button size="sm" variant="outline" onClick={restoreArchived}>Restore</Button>
                 </div>
             ) : null}
+            {conflict ? (
+                <div role="alert" className="flex flex-wrap items-center justify-between gap-3 border-b bg-status-warning px-3 py-2 text-sm text-status-warning-foreground">
+                    <span className="min-w-0 flex-1 basis-60">Somebody changed this draft after you opened it. Reload to see the changes.{dirty ? " Your latest changes here aren't saved." : ""}</span>
+                    <Button size="sm" variant="outline" onClick={reloadAutomation}>Reload</Button>
+                </div>
+            ) : null}
             {/* Header: the name is edited here, with its error beside it (UI/UX plan §5.12). */}
             <div className="flex flex-wrap items-center gap-3 border-b bg-card px-3 py-2.5">
                 <Button variant="ghost" size="icon-sm" asChild>
@@ -95,6 +103,7 @@ function AutomationBuilderContent() {
                     {/* Save state (decision 29): drafts save themselves; Publish makes them live. */}
                     <span className="text-xs text-muted-foreground" aria-live="polite">
                         {archivedAt ? null
+                            : conflict ? (dirty ? 'Not saved' : 'Changed by somebody else')
                             : saveState === 'saving' ? 'Saving…'
                             : saveState === 'error' && snapshot !== savedSnapshot ? `Couldn't save · ${saveKeys} to retry`
                             : snapshot !== savedSnapshot ? (name.trim() ? 'Unsaved changes' : 'Name it to save')
@@ -110,7 +119,7 @@ function AutomationBuilderContent() {
                             Versions
                         </Button>
                     )}
-                    {hasDraft && publishedVersion > 0 && !archivedAt ? (
+                    {hasDraft && publishedVersion > 0 && !archivedAt && !conflict ? (
                         <Button variant="ghost" size="sm" onClick={discardChanges}>Discard changes</Button>
                     ) : null}
                     {!isNew && (
@@ -136,8 +145,8 @@ function AutomationBuilderContent() {
                                 size="sm"
                                 onClick={openPublish}
                                 isLoading={publishing || (saveState === 'saving' && publishOpen)}
-                                disabled={!!archivedAt || (publishedVersion > 0 && !hasDraft && snapshot === savedSnapshot)}
-                                title={archivedAt ? "Restore the automation to make changes" : "Make these changes live"}
+                                disabled={!!archivedAt || conflict || (publishedVersion > 0 && !hasDraft && !publishAgain && snapshot === savedSnapshot)}
+                                title={archivedAt ? "Restore the automation to make changes" : conflict ? "Reload to see the changes first" : publishAgain ? "Publish it again, so that its trigger starts it" : "Make these changes live"}
                             >
                                 <Rocket className="size-4" />
                                 Publish
@@ -150,6 +159,9 @@ function AutomationBuilderContent() {
                     )}
                 </div>
             </div>
+
+            {publishAgain && isActive ? <p role="note" className="border-b bg-status-warning px-3 py-2 text-sm text-status-warning-foreground">{canPublish ? PUBLISH_AGAIN : "This automation doesn't start yet. An admin has to publish it again to make it work."}</p> : null}
+            {aiMark && !archivedAt ? <AiDraftNotice mark={aiMark} todo="Read every step before you publish." className="border-b bg-muted/40 px-3 py-2" /> : null}
 
             <StandardDialog
                 open={publishOpen}
@@ -165,6 +177,7 @@ function AutomationBuilderContent() {
                 }
             >
                 <div className="space-y-4">
+                    {aiMark ? <AiDraftNotice mark={aiMark} todo="Read every step before you publish." className="rounded-lg border bg-muted/40 p-3" /> : null}
                     <div>
                         <p className="mb-1.5 text-sm font-medium">What changes</p>
                         <ul className="list-disc space-y-1 pl-5 text-sm">
@@ -197,7 +210,7 @@ function AutomationBuilderContent() {
                                     <p className="text-xs text-muted-foreground">
                                         {formatWorkspaceDateTime(version.publishedAt)}{version.publishedByName ? ` · ${version.publishedByName}` : ''} · {version.stepCount} step{version.stepCount === 1 ? '' : 's'}
                                     </p>
-                                    {version.notes ? <p className="mt-0.5 break-words text-xs">{version.notes}</p> : null}
+                                    {version.notes ? <p className="mt-0.5 whitespace-pre-line break-words text-xs">{version.notes}</p> : null}
                                 </div>
                                 {version.version !== publishedVersion ? (
                                     <Button size="sm" variant="outline" onClick={() => restoreVersion(version.version)} disabled={!!archivedAt}>Restore as draft</Button>

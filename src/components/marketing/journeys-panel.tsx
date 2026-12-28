@@ -21,6 +21,8 @@ import { PageTabs } from "@/components/common/page-tabs";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { useConfirmDialog } from "@/components/common/confirm-dialog";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
+import { AiDraftNotice } from "@/components/automations/ai-draft-notice";
+import type { AiMark } from "@/lib/automation-ai-mark";
 import { useAskText } from "@/components/common/dialogs-provider";
 
 type Journey = {
@@ -34,6 +36,8 @@ type Journey = {
     audienceConfig: Record<string, any>;
     continuousEnrollment: boolean;
     currentVersion: number;
+    // Only in the list: what is published of its steps, and whether an AI app wrote the ones that wait.
+    steps?: { published: boolean; unpublished: boolean; writtenWithAi: AiMark | null };
 };
 
 type JourneyVersion = {
@@ -505,6 +509,11 @@ export function JourneysPanel() {
                                     )}
                                 </div>
                             </div>
+                            {journey.status === "ARCHIVED" || !journey.steps ? null : journey.steps.writtenWithAi
+                                ? <AiDraftNotice mark={journey.steps.writtenWithAi} todo={`Open Edit workflow, read every step and publish them${journey.steps.published ? "" : " before you approve this journey"}.`} className="mt-3 rounded-lg border bg-muted/40 px-3 py-2 text-xs" />
+                                : !journey.steps.published
+                                    ? <p className="mt-3 text-xs text-muted-foreground">{journey.steps.unpublished ? "Its steps aren't published yet. Open Edit workflow and publish them first." : "It has no steps yet. Open Edit workflow, add them and publish them first."}</p>
+                                    : journey.steps.unpublished ? <p className="mt-3 text-xs text-muted-foreground">Its steps have changes that aren&apos;t published. People get the published steps until somebody publishes the changes.</p> : null}
                             {(() => {
                                 const waiting = journey.status === "ACTIVE" ? health.find((h) => h.journeyId === journey.id)?.neverStarted ?? 0 : 0;
                                 if (!waiting) return null;

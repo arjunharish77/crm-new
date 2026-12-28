@@ -48,10 +48,13 @@ async function main() {
       await q(`insert into "LeadListMember" (id, "tenantId", "listId", "leadId", "addedBy", "createdAt") values (gen_random_uuid(), $1, $2, $3, $4, now())`, [tenantId, listId, id, maker.id]);
       return id;
     };
+    // A journey is approved only with published steps: one that does nothing is enough here.
+    const giveSteps = (journey: any) => q(`update "AutomationV2" set workflow = $2 where id = $1`, [journey.automationId, JSON.stringify({ config: {}, nodes: [{ id: "t", type: "expressive", data: { type: "trigger" } }, { id: "s", type: "expressive", data: { type: "stop" } }], edges: [{ id: "1", source: "t", target: "s" }] })]);
     const journeyWith = async (name: string, continuousEnrollment: boolean) => {
       const listId = randomUUID();
       await q(`insert into "LeadList" (id, "tenantId", name, type, "isActive", "createdBy", "updatedAt") values ($1, $2, $3, 'STATIC', true, $4, now())`, [listId, tenantId, name, maker.id]);
       const journey: any = await createJourneyForTenant(maker, { name, targetModule: "LEAD", audienceType: "LEAD_LIST", audienceConfig: { leadListId: listId }, continuousEnrollment });
+      await giveSteps(journey);
       await transitionJourneyStatus(maker, journey.id, "APPROVED");
       await transitionJourneyStatus(maker, journey.id, "ACTIVE");
       return { ...journey, listId };
@@ -152,6 +155,7 @@ async function main() {
     const viewed: any = await createJourneyForTenant(maker, { name: "My view", targetModule: "LEAD", ...mine, continuousEnrollment: true });
     await refused(() => updateJourneyForTenant(maker, viewed.id, theirs), "nor later");
     check((await updateJourneyForTenant(other, viewed.id, { description: "Changed by a colleague", ...mine }))?.description === "Changed by a colleague", "a colleague can change the rest of it");
+    await giveSteps(viewed);
     await transitionJourneyStatus(maker, viewed.id, "APPROVED");
     await transitionJourneyStatus(other, viewed.id, "ACTIVE");
     await processDueJourneyEnrollmentRefresh();

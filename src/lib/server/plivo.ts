@@ -309,11 +309,12 @@ export async function userIdForPhone(tenantId: string, config: PlivoConfig, phon
 type PlivoCallRow = {
   id: string; status: string; direction: string; fromNumber: string | null; toNumber: string | null;
   leadId: string | null; opportunityId: string | null; agentId: string | null; metadata: Record<string, any> | null;
+  startedAt?: string | Date | null;
 };
 
 export async function findPlivoCall(tenantId: string, callId: string) {
   return queryOne<PlivoCallRow>(
-    `select id, status, direction, "fromNumber", "toNumber", "leadId", "opportunityId", "agentId", metadata from "TelephonyCallLog" where "tenantId" = $1 and provider = 'plivo' and "callId" = $2 limit 1`,
+    `select id, status, direction, "fromNumber", "toNumber", "leadId", "opportunityId", "agentId", metadata, "startedAt" from "TelephonyCallLog" where "tenantId" = $1 and provider = 'plivo' and "callId" = $2 limit 1`,
     [tenantId, callId],
   );
 }
@@ -368,6 +369,20 @@ function eventOutcome(kind: PlivoEventKind, params: URLSearchParams, existing: P
   }
 }
 
+// How long the other side's phone rang, by the CRM's own clock: from the moment it was dialled (outbound:
+// when the agent picked up; inbound: when the call came in) to the first answer, or to the end of an
+// unanswered dial. Plivo sends no such figure. A voice bot's call has no ringing of this kind.
+export function plivoRingSeconds(kind: PlivoEventKind, params: URLSearchParams, existing: PlivoCallRow | null, now = Date.now()): number | null {
+  if (!existing || existing.metadata?.voiceBotCallId || existing.metadata?.answeredAt || TERMINAL.has(existing.status)) return null;
+  const action = String(params.get("DialAction") ?? "").toLowerCase();
+  const answered = kind === "dial" && (action === "answer" || action === "connected");
+  const gaveUp = kind === "dial-status" && plivoDialOutcome(params.get("DialStatus")) !== "completed";
+  if (!answered && !gaveUp) return null;
+  const from = existing.direction === "INBOUND" ? existing.startedAt : existing.metadata?.agentAnsweredAt;
+  const seconds = from ? Math.round((now - new Date(from).getTime()) / 1000) : NaN;
+  return Number.isFinite(seconds) && seconds >= 0 && seconds <= 3_600 ? seconds : null;
+}
+
 function compact(values: Record<string, unknown>) {
   return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined && value !== null && value !== ""));
 }
@@ -415,6 +430,7 @@ export async function syncPlivoEvent(
     toNumber: existing ? undefined : normalizePhone(params.get("To"), countryCode),
     status,
     duration: Number.isFinite(legDuration) && params.has("DialBLegDuration") ? legDuration : null,
+    ringSeconds: options.status ? undefined : plivoRingSeconds(kind, params, existing) ?? undefined,
     leadId: existing?.leadId ?? route?.leadId ?? undefined,
     opportunityId: existing?.opportunityId ?? undefined,
     agentId: agentId ?? undefined,

@@ -31,6 +31,7 @@ export async function POST(
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
     if (error instanceof Error && error.message === "JOURNEY_LAUNCH_FORBIDDEN") return userMessage("Ask an admin or a marketing manager to launch this journey", 403);
+    if (error instanceof Error && error.message === "JOURNEY_HAS_NO_STEPS") return userMessage("This journey has no published steps, so the people in it would get nothing. Open Edit workflow, add the steps and publish them, then try again.");
     if (error instanceof Error && error.message.startsWith("INVALID_JOURNEY_TRANSITION")) return badRequest(error.message);
     return serverError("Failed to update marketing journey status", error);
   }

@@ -5,7 +5,7 @@ for: Admins, with a developer
 order: 80
 screens: /dashboard/settings/integrations/ai-apps
 module: AI apps
-keywords: agent, automation, ai agent, key, robot, bot, renew, responsible
+keywords: morning brief, daily summary, agent, automation, ai agent, key, robot, bot, renew, responsible
 related: connect/ai-apps, connect/what-ai-can-do, my-work/ai-requests
 ---
 A person uses an AI app by chatting. An agent works without anybody typing. For example: a program that writes a summary of the new leads every morning.
@@ -23,6 +23,16 @@ A person uses an AI app by chatting. An agent works without anybody typing. For 
 8. Copy the key and the address now, and put them into the program. The key isn't shown again.
 
 > Important: Don't send the key by email or chat. Whoever has it can do what the agent may do.
+
+## A morning brief for a manager
+
+An agent can write a short summary before work starts: what is overdue, which new leads nobody has contacted, who is behind on targets, and how the last working day went.
+
+1. Add an agent for this manager. Under **Records**, choose the records of that person.
+2. Open **What it may do** and tick **Numbers for a morning brief** and **Leave the morning brief in the CRM**.
+3. In the program, set the time and use the ready instruction **Morning brief**.
+
+The brief arrives in the notifications of that manager, and nobody else gets it. For three managers, add three agents.
 
 ## What keeps it safe
 

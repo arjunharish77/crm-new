@@ -12,6 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { IMPORT_STATUS_CLASSNAMES } from "./integrations-shared";
 import type { IntegrationsSettings } from "./use-integrations-settings";
 import { downloadImportReport } from "@/components/imports/download-report";
+import { PreparedImportButton, preparedOutcome, preparedWords } from "@/components/imports/prepared-import";
 import { UndoImportButton } from "@/components/imports/undo-import";
 import { canUndoImport } from "@/lib/import-undo";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
@@ -82,7 +83,7 @@ export function ImportsSection({ s }: { s: IntegrationsSettings }) {
                                 <TableBody>
                                     {imports.map((job) => (
                                         <TableRow key={job.id}>
-                                            <TableCell><span className="block max-w-48 truncate" title={job.filePath ?? undefined}>{job.filePath || '—'}</span></TableCell>
+                                            <TableCell><span className="block max-w-48 truncate" title={job.filePath ?? undefined}>{job.filePath || '—'}</span>{job.prepared ? <span className="mt-0.5 block max-w-48 whitespace-normal text-xs text-muted-foreground">{preparedWords(job)}{job.status === 'PENDING_APPROVAL' ? `. ${preparedOutcome(job)}.` : null}</span> : null}</TableCell>
                                             <TableCell>{humanizeEnum(job.module)}</TableCell>
                                             <TableCell className="whitespace-nowrap">{formatWorkspaceDateTime(job.createdAt)}</TableCell>
                                             <TableCell>
@@ -99,7 +100,9 @@ export function ImportsSection({ s }: { s: IntegrationsSettings }) {
                                             <TableCell className="whitespace-nowrap">
                                                 {job.status === 'PENDING_APPROVAL' && (
                                                     <div className="flex min-w-0 flex-wrap gap-1">
-                                                        <Button size="sm" variant="outline" onClick={() => handleApproveImportJob(job.id)}>Approve</Button>
+                                                        {/* What an AI app prepared is started from the window that shows its rows. */}
+                                                        {job.prepared ? <PreparedImportButton job={job} onStart={() => handleApproveImportJob(job.id)} />
+                                                            : <Button size="sm" variant="outline" onClick={() => handleApproveImportJob(job.id)}>Approve</Button>}
                                                         <Button size="sm" variant="ghost" onClick={() => handleRejectImportJob(job.id)}>Reject</Button>
                                                     </div>
                                                 )}

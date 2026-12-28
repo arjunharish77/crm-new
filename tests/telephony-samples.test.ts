@@ -20,7 +20,7 @@ describe("telephony call-update samples", () => {
       const parsed = parseCallUpdateRequest({ method: "POST", contentType: sample.contentType!, rawBody: sample.body!, query: new URLSearchParams() })!;
       expect(normalizeCallUpdate(parsed, options(fieldMap))).toMatchObject({
         crmCallId: SAMPLE_CALL_UPDATE.crmCallId, providerCallId: "MC-1001", status: "completed", fromNumber: "+919876543210", toNumber: "+918045000000",
-        direction: "OUTBOUND", duration: 95, agentKey: "201", recordingUrl: SAMPLE_CALL_UPDATE.recordingUrl,
+        direction: "OUTBOUND", duration: 80, ringSeconds: 15, agentKey: "201", recordingUrl: SAMPLE_CALL_UPDATE.recordingUrl,
       });
     }
     const get = samples.find((sample) => sample.id === "secret-get")!;

@@ -91,7 +91,10 @@ async function main() {
 
     // 3. A journey on the static list.
     await q(`insert into "TenantFeature" ("tenantId", "automationEnabled") values ($1, true) on conflict ("tenantId") do update set "automationEnabled" = true`, [tenantId]).catch(() => undefined);
+    // A journey is approved only with published steps: one that does nothing is enough here.
+    const giveSteps = (created: any) => q(`update "AutomationV2" set workflow = $2 where id = $1`, [created.automationId, JSON.stringify({ config: {}, nodes: [{ id: "t", type: "expressive", data: { type: "trigger" } }, { id: "s", type: "expressive", data: { type: "stop" } }], edges: [{ id: "1", source: "t", target: "s" }] })]);
     const journey: any = await createJourneyForTenant(admin, { name: "Audience journey", targetModule: "LEAD", audienceType: "LEAD_LIST", audienceConfig: { leadListId: staticList } });
+    await giveSteps(journey);
     await transitionJourneyStatus(admin, journey.id, "APPROVED");
     await transitionJourneyStatus(admin, journey.id, "ACTIVE");
     const partial = await enrollAudienceIntoJourney(admin, journey.id, { timeBudgetMs: 1 });
@@ -106,6 +109,7 @@ async function main() {
 
     // A very large audience: the worker carries on after the last record instead of reading from the first again (BE-14).
     const large: any = await createJourneyForTenant(admin, { name: "Large journey", priority: 5, targetModule: "LEAD", audienceType: "LEAD_LIST", audienceConfig: { leadListId: staticList } });
+    await giveSteps(large);
     await transitionJourneyStatus(admin, large.id, "APPROVED");
     await transitionJourneyStatus(admin, large.id, "ACTIVE");
     const steps = [await enrollAudienceIntoJourney(admin, large.id, { timeBudgetMs: -1 })];

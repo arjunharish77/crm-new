@@ -10,6 +10,33 @@ You may not see everything here. Some parts are only for admins, and some depend
 
 ## Latest update
 
+### For everyone who uses an AI app
+
+- **Ask about targets.** "Am I on track this month?" and, for managers, "Who is behind, and which open opportunities could close the gap?" See [What can I ask the AI](connect/what-ai-can-do).
+- **Ask which course fits a student.** The AI answers only from your own courses, fees and articles, and says so when the CRM doesn't know.
+- **Ask what brought admissions:** by source, by campaign or by email template.
+- **A morning brief.** A short summary of what needs doing first, in your notifications. An agent can write one for each manager. See [Let a program work by itself](connect/ai-agents).
+
+### For managers and admins
+
+- **Let an AI app prepare an import.** It cleans the list; you check the rows and start it. See [Import leads from a file](sales/import-leads).
+- **Let an AI app write an automation or a journey.** It makes a draft, and you decide whether it goes live. See [Build an automation](marketing/build-automation).
+- **Ask what needs cleaning up:** unused fields, automations that fail, and senders with problems.
+- **Automations start from an activity or a task on an opportunity.** This trigger never worked before. An automation that already uses it stays quiet until an admin publishes it again; the list shows which ones. See [What automations do](marketing/automations).
+- **You publish what you saw.** If somebody changes a draft after you opened it, the CRM asks you to reload first. See [Build an automation](marketing/build-automation).
+- **A journey can't start without steps.** Before, students were marked as finished and got nothing. See [Journeys](marketing/journeys).
+- **Triggers that never started anything are gone** from the list: a date on a lead or an opportunity, a regular interval, and a new activity on an activity.
+- **Imports that fail, or that you reject or cancel, keep no personal data.** The names, phone numbers and emails of the rows are removed, for older ones after 14 days. The report of the import stays.
+- **Hidden campaigns stay hidden.** The report **Results by source and campaign** no longer shows the campaign to somebody whose role hides that field.
+
+- **The student in your own reports.** A report on opportunities can show the lead's name, phone and email, without the lead's own columns. See [Build your own report](reports/build-report).
+- **Export rules count for the reports you build.** When a report has a column with a rule, for example the phone number, its file waits for an admin. See [Ask for approval before data is exported](settings/export-rules).
+- **See who changed a permission template.** The audit log now has these changes too, with what was different before. See [See who changed what](settings/audit-log).
+- **See how long the phone rang.** A call now has its ring time beside its length, in the call log, on the record and in downloads. Your phone system has to send it. See [Connect your phone system](settings/phone-system).
+- **Reports sort names correctly.** Names that end in a number were sometimes in the wrong order.
+
+## 28 December 2026
+
 ### For everyone
 
 - **Targets.** See how far you are this week and this month at the top of **My day**, and open the records behind the number. More in [See your targets](rewards/targets).

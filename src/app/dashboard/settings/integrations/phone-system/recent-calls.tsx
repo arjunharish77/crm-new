@@ -39,6 +39,7 @@ export function RecentCallsCard({ callLogs }: { callLogs: CallLogRow[] }) {
                 <TableHead>To</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Duration</TableHead>
+                <TableHead>Ring time</TableHead>
                 <TableHead>Started</TableHead>
               </TableRow>
             </TableHeader>
@@ -58,6 +59,7 @@ export function RecentCallsCard({ callLogs }: { callLogs: CallLogRow[] }) {
                       </div>
                     </TableCell>
                     <TableCell>{callLength(call.duration)}</TableCell>
+                    <TableCell>{callLength(call.ringSeconds)}</TableCell>
                     <TableCell>{formatWorkspaceDateTime(call.startedAt)}</TableCell>
                   </TableRow>
                 );

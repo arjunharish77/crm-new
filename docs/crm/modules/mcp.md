@@ -316,13 +316,35 @@ Accepted, not changed:
 - Everyday case changes set off the workspace's automations, which can message a customer, as when a person makes them.
 - The AI changes list reads 90 days of the audit log; a large workspace may need an index.
 
+## Version 3 (28 Dec 2026)
+
+Approved by the owner on 28 Dec 2026: "yes, build the four read-only additions and also Automations and journeys, Morning brief, Import help". Status: locally tested, reviewed (two independent reviews, findings fixed; complete CI run on 28 Dec 2026); not committed, not deployed. No migration. 101 tools in 25 groups and 15 guided prompts.
+
+| # | Addition | Tools | How it stays safe |
+|---|---|---|---|
+| 1 | Targets | `check_targets`, `find_target_gap`; prompt `target_check` | The people, targets and opportunities of the CRM's own screens. "Behind" is percent reached below percent of days passed; no forecast |
+| 2 | Marketing results | `marketing_results` by source, campaign or email template | Source and campaign are the inbuilt reports' own numbers and access rules. By template is counted with the campaign report's credit rule, only for admins and people who make campaigns. The answer says how credit is given |
+| 3 | Course advice | `find_courses_for_student`; prompt `advise_a_student` | Only the workspace's courses, fees, rules and articles; "unknown" instead of a guess; articles for staff are marked; the student's details aren't stored. Nearest first when nothing fits |
+| 4 | Set-up check | `check_setup` (admins) | Lists what is broken, unfinished or unused, with a link; no keys or provider texts |
+| 5 | Automations and journeys | `list_automations`, `get_automation`, `describe_automation_options`, `save_automation_draft`, `save_journey_draft`; prompt `write_an_automation` | People only. Drafts only: no input can publish, switch on, enrol or test. A fixed list of 15 steps; no webhook or app step; messages only with approved templates. Automations with other steps can be read (the kind of step only), not changed |
+| 6 | Morning brief | `get_brief_numbers`, `leave_brief`; prompt `morning_brief` | A notification for the account's own person; from an agent, for the person whose records it was given. 700 characters, three a day, no addresses of other websites. An agent that can read more than that person is refused |
+| 7 | Import help | `describe_lead_import`, `check_lead_import`, `prepare_lead_import`; prompt `import_lead_list` | Admins, people only. The import waits (`PENDING_APPROVAL`); nothing that runs imports takes it in that state. An admin opens **Check rows** and starts it. New leads only, 200 rows at a time, 5 waiting, closed after 14 days |
+
+Decisions made while building (tell the coordinator to change them): an import can't set consent or "don't contact" fields; problems are named by row number and field, never with the value; the check window previews as the person who prepared the list, because the import runs with their rights; the same list twice is refused while the first waits; a draft keeps a mark "written with AI" until it is published, and the version history keeps it.
+
+**Changed in the CRM itself because of the reviews** (locally tested): publishing an automation checks that the draft is still the one on the screen; autosave no longer overwrites somebody else's newer draft; a journey can't start without published steps; triggers that nothing ever starts are no longer offered; "on an opportunity" triggers work after publishing again ([automations](automations.md)); failed imports clear their rows; the report "Results by source and campaign" follows a hidden campaign field.
+
+Known limits: automations written by an AI can't use merge fields, task due dates (the step only takes a fixed date), journey schedules or the "on an opportunity" triggers. If an AI changes a message of a live automation, people already waiting for that message stop there once it is published; the answer says so. "Nobody contacted" in the brief can still scan a workspace's calls (an index would need a migration). One year of email template results is slower than the default three months.
+
 ## Pending
 
 - ~~One workspace on, claude.ai tried there~~ done by the owner on 27 Dec 2026: the demo workspace, claude.ai connected, a report that isn't inbuilt ("Pipeline at risk") made from the CRM's records; its totals add up. **ChatGPT is still to be tried**; it needs a Business, Enterprise or Edu account.
 - The connect steps on My account › AI apps are corrected after the two companies' own help pages (deployed 27 Dec 2026 (`sha-fa03a99`)).
-- "Read and change" with a real AI: not tried yet.
-- **Version 2 is live: owed are saving a report from claude.ai on production, ChatGPT, and "Read and change" with a real AI.**
-- Later groups of tools: forms, automations and journeys, voice bots, partners.
+- ~~"Read and change" with a real AI~~ done by the owner on the live demo workspace, 28 Dec 2026: a task made, a lead's source changed, and the change undone in AI requests › AI changes.
+- ~~Saving a report from claude.ai on production~~ done by the owner on the demo workspace, 28 Dec 2026: works.
+- **Version 2 is live: owed is ChatGPT.**
+- Version 3 to try with a real AI app after its deploy: a draft automation, a prepared import, the morning brief with an agent.
+- Later groups of tools: forms, voice bots, partners. Not chosen yet: call coaching from recordings, charts in the chat, a set-up helper.
 
 ### Ideas for the next version (27 Dec 2026)
 

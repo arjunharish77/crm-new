@@ -103,7 +103,7 @@ const describers: Record<CallListName, Describer> = {
   async calls(env, rows, ctx) {
     const [details, names] = await Promise.all([
       query<any>(
-        `select call.id::text as id, (call."recordingUrl" is not null and (call."recordingExpiresAt" is null or call."recordingExpiresAt" > now())) as recorded,
+        `select call.id::text as id, (call."recordingUrl" is not null and (call."recordingExpiresAt" is null or call."recordingExpiresAt" > now())) as recorded, call."ringSeconds" as ring,
                 (select array_agg(d."dispositionOutcomeId" order by d."createdAt") from "CallDisposition" d where d."tenantId" = $1 and d."callLogId" = call.id) as outcomes
          from "TelephonyCallLog" call where call."tenantId" = $1 and call.id = any($2::uuid[])`,
         [env.tenantId, rows.map((row) => row.id)],
@@ -111,8 +111,10 @@ const describers: Record<CallListName, Describer> = {
       outcomeNames(env.tenantId),
     ]);
     const byId = new Map(details.map((detail) => [detail.id as string, detail]));
+    // Only for phone systems that say how long a call rang.
+    const rang = details.some((detail) => detail.ring !== null && detail.ring !== undefined);
     return {
-      columns: [TIME, PERSON, LEAD, ...(ctx.phoneHidden ? [] : [NUMBER]), { key: "direction", label: "Direction", type: "text" }, { key: "result", label: "Result", type: "text" }, { key: "seconds", label: "Length", type: "seconds" }, { key: "disposition", label: "Disposition", type: "text" }],
+      columns: [TIME, PERSON, LEAD, ...(ctx.phoneHidden ? [] : [NUMBER]), { key: "direction", label: "Direction", type: "text" }, { key: "result", label: "Result", type: "text" }, { key: "seconds", label: "Length", type: "seconds" }, ...(rang ? [{ key: "ring", label: "Ring time", type: "seconds" } as ReportColumn] : []), { key: "disposition", label: "Disposition", type: "text" }],
       describe: (row) => {
         const detail = byId.get(row.id);
         const outcomes: Array<string | null> = detail?.outcomes ?? [];
@@ -120,7 +122,7 @@ const describers: Record<CallListName, Describer> = {
           id: row.id, ...leadHref(ctx, row), ...(detail?.recorded ? { recording: row.id } : {}),
           cells: {
             at: row.at, person: person(ctx, row), lead: leadName(ctx, row), number: number(ctx, row), direction: row.incoming ? "Received" : "Made",
-            result: CALL_RESULT_LABELS[callResult({ status: row.status, duration: row.seconds })], seconds: row.connected ? row.seconds : null,
+            result: CALL_RESULT_LABELS[callResult({ status: row.status, duration: row.seconds })], seconds: row.connected ? row.seconds : null, ...(rang ? { ring: detail?.ring ?? null } : {}),
             disposition: outcomes.length ? outcomes.map((id) => (id ? names.get(id) ?? "Removed outcome" : "No outcome chosen")).join(", ") : null,
           },
         };

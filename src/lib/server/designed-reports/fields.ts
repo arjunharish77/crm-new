@@ -28,6 +28,8 @@ export type Field = {
   codes?: readonly string[];
   uses: readonly Use[];
   rules: ReadonlyArray<readonly [FieldPermissionModule, string]>;
+  /** Known to whoever can open the opportunity, also when their role can't open leads (owner, 27 Dec 2026). */
+  ofContact?: true;
   /** Words people typed: a phone number, address or hidden name in them is taken out. `leadId`: the column of its lead. */
   typed?: { leadId?: string };
   /** What an empty value is called when the records are grouped by it. */
@@ -65,6 +67,12 @@ const ofLead: Field[] = [
   { key: "lead", label: "Lead", type: "lead", sql: "lk_lead.name", join: "lead", uses: SHOW, rules: [["leads", "name"]] },
   { key: "leadStatus", label: "Lead's status", type: "choice", sql: "crm_lead_status_key(lk_lead.status)", join: "lead", names: "leadStatus", uses: PICK, rules: [["leads", "status"]], none: "Not known" },
   { key: "leadSource", label: "Lead's source", type: "choice", sql: "nullif(btrim(lk_lead.source), '')", join: "lead", uses: PICK, rules: [["leads", "source"]], typed: {}, none: "No source" },
+];
+/** An opportunity has its student's name, phone and email as its own, read from the lead at that moment. */
+const contact = (column: "phone" | "email") => `(select person.${column} from "Lead" person where person.id = "Opportunity"."leadId" and person."tenantId" = "Opportunity"."tenantId" and person."deletedAt" is null)`;
+const contactOfOpportunity: Field[] = [
+  { key: "phone", label: "Phone", type: "text", sql: contact("phone"), uses: SHOW, rules: [["leads", "phone"]] },
+  { key: "email", label: "Email", type: "text", sql: contact("email"), uses: SHOW, rules: [["leads", "email"]] },
 ];
 const ofOpportunity: Field[] = [
   { key: "opportunity", label: "Opportunity", type: "opportunity", sql: "lk_opportunity.title", join: "opportunity", uses: SHOW, rules: [["opportunities", "title"]] },
@@ -118,7 +126,7 @@ const STANDARD: Record<DesignRecords, Field[]> = {
     { key: "closedAt", label: "Closed", type: "date", sql: '"closedAt"', uses: WHEN, rules: [["opportunities", "stageId"], ["opportunities", "closedAt"]], none: "Not closed" },
     { key: "updatedAt", label: "Last changed", type: "date", sql: '"updatedAt"', uses: WHEN, rules: [["opportunities", "updatedAt"]] },
     { key: "ageDays", label: "Days open", type: "days", sql: daysBetween('"createdAt"', 'coalesce("closedAt", now())'), uses: NUMBER, rules: [["opportunities", "createdAt"], ["opportunities", "stageId"]], help: "Until it closed, or until now" },
-    ...ofLead, ...work("opportunity"),
+    ...ofLead.map((field) => (field.key === "lead" ? { ...field, ofContact: true as const } : field)), ...contactOfOpportunity, ...work("opportunity"),
   ],
   activity: [
     { key: "typeId", label: "Type", type: "choice", sql: '"typeId"', names: "activityType", uses: PICK, rules: [["activities", "typeId"]], none: "No type" },
@@ -203,7 +211,7 @@ export const OWNER_FIELD: Record<DesignRecords, string> = { lead: "ownerId", opp
 
 /** Why this person can't be shown anything that uses the field, or null when they can. */
 export function closedReason(user: any, field: Field): string | null {
-  if (field.join && datasetStatus(user, JOIN_DATASET[field.join]) !== "open") return `it uses ${datasetName(JOIN_DATASET[field.join])}, which you can't open`;
+  if (field.join && !field.ofContact && datasetStatus(user, JOIN_DATASET[field.join]) !== "open") return `it uses ${datasetName(JOIN_DATASET[field.join])}, which you can't open`;
   if (field.rules.some(([module, key]) => isFieldHidden(user, module, key))) return `it uses "${field.label}", which is hidden from you`;
   return null;
 }

@@ -21,6 +21,7 @@ type CallRecording = {
     direction: string;
     status: string;
     duration: number | null;
+    ringSeconds?: number | null;
     startedAt: string;
     hasRecording: boolean;
     isExpired: boolean;
@@ -111,6 +112,7 @@ function CallRecordingsPanelContent({ entityType, entityId }: Props) {
                                     <p className="break-words text-sm font-medium">
                                         {call.direction} · {call.status}
                                         {call.duration != null && <span className="text-muted-foreground"> · {call.duration}s</span>}
+                                        {call.ringSeconds ? <span className="text-muted-foreground"> · rang {call.ringSeconds}s</span> : null}
                                     </p>
                                     <p className="text-xs text-muted-foreground">{formatWorkspaceDateTime(call.startedAt)}</p>
                                     {!call.hasTranscript && call.hasRecording && (

@@ -59,7 +59,7 @@ export function readPayloadField(payload: Record<string, unknown>, path: string)
 export type NormalizedCallUpdate = {
   crmCallId: string | null; providerCallId: string | null; direction: "INBOUND" | "OUTBOUND" | null;
   fromNumber: string | null; toNumber: string | null; status: CrmCallStatus | null; rawStatus: string | null;
-  duration: number | null; recordingUrl: string | null; agentKey: string | null; startedAt: string | null; endedAt: string | null;
+  duration: number | null; ringSeconds: number | null; recordingUrl: string | null; agentKey: string | null; startedAt: string | null; endedAt: string | null;
   // Digits kept when a number could not be read as a phone number (the field above is then null).
   rawFromNumber?: string; rawToNumber?: string;
 };
@@ -77,13 +77,19 @@ function parseDirection(value: unknown): "INBOUND" | "OUTBOUND" | null {
   return null;
 }
 
-function parseDuration(value: unknown): number | null {
+export function parseDuration(value: unknown): number | null {
   const text = scalar(value);
   if (!text) return null;
   if (/^\d+(\.\d+)?$/.test(text)) return Math.round(Number(text));
   const clock = /^(?:(\d+):)?(\d{1,2}):(\d{2})$/.exec(text);
   if (clock) return Number(clock[1] ?? 0) * 3600 + Number(clock[2]) * 60 + Number(clock[3]);
   return null;
+}
+
+// A field named like ring time may hold a clock time or something else: more than a day of ringing isn't one.
+export function parseRingTime(value: unknown): number | null {
+  const seconds = parseDuration(value);
+  return seconds !== null && seconds <= 86_400 ? seconds : null;
 }
 
 function parseTime(value: unknown, timeZone: string): string | null {
@@ -131,6 +137,7 @@ export function normalizeCallUpdate(
     status: rawStatus ? mapProviderStatus(rawStatus, options.statusMappings) : null,
     rawStatus,
     duration: parseDuration(read("duration")),
+    ringSeconds: parseRingTime(read("ringTime")),
     recordingUrl: recordingUrl && recordingUrl.length <= 2000 && /^https?:\/\//i.test(recordingUrl) && URL.canParse(recordingUrl) ? recordingUrl : null,
     // The configured field, else the names diallers use (MCUBE: emp_phone); junk values are no agent.
     agentKey: agentKeyFromPayload((field) => readPayloadField(payload, field), options.fieldMap.agentId),
@@ -246,6 +253,7 @@ export async function ingestCallUpdate(
     toNumber: update.toNumber ?? undefined,
     status,
     duration: update.duration ?? undefined,
+    ringSeconds: update.ringSeconds ?? undefined,
     recordingUrl: update.recordingUrl ?? undefined,
     agentId: agentUserId ?? undefined,
     leadId: leadId ?? undefined,

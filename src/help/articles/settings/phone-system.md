@@ -28,6 +28,8 @@ To get incoming calls, make an application in the Plivo console with the two add
 
 Choose **Custom (HTTP) connector**. Your dialler's company tells you the address for click-to-call, the key and the names of its fields. The **Call updates** tab has the address you give them, so that calls show in the CRM. Do this with a technical person.
 
+Ask them to send two figures for each call: the talk time without ringing as the duration, and the ring time in a field of its own. If they call that field `ring_time`, the CRM finds it by itself. Otherwise, type its name in **Call updates**, under **Field names**.
+
 ## Set who rings
 
 In **Numbers & agents**, add a person and their phone under **Agents**. For people who are not there, the CRM uses the phone in their account.

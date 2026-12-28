@@ -14,6 +14,8 @@ export type OpsMetrics = {
   platformAlertBacklog: number | null;
   /** Queues a Super Admin has paused (job-queue-pause.ts). A paused queue is reported on every check until it is resumed. */
   pausedQueues?: Record<string, boolean | null> | null;
+  /** Urgent email problems, as short reasons ("email:sign-in-waiting"; communication-reports/problems.ts). null: couldn't be read. */
+  emailProblems?: string[] | null;
 };
 
 export const DEFAULT_OPS_THRESHOLDS = {
@@ -54,5 +56,7 @@ export function evaluateOpsThresholds(metrics: OpsMetrics, thresholds: OpsThresh
     if (value === null || value === undefined || !Number.isFinite(value)) { breaches.push(`metric:${key}:unreadable`); continue; }
     if (value > thresholds[key]) breaches.push(`${label}>${thresholds[key]}`);
   }
+  if (metrics.emailProblems === null) breaches.push("metric:emailProblems:unreadable");
+  breaches.push(...(metrics.emailProblems ?? []));
   return { ok: breaches.length === 0, breaches };
 }

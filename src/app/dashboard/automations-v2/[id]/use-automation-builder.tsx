@@ -10,7 +10,8 @@ import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 import { useRecordTitle } from "@/components/app-states/page-title";
 import { WHATSAPP_STEP } from "@/lib/whatsapp/automation-step";
-import { TRIGGER_TYPES, stepName } from "@/components/automations/trigger-types";
+import { TRIGGER_TYPES, TRIGGERS_NOTHING_STARTS, needsPublishingAgain, stepName } from "@/components/automations/trigger-types";
+import { aiMarkOf, type AiMark } from "@/lib/automation-ai-mark";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
 import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
 import { VOICE_BOT_CALL_FIELDS, ACTIVITY_FIELDS, APPLICATION_FIELDS, APP_EVENT_FIELDS, COMMUNICATION_FIELDS, LEAD_FIELDS, NODE_TYPES, OPPORTUNITY_FIELDS, OPPORTUNITY_TRIGGER_SCOPES, TASK_FIELDS, branchIdForLabel, configForNode, initialEdges, initialNodes, layoutWorkflow, multiIfLabels, nodeAllowedForScope, normalizeMultiIfElseBranches, sameConfig, samePosition, summarizeAutomationChanges } from "./builder-shared";
@@ -57,6 +58,21 @@ export function useAutomationBuilder() {
     const [publishedAt, setPublishedAt] = useState<string | null>(null);
     const [hasDraft, setHasDraft] = useState(isNew);
     const [liveDefinition, setLiveDefinition] = useState<any>(null);
+    // The draft was written with an AI app: the mark the server keeps on it until it is published.
+    const [aiMark, setAiMark] = useState<AiMark | null>(null);
+    // The version of the draft this page shows. Each save and publish sends it, so that what somebody else changed
+    // meanwhile (or an AI app) is neither overwritten nor published unseen. `conflict`: that happened; saving stops
+    // until the page is reloaded.
+    const draftVersionRef = useRef<string | null>(null);
+    const [conflict, setConflict] = useState(false);
+    const keepVersion = (row: any) => {
+        draftVersionRef.current = typeof row?.draftVersion === "string" ? row.draftVersion : null;
+        setAiMark(aiMarkOf(row?.draft));
+        setConflict(false);
+    };
+    // What is live has a trigger that starts only after it is published again.
+    const publishAgain = publishedVersion > 0 && !archivedAt && needsPublishingAgain(liveDefinition?.trigger);
+    const isConflict = (error: any) => error?.status === 409 && error?.body?.reason === "DRAFT_CHANGED";
     const [loadError, setLoadError] = useState<'missing' | 'failed' | null>(null);
     const [triggerType, setTriggerType] = useState('LEAD_CREATED');
     const opportunityEnabled = useFeature("opportunityEnabled");
@@ -73,10 +89,12 @@ export function useAutomationBuilder() {
     // disables Opportunities -- an automation already saved with one keeps working
     // (nothing here touches runAutomationsForEvent), and stays selectable/visible in its
     // own picker via the currentValue carve-out so the Select doesn't go blank. Case
-    // triggers get the same treatment against the newer module-entitlement system.
+    // triggers get the same treatment against the newer module-entitlement system. The ones that
+    // nothing in the CRM starts are never offered (28 Dec 2026).
     const getAvailableTriggerTypes = (currentValue?: string) =>
         TRIGGER_TYPES.filter(
             (trigger) =>
+                (!TRIGGERS_NOTHING_STARTS.has(trigger.value) || trigger.value === currentValue) &&
                 (opportunityEnabled || !OPPORTUNITY_TRIGGER_SCOPES.includes(trigger.scope) || trigger.value === currentValue) &&
                 (serviceDeskEnabled || trigger.scope !== "case" || trigger.value === currentValue) &&
                 (applicationsEnabled || trigger.scope !== "application" || trigger.value === currentValue)
@@ -204,16 +222,20 @@ export function useAutomationBuilder() {
         setEdges(normalizedWorkflow.edges);
     };
 
+    const showAutomation = (data: any) => {
+        setArchivedAt(data.deletedAt ?? null);
+        setIsActive(data.isActive);
+        setPublishedVersion(Number(data.publishedVersion ?? 0));
+        setPublishedAt(data.publishedAt ?? null);
+        setHasDraft(!!data.draft);
+        keepVersion(data);
+        setLiveDefinition({ name: data.name, description: data.description ?? null, trigger: data.trigger, workflow: data.workflow });
+        applyDefinition(data.draft ?? data);
+    };
+
     const fetchAutomation = async () => {
         try {
-            const data = await apiFetch<any>(`/automation-v2/${automationId}`);
-            setArchivedAt(data.deletedAt ?? null);
-            setIsActive(data.isActive);
-            setPublishedVersion(Number(data.publishedVersion ?? 0));
-            setPublishedAt(data.publishedAt ?? null);
-            setHasDraft(!!data.draft);
-            setLiveDefinition({ name: data.name, description: data.description ?? null, trigger: data.trigger, workflow: data.workflow });
-            applyDefinition(data.draft ?? data);
+            showAutomation(await apiFetch<any>(`/automation-v2/${automationId}`));
         } catch (error: any) {
             setLoadError(error?.status === 404 ? 'missing' : 'failed');
         } finally {
@@ -575,14 +597,16 @@ export function useAutomationBuilder() {
         setSaveState('saving');
         try {
             if (isNew) {
-                const created = await apiFetch<{ id: string }>(`/automation-v2`, { method: 'POST', body: JSON.stringify({ ...definition, asDraft: true }) });
+                const created = await apiFetch<any>(`/automation-v2`, { method: 'POST', body: JSON.stringify({ ...definition, asDraft: true }) });
+                keepVersion(created);
                 setSavedSnapshot(savingSnapshot);
                 setHasDraft(true);
                 createdIdRef.current = created.id;
                 setCreatedId(created.id);
                 window.history.replaceState(window.history.state, '', `/dashboard/automations-v2/${created.id}`);
             } else {
-                const saved = await apiFetch<any>(`/automation-v2/${automationId}`, { method: 'PATCH', body: JSON.stringify({ draft: definition }) });
+                const saved = await apiFetch<any>(`/automation-v2/${automationId}`, { method: 'PATCH', body: JSON.stringify({ draft: definition, version: draftVersionRef.current ?? undefined }) });
+                keepVersion(saved);
                 setSavedSnapshot(savingSnapshot);
                 setHasDraft(!!saved?.draft || Number(saved?.publishedVersion ?? 0) === 0);
             }
@@ -590,7 +614,9 @@ export function useAutomationBuilder() {
             return true;
         } catch (error: any) {
             setSaveState('error');
-            toast.error(error?.message || "Your changes couldn't be saved");
+            // The notice above the canvas says it and offers Reload; what was typed stays on the screen.
+            if (isConflict(error)) setConflict(true);
+            else toast.error(error?.message || "Your changes couldn't be saved");
             return false;
         } finally {
             savingRef.current = false;
@@ -599,17 +625,33 @@ export function useAutomationBuilder() {
     const saveDraftRef = useRef(saveDraft);
     useEffect(() => { saveDraftRef.current = saveDraft; });
     useEffect(() => {
-        if (loading || savedSnapshot === null || snapshot === savedSnapshot || archivedAt || !name.trim()) return;
+        if (loading || savedSnapshot === null || snapshot === savedSnapshot || archivedAt || conflict || !name.trim()) return;
         const timer = window.setTimeout(() => { saveDraftRef.current(); }, 1500);
         return () => window.clearTimeout(timer);
-    }, [loading, snapshot, savedSnapshot, archivedAt, name]);
+    }, [loading, snapshot, savedSnapshot, archivedAt, conflict, name]);
+
+    // After somebody else changed it: takes their version. What was changed here and not saved goes, so it asks first.
+    const reloadAutomation = async () => {
+        if (dirty && !(await confirm({ title: "Reload this automation?", description: "Your changes that aren't saved are lost. Copy what you want to keep first.", confirmLabel: "Reload", destructive: true }))) return;
+        try {
+            const data = await apiFetch<any>(`/automation-v2/${automationId}`);
+            resetHistory();
+            setSelectedNode(null);
+            setConfigDialogOpen(false);
+            showAutomation(data);
+            setSavedSnapshot(null);
+            setSaveState('idle');
+        } catch {
+            toast.error("The automation couldn't be reloaded. Try again.");
+        }
+    };
 
     // Publish: save what's on screen, show what changes, then make it live as the next version.
     const [publishOpen, setPublishOpen] = useState(false);
     const [publishNotes, setPublishNotes] = useState("");
     const [publishing, setPublishing] = useState(false);
     const openPublish = async () => {
-        if (archivedAt) return;
+        if (archivedAt || conflict) return;
         if (!name.trim()) {
             setNameError("Give this automation a name.");
             document.getElementById("automation-name")?.focus();
@@ -626,7 +668,8 @@ export function useAutomationBuilder() {
     const publish = async () => {
         setPublishing(true);
         try {
-            const result = await apiFetch<any>(`/automation-v2/${automationId}/publish`, { method: 'POST', body: JSON.stringify({ notes: publishNotes }) });
+            const result = await apiFetch<any>(`/automation-v2/${automationId}/publish`, { method: 'POST', body: JSON.stringify({ notes: publishNotes, version: draftVersionRef.current ?? undefined }) });
+            keepVersion(result);
             setPublishedVersion(Number(result.publishedVersion ?? 0));
             setPublishedAt(result.publishedAt ?? null);
             setLiveDefinition({ name: result.name, description: result.description ?? null, trigger: result.trigger, workflow: result.workflow });
@@ -634,7 +677,10 @@ export function useAutomationBuilder() {
             setPublishOpen(false);
             toast.success(`Published version ${result.publishedVersion}`, { description: isActive ? "It runs from now on." : "Turn it on to start running it." });
         } catch (error: any) {
-            toast.error(error?.message || "The automation couldn't be published");
+            if (isConflict(error)) {
+                setPublishOpen(false);
+                setConflict(true);
+            } else toast.error(error?.message || "The automation couldn't be published");
         } finally {
             setPublishing(false);
         }
@@ -648,6 +694,7 @@ export function useAutomationBuilder() {
             const result = await apiFetch<any>(`/automation-v2/${automationId}/draft`, { method: 'DELETE' });
             resetHistory();
             applyDefinition(result);
+            keepVersion(result);
             setHasDraft(false);
             setSavedSnapshot(null);
             toast.success("Changes discarded");
@@ -677,6 +724,7 @@ export function useAutomationBuilder() {
             const result = await apiFetch<any>(`/automation-v2/${automationId}/versions/${version}/restore`, { method: 'POST' });
             resetHistory();
             applyDefinition(result.draft ?? result);
+            keepVersion(result);
             setHasDraft(!!result.draft);
             setSavedSnapshot(null);
             setVersionsOpen(false);
@@ -692,7 +740,7 @@ export function useAutomationBuilder() {
         setIsActive(checked);
         try {
             await apiFetch(`/automation-v2/${automationId}`, { method: 'PATCH', body: JSON.stringify({ isActive: checked }) });
-            toast.success(checked ? `On: version ${publishedVersion} runs from now on` : "Off: it won't run");
+            toast.success(checked && publishAgain ? "On, but it doesn't start yet: publish it again" : checked ? `On: version ${publishedVersion} runs from now on` : "Off: it won't run");
         } catch (error: any) {
             setIsActive(previous);
             toast.error(error?.message || "The automation couldn't be changed");
@@ -1150,6 +1198,10 @@ export function useAutomationBuilder() {
         opportunityEnabled,
         serviceDeskEnabled,
         getAvailableTriggerTypes,
+        aiMark,
+        conflict,
+        publishAgain,
+        reloadAutomation,
         tabValue,
         setTabValue,
         executions,

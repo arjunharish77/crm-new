@@ -7,7 +7,7 @@ import { Select } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AudioLines, Play, Zap, GitBranch, GitCompare, Clock, Hourglass, Split, Mail, Database, Webhook, User, MinusCircle, Square, Bell, Coins, Sparkles, Award, Tag, ListPlus, ListMinus, Star, Users, MessageCircle, MessageSquare, Blocks, LifeBuoy, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { stepName, triggerLabel } from "@/components/automations/trigger-types";
+import { stepName, triggerLabel, needsPublishingAgain, PUBLISHED_FOR_OPPORTUNITY } from "@/components/automations/trigger-types";
 
 // Node types palette
 export const NODE_TYPES = [
@@ -516,7 +516,8 @@ export function summarizeAutomationChanges(live: any, publishedVersion: number, 
     if ((live.name ?? "") !== (draft.name ?? "")) items.push(`Name: "${live.name}" → "${draft.name}"`);
     if ((live.description ?? "") !== (draft.description ?? "")) items.push("Description changed");
     if (live.trigger?.type !== draft.trigger?.type) items.push(`Starts when: ${triggerLabel(live.trigger?.type)} → ${triggerLabel(draft.trigger?.type)}`);
-    else if (canonicalJson(live.trigger) !== canonicalJson(draft.trigger)) items.push("Trigger settings changed");
+    else if (canonicalJson({ ...live.trigger, [PUBLISHED_FOR_OPPORTUNITY]: undefined }) !== canonicalJson(draft.trigger)) items.push("Trigger settings changed");
+    if (needsPublishingAgain(live.trigger) && live.trigger?.type === draft.trigger?.type) items.push(`It begins to start by itself: "${triggerLabel(draft.trigger?.type)}" started nothing until now. Messages may go out`);
     const liveSteps = new Map(steps(live).map((node: any) => [node.id, node]));
     const draftSteps = new Map(steps(draft).map((node: any) => [node.id, node]));
     const added = [...draftSteps.values()].filter((node: any) => !liveSteps.has(node.id)).map(stepLabel);

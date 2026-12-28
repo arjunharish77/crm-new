@@ -100,8 +100,8 @@ describe("direct Postgres inbuilt report helper lookups", () => {
     listOpportunitiesMock.mockResolvedValueOnce({
       data: [{ id: "opp-1", leadId: "lead-1", source: "Website", amount: 1000, stage: { isWon: true } }],
     });
-    pgQueryOneMock.mockResolvedValueOnce({ id: "field-campaign", key: "utm_campaign" });
     pgQueryMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('from "FieldDefinition"')) return [{ id: "field-campaign", key: "utm_campaign" }];
       if (sql.includes('from "CustomFieldValue"')) return [{ recordId: "lead-1", fieldDefinitionId: "field-campaign", valueString: "July Intake" }];
       if (sql.includes('from "MarketingAttributionTouch"')) return [{ leadId: "lead-1", campaign: "tracked-campaign" }];
       return [];
@@ -112,13 +112,30 @@ describe("direct Postgres inbuilt report helper lookups", () => {
 
     expect(report.campaignFieldFound).toBe(true);
     expect(report.rows[0]).toMatchObject({ source: "Website", campaign: "July Intake", leads: 1, opportunities: 1, wonOpportunities: 1 });
-    expect(pgQueryOneMock.mock.calls[0][0]).toContain('from "FieldDefinition"');
+  });
+
+  it("shows no campaign to a role that can't see the campaign field, also not from the first visit", async () => {
+    listLeadsMock.mockResolvedValueOnce({ data: [{ id: "lead-1", source: "Website" }] });
+    listOpportunitiesMock.mockResolvedValueOnce({ data: [] });
+    pgQueryMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('from "FieldDefinition"')) return [{ id: "field-campaign", key: "utm_campaign" }];
+      if (sql.includes('from "CustomFieldValue"')) return [{ recordId: "lead-1", fieldDefinitionId: "field-campaign", valueString: "July Intake" }];
+      return sql.includes('from "MarketingAttributionTouch"') ? [{ leadId: "lead-1", campaign: "tracked-campaign" }] : [];
+    });
+
+    const { getFunnelBySourceCampaignReportForTenant } = await import("@/lib/server/inbuilt-reports");
+    const role = { modules: { reports: "full", leads: "full", opportunities: "full" } };
+    const report = await getFunnelBySourceCampaignReportForTenant({
+      id: "user-1", tenantId: "tenant-1", isTenantAdmin: false, role: { permissions: role }, permissionTemplates: [{ permissions: { fieldPermissions: { lead: { utm_campaign: "hidden" } } } }],
+    } as any);
+
+    expect(report).toMatchObject({ campaignFieldFound: false, campaignAvailable: false });
+    expect(JSON.stringify(report)).not.toMatch(/July Intake|tracked-campaign/);
   });
 
   it("takes the campaign from the lead's first tracked touch when there is no campaign field (R11)", async () => {
     listLeadsMock.mockResolvedValueOnce({ data: [{ id: "lead-1", source: "Website" }, { id: "lead-2", source: "Website" }] });
     listOpportunitiesMock.mockResolvedValueOnce({ data: [] });
-    pgQueryOneMock.mockResolvedValueOnce(null);
     pgQueryMock.mockImplementation(async (sql: string) => (sql.includes('from "MarketingAttributionTouch"') ? [{ leadId: "lead-1", campaign: "July Intake" }] : []));
 
     const { getFunnelBySourceCampaignReportForTenant } = await import("@/lib/server/inbuilt-reports");

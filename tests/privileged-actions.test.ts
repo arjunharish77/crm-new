@@ -201,7 +201,7 @@ describe("approvePrivilegedActionRequest", () => {
   it("executes PERMISSION_TEMPLATE_UPDATE with the stored payload", async () => {
     dbMocks.queryOne.mockResolvedValueOnce(pendingRow());
     await approvePrivilegedActionRequest(admin2, "request-1");
-    expect(adminMocks.updatePermissionTemplateForTenant).toHaveBeenCalledWith("tenant-a", "template-1", { name: "Updated", permissions: {} });
+    expect(adminMocks.updatePermissionTemplateForTenant).toHaveBeenCalledWith("tenant-a", "template-1", { name: "Updated", permissions: {} }, { id: "admin-1", tenantId: "tenant-a" }, { requestId: "request-1", approvedBy: "admin-2" });
   });
 
   it("approves API-key rotation without generating or returning a secret", async () => {

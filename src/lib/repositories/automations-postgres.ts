@@ -5,7 +5,9 @@ import { formatPhone, formatPhonePayload, isPhoneFormat } from "@/lib/phone";
 import { recordPhoneTokens } from "@/lib/server/phone-tokens";
 import { mergedTokenFields } from "@/lib/server/merged-fields";
 import { renderTokens } from "@/lib/phone-token-names";
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
+import { isOnOpportunityTrigger, needsPublishingAgain, PUBLISHED_FOR_OPPORTUNITY, TRIGGERS_NOTHING_STARTS } from "@/components/automations/trigger-types";
+import { aiMarkFor, aiMarkNote, aiMarkOf, type AiMark } from "@/lib/automation-ai-mark";
 import { splitTestIndex, splitTestKey, splitTestRoll } from "@/lib/automation-split-test";
 import {
   WAIT_FOR_ENGAGEMENT_NODE,
@@ -385,9 +387,29 @@ async function automationWaitUntilActivitySatisfied(
   return !!row?.id;
 }
 
-function triggerMatches(trigger: Record<string, unknown>, eventType: string, record: Record<string, unknown>, timeZone: string) {
+// An activity or task on an opportunity doesn't hold the opportunity's type itself, so such a trigger never matched.
+// One that was published since (PUBLISHED_FOR_OPPORTUNITY) matches on the type read here. Read once for an event, and
+// only when an automation needs it; for matching only, the record stays as it was sent.
+async function opportunityTypeForMatching(tenantId: string, automations: any[], eventType: string, record: Record<string, unknown>): Promise<string | null> {
+  if (!record.opportunityId || !isOnOpportunityTrigger(eventType)) return null;
+  const isNeeded = automations.some(({ trigger }) => trigger?.type === eventType && trigger[PUBLISHED_FOR_OPPORTUNITY] && trigger.opportunityTypeId
+    && (!trigger.activityTypeId || String(record.typeId ?? "") === String(trigger.activityTypeId)));
+  if (!isNeeded) return null;
+  const [opportunity] = await query<{ opportunityTypeId: string | null }>(`select "opportunityTypeId" from "Opportunity" where "tenantId" = $1 and id = $2 and "deletedAt" is null`, [tenantId, String(record.opportunityId)]) ?? [];
+  return opportunity?.opportunityTypeId ?? null;
+}
+
+// A reminder or a due time from before the publishing is an old event, also when the job comes to it only now.
+function happenedBefore(publishedAt: unknown, eventType: string, record: Record<string, unknown>) {
+  const at = eventType.startsWith("TASK_REMINDER_") ? record.reminderAt : eventType.startsWith("TASK_OVERDUE_") ? record.dueAt : null;
+  return !!at && new Date(at as string | Date).getTime() < new Date(String(publishedAt)).getTime();
+}
+
+function triggerMatches(trigger: Record<string, unknown>, eventType: string, record: Record<string, unknown>, timeZone: string, opportunityType: string | null = null) {
   if (String(trigger.type ?? "MANUAL") !== eventType) return false;
-  if (trigger.opportunityTypeId && String(record.opportunityTypeId ?? "") !== String(trigger.opportunityTypeId)) return false;
+  const publishedForOpportunity = isOnOpportunityTrigger(eventType) ? trigger[PUBLISHED_FOR_OPPORTUNITY] : null;
+  if (publishedForOpportunity && happenedBefore(publishedForOpportunity, eventType, record)) return false;
+  if (trigger.opportunityTypeId && String((publishedForOpportunity ? opportunityType : record.opportunityTypeId) ?? "") !== String(trigger.opportunityTypeId)) return false;
   if (trigger.activityTypeId && String(record.typeId ?? "") !== String(trigger.activityTypeId)) return false;
   // App-originated trigger (gap checklist Module 16's app event bus "triggers" half) -- both
   // filters are optional so a trigger can be scoped to one specific installed app, one specific
@@ -1796,7 +1818,7 @@ export async function listAutomationsForTenant(user: TenantUser, options: { arch
   const tenant = tenantWhere(user);
   const automations = await query<any>(
     `select id, name, description, trigger, workflow, "isActive", "createdAt", "updatedAt", "deletedAt",
-            "publishedVersion", (draft is not null) as "hasDraft", draft->>'name' as "draftName"
+            "publishedVersion", (draft is not null) as "hasDraft", draft->>'name' as "draftName", draft->'writtenWithAi' as "writtenWithAi"
      from "AutomationV2"
      where ${tenant.sql} and ${options.archived ? `"deletedAt" is not null` : `"deletedAt" is null`}
      order by ${options.archived ? `"deletedAt" desc` : `"createdAt" desc`}`,
@@ -1948,11 +1970,17 @@ export async function assertWorkflowFieldsWritable(tenantId: string | null, work
 // is what runs; `draft` holds unpublished changes; each publish is an AutomationVersion.
 type AutomationDefinition = { name: string; description: string | null; trigger: Record<string, unknown>; workflow: Record<string, unknown> };
 
+/** The mark belongs to what is live. It is never part of a draft, a version, a comparison or a request. */
+function withoutPublishMark(trigger: Record<string, unknown>): Record<string, unknown> {
+  const { [PUBLISHED_FOR_OPPORTUNITY]: _mark, ...rest } = trigger;
+  return rest;
+}
+
 function definitionOf(source: Record<string, any>): AutomationDefinition {
   return {
     name: String(source.name ?? "").trim(),
     description: source.description ? String(source.description) : null,
-    trigger: source.trigger && typeof source.trigger === "object" ? source.trigger : { type: "MANUAL" },
+    trigger: source.trigger && typeof source.trigger === "object" ? withoutPublishMark(source.trigger) : { type: "MANUAL" },
     workflow: source.workflow && typeof source.workflow === "object" ? source.workflow : { nodes: [], edges: [] },
   };
 }
@@ -1964,6 +1992,22 @@ function canonicalJson(value: unknown): string {
     return `{${Object.keys(value as Record<string, unknown>).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`).join(",")}}`;
   }
   return JSON.stringify(value ?? null);
+}
+
+/**
+ * A short word for exactly what the builder shows of an automation: its draft with the AI mark, else what is
+ * published. Sent back with a save or a publish, it proves that nobody changed the draft in between.
+ */
+export function automationDraftVersion(row: Record<string, any>): string {
+  return createHash("sha256").update(canonicalJson([definitionOf(row.draft ?? row), aiMarkOf(row.draft)])).digest("hex").slice(0, 32);
+}
+/** An automation as the builder's requests answer it. */
+export const withDraftVersion = <T extends Record<string, any>>(row: T) => ({ ...row, draftVersion: automationDraftVersion(row) });
+
+/** Nothing in the CRM starts these: published or switched on, such an automation would look fine and never run. */
+function assertTriggerStarts(trigger: unknown) {
+  const type = String((trigger as { type?: unknown } | null)?.type ?? "");
+  if (TRIGGERS_NOTHING_STARTS.has(type)) throw new Error(`AUTOMATION_TRIGGER_NEVER_STARTS:${type}`);
 }
 
 function sameDefinition(left: AutomationDefinition, right: AutomationDefinition) {
@@ -2055,6 +2099,7 @@ export async function createAutomationForTenant(user: TenantUser, payload: Recor
     const definition = definitionOf(payload);
     assertWorkflowStepsSupported(definition.workflow);
     if (!asDraft) {
+      assertTriggerStarts(definition.trigger);
       await assertWorkflowFieldsWritable(user.tenantId, definition.workflow, client);
       await assertWorkflowLeadStatusesKnown(user.tenantId, definition.trigger, definition.workflow, client);
       await assertWebhookStepsValid(definition.workflow);
@@ -2069,11 +2114,11 @@ export async function createAutomationForTenant(user: TenantUser, payload: Recor
         user.tenantId,
         payload.name,
         payload.description ?? null,
-        payload.trigger ?? { type: "MANUAL" },
+        definition.trigger,
         payload.workflow ?? { nodes: [], edges: [] },
         asDraft ? false : payload.isActive ?? true,
         now,
-        asDraft ? definition : null,
+        asDraft ? withAiMark(definition, aiMarkFor(user, now)) : null,
         asDraft ? now : null,
         asDraft ? user.id : null,
         asDraft ? 0 : 1,
@@ -2089,22 +2134,37 @@ export async function createAutomationForTenant(user: TenantUser, payload: Recor
   });
 }
 
+const withAiMark = (definition: AutomationDefinition, mark: AiMark | null) => (mark ? { ...definition, writtenWithAi: mark } : definition);
+
 // Autosave: stores unpublished changes without touching what runs. A draft identical to the
 // live definition is cleared (nothing to publish).
-export async function saveAutomationDraftForTenant(user: TenantUser, id: string, draftInput: Record<string, unknown>) {
+// `expected`: the version (automationDraftVersion) the caller last saw. Somebody else's changes since then are
+// never overwritten: AUTOMATION_DRAFT_CHANGED. `replace`: the whole draft gives way to an earlier version, so
+// the mark of the AI app that wrote it goes too; otherwise the mark stays until the draft is published.
+export async function saveAutomationDraftForTenant(user: TenantUser, id: string, draftInput: Record<string, unknown>, options: { expected?: string | null; replace?: boolean } = {}) {
   await assertFeatureEnabled(user.tenantId, "automationEnabled", { isPlatformAdmin: user.isPlatformAdmin });
-  const existing = await getAutomationForTenant(user, id);
-  if (!existing) throw new Error("AUTOMATION_NOT_FOUND");
-  if (existing.deletedAt) throw new Error("AUTOMATION_ARCHIVED");
-  const draft = definitionOf(draftInput);
-  const unchanged = Number(existing.publishedVersion ?? 0) > 0 && sameDefinition(draft, definitionOf(existing));
-  const row = await queryOne<any>(
-    `update "AutomationV2" set draft = $1, "draftUpdatedAt" = $2, "draftUpdatedBy" = $3
-     where id = $4 and "tenantId" = $5 and "deletedAt" is null returning ${AUTOMATION_COLUMNS}`,
-    [unchanged ? null : draft, unchanged ? null : new Date().toISOString(), unchanged ? null : user.id, id, user.tenantId],
-  );
-  if (!row) throw new Error("AUTOMATION_NOT_FOUND");
-  return row;
+  return withTransaction(user, async (client) => {
+    const existing = await queryOne<any>(`select ${AUTOMATION_COLUMNS} from "AutomationV2" where id = $1 and "tenantId" = $2 for update`, [id, user.tenantId], client);
+    if (!existing) throw new Error("AUTOMATION_NOT_FOUND");
+    if (existing.deletedAt) throw new Error("AUTOMATION_ARCHIVED");
+    const draft = definitionOf(draftInput);
+    if (options.expected && options.expected !== automationDraftVersion(existing)) {
+      // The same save again, after an answer that got lost on the way: it is there already.
+      if (existing.draft && sameDefinition(draft, definitionOf(existing.draft))) return existing;
+      throw new Error("AUTOMATION_DRAFT_CHANGED");
+    }
+    const unchanged = Number(existing.publishedVersion ?? 0) > 0 && sameDefinition(draft, definitionOf(existing));
+    const now = new Date().toISOString();
+    const mark = aiMarkFor(user, now) ?? (options.replace ? null : aiMarkOf(existing.draft));
+    const row = await queryOne<any>(
+      `update "AutomationV2" set draft = $1, "draftUpdatedAt" = $2, "draftUpdatedBy" = $3
+       where id = $4 and "tenantId" = $5 and "deletedAt" is null returning ${AUTOMATION_COLUMNS}`,
+      [unchanged ? null : withAiMark(draft, mark), unchanged ? null : now, unchanged ? null : user.id, id, user.tenantId],
+      client,
+    );
+    if (!row) throw new Error("AUTOMATION_NOT_FOUND");
+    return row;
+  });
 }
 
 export async function discardAutomationDraftForTenant(user: TenantUser, id: string) {
@@ -2119,7 +2179,8 @@ export async function discardAutomationDraftForTenant(user: TenantUser, id: stri
 }
 
 // Publish: the draft becomes what runs, as the next version. Validated first.
-export async function publishAutomationForTenant(user: TenantUser, id: string, notes?: string | null) {
+// `expected`: the version (automationDraftVersion) the admin looked at. A draft changed since then is not published.
+export async function publishAutomationForTenant(user: TenantUser, id: string, notes?: string | null, options: { expected?: string | null } = {}) {
   await assertFeatureEnabled(user.tenantId, "automationEnabled", { isPlatformAdmin: user.isPlatformAdmin });
   assertCanPublishAutomations(user);
   return withTransaction(user, async (client) => {
@@ -2130,10 +2191,12 @@ export async function publishAutomationForTenant(user: TenantUser, id: string, n
     );
     if (!existing) throw new Error("AUTOMATION_NOT_FOUND");
     if (existing.deletedAt) throw new Error("AUTOMATION_ARCHIVED");
-    if (!existing.draft && Number(existing.publishedVersion ?? 0) > 0) throw new Error("AUTOMATION_NOTHING_TO_PUBLISH");
+    if (options.expected && options.expected !== automationDraftVersion(existing)) throw new Error("AUTOMATION_DRAFT_CHANGED");
+    if (!existing.draft && Number(existing.publishedVersion ?? 0) > 0 && !needsPublishingAgain(existing.trigger)) throw new Error("AUTOMATION_NOTHING_TO_PUBLISH");
     const definition = definitionOf(existing.draft ?? existing);
     if (!definition.name) throw new Error("AUTOMATION_NAME_REQUIRED");
     if (typeof definition.trigger.type !== "string" || !definition.trigger.type) throw new Error("AUTOMATION_TRIGGER_REQUIRED");
+    assertTriggerStarts(definition.trigger);
     if (!Array.isArray((definition.workflow as any).nodes)) throw new Error("AUTOMATION_WORKFLOW_INVALID");
     assertWorkflowStepsSupported(definition.workflow);
     await assertWorkflowFieldsWritable(user.tenantId, definition.workflow, client);
@@ -2141,15 +2204,21 @@ export async function publishAutomationForTenant(user: TenantUser, id: string, n
     await assertWebhookStepsValid(definition.workflow);
     await assertTemplateStepsValid(user.tenantId, definition.workflow, client);
     const version = Number(existing.publishedVersion ?? 0) + 1;
+    // Publishing is the only way to this mark. The same trigger keeps the time it was first published with.
+    const before = existing.trigger?.[PUBLISHED_FOR_OPPORTUNITY];
+    const liveTrigger = !isOnOpportunityTrigger(definition.trigger.type) ? definition.trigger
+      : { ...definition.trigger, [PUBLISHED_FOR_OPPORTUNITY]: before && canonicalJson(definitionOf(existing).trigger) === canonicalJson(definition.trigger) ? before : new Date().toISOString() };
     const row = await queryOne<any>(
       `update "AutomationV2"
        set name = $1, description = $2, trigger = $3, workflow = $4, draft = null, "draftUpdatedAt" = null, "draftUpdatedBy" = null,
            "publishedVersion" = $5, "publishedAt" = now(), "updatedAt" = now()
        where id = $6 and "tenantId" = $7 returning ${AUTOMATION_COLUMNS}`,
-      [definition.name, definition.description, definition.trigger, definition.workflow, version, id, user.tenantId],
+      [definition.name, definition.description, liveTrigger, definition.workflow, version, id, user.tenantId],
       client,
     );
-    await recordAutomationVersion(user, id, version, definition, notes?.trim() || null, client);
+    // The mark leaves the draft with it and stays in the history, in the words of the version's notes.
+    const mark = aiMarkOf(existing.draft);
+    await recordAutomationVersion(user, id, version, definition, [notes?.trim(), mark && aiMarkNote(mark)].filter(Boolean).join("\n") || null, client);
     await createAuditLog(user, "PUBLISH", "AUTOMATION", id, definitionOf(existing), definition, { version }, client);
     return row;
   });
@@ -2176,7 +2245,7 @@ export async function restoreAutomationVersionAsDraftForTenant(user: TenantUser,
     [user.tenantId, id, version],
   );
   if (!snapshot) throw new Error("AUTOMATION_VERSION_NOT_FOUND");
-  return saveAutomationDraftForTenant(user, id, snapshot);
+  return saveAutomationDraftForTenant(user, id, snapshot, { replace: true });
 }
 
 // `options.publishChecked`: the caller already checked who may make this live (journeys allow
@@ -2190,11 +2259,16 @@ export async function updateAutomationForTenant(user: TenantUser, id: string, pa
     // Switching on, or changing what runs, makes the automation live. Renaming and switching off
     // don't. A full-object PATCH that sends the same trigger/workflow back isn't a change.
     const switchesOn = payload.isActive === true && existing.isActive !== true;
+    // The same trigger sent back stays as it is, with its publish mark; another one comes without.
+    const asked = payload.trigger && typeof payload.trigger === "object" ? withoutPublishMark(payload.trigger as Record<string, unknown>) : payload.trigger;
+    const newTrigger = asked !== undefined && canonicalJson(asked) !== canonicalJson(existing.trigger && withoutPublishMark(existing.trigger)) ? asked : undefined;
     const changesWhatRuns =
-      (payload.trigger !== undefined && canonicalJson(payload.trigger) !== canonicalJson(existing.trigger)) ||
+      newTrigger !== undefined ||
       (payload.workflow !== undefined && canonicalJson(payload.workflow) !== canonicalJson(existing.workflow));
     if ((switchesOn || changesWhatRuns) && !options.publishChecked) assertCanPublishAutomations(user);
     if (payload.isActive === true && Number(existing.publishedVersion ?? 0) === 0) throw new Error("AUTOMATION_NOT_PUBLISHED");
+    // Renaming and switching off stay possible for one that was saved with such a trigger.
+    if (switchesOn || changesWhatRuns) assertTriggerStarts(newTrigger ?? existing.trigger);
     if (payload.workflow !== undefined) {
       assertWorkflowStepsSupported(payload.workflow);
       await assertWorkflowFieldsWritable(user.tenantId, payload.workflow, client);
@@ -2207,7 +2281,7 @@ export async function updateAutomationForTenant(user: TenantUser, id: string, pa
     const patch = {
       name: payload.name,
       description: payload.description,
-      trigger: payload.trigger,
+      trigger: newTrigger,
       workflow: payload.workflow,
       isActive: payload.isActive,
       updatedAt: new Date().toISOString(),
@@ -2554,7 +2628,8 @@ async function matchingAutomations(tenantId: string, eventType: string, record: 
   );
   const country = await getTenantPhoneCountry(tenantId);
   const timeZone = await conditionTimeZone(tenantId, automations.map((automation) => automation.trigger));
-  return automations.filter((automation) => triggerMatches(normalizePhoneConditionValues((automation.trigger ?? {}) as Record<string, unknown>, country), eventType, record, timeZone));
+  const opportunityType = await opportunityTypeForMatching(tenantId, automations, eventType, record);
+  return automations.filter((automation) => triggerMatches(normalizePhoneConditionValues((automation.trigger ?? {}) as Record<string, unknown>, country), eventType, record, timeZone, opportunityType));
 }
 
 // The per-automation workflow-safety cap (maxExecutionsPerRecord). A queued run is waiting for its

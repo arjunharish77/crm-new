@@ -300,3 +300,8 @@ export async function resetMfaForUserAsAdmin(adminUser: TenantUser, targetUserId
   await revokeAllSessionsForUser(targetUserId, "MFA_RESET_BY_ADMIN");
   await createAuditLog(adminUser as any, "MFA_ADMIN_RESET", "USER", targetUserId, null, null, { resetBy: adminUser.id }).catch(() => undefined);
 }
+
+/** Super Admin › People reset it (platform-people-actions.ts): the person is told by email. Best effort. */
+export function sendMfaResetNotice(userId: string) {
+  void notifyMfaChange(userId, "DISABLED").catch(() => undefined);
+}

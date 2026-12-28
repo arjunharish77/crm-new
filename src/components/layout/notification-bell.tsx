@@ -29,7 +29,9 @@ export function resolveNotificationLink(data: any): string | null {
     if (data.event === 'MCP_AGENT_ENDING') return '/dashboard/settings/integrations/ai-apps?section=agents';
     if (data.event === 'MCP_CONNECTED') return '/dashboard/account/ai-apps?section=connections';
     if (data.event === 'MCP_DAILY_LIMIT') return '/dashboard/settings/integrations/ai-apps?section=activity';
+    if (data.event === 'MCP_BRIEF') return '/dashboard';
     if (data.event === 'APPLICATIONS_GIVEN') return '/dashboard/applications?owner=me';
+    if (data.event === 'EMAIL_PROBLEM') return '/platform-admin/communications/health';
     if (data.viewId) return `/dashboard/views?viewId=${data.viewId}`;
     if (data.entityType === 'APPLICATION' && data.entityId) return `/dashboard/applications/${encodeURIComponent(data.entityId)}`;
     if (data.entityType === 'OPPORTUNITY' && data.entityId) return `/dashboard/opportunities/${data.entityId}`;

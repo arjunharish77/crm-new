@@ -12,6 +12,8 @@ const MODULE_OF_OBJECT: Record<string, FieldPermissionModule> = { lead: "leads",
 const FIELD_OF_LINK: Record<string, Rule> = {
   leadOwner: ["leads", "ownerId"], opportunityOwner: ["opportunities", "ownerId"], stage: ["opportunities", "stageId"], activityType: ["activities", "typeId"], activityCreator: ["activities", "createdBy"],
 };
+// The student's name, phone and email of an opportunity follow the Leads field rules.
+export const CONTACT_OF_OPPORTUNITY: Record<string, string> = { leadName: "name", phone: "phone", email: "email" };
 const CONTACTS: Record<string, Rule[]> = { fromNumber: [["leads", "phone"]], toNumber: [["leads", "phone"]], recipient: [["leads", "phone"], ["leads", "email"]] };
 const MODULE_OF_OLD_REPORT: Record<string, FieldPermissionModule> = { LEADS: "leads", OPPORTUNITIES: "opportunities", ACTIVITIES: "activities" };
 
@@ -31,6 +33,7 @@ async function usesHiddenField(user: User, used: Used[], more: Rule[] = []): Pro
   const rules: Rule[] = [...more, ...used.flatMap(({ object = "", field = "" }): Rule[] => [
     ...(MODULE_OF_OBJECT[object] ? [[MODULE_OF_OBJECT[object], field] as const] : []),
     ...(FIELD_OF_LINK[object] ? [FIELD_OF_LINK[object]] : []),
+    ...(object === "opportunity" && CONTACT_OF_OPPORTUNITY[field] ? [["leads", CONTACT_OF_OPPORTUNITY[field]] as const] : []),
     ...(CONTACTS[field] ?? []),
   ])];
   // A custom field is named by its id in a report, and by its key in the permission template.
@@ -65,4 +68,29 @@ export async function reportConditionsClosedTo(user: User, report: { module?: st
   const old = report.config?.filters;
   const more = oldModule && old && typeof old === "object" && !Array.isArray(old) ? Object.keys(old).filter((field) => old[field] !== "" && old[field] !== null).map((field) => [oldModule, field] as const) : [];
   return usesHiddenField(user, used, more);
+}
+
+const EXPORT_MODULE: Record<string, string> = { lead: "LEADS", opportunity: "OPPORTUNITIES", activity: "ACTIVITIES", task: "TASKS" };
+const MODULE_OF_LINK: Record<string, string> = { leads: "LEADS", opportunities: "OPPORTUNITIES", activities: "ACTIVITIES" };
+// What the plain files of these records call the same thing, so a rule made for those counts here as well.
+const SAME_AS: Record<string, Array<{ module: string; key: string }>> = {
+  "opportunity.leadName": [{ module: "OPPORTUNITIES", key: "name" }, { module: "OPPORTUNITIES", key: "leadId" }],
+  taskOwner: [{ module: "TASKS", key: "ownerId" }],
+};
+
+/** What a report-builder report's columns give away, for an admin's "ask before exporting" rules (designed reports: designExportColumns). */
+export async function builderExportColumns(tenantId: string, definition: { fields?: Used[] } | null | undefined): Promise<Array<{ module: string; key: string }>> {
+  const fields = Array.isArray(definition?.fields) ? definition.fields : [];
+  const found = fields.flatMap(({ object = "", field = "" }) => [
+    ...(EXPORT_MODULE[object] ? [{ module: EXPORT_MODULE[object], key: field }] : []),
+    ...(SAME_AS[`${object}.${field}`] ?? SAME_AS[object] ?? []),
+    ...(object === "opportunity" && CONTACT_OF_OPPORTUNITY[field] ? [{ module: "LEADS", key: CONTACT_OF_OPPORTUNITY[field] }] : []),
+    ...[...(FIELD_OF_LINK[object] ? [FIELD_OF_LINK[object]] : []), ...(CONTACTS[field] ?? [])].map(([module, key]) => ({ module: MODULE_OF_LINK[module], key })),
+  ]);
+  const ids = fields.filter((item) => item.object === "customField" && item.field).map((item) => item.field!);
+  if (!ids.length) return found;
+  // An admin names a custom field by its key or by what it is called.
+  const custom = await query<{ key: string; label: string; object: string }>(
+    `select fd.key, fd.label, od.name as object from "FieldDefinition" fd join "ObjectDefinition" od on od.id = fd."objectId" where fd.id = any($1::text[]) and od."tenantId" = $2`, [ids, tenantId]);
+  return [...found, ...custom.flatMap(({ key, label, object }) => (EXPORT_MODULE[object] ? [key, label].map((name) => ({ module: EXPORT_MODULE[object], key: name })) : []))];
 }

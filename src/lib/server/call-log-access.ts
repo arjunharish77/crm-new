@@ -10,9 +10,9 @@ import { canOpenLinked, closeDialledNumbers } from "@/lib/server/open-links";
 import { reportsTo } from "@/lib/server/reporting-line";
 
 type TenantUser = { id: string; tenantId: string | null; isTenantAdmin?: boolean; isPlatformAdmin?: boolean; role?: any };
-export type CallLogView = { id: string; status: string; direction: string; fromNumber: string | null; toNumber: string | null; duration: number | null; leadId: string | null; opportunityId: string | null; activityId: string | null; startedAt: string; endedAt: string | null; terminal: boolean; numbersHidden?: boolean };
+export type CallLogView = { id: string; status: string; direction: string; fromNumber: string | null; toNumber: string | null; duration: number | null; ringSeconds: number | null; leadId: string | null; opportunityId: string | null; activityId: string | null; startedAt: string; endedAt: string | null; terminal: boolean; numbersHidden?: boolean };
 
-const COLUMNS = `id::text as id, status, direction, "fromNumber", "toNumber", duration, "leadId"::text as "leadId", "opportunityId"::text as "opportunityId", "activityId"::text as "activityId", "agentId", "callId", "startedAt", "endedAt"`;
+const COLUMNS = `id::text as id, status, direction, "fromNumber", "toNumber", duration, "ringSeconds", "leadId"::text as "leadId", "opportunityId"::text as "opportunityId", "activityId"::text as "activityId", "agentId", "callId", "startedAt", "endedAt"`;
 
 function iso(value: unknown): string | null {
   if (!value) return null;
@@ -33,6 +33,7 @@ function view(row: any): CallLogView {
     fromNumber: row.fromNumber ?? null,
     toNumber: row.toNumber ?? null,
     duration: row.duration ?? null,
+    ringSeconds: row.ringSeconds ?? null,
     leadId: row.leadId ?? null,
     opportunityId: row.opportunityId ?? null,
     activityId: row.activityId ?? null,

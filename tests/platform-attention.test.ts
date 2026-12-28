@@ -79,6 +79,15 @@ describe("what needs attention", () => {
     mocks.email.mockResolvedValue(emailHealth({ service: { readable: true, heartbeats: [] } }));
     expect((await find("email")).state).toBe("unknown");
   });
+
+  it("says that Amazon paused sending, that the limit is near, and nothing about email held by the emergency stop", async () => {
+    mocks.email.mockResolvedValue(emailHealth({ quota: { usagePercent: 40, accountPaused: true } }));
+    expect(await find("email")).toMatchObject({ state: "problem", text: "Amazon has paused email sending for the whole account." });
+    mocks.email.mockResolvedValue(emailHealth({ quota: { usagePercent: 93.4, accountPaused: false } }));
+    expect(await find("email")).toMatchObject({ state: "attention", text: "93% of the emails allowed in 24 hours are used." });
+    mocks.email.mockResolvedValue(emailHealth({ emergencyStop: true, queues: [{ key: "legacyOutbox", oldestAgeMs: 60 * 60_000 }] }));
+    expect((await find("email")).state).toBe("ok");
+  });
 });
 
 describe("GET /api/platform-admin/attention", () => {

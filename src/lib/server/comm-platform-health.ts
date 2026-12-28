@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import { getPool } from "@/lib/db/pool";
 import type { Queryable } from "@/lib/db/query";
 import { HEALTH_CONSOLE_LINKS, STUCK_UNKNOWN_MS, heartbeatStatus } from "@/lib/communication-reports/health";
+import { EMERGENCY_STOP_SQL } from "@/lib/server/comm-emergency-stop";
 import { getAccountSendingStatus, loadReputationSettings, reputationMode } from "@/lib/server/comm-reputation";
 
 // Communications P2 WP-M (P2_PLAN §7.9; spec §16 Super Admin dashboard, §19): the Super Admin
@@ -58,15 +59,22 @@ const REL = {
   configSet: 'public."CommunicationConfigurationSet"',
   reconciliation: 'public."CommunicationCreditReconciliationRun"',
   deadLetter: 'public."JobDeadLetter"',
+  emergencyStop: 'public."CommunicationEmergencyStop"',
 } as const;
+
+// The messages of a suspended workspace are never picked up, so they aren't late.
+const ACTIVE_WORKSPACE = `exists (select 1 from "Tenant" w where w.id = "CommunicationOutbox"."tenantId" and w.status = 'ACTIVE')`;
 
 export type QueueAge = { key: string; label: string; count: number | null; oldestAgeMs: number | null };
 
-export async function getCommunicationsPlatformHealth() {
+/** `workspaces: false` leaves out the list per workspace: for the checks that run every 5 minutes and only judge the totals. */
+export async function getCommunicationsPlatformHealth(options: { workspaces?: boolean } = {}) {
   return ownerRead(async client => {
     const now = (await client.query<{ now: Date }>("select now() as now")).rows[0].now;
-    const commUsable = (await client.query<{ ok: boolean }>(
-      `select coalesce((select has_schema_privilege(current_user, 'comm', 'USAGE') from pg_namespace where nspname = 'comm'), false) as ok`)).rows[0]?.ok === true;
+    const comm = (await client.query<{ ok: boolean; installed?: boolean }>(
+      `select coalesce((select has_schema_privilege(current_user, 'comm', 'USAGE') from pg_namespace where nspname = 'comm'), false) as ok,
+              exists (select 1 from pg_namespace where nspname = 'comm') as installed`)).rows[0];
+    const commUsable = comm?.ok === true;
     const has = await present(client, Object.values(REL), commUsable);
     const commReadable = commUsable && has[REL.heartbeat];
 
@@ -90,11 +98,19 @@ export async function getCommunicationsPlatformHealth() {
       queues.push({ key, label, count: Number(row?.count ?? 0), oldestAgeMs: row?.oldest ? Math.max(0, now.getTime() - new Date(row.oldest).getTime()) : null });
     };
     await queue("tenantIntents", "Workspace email waiting for the service (Unnatify email)",
-      `select count(*)::int as count, min("nextAttemptAt") as oldest from "CommunicationOutbox" where dispatcher = 'COMM_SERVICE' and status = 'QUEUED' and "nextAttemptAt" <= now()`);
+      `select count(*)::int as count, min("nextAttemptAt") as oldest from "CommunicationOutbox" where dispatcher = 'COMM_SERVICE' and status = 'QUEUED' and "nextAttemptAt" <= now() and ${ACTIVE_WORKSPACE}`);
     await queue("legacyOutbox", "Workspace messages waiting for the CRM worker (own connector)",
-      `select count(*)::int as count, min("nextAttemptAt") as oldest from "CommunicationOutbox" where dispatcher = 'LEGACY' and status = 'QUEUED' and "nextAttemptAt" <= now()`);
+      `select count(*)::int as count, min("nextAttemptAt") as oldest from "CommunicationOutbox" where dispatcher = 'LEGACY' and status = 'QUEUED' and "nextAttemptAt" <= now() and ${ACTIVE_WORKSPACE}`);
+    // By when it was made: one that Amazon or the settings refuse is put back a few minutes ahead each time,
+    // so by its next attempt it would never look late.
     await queue("platformIntents", "Platform sign-in and system email waiting (SES route)",
-      `select count(*)::int as count, min("nextAttemptAt") as oldest from "PlatformMessageIntent" where route = 'SES' and status = 'QUEUED' and "nextAttemptAt" <= now()`, has[REL.platformIntent]);
+      `select count(*)::int as count, min("createdAt") as oldest from "PlatformMessageIntent" where route = 'SES' and status = 'QUEUED'`, has[REL.platformIntent]);
+    // Sign-in and system email that ran out of time before it could leave, since the last one that did leave.
+    const signInExpired = has[REL.platformIntent]
+      ? Number((await client.query<{ n: number }>(
+        `select count(*)::int as n from "PlatformMessageIntent" where route = 'SES' and status = 'EXPIRED' and "updatedAt" > now() - interval '24 hours'
+            and "updatedAt" > coalesce((select max("acceptedAt") from "PlatformMessageIntent" where route = 'SES'), '-infinity')`)).rows[0]?.n ?? 0)
+      : null;
     await queue("eventProjection", "Provider events waiting to be applied in the CRM",
       `select count(*)::int as count, min("createdAt") as oldest from "CommunicationEventProjection" where status = 'PENDING'`, has[REL.projection]);
     await queue("eventIntake", "Provider events received but not yet picked up (last 24 hours)",
@@ -108,20 +124,21 @@ export async function getCommunicationsPlatformHealth() {
         where (state = 'PENDING' and "nextRunAt" <= now()) or (state = 'CLAIMED' and "leaseExpiresAt" <= now())`, has[REL.provisioning]);
 
     // 3. SES quota headroom (the WP-3K Super Admin setting; the live SES quota is not visible to the CRM).
-    let quota: null | { configuredDailyQuota: number; accepted24h: number | null; headroom: number | null; usagePercent: number | null; accountPausedErrors1h: number | null; readable: boolean; mode: string } = null;
+    let quota: null | { configuredDailyQuota: number; accepted24h: number | null; headroom: number | null; usagePercent: number | null; accountPausedErrors1h: number | null; accountPaused: boolean; readable: boolean; mode: string } = null;
     if (has[REL.reputationSettings]) {
       const settings = await loadReputationSettings(client);
       // getAccountSendingStatus's own to_regclass('comm.…') raises when the schema isn't usable, so it is
       // only asked when it is; otherwise the quota is shown as not readable.
       const account = commUsable
         ? await getAccountSendingStatus(client, settings)
-        : { readable: false, accepted24h: null, usagePercent: null, accountPausedErrors1h: null, configuredDailyQuota: settings.accountDailyQuota };
+        : { readable: false, accepted24h: null, usagePercent: null, accountPausedErrors1h: null, accountPaused: false, configuredDailyQuota: settings.accountDailyQuota };
       quota = {
         configuredDailyQuota: account.configuredDailyQuota,
         accepted24h: account.accepted24h,
         headroom: account.accepted24h === null ? null : Math.max(0, account.configuredDailyQuota - account.accepted24h),
         usagePercent: account.usagePercent,
         accountPausedErrors1h: account.accountPausedErrors1h,
+        accountPaused: account.accountPaused,
         readable: account.readable,
         mode: reputationMode(),
       };
@@ -134,7 +151,7 @@ export async function getCommunicationsPlatformHealth() {
         `select count(*) filter (where status = 'QUARANTINED' and "leaseExpiresAt" is null)::int as quarantined,
                 count(*) filter (where status = 'FAILED' and "leaseExpiresAt" is null)::int as failed,
                 count(*) filter (where status in ('QUARANTINED', 'FAILED') and "leaseExpiresAt" is not null)::int as retrying
-           from "CommunicationEventProjection"`)).rows[0]
+           from "CommunicationEventProjection" where status in ('QUARANTINED', 'FAILED')`)).rows[0]
       : null;
     const deadLetters = has[REL.deadLetter]
       ? (await client.query<{ n: number }>(`select count(*)::int as n from "JobDeadLetter" where "failedAt" > now() - interval '24 hours' and ("jobName" like 'communications.%' or "queueName" like '%communication%')`)).rows[0]?.n ?? 0
@@ -167,8 +184,13 @@ export async function getCommunicationsPlatformHealth() {
         `select to_char("runDay", 'YYYY-MM-DD') as "runDay", status, "finishedAt", "mismatchCount" from "CommunicationCreditReconciliationRun" order by "startedAt" desc limit 1`)).rows[0] ?? null)
       : null;
 
+    // While the emergency stop is on, workspace messages wait on purpose.
+    const emergencyStop = has[REL.emergencyStop]
+      ? (await client.query<{ active: boolean }>(EMERGENCY_STOP_SQL)).rows[0]?.active === true
+      : null;
+
     // 7. Per-workspace routing and reputation (workspaces with any Communications state; max 500).
-    const tenants = (await client.query<{
+    const tenants = options.workspaces === false ? [] : (await client.query<{
       tenantId: string; tenantName: string; tenantStatus: string | null; route: string | null; reputationState: string | null; observedState: string | null;
       domainsAttention: number | null; domainsVerified: number | null; domainsTotal: number | null; setsReady: number | null; queued: number; oldestQueued: Date | null; unknown: number; manual: number;
     }>(
@@ -208,7 +230,9 @@ export async function getCommunicationsPlatformHealth() {
 
     return {
       generatedAt: now.toISOString(),
-      service: { readable: commReadable, heartbeats },
+      emergencyStop,
+      service: { readable: commReadable, installed: comm?.installed === true, heartbeats },
+      signInExpired,
       queues,
       quota,
       quarantine: {

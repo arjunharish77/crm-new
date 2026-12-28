@@ -8,7 +8,7 @@ import { isContactKey } from "@/lib/server/mcp/hide";
 import { reportRefusal } from "@/lib/server/mcp/reports";
 import { answerTable, customFieldNames, tableRoom } from "@/lib/server/mcp/table-answer";
 import { isFieldHidden } from "@/lib/server/record-privacy";
-import { REPORT_USES_HIDDEN_FIELD } from "@/lib/server/report-hidden-filters";
+import { CONTACT_OF_OPPORTUNITY, REPORT_USES_HIDDEN_FIELD } from "@/lib/server/report-hidden-filters";
 import { executeReportQueryForTenant, type ReportQueryDefinition } from "@/lib/server/reporting-query";
 import { ToolError } from "@/mcp/types";
 
@@ -64,7 +64,7 @@ export async function runSavedReport(caller: McpCaller, reader: McpCaller["user"
   // A condition or an order on a hidden field: the CRM sees it as empty, so the result would be wrong.
   const chosen = [...(definition.filters ?? []), ...(definition.orderBy ? [definition.orderBy] : [])];
   const isHidden = (item: Item) => (item.object === "lead" && isFieldHidden(reader as User, "leads", String(item.field)))
-    || (item.object === "opportunity" && isFieldHidden(reader as User, "opportunities", String(item.field)));
+    || (item.object === "opportunity" && (isFieldHidden(reader as User, "opportunities", String(item.field)) || (!!CONTACT_OF_OPPORTUNITY[String(item.field)] && isFieldHidden(reader as User, "leads", CONTACT_OF_OPPORTUNITY[String(item.field)]))));
   const custom = await customFieldNames(reader.tenantId, itemsOf(definition).filter((item) => item.object === "customField").map((item) => String(item.field)));
   const isHiddenContact = (item: Item) => item.object === "customField" && !caller.showContacts && (custom.get(String(item.field)) ?? ["phone"]).some(isContactKey);
   const hiddenField = "This report is filtered or sorted by a field that is hidden here, so its result would be wrong.";

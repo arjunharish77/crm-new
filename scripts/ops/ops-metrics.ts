@@ -6,6 +6,8 @@
 // a failed query gives null for that number, which the threshold check reports as unreadable.
 import { queryOneAsSystem } from "@/lib/db/query";
 import { failedJobsLastDay, pausedQueues, queueCounts, workerHeartbeats } from "@/lib/server/system-health";
+import { urgentEmailReasons } from "@/lib/communication-reports/problems";
+import { getCommunicationsPlatformHealth } from "@/lib/server/comm-platform-health";
 import { evaluateOpsThresholds, type OpsMetrics } from "@/lib/server/ops-thresholds";
 
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -22,7 +24,7 @@ async function count(sql: string): Promise<number | null> {
 }
 
 export async function collectOpsMetrics(): Promise<OpsMetrics & { checkedAt: string }> {
-  const [worker, queues, paused, deadLetters24h, outboxOverdue, webhookOutboxOverdue, platformAlertBacklog] = await Promise.all([
+  const [worker, queues, paused, deadLetters24h, outboxOverdue, webhookOutboxOverdue, platformAlertBacklog, emailProblems] = await Promise.all([
     workerHeartbeats(),
     queueCounts().catch(() => null),
     pausedQueues(),
@@ -37,6 +39,8 @@ export async function collectOpsMetrics(): Promise<OpsMetrics & { checkedAt: str
     count(`select count(*)::int as count from "DomainEventOutbox"
             where "eventType" = 'crm.platform_admin_notification.requested' and "eventVersion" = 1
               and status in ('PENDING', 'PROCESSING') and "createdAt" <= now() - interval '10 minutes'`),
+    // Email that can't leave: told from here as well, because a notice in the CRM reaches nobody who isn't signed in.
+    withTimeout(getCommunicationsPlatformHealth({ workspaces: false }), 10_000).then(urgentEmailReasons, () => null),
   ]);
   return {
     worker: worker.status,
@@ -46,6 +50,7 @@ export async function collectOpsMetrics(): Promise<OpsMetrics & { checkedAt: str
     outboxOverdue,
     webhookOutboxOverdue,
     platformAlertBacklog,
+    emailProblems,
     checkedAt: new Date().toISOString(),
   };
 }

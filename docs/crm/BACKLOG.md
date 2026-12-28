@@ -43,7 +43,7 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 - **Decided 23 Dec 2026:** first-response limit per workspace, from 2 working hours (deployed 25 Dec); scheduled reports of people who left are paused and handed over by an admin (deployed 25 Dec); a scheduled file of any report goes only to the person who set it up (deployed 25 Dec) — [reports-analytics](modules/reports-analytics.md).
 - **UI and report items: all built that need no owner decision, new table or new content (23 Dec 2026; deployed 25 Dec 2026 in `b0b244f`).** What is left:
   - **UI and usability:** ~~a check with Safari, Firefox, tablet width and 200% zoom~~ (27 Dec 2026, on the laptop with the engines of Safari and Firefox: 110 screens each); a screen reader (rest of UI-24), fewer requests on record pages — [ui-design-system](modules/ui-design-system.md#pending).
-  - **Reports:** the student's name, phone and email as columns of an opportunity in the report builder (today they are columns of the lead, for people who can open it); ~~targets of any kind~~ (built 27 Dec 2026, locally tested; migration 0216 approved for production by the owner, 27 Dec 2026); quotas and forecasting (rest of MH-19); the unused `ReportDefinition` table (H5) — [reports-analytics](modules/reports-analytics.md#pending).
+  - **Reports:** ~~the student's name, phone and email as columns of an opportunity in the report builder~~ (28 Dec 2026, locally tested — [reports-analytics](modules/reports-analytics.md)); ~~targets of any kind~~ (built 27 Dec 2026, locally tested; migration 0216 approved for production by the owner, 27 Dec 2026); quotas and forecasting (rest of MH-19); the unused `ReportDefinition` table (H5) — [reports-analytics](modules/reports-analytics.md#pending).
   - **One to-do list:** built 25 Dec 2026, committed, waits for the release — [core-records](modules/core-records.md#done).
   - **Recycle bin:** deployed 27 Dec 2026 (`sha-9b80988`, migration 0211) — [core-records](modules/core-records.md#done).
   - **Saved filters on every device:** built 25 Dec 2026, committed, waits for the release — [core-records](modules/core-records.md#done).
@@ -77,11 +77,11 @@ What is left:
 ### Ideas to ask the owner about later (27 Dec 2026; planned, none started)
 
 - An API key with the right to send email — [integrations-api](modules/integrations-api.md).
-- Super Admin: send an invitation again, and reset somebody's two-factor sign-in — [platform-admin](modules/platform-admin.md).
+- ~~Super Admin: send an invitation again, and reset somebody's two-factor sign-in~~ (28 Dec 2026, locally tested — [platform-admin](modules/platform-admin.md)).
 - Sandbox workspaces that don't send real messages (PA-7, H3, MH-10) — [platform-admin](modules/platform-admin.md).
 - Rules for lead statuses like those for opportunity stages (#226) — [core-records](modules/core-records.md).
 - Which view opens first: today a person's own default, then a shared one — [core-records](modules/core-records.md).
-- Making, changing and deleting a permission template isn't in the audit log the way roles are — [access-permissions](modules/access-permissions.md).
+- ~~Making, changing and deleting a permission template isn't in the audit log the way roles are~~ (28 Dec 2026, locally tested — [access-permissions](modules/access-permissions.md)).
 
 ### WhatsApp settings, template types, reports, and the owner's answers (built 25–26 Dec 2026; deployed 27 Dec 2026)
 What was built: [LEDGER](../LEDGER.md), entry of 26 Dec 2026. One migration, **0212**, applied on production 27 Dec 2026. What it leaves:
@@ -98,7 +98,7 @@ What was built: [LEDGER](../LEDGER.md), entry of 26 Dec 2026. One migration, **0
 
 ### Parked by the owner while the UI is fixed (23 Dec 2026, "park and note other things")
 - **WhatsApp pilot** on Meta's test number (the Meta part and migrations 0209 and 0210 were deployed 25 Dec 2026 in `b0b244f`; off in every workspace); pilot completed by the owner 25 Dec 2026. ~~Team inbox and bulk campaigns through the Meta account~~ and everything of W12 to W17: built 25–26 Dec 2026, see the section above — [whatsapp](modules/whatsapp.md).
-- **Communications failure alerts** (G-10) — [communications-email](modules/communications-email.md).
+- ~~**Communications failure alerts** (G-10)~~ (28 Dec 2026, locally tested: notices to Super Admins and the server check — [communications-email](modules/communications-email.md)).
 - **Data erasure and consent** (B4, erasure first; DPDP date 13 May 2027) — [security-secrets](modules/security-secrets.md).
 - **Voice bot:** phone test and recognition comparison — [voice-bot](modules/voice-bot.md).
 
@@ -137,7 +137,7 @@ What was built: [LEDGER](../LEDGER.md), entry of 26 Dec 2026. One migration, **0
 
 ### Communications hardening — [communications-email](modules/communications-email.md)
 - **Independent review done 22 Dec** (see LEDGER): 3 important findings — SES events lost to the DLQ after a ~10-min Postgres/SNS outage (+ no redrive runbook); one workspace's SES configuration error pauses all workspaces (and platform mail) until restart; transient CRM/S3 failures burn the attempt budget → FAILED without a send — and 3 minor (stuck SENDING workspace rows keep credits reserved; bulk endpoint doesn't de-duplicate; no final payload size check). **All six fixed and deployed 22 Dec (`f99273c`)** — [communications-email](modules/communications-email.md).
-- G-10 service alerts beyond log lines (`comm.service_alert` + CRM job, "before go-live"); G-4 SHA256-only SNS verifier; G-11 auth-reserve read-back; G-17 separate comm DB roles (decide); keyed HMAC recipient hashes (owner, later) (P1 runbook gaps).
+- ~~G-10 service alerts beyond log lines~~ (28 Dec 2026, locally tested; done from the numbers the CRM already reads, without a `comm.service_alert` table); G-4 SHA256-only SNS verifier; G-11 auth-reserve read-back; G-17 separate comm DB roles (decide); keyed HMAC recipient hashes (owner, later) (P1 runbook gaps).
 - Group 4 capacity: measured limits for comm containers and `comm_service`; measure the F6 runtime-role check on the VPS (P0 handoff; P3-22).
 - Reputation enforcement (`COMM_REPUTATION_ENFORCE`) stays observe until the owner switches it; risk from Q4+Q7+Q11+Q14 (P3-01).
 - Manual checks: builder in a real browser; rendering in Outlook, Gmail, Apple Mail (dark mode) (WP-3C).
@@ -208,7 +208,9 @@ The 301 unticked items of the old checklist were checked against the code on 22 
 **Whole modules not built — each needs an owner go-ahead and a plan before any work**
 - Counselling operations (#80–#99; partial bases: task playbooks, call-script objections, reassignment history, document checklist) = G4/MH-12, phase E — [applications-catalog](modules/applications-catalog.md).
 - Quality management and supervisor coaching (#129–#147) — [service-desk](modules/service-desk.md).
-- MCP server for AI apps and agents (#180–#198) — version 1 deployed 27 Dec 2026 (`sha-9b80988`); [version 2](modules/mcp.md#version-2-27-dec-2026) (saved AI reports and eleven more additions) deployed 27 Dec 2026 (`sha-fa03a99`), migration 0214; ideas not built yet: [mcp, Pending](modules/mcp.md#pending).
+- MCP server for AI apps and agents (#180–#198) — version 1 deployed 27 Dec 2026 (`sha-9b80988`); [version 2](modules/mcp.md#version-2-27-dec-2026) (saved AI reports and eleven more additions) deployed 27 Dec 2026 (`sha-fa03a99`), migration 0214; [version 3](modules/mcp.md#version-3-28-dec-2026) (targets, marketing results, course advice, set-up check, automation and journey drafts, morning brief, import help) implemented locally 28 Dec 2026; ideas not built yet: [mcp, Pending](modules/mcp.md#pending).
+- ~~Ring time of a call in a column of its own~~ (28 Dec 2026, locally tested, migration 0218 approved) and **the correction of UNext's old calls** (tool ready; waits for MCUBE's list and the release) — [telephony](modules/telephony.md#pending).
+- ~~Imports that failed, were rejected or were cancelled before the next release may still hold their rows (names, phones, emails)~~: cleared 14 days after they ended (owner: yes, 28 Dec 2026; locally tested) — [data-import-export](modules/data-import-export.md).
 - ~~Call outcomes list and linked records of tasks don't check what the person may see~~ (fixed locally 26 Dec 2026, P2 in [mcp](modules/mcp.md)).
 - **Found while building it, in today's CRM** (the MCP tools have their own checks for these). Struck through: closed on 27 Dec 2026, locally tested, not released:
   - *Access:* ~~creating an activity skips the workspace check of the linked record for people with "All records" (`assertActivityLinksAllowed`); a role with leads or tasks set to "none" still sees lead names and phones in the call log report, and tasks in Task productivity; `/api/telephony/call-recordings` and `getCallLogForUser` don't check the role's level for leads and opportunities; some report routes don't check the catalogue's module (cases, campaign ROI, journeys, attribution, suggested actions)~~ — [access-permissions](modules/access-permissions.md), [reports-analytics](modules/reports-analytics.md).

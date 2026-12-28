@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { signInState, type PersonFound } from "@/lib/platform-people";
+import { peopleActions, signInState, type PersonFound } from "@/lib/platform-people";
 
 const auth = vi.hoisted(() => ({ requirePlatformAdmin: vi.fn() }));
 const db = vi.hoisted(() => ({ queryAsSystem: vi.fn(async (_sql: string, _values: unknown[]) => [] as any[]) }));
@@ -7,7 +7,7 @@ vi.mock("@/lib/server/auth", () => auth);
 vi.mock("@/lib/server/platform-actor", () => ({ requireSavedPlatformAdmin: vi.fn(async () => undefined) }));
 vi.mock("@/lib/db/query", async (original) => ({ ...(await original<typeof import("@/lib/db/query")>()), ...db }));
 
-const person = (more: Partial<PersonFound> = {}): PersonFound => ({ id: "u1", name: "Demo Counsellor 1", email: "demo.counsellor1@example.com", role: "Counsellor", workspace: { id: "t1", name: "Demo Institute", suspended: false }, active: true, deleted: false, twoStep: false, mustChangePassword: false, lastSignInAt: null, invitation: null, ...more });
+const person = (more: Partial<PersonFound> = {}): PersonFound => ({ id: "u1", name: "Demo Counsellor 1", email: "demo.counsellor1@example.com", role: "Counsellor", workspace: { id: "t1", name: "Demo Institute", suspended: false }, platformAdmin: false, active: true, deleted: false, twoStep: false, mustChangePassword: false, lastSignInAt: null, invitation: null, ...more });
 const ask = async (query: string) => { const { GET } = await import("@/app/api/platform-admin/people/route"); return GET(new Request(`http://localhost/api/platform-admin/people?${query}`)); };
 
 describe("why somebody can't sign in", () => {
@@ -46,6 +46,23 @@ describe("GET /api/platform-admin/people", () => {
     db.queryAsSystem.mockResolvedValue(Array.from({ length: 51 }, (_, index) => ({ id: `u${index}`, name: "Demo", email: `demo${index}@example.com`, status: "ACTIVE", tenantId: "t1", workspaceName: "Demo", workspaceStatus: "ACTIVE", password: "x", phone: "1" })));
     const body = await (await ask("search=demo")).json();
     expect([body.people.length, body.more]).toEqual([50, true]);
-    expect(Object.keys(body.people[0]).sort()).toEqual(["active", "deleted", "email", "id", "invitation", "lastSignInAt", "mustChangePassword", "name", "role", "twoStep", "workspace"]);
+    expect(Object.keys(body.people[0]).sort()).toEqual(["active", "deleted", "email", "id", "invitation", "lastSignInAt", "mustChangePassword", "name", "platformAdmin", "role", "twoStep", "workspace"]);
+  });
+});
+
+describe("what Super Admin can do for somebody", () => {
+  it("offers an invitation only while it can still be used, and a reset only when two-factor is on", () => {
+    expect(peopleActions(person({ invitation: "EXPIRED" }))).toEqual({ resendInvitation: true, resetTwoFactor: false });
+    expect(peopleActions(person({ invitation: "REVOKED" })).resendInvitation).toBe(true);
+    for (const more of [{ invitation: null }, { invitation: "ACCEPTED" }, { invitation: "PENDING", active: false }, { invitation: "PENDING", workspace: { id: "t1", name: "Demo", suspended: true } }] as Partial<PersonFound>[]) {
+      expect(peopleActions(person(more)).resendInvitation).toBe(false);
+    }
+    expect(peopleActions(person({ twoStep: true })).resetTwoFactor).toBe(true);
+  });
+
+  it("offers nothing for a Super Admin, a deleted person or an account without a workspace", () => {
+    for (const more of [{ platformAdmin: true }, { deleted: true }, { workspace: null }] as Partial<PersonFound>[]) {
+      expect(peopleActions(person({ twoStep: true, invitation: "PENDING", ...more }))).toEqual({ resendInvitation: false, resetTwoFactor: false });
+    }
   });
 });

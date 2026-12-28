@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireInternalUser } from "@/lib/server/auth";
-import { restoreAutomationVersionAsDraftForTenant } from "@/lib/repositories/automations-postgres";
+import { restoreAutomationVersionAsDraftForTenant, withDraftVersion } from "@/lib/repositories/automations-postgres";
 import { automationRouteError } from "@/lib/server/automation-route-errors";
 import { badRequest } from "@/lib/server/http";
 
@@ -11,7 +11,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const { id, version } = await params;
     const number = Number(version);
     if (!Number.isInteger(number) || number < 1) return badRequest("Invalid version");
-    return NextResponse.json(await restoreAutomationVersionAsDraftForTenant(user, id, number));
+    return NextResponse.json(withDraftVersion(await restoreAutomationVersionAsDraftForTenant(user, id, number)));
   } catch (error) {
     return automationRouteError(error, "Failed to restore version");
   }

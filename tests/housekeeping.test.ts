@@ -3,15 +3,16 @@ import { describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({ executeAsSystem: vi.fn().mockResolvedValue(3) }));
 vi.mock("@/lib/db/query", () => db);
 
-import { HOUSEKEEPING_RULES, VOICE_BOT_SESSION_CLOSING, runHousekeeping } from "@/lib/server/housekeeping";
+import { ENDED_IMPORT_ROWS, HOUSEKEEPING_RULES, VOICE_BOT_SESSION_CLOSING, runHousekeeping } from "@/lib/server/housekeeping";
 
 describe("housekeeping (round-2 plan B14)", () => {
   it("closes stale voice bot conversations, then deletes in bounded batches, one statement per rule", async () => {
     const removed = await runHousekeeping(100);
-    expect(db.executeAsSystem).toHaveBeenCalledTimes(VOICE_BOT_SESSION_CLOSING.length + HOUSEKEEPING_RULES.length);
+    expect(db.executeAsSystem).toHaveBeenCalledTimes(VOICE_BOT_SESSION_CLOSING.length + HOUSEKEEPING_RULES.length + 1);
     const calls = db.executeAsSystem.mock.calls;
     expect(calls.slice(0, VOICE_BOT_SESSION_CLOSING.length).map(([sql]) => sql)).toEqual(VOICE_BOT_SESSION_CLOSING);
-    for (const [sql, values] of calls.slice(VOICE_BOT_SESSION_CLOSING.length)) {
+    expect(calls.at(-1)).toEqual([ENDED_IMPORT_ROWS, [100]]); // clears the rows of an import that ended, never the import
+    for (const [sql, values] of calls.slice(VOICE_BOT_SESSION_CLOSING.length, -1)) {
       expect(sql).toMatch(/^delete from "\w+" where id in \(select id from "\w+" where .+ limit \$1\)$/);
       expect(values).toEqual([100]);
     }

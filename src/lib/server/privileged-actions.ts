@@ -191,7 +191,10 @@ async function executeApprovedAction(row: PrivilegedActionRequestRow, approver: 
       }
       return;
     case "PERMISSION_TEMPLATE_UPDATE":
-      if (row.targetId) await updatePermissionTemplateForTenant(row.tenantId as string, row.targetId, row.payload as any);
+      if (row.targetId) {
+        // In the audit log as the requester's change, with who approved it.
+        await updatePermissionTemplateForTenant(row.tenantId as string, row.targetId, row.payload as any, { id: row.requestedBy, tenantId: row.tenantId }, { requestId: row.id, approvedBy: approver.id });
+      }
       return;
     case "CONNECTOR_SECRET_UPDATE":
       // API-key approval is deliberately deferred to the original requester's rotation call.

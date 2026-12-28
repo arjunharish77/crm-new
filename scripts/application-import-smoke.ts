@@ -34,6 +34,8 @@ async function main() {
     let counter: string | null = null;
     try {
         counter = (await q(`select value::text from "ApplicationNumberCounter" where "tenantId" = $1`, [tenant]))[0]?.value ?? null;
+        // Put back at the end. A database used often has counted past the numbers below.
+        if (counter !== null) await q(`update "ApplicationNumberCounter" set value = 0 where "tenantId" = $1`, [tenant]);
         await q(`insert into "ProductCatalog" (id, "tenantId", name) values ($1, $2, $3)`, [catalog, tenant, `Import ${tag}`]);
         for (const [id, name] of [[north, "North"], [south, "South"]]) await q(`insert into "University" (id, "tenantId", "catalogId", name) values ($1, $2, $3, $4)`, [id, tenant, catalog, `${name} ${tag}`]);
         for (const [id, university, name, active] of [[mba, north, "MBA", true], [bba, north, "BBA", true], [southMba, south, "MBA", true], [off, north, "Closed program", false]] as const) await q(`insert into "Program" (id, "tenantId", "universityId", name, "isActive") values ($1, $2, $3, $4, $5)`, [id, tenant, university, `${name} ${tag}`, active]);

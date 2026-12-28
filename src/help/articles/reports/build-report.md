@@ -26,6 +26,8 @@ After the first **Save draft**, the CRM saves your changes to the draft while yo
 
 > Tip: You can press **Describe it instead**, write what you need in your own words, and press **Build it**. Check the columns and filters afterwards.
 
+A report on opportunities can also show the student: add **Lead's name**, **Phone** and **Email** from the opportunity's own columns. Everybody who may open the opportunity sees them, unless the field is hidden from them.
+
 To list results of [targets](rewards/targets), choose **Results of targets** under **Records**. They can't be combined with other records.
 
 ## Change, copy or remove it
@@ -51,6 +53,10 @@ The screen shows up to 1,000. The exported file has every row, up to the export 
 ### Why does a colleague see other rows than I do?
 
 Each person sees only records and fields their role allows, also in a shared report.
+
+### Why does the file of my report wait for approval?
+
+A column in it is on your admin's list of [export rules](settings/export-rules), for example the phone number. The report on the screen isn't affected. If somebody adds such a column after you asked for the file, there is no file; export the report again.
 
 ### Why does it say that a report uses something my role can't see?
 

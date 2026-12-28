@@ -4,7 +4,7 @@ summary: Bring many leads into the CRM from Excel or Google Sheets, in five step
 for: Admins
 order: 90
 screens: /dashboard/imports/new
-keywords: undo import, wrong file, import, csv, excel, google sheets, upload, bulk add, mapping, import history, opportunities import
+keywords: ai import, clean a list, check rows, undo import, wrong file, import, csv, excel, google sheets, upload, bulk add, mapping, import history, opportunities import
 related: sales/add-lead, sales/duplicate-leads, settings/assignment-rules
 ---
 You come back from an education fair with 200 names in a sheet. Import the sheet instead of typing them. Nothing changes in the CRM until the last step.
@@ -36,6 +36,20 @@ At the end you see how many were created, updated, skipped and failed. Press **D
 Your workspace's own [duplicate rules](settings/duplicates) also apply. The preview can't check those.
 
 > Tip: import a small file with three rows first. If those three look right, import the rest.
+
+## Let an AI app prepare the list
+
+Your list is untidy, with names and numbers in one column? If you [connected an AI app](connect/connect-claude) with **Read and change**, give it the list and say: "Clean this and prepare the import." It asks you which column goes where, and says which rows it isn't sure about.
+
+Nothing is in the CRM yet. An admin starts it:
+
+1. Open **Settings**, then **Integrations**, then **Imports**. The list says which AI app prepared it.
+2. Press **Check rows**. Compare a few rows with your own list. The column **Result** says which rows need a look, for example because the phone number is in the CRM already.
+3. Press **Start import**, or close the window and press **Reject**.
+
+> Important: starting it also runs your assignment rules and automations for these leads, and they can send messages.
+
+An AI app only adds new leads. People who are in the CRM already are skipped. It can't set who doesn't want to be contacted, so do that on the leads. It takes 200 rows at a time, and a list that nobody starts within 14 days is closed.
 
 ## Undo an import
 

@@ -8,6 +8,9 @@ function assignDynamicUpdate(sql: string, target: Record<string, any>, params: a
   });
 }
 
+// A journey is approved only with published steps.
+const LIVE_STEPS = { nodes: [{ id: "t", data: { type: "trigger" } }, { id: "s", data: { type: "stop" } }], edges: [{ source: "t", target: "s" }] };
+
 const state = vi.hoisted(() => ({
   journeys: [] as any[],
   journeyVersions: [] as any[],
@@ -31,7 +34,7 @@ function resetState() {
   state.enrollments = [];
   state.preferences = [];
   state.touches = [];
-  state.automations = new Map([["auto-1", { id: "auto-1", tenantId: "tenant-1", workflow: { nodes: [], edges: [] } }]]);
+  state.automations = new Map([["auto-1", { id: "auto-1", tenantId: "tenant-1", workflow: LIVE_STEPS }]]);
   state.leadList = { id: "list-1", count: 2, leads: [{ id: "lead-1" }, { id: "lead-2" }] };
   state.savedView = null;
   state.leadsResult = { data: [], meta: { total: 0 } };
@@ -261,7 +264,7 @@ describe("Marketing journey engine", () => {
     resetState();
     vi.clearAllMocks();
     audienceMocks.assertAudienceOpen.mockReset().mockResolvedValue(undefined);
-    state.automations = new Map([["auto-1", { id: "auto-1", tenantId: "tenant-1", workflow: { nodes: [], edges: [] } }]]);
+    state.automations = new Map([["auto-1", { id: "auto-1", tenantId: "tenant-1", workflow: LIVE_STEPS }]]);
   });
 
   it("creates a journey with its own underlying automation, in DRAFT status", async () => {
@@ -291,6 +294,28 @@ describe("Marketing journey engine", () => {
 
     expect(active).toMatchObject({ status: "ACTIVE" });
     expect(updateAutomationForTenant).toHaveBeenCalledWith(TENANT_USER, "auto-1", { isActive: true }, { publishChecked: true });
+  });
+
+  it("refuses to approve or start a journey without published steps, and lets a running one pause and go on", async () => {
+    const { createJourneyForTenant, transitionJourneyStatus, workflowHasSteps } = await import("@/lib/server/marketing-journeys");
+    const { updateAutomationForTenant } = await import("@/lib/repositories/automations-postgres");
+    const journey = await createJourneyForTenant(TENANT_USER, { name: "J", targetModule: "LEAD" });
+    const live = (workflow: unknown) => state.automations.set("auto-1", { id: "auto-1", tenantId: "tenant-1", workflow, draft: { workflow: LIVE_STEPS } });
+    const empty = [null, {}, { nodes: [], edges: [] }, { nodes: [{ id: "t", data: { type: "trigger" } }], edges: [] }, { nodes: [{ id: "t", data: { type: "trigger" } }, { id: "s", data: { type: "stop" } }], edges: [] }];
+    for (const workflow of empty) {
+      expect(workflowHasSteps(workflow)).toBe(false);
+      live(workflow);
+      await expect(transitionJourneyStatus(TENANT_USER, journey.id, "APPROVED")).rejects.toThrow("JOURNEY_HAS_NO_STEPS");
+    }
+    live(LIVE_STEPS);
+    await transitionJourneyStatus(TENANT_USER, journey.id, "APPROVED");
+    live(null);
+    vi.mocked(updateAutomationForTenant).mockClear();
+    for (const status of ["ACTIVE", "SCHEDULED"] as const) await expect(transitionJourneyStatus(TENANT_USER, journey.id, status)).rejects.toThrow("JOURNEY_HAS_NO_STEPS");
+    expect(updateAutomationForTenant).not.toHaveBeenCalled();
+    // Unpublished changes beside live steps don't stop anybody.
+    live(LIVE_STEPS);
+    for (const status of ["ACTIVE", "PAUSED", "ACTIVE"] as const) expect(await transitionJourneyStatus(TENANT_USER, journey.id, status)).toMatchObject({ status });
   });
 
   it("keeps the underlying automation active when a journey is paused, so in-flight steps aren't cancelled", async () => {

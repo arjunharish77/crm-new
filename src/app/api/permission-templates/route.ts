@@ -25,7 +25,7 @@ export async function POST(request: Request) {
     if (!user.tenantId) return forbidden("Tenant context required");
     const body = await request.json().catch(() => null);
     if (!body?.name || !body?.permissions) return badRequest("Template name and permissions are required");
-    const template = await createPermissionTemplateForTenant(user.tenantId, body);
+    const template = await createPermissionTemplateForTenant(user.tenantId, body, user);
     return NextResponse.json(template);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();

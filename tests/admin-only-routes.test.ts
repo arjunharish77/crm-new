@@ -13,7 +13,7 @@ const ADMIN_ONLY: Record<string, string[]> = {
   "custom-fields": ["POST"], "custom-fields/[id]": ["PATCH", "DELETE"], "custom-fields/[id]/usage": ["GET"],
   "type-custom-fields": ["POST"], "type-custom-fields/[id]": ["PATCH", "DELETE"], "type-custom-fields/reorder/[id]": ["PUT"],
   "lead-scoring/rules": ["POST"], "lead-scoring/rules/[id]": ["PATCH", "DELETE"], "lead-scoring/recompute-all": ["POST"],
-  "integrations/csv/jobs": ["POST"], "integrations/csv/jobs/[id]/approve": ["POST"], "integrations/csv/jobs/[id]/reject": ["POST"], "integrations/csv/jobs/[id]/cancel": ["POST"], "integrations/csv/jobs/[id]/undo": ["GET", "POST"],
+  "integrations/csv/jobs": ["POST"], "integrations/csv/jobs/[id]/approve": ["POST"], "integrations/csv/jobs/[id]/reject": ["POST"], "integrations/csv/jobs/[id]/rows": ["GET"], "integrations/csv/jobs/[id]/cancel": ["POST"], "integrations/csv/jobs/[id]/undo": ["GET", "POST"],
   "integrations/csv/preview": ["POST"], "integrations/csv/templates": ["POST"], "integrations/csv/templates/[id]": ["DELETE"],
   "communications/blocked-numbers": ["POST"], "communications/blocked-numbers/[id]/lift": ["POST"],
   "exports/[id]/approve": ["POST"], "exports/[id]/reject": ["POST"], "exports/sensitive-fields": ["POST"], "exports/sensitive-fields/[id]": ["DELETE"],

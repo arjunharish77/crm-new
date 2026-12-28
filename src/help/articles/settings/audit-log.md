@@ -31,6 +31,10 @@ Old entries are removed after some time. If you need one for a dispute, open it 
 
 ## Common questions
 
+### Can I see who changed a role or a permission template?
+
+Yes. Choose **Role** or **Permission template** as the **Record type**. The entry shows who added, changed or deleted it, and what was different before.
+
 ### Is "Unusual" always a problem?
 
 No. A person who sets up the workspace makes many changes in one hour. Read the row, then decide.

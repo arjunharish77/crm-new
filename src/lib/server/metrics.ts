@@ -5,6 +5,7 @@ import { createAuditLog } from "@/lib/repositories/leads-postgres";
 import { datasetStatus } from "@/lib/report-datasets";
 import { getTenantTimeZone, zonedWallClockParts, zonedWallClockToUTC } from "@/lib/server/date-format";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
+import { assertFiltersOpen } from "@/lib/server/report-hidden-filters";
 import { sharedWithTeamOfSql } from "@/lib/server/team-lists";
 import {
   MetricAggregation,
@@ -540,6 +541,8 @@ export async function getMetricGrainSeriesForTenant(user: TenantUser, id: string
   const metric = await getMetricForTenant(user, id);
   if (!metric) throw new Error("METRIC_NOT_FOUND");
   if (!metric.grain) return { grain: null, series: [] };
+  // The history is counted without anybody's field rules, so what it is narrowed by or adds up must be open to this person.
+  await assertFiltersOpen(user as any, [...metric.filters, ...(metric.aggregateField ? [metric.aggregateField] : [])], "metric");
   const rows = await query<{ date: string; value: number }>(
     `select date, value from "DailyMetric"
      where "tenantId" = $1 and metric = $2 and dimensions = '{}'::jsonb

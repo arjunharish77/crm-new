@@ -182,6 +182,35 @@ It prints one line: how many workspaces it looked at and how many chats it corre
 
 *Off until an admin sets it up:* targets and stage rules.
 
+**Released together with it** (owner, 28 Dec 2026: "ok, single deploy"; migrations 0215 to 0218 in one deploy; rollback `sha-fa03a99`): the four additions of the finish and safety batch, MCP version 3, the automation triggers on an opportunity, the clean-up of ended imports, and the ring time of calls. The new job `communications.emailAlerts` must show in the worker's log. On a rollback nothing has to be removed: an older worker removes the schedule by itself.
+
+*What people notice:*
+
+| What changes | What to do |
+|---|---|
+| **Files of reports made in the report builder** wait for approval when a column is on the list in Settings › Export rules; only reports by an AI app did before | Tell whoever approves exports |
+| **Super Admins get notices about email problems**, and the server check reports the urgent ones to Better Stack (`email:…`) | On the first day, look at Email health for old leftovers: each kind gives one notice |
+| **Reports sorted by name** can have another order: names ending in a number were in the wrong place | Nothing |
+| **Automations that start from an activity or a task on an opportunity** stay quiet until an admin publishes them again; this trigger never worked before | Look at the automations list: it shows which ones. Publish those that are still wanted |
+| **An automation builder left open during the deploy** asks to reload before publishing | Reload |
+| **Imports that failed, or were rejected or cancelled, more than 14 days ago** lose their stored rows within about six hours; their report stays | Nothing |
+
+**Migration 0218 in the same deploy** (ring time of calls, 28 Dec 2026; approved by the owner that day; not committed): one new empty column on `"TelephonyCallLog"`, no row changed. It has to run before the new version starts, as `deploy.sh` does: call updates fail without it. On a rollback the column can stay.
+
+*Correct old calls from the phone system's list* (once, after that release; changes the production database, so only with the owner's yes to the preview). Save the list as CSV with the call IDs as text, copy it to the server, then:
+
+```bash
+DC="docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env"
+FIX="node_modules/.bin/tsx scripts/ops/call-times-correction.ts"
+# Preview; changes nothing. The column names are those of the file.
+sudo $DC exec -T worker $FIX --workspace "<exact name>" --call-id "<column>" --talk "<column>" --ring "<column>" < calls.csv
+# The same line with --apply before "< calls.csv" corrects the calls.
+# Puts everything back (preview without --apply):
+sudo $DC exec -T worker $FIX --workspace "<exact name>" --undo --apply < /dev/null
+```
+
+It prints counts and call IDs, never names or phone numbers. Take a backup first, and delete the file from the server afterwards.
+
 ### Communications containers
 Deployed separately with `sudo deploy/vps/scripts/deploy-communications.sh <sha> --build` (built on the VPS from the same checkout; `--with-provisioner` includes the provisioner; `--allow-unready crm_ping` before the internal API is on). Running image: `unnatify-comm:sha-f99273c` (22 Dec 2026; previous `sha-f0458a2`). Settings in `deploy/vps/.env.communications` (from `communications.env.example`); secrets in `/opt/unnatify-secrets/comm/` (uid 10010, 0400) switched on by `COMM_*_HOST_FILE` lines in `.env`. Readiness: `readyz() { sudo $DC --profile comm exec -T "$1" node -e "fetch('http://127.0.0.1:8080/readyz').then(r=>r.text()).then(console.log)"; }`. Credential check: `apps/communications/src/ops/credential-check.ts` in the container. Kill switches (T1–T13 in the archived P2/P3 runbook) include `COMM_SES_SEND_MODE=off`, `COMM_TENANT_SEND_ENABLED=false`, `COMM_TENANT_DISPATCH_ENABLED=false`, platform route back to SMTP in the P1-4.7 console, per-workspace routing, the platform emergency stop.
 
@@ -242,7 +271,7 @@ Account **433464105528**, region **ap-south-1**, CLI profile **`unnatify-product
 - Sentry (hosted) for web and worker (user id only).
 - Platform admin: Module Health, Email health (heartbeats, queue ages, quota headroom, quarantine/DLQ jobs, stuck UNKNOWN/manual-decision counts, credit reconciliation, per-tenant route and reputation).
 - AWS CloudWatch alarms for SES bounce/complaint rates, queue age and DLQs → email.
-- **Ops check and alerts (B3-0/1/2, deployed in `f99273c` and installed 22 Dec 2026; alerts proven):** `deploy/vps/scripts/ops-check.sh` every 5 minutes from root cron; one heartbeat to Better Stack (D3) with short reasons on failure; restarts `web`/`worker` once after 3 unhealthy checks (never postgres, redis, caddy or the comm containers); app numbers from `scripts/ops/ops-metrics.ts --check` in the worker container. Owner setup, install, proof and the meaning of every reason: [runbooks/MONITORING.md](../runbooks/MONITORING.md).
+- **Ops check and alerts (B3-0/1/2, deployed in `f99273c` and installed 22 Dec 2026; alerts proven):** `deploy/vps/scripts/ops-check.sh` every 5 minutes from root cron; one heartbeat to Better Stack (D3) with short reasons on failure; restarts `web`/`worker` once after 3 unhealthy checks (never postgres, redis, caddy or the comm containers); app numbers from `scripts/ops/ops-metrics.ts --check` in the worker container (since 28 Dec 2026, locally tested, also urgent email problems). Owner setup, install, proof and the meaning of every reason: [runbooks/MONITORING.md](../runbooks/MONITORING.md).
 - **Container limits and PostgreSQL tuning (B2-2, built 22 Dec 2026, **deployed and applied** 22 Dec in `f99273c`; swap 4 GB on):** every service in `docker-compose.yml` rotates logs (10 MB × 5) and has a memory limit; PostgreSQL `mem_limit` 5g (no swap, `oom_score_adj -500`) with tuned flags (`shared_buffers=1536MB`, `max_connections=150`, …); Redis `--maxmemory 512mb --maxmemory-policy noeviction`; web/worker 2g with `NODE_OPTIONS=--max-old-space-size=1536`. Adjusted to the 22 Dec B2-1 baseline (website 1536m, voice bot 2g, PostgreSQL reservation 2g); images pinned to PostgreSQL 16.14, Redis 7.4.9 (both Redis services), Caddy 2.11.4. Applying them restarts PostgreSQL and Redis once (a short outage): see §1.2.
 - Still not built (phase B B3): Sentry scrubbing and alert rules (B3-3), Caddy access logs with 180-day shipping (B3-4), breach runbook (B3-5).
 

@@ -37,6 +37,8 @@ async function main() {
     const objectId = randomUUID();
     await q(`insert into "ObjectDefinition" (id, "tenantId", name, label, "updatedAt") values ($1, $2, 'lead', 'Lead', now())`, [objectId, tenantId]);
     await q(`insert into "Lead" (id, "tenantId", "objectId", name, "updatedAt") values ($1, $2, $3, 'Ravi Lead', now())`, [lead, tenantId, objectId]);
+    const template = randomUUID();
+    await q(`insert into "PermissionTemplate" (id, "tenantId", name, permissions) values ($1, $2, 'No phone numbers', '{}')`, [template, tenantId]);
     let minute = 0;
     const log = async (tenant: string, userId: string, entityType: string, entityId: string, after: unknown = null, action = "UPDATE") => {
       minute += 1;
@@ -48,12 +50,13 @@ async function main() {
     const page = (userId: string, isTenantAdmin: boolean, filters = {}) => as(userId, () => listAuditLogPage({ id: userId, tenantId, isTenantAdmin }, filters));
 
     for (const type of types) {
-      await log(tenantId, admin, type, type === "LEAD" ? lead : ["USER", "USER_PERMISSIONS", "AGENT_AVAILABILITY"].includes(type) ? staff : type === "ROLE" ? roles.get(tenantId)! : randomUUID());
+      await log(tenantId, admin, type, type === "LEAD" ? lead : ["USER", "USER_PERMISSIONS", "AGENT_AVAILABILITY"].includes(type) ? staff : type === "ROLE" ? roles.get(tenantId)! : type === "PERMISSION_TEMPLATE" ? template : randomUUID());
       const only = await page(admin, true, { entityTypes: [type] }); // one type at a time, so a bad join names itself
       equal(only.data.length, 1, `${type} loads`);
       if (type === "LEAD") equal(only.data[0].recordName, "Ravi Lead", "the lead's name");
       if (type === "USER") equal(only.data[0].recordName, "Sam Staff", "the person's name");
       if (type === "ROLE") equal(only.data[0].recordName, "Smoke role", "the role's name");
+      if (type === "PERMISSION_TEMPLATE") equal(only.data[0].recordName, "No phone numbers", "the template's name");
     }
     await log(tenantId, staff, "TASK", "not-a-uuid", { title: "Call Ravi", leadId: lead }, "CREATE");
     await log(tenantId, staff, "NOTE", randomUUID(), { leadId: "gone" }, "CREATE");
@@ -77,7 +80,7 @@ async function main() {
     equal([listed?._count, typeof listed?.environment], [{ users: 2, leads: 1 }, "string"], "workspace list counts and environment");
     console.log(`audit-log-list-smoke: ${checks} checks passed`);
   } finally {
-    for (const table of ["AuditLog", "Lead", "ObjectDefinition", "User", "Role"]) await q(`delete from "${table}" where "tenantId" = any($1::text[])`, [[tenantId, otherTenantId]]);
+    for (const table of ["AuditLog", "PermissionTemplate", "Lead", "ObjectDefinition", "User", "Role"]) await q(`delete from "${table}" where "tenantId" = any($1::text[])`, [[tenantId, otherTenantId]]);
     await q(`delete from "Tenant" where id = any($1::text[])`, [[tenantId, otherTenantId]]);
     await pool.end();
   }

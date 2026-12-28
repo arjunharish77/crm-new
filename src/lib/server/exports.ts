@@ -47,6 +47,7 @@ import { leadAudienceForList } from "@/lib/repositories/lead-lists-postgres";
 import { applyLeadSearch, leadAudienceWhere, leadListWhere } from "@/lib/repositories/leads-postgres";
 import { linkedRecordScope } from "@/lib/server/linked-record-scope";
 import { andWhere } from "@/lib/server/report-scope";
+import { builderExportColumns } from "@/lib/server/report-hidden-filters";
 import { applyOpportunitySearch, opportunityListWhere } from "@/lib/repositories/opportunities-postgres";
 
 // The columns of each file and the field each one shows, so a field a role or template hides is empty in
@@ -921,13 +922,13 @@ async function fetchExportContent(
     const { designedReportSheets } = await import("@/lib/server/designed-reports");
     const exportType = String(metadata.exportType ?? "CSV").toUpperCase();
     const designed = await designedReportSheets(user as any, filters.customReportId, designedChoices(filters), timeZone, exportType === "PDF" ? "words" : "data");
-    if (designed) {
-      // The report may have been changed since the file was asked for: one that now has a column that needs approval waits for it.
-      const known = new Set(Array.isArray(metadata.sensitiveColumns) ? metadata.sensitiveColumns : []);
-      if ((await sensitiveColumnsForExport(user.tenantId!, "REPORTS", filters)).some((column) => !known.has(column))) throw new Error("EXPORT_REPORT_CHANGED");
-      return reportFile(designed, exportType, "saved-report", timeZone);
-    }
-    const { csv, partial } = await exportCustomReportFileForTenant(user as any, filters.customReportId);
+    const built = designed ? null : await exportCustomReportFileForTenant(user as any, filters.customReportId);
+    // The report may have been changed since the file was asked for: one that now has a column that needs
+    // approval waits for it. Looked at after the rows were read, so a change in between is seen too.
+    const known = new Set(Array.isArray(metadata.sensitiveColumns) ? metadata.sensitiveColumns : []);
+    if ((await sensitiveColumnsForExport(user.tenantId!, "REPORTS", filters)).some((column) => !known.has(column))) throw new Error("This report was changed after the file was asked for, and it now has information that needs approval. Export it again.");
+    if (designed) return reportFile(designed, exportType, "saved-report", timeZone);
+    const { csv, partial } = built!;
     const { REPORT_ROW_CAP } = await import("@/lib/server/reporting-query");
     return { csv, recordCount: csvRowCount(csv), filenamePrefix: "custom-report", cut: partial ? { kind: "records" as const, most: REPORT_ROW_CAP } : null };
   }
@@ -1007,7 +1008,7 @@ async function contactColumnsOf(tenantId: string, filters: Record<string, unknow
   const ofLeads = (keys: string[]) => keys.map((key) => ({ module: "LEADS", key }));
   if (filters.reportKind === "CUSTOM" && typeof filters.customReportId === "string") {
     const [report] = await query<{ config: any }>(`select config from "CustomReport" where "tenantId" = $1 and id = $2`, [tenantId, filters.customReportId]);
-    if (!report?.config?.design) return [];
+    if (!report?.config?.design) return builderExportColumns(tenantId, report?.config?.queryDefinition);
     const { design, drill } = designToExport(report.config, filters);
     return designExportColumns(tenantId, design, drill);
   }

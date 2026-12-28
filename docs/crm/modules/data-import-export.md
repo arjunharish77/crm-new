@@ -33,6 +33,7 @@
 
 - 25 and 26 Dec 2026: an import that changes a parent dropdown and would leave a dependent choice that doesn't fit is refused for that row ("B"); the preview counts refused rows ("A"); the run's duplicate answers per batch of 100 rows are accepted; the preview stays without the phone and the workspace's duplicate rules ("B"), the run reports those rows afterwards; compulsory custom fields are not demanded from imports.
 - 23 Dec 2026: "also need export for wherever there is tabular data and exportable data, like reports and drilldown."
+- **28 Dec 2026, owner: "yes, add it to the daily clean-up":** the stored rows (names, phones, emails) of a failed import are removed 14 days after it failed; its counts, errors and row report stay. **Later the same day: "yes, add rejected and cancelled imports too".**
 
 ## Done
 
@@ -43,6 +44,8 @@
 | **Old small faults settled (25 Dec 2026):** a built export and its shareable link re-check the export right and the requester's account (403 otherwise); a failed export removes its file; privacy erasure deletes rows before stored files and ends as Partial when a file can't be removed. `scripts/old-minors-smoke.ts` (40 checks) | deployed 27 Dec 2026 (`sha-9b80988`) | — |
 | **Import preview counts refused rows; duplicates looked up in batches (25–26 Dec 2026):** see How it works. `scripts/import-preview-rules-smoke.ts` (37 checks; 20,000 rows with `IMPORT_PREVIEW_TIMING_ROWS=20000`) | deployed 27 Dec 2026 (`sha-9b80988`) | — |
 | CSV import governance (templates, staged validation, duplicate strategy, history, row failures) | deployed | Sep 2026 |
+| **Rows of old failed, rejected and cancelled imports are cleared (28 Dec 2026):** 14 days after they ended, by `housekeeping.run` (every six hours). It covers imports that ended before this release and those the queue gave up on; an import that fails now loses its rows at once in most cases | implemented locally, locally tested | `ENDED_IMPORT_ROWS` in `src/lib/server/housekeeping.ts`; `recurring-jobs-smoke` |
+| **Imports prepared by an AI app (28 Dec 2026):** always wait; **Check rows** shows every row with its result and holds the start button; `mapping.prepared` marks them, `src/lib/server/mcp/imports.ts` ([mcp](mcp.md)). **Rows are cleared** when an import is rejected, cancelled before it starts, or fails; waiting imports always stay in the list | implemented locally, locally tested | — |
 | Import/export leases and recovery (0139) | deployed | 28 Oct 2026 |
 | Phase A A5 exports access, A9 phone columns and Users export, CSV phone `'` marker | deployed | `c606f5e` |
 | Row report (0203), worker tenant context fix | deployed | `sha-7eafaae` |

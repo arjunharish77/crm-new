@@ -23,6 +23,8 @@ Open **Automations** in the menu to see them all.
 - **Off**: it doesn't run.
 - **Draft**: it was never published.
 - **Unpublished changes**: someone changed it, but the older version still runs.
+- **Written with AI** or **AI draft waiting**: an AI app wrote what isn't published yet. Read every step before you publish.
+- **Doesn't start yet: publish it again**: see the question below.
 - **Runs** shows how often it has run.
 
 ## Switch one on or off
@@ -49,6 +51,10 @@ Your [role](settings/roles) needs access to it.
 ### What does [Journey] before a name mean?
 
 It holds the steps of a [journey](marketing/journeys). Change it from there.
+
+### Why does it say "Doesn't start yet: publish it again"?
+
+It starts from an activity or a task on an opportunity. Before, this trigger never started anything. It works now, but only after an admin publishes the automation again, so that no messages go out by surprise. Read its steps first, and then press **Publish**.
 
 ### What happens when I archive one?
 

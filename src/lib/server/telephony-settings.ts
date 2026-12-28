@@ -268,7 +268,7 @@ function visibleCallLogs(user: TenantUser, rows: any[]) {
 async function readTelephonyCallLogs(user: TenantUser, limit: number, most = 500) {
   const currentLimit = Math.min(most, Math.max(1, Number.isFinite(limit) ? limit : 100));
   return query<any>(
-    `select id, provider, "callId", direction, "fromNumber", "toNumber", status, duration,
+    `select id, provider, "callId", direction, "fromNumber", "toNumber", status, duration, "ringSeconds",
             "recordingUrl", "agentId", "leadId", "opportunityId", "activityId", metadata,
             "startedAt", "endedAt", "createdAt"
      from "TelephonyCallLog"

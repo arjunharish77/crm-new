@@ -217,7 +217,7 @@ export function maskCaseForUser<T extends Record<string, any> | null | undefined
 
 const MODULE_OF_ENTITY: Record<string, FieldPermissionModule> = { LEAD: "leads", OPPORTUNITY: "opportunities", ACTIVITY: "activities" };
 // Records about the workspace's own people and set-up: their emails and phones aren't a customer's.
-const STAFF_ENTITIES = /^(USER|PARTNER|ROLE|TEAM|TENANT|SECURITY|SENDER|DOMAIN|AGENT|IMPERSONATION|SALES_GROUP|PAYOUT|INVOICE|COMMISSION|INTEGRATION|BRANDING)/;
+const STAFF_ENTITIES = /^(USER|PARTNER|ROLE|PERMISSION_TEMPLATE|TEAM|TENANT|SECURITY|SENDER|DOMAIN|AGENT|IMPERSONATION|SALES_GROUP|PAYOUT|INVOICE|COMMISSION|INTEGRATION|BRANDING)/;
 const CONTACT_COLUMNS: Record<string, string> = { leadName: "name", leadEmail: "email", leadPhone: "phone", applicantName: "name", requesterName: "name", requesterEmail: "email", requesterPhone: "phone" };
 const NUMBER_COLUMNS = ["fromNumber", "toNumber", "phoneNumber", "contactPhone", "phoneDigits"];
 const PEOPLE_KEYS = new Set(["user", "owner", "creator", "author", "createdByUser", "updatedByUser"]);

@@ -4,7 +4,7 @@ summary: Choose what starts it, add steps, test it, and publish it.
 for: Managers and admins; publishing is for admins
 order: 50
 screens: /dashboard/automations-v2/[id]
-keywords: application trigger, document rejected, application stage, up-to-date details, workflow builder, trigger, if else, wait, send email, create task, webhook, test, publish, enroll, exit conditions, split test
+keywords: ai draft, write an automation, application trigger, document rejected, application stage, up-to-date details, workflow builder, trigger, if else, wait, send email, create task, webhook, test, publish, enroll, exit conditions, split test
 related: marketing/automations, marketing/automation-history, messages/whatsapp-templates
 module: Automations
 ---
@@ -23,6 +23,14 @@ Example: when a new lead comes in, make a task to call them, wait a day, and the
 9. Press **Publish**, and then turn on the switch.
 
 Only workspace admins can publish and switch on. If you aren't one, ask an admin when your draft is ready.
+
+## Let an AI app write the draft
+
+If you [connected an AI app](connect/connect-claude) with **Read and change**, you can say what you want in your own words. For example: "When a new lead comes in, make a call task for the owner and wait a day."
+
+- It makes a draft only, and the builder says that an AI app wrote it. Read every step, press **Test**, and then publish it as above.
+- It can also explain an automation that you already have.
+- It can only use approved templates for messages, and it can't add a step that sends data to another system.
 
 ## Useful steps
 
@@ -70,6 +78,10 @@ Not by itself. Press **Enroll** and choose the students. An automation that star
 ### I changed it. Do people get the new version?
 
 Only after you press **Publish**. Until then the older version keeps running.
+
+### It says somebody changed this draft
+
+A colleague or an AI app saved a newer draft while you had it open. Copy what you typed and want to keep, and press **Reload**. This way nobody publishes something they haven't seen.
 
 ### Can I go back?
 

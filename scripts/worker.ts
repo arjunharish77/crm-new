@@ -6,6 +6,7 @@ import { processDueAutomationJobs, processImportJob } from "@/lib/server/crm";
 import { processDueTaskReminders, processOverdueTaskAutomations, processTaskReminderEscalations, processTaskSlaBreaches } from "@/lib/server/tasks";
 import { processDueReportRollupRefreshes, processPendingReportRefreshJobs } from "@/lib/server/report-rollups";
 import { processDueReportSchedules, retryFailedReportSchedules } from "@/lib/server/report-schedules";
+import { processEmailAlerts } from "@/lib/server/email-alerts";
 import { refreshAllTargets } from "@/lib/server/targets/refresh";
 import { drainCommunicationOutbox } from "@/lib/server/communications";
 import { processExportRequest, processExpiredExportFiles } from "@/lib/server/exports";
@@ -157,6 +158,7 @@ const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   "communications.processSuppressionExpiry": async () => ({ legacy: await processDueSuppressionExpiry(100), tenant: await processDueTenantSuppressionExpiry(100), migration: await resolveLegacyMigrationIssues(100) }),
   "communications.reconcileAttempts": () => reconcileCommAttempts({ limit: 200 }),
   "communications.materializeCampaignOccurrences": () => materializeDueCampaignOccurrences({ limit: 100 }),
+  "communications.emailAlerts": () => processEmailAlerts(),
   "communications.lowCreditAlerts": () => processLowCreditAlerts({}),
   "communications.messageHistoryRetention": () => processMessageHistoryRetention({ batchSize: 1000, maxBatches: 10 }),
   "communications.emailRoutingRollbackExpiry": () => processEmailRoutingRollbackExpiry({ limit: 100 }),

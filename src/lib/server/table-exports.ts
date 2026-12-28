@@ -94,7 +94,7 @@ const TABLES: Record<TableExportKey, Table> = {
       const { phoneExportText } = await import("@/lib/phone");
       const calls = await listTelephonyCallLogsForFile(user, READ_ROWS);
       return calls.map((row: any) => ({
-        Direction: row.direction, From: phoneExportText(row.fromNumber), To: phoneExportText(row.toNumber), Status: row.status, "Duration (seconds)": row.duration ?? null, Started: row.startedAt, Ended: row.endedAt ?? null, Provider: row.provider,
+        Direction: row.direction, From: phoneExportText(row.fromNumber), To: phoneExportText(row.toNumber), Status: row.status, "Duration (seconds)": row.duration ?? null, "Ring time (seconds)": row.ringSeconds ?? null, Started: row.startedAt, Ended: row.endedAt ?? null, Provider: row.provider,
       }));
     },
   },

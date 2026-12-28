@@ -91,7 +91,7 @@ export function normalizeUserAgentMappings(raw: unknown): UserAgentMapping[] {
 }
 
 export const CALL_UPDATE_FIELDS = [
-  "crmCallId", "providerCallId", "direction", "from", "to", "status", "duration", "recordingUrl", "agentId", "startedAt", "endedAt",
+  "crmCallId", "providerCallId", "direction", "from", "to", "status", "duration", "ringTime", "recordingUrl", "agentId", "startedAt", "endedAt",
 ] as const;
 export type CallUpdateField = (typeof CALL_UPDATE_FIELDS)[number];
 export type CallUpdateFieldMap = Record<CallUpdateField, string>;
@@ -104,6 +104,7 @@ export const DEFAULT_CALL_UPDATE_FIELD_MAP: CallUpdateFieldMap = {
   to: "to",
   status: "status",
   duration: "duration",
+  ringTime: "ringTime",
   recordingUrl: "recordingUrl",
   agentId: "agentId",
   startedAt: "startedAt",
@@ -118,6 +119,7 @@ export const CALL_UPDATE_FIELD_LABELS: Record<CallUpdateField, string> = {
   to: "To number",
   status: "Status",
   duration: "Duration (seconds or HH:MM:SS)",
+  ringTime: "Ring time (seconds or HH:MM:SS)",
   recordingUrl: "Recording URL",
   agentId: "Agent id / extension",
   startedAt: "Started at",

@@ -49,7 +49,7 @@ export async function listCallRecordingsForTenant(
   }
 
   const rows = await query<any>(
-    `select id, provider, direction, status, duration, "agentId", "leadId", "opportunityId",
+    `select id, provider, direction, status, duration, "ringSeconds", "agentId", "leadId", "opportunityId",
             "startedAt", "endedAt", "recordingExpiresAt", (coalesce(transcript, '') <> '') as "hasTranscript",
             ("recordingUrl" is not null) as "hasRecording"
      from "TelephonyCallLog"

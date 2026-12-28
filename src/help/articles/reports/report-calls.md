@@ -25,7 +25,7 @@ On most of them you can narrow the calls down with **Direction** (made or receiv
 
 ### Call log
 
-**Which calls were there exactly?** One row for each call, with the lead, the result, its length and the disposition. Choose a **Person** and one day to check a single day.
+**Which calls were there exactly?** One row for each call, with the lead, the result, its length and the disposition. **Ring time** shows too, when your phone system tells the CRM how long the phone rang. Choose a **Person** and one day to check a single day.
 
 ### Best times to call
 
@@ -72,6 +72,10 @@ A disposition is the outcome you choose after a call. See [Call outcomes](calls/
 ### What counts as connected?
 
 The lead answered and there was some talk time. A call that rang out, was busy or failed isn't connected.
+
+### Does the length include the ringing?
+
+It is the length your phone system sends. With Plivo it is talk time only. With another dialler, ask its company whether ringing is included, and to send the ring time as a field of its own.
 
 ### Why is my call not in the report?
 

@@ -166,7 +166,7 @@ function withQueryTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 const FIELD_CATALOG: Record<ReportObject, Set<string>> = {
   lead: new Set(["id", "name", "email", "phone", "company", "source", "status", "score", "tags", "createdBy", "ownerId", "createdAt", "updatedAt"]),
   leadOwner: new Set(["id", "name", "email", "managerId", "teamId"]),
-  opportunity: new Set(["id", "leadId", "opportunityTypeId", "stageId", "title", "amount", "expectedCloseDate", "priority", "tags", "ownerId", "createdAt", "updatedAt"]),
+  opportunity: new Set(["id", "leadId", "opportunityTypeId", "stageId", "title", "leadName", "phone", "email", "amount", "expectedCloseDate", "priority", "tags", "ownerId", "createdAt", "updatedAt"]),
   opportunityOwner: new Set(["id", "name", "email", "managerId", "teamId"]),
   stage: new Set(["id", "name", "order", "isWon", "isClosed"]),
   activity: new Set(["id", "typeId", "leadId", "opportunityId", "outcome", "notes", "dueAt", "completedAt", "slaStatus", "slaTarget", "createdBy", "createdAt", "updatedAt"]),
@@ -176,7 +176,7 @@ const FIELD_CATALOG: Record<ReportObject, Set<string>> = {
   assignedTo: new Set(["id", "name", "email", "managerId", "teamId"]),
   task: new Set(["id", "title", "description", "status", "priority", "ownerId", "leadId", "opportunityId", "dueAt", "completedAt", "createdAt", "updatedAt"]),
   taskOwner: new Set(["id", "name", "email", "managerId", "teamId"]),
-  telephonyCall: new Set(["id", "provider", "direction", "fromNumber", "toNumber", "status", "duration", "agentId", "leadId", "opportunityId", "startedAt", "endedAt", "createdAt"]),
+  telephonyCall: new Set(["id", "provider", "direction", "fromNumber", "toNumber", "status", "duration", "ringSeconds", "agentId", "leadId", "opportunityId", "startedAt", "endedAt", "createdAt"]),
   telephonyAgent: new Set(["id", "name", "email", "managerId", "teamId"]),
   case: new Set(["id", "caseNumber", "subject", "typeId", "statusId", "priorityId", "queueId", "ownerId", "leadId", "opportunityId", "firstResponseDueAt", "resolutionDueAt", "resolvedAt", "closedAt", "createdAt", "updatedAt"]),
   caseType: new Set(["id", "name", "order", "isActive"]),
@@ -218,6 +218,12 @@ const FIELD_CATALOG: Record<ReportObject, Set<string>> = {
   // The share is in percent, so 85 is 85%. A result is a count, an amount or minutes, whatever its target counts.
   target: new Set(["target", "who", "kind", "team", "period", "periodType", "startDate", "value", "goal", "sharePercent", "isReached", "isFinal"]),
 };
+
+// The student's name, phone and email, which an opportunity has as its own: read from its lead at that moment,
+// for whoever can open the opportunity, and hidden by the Leads field rules (owner, 27 Dec 2026).
+const CONTACT_OF_OPPORTUNITY = new Set(["leadName", "phone", "email"]);
+type FieldRef = { object: ReportObject; field: string } | null | undefined;
+const usesContact = (refs: readonly FieldRef[]) => refs.some((ref) => ref?.object === "opportunity" && CONTACT_OF_OPPORTUNITY.has(ref.field));
 
 const REQUIRED_JOIN_FIELDS: Record<ReportObject, string[]> = {
   lead: ["id", "ownerId"],
@@ -299,7 +305,7 @@ export async function executeReportQueryForTenant(
   assertMoneyFieldsAllowed(user, [...normalized.fields, ...normalized.filters, normalized.orderBy].map((item) => item?.object));
   await assertFiltersOpen(user as any, normalized.filters);
   const reportFilters = await phoneAwareFilters(user, normalized.filters ?? []);
-  const { contexts: matching, partial } = await loadContexts(user, normalized.root, collectNeededObjects(normalized), reportFilters);
+  const { contexts: matching, partial } = await loadContexts(user, normalized.root, collectNeededObjects(normalized), reportFilters, null, usesContact([...normalized.fields, ...normalized.filters, normalized.orderBy]));
   const contexts = normalized.relatedRows === "LATEST" ? firstPerRecord(matching, normalized.root) : matching;
 
   const sortedContexts = sortContexts(contexts, normalized.orderBy);
@@ -409,7 +415,7 @@ export async function executeMetricQueryForTenant(user: TenantUser, definition: 
   }
 
   await assertFiltersOpen(user as any, filters, "metric");
-  const { contexts, partial } = await loadContexts(user, root, neededObjects, await phoneAwareFilters(user, filters));
+  const { contexts, partial } = await loadContexts(user, root, neededObjects, await phoneAwareFilters(user, filters), null, usesContact([aggregateField, groupBy, ...filters]));
   const note = partial ? { partial } : {};
 
   if (!groupBy) {
@@ -471,7 +477,7 @@ export async function executePivotQueryForTenant(user: TenantUser, definition: P
   }
 
   await assertFiltersOpen(user as any, filters, "metric");
-  const { contexts, partial } = await loadContexts(user, definition.root, neededObjects, await phoneAwareFilters(user, filters), scope);
+  const { contexts, partial } = await loadContexts(user, definition.root, neededObjects, await phoneAwareFilters(user, filters), scope, usesContact([aggregateField, rowGroupBy, columnGroupBy, ...filters]));
   const cellKey = (row: string, column: string) => JSON.stringify([row, column]);
   const rowLabels = [...new Set(contexts.map((context) => groupLabelOf(context, rowGroupBy)))];
   const columnLabels = [...new Set(contexts.map((context) => groupLabelOf(context, columnGroupBy)))];
@@ -708,7 +714,8 @@ async function loadContexts(
   root: ReportQueryDefinition["root"],
   neededObjects: Set<ReportObject>,
   filters: Required<ReportQueryDefinition>["filters"],
-  scope?: ReportFilters | null,
+  scope: ReportFilters | null | undefined,
+  contacts: boolean,
 ): Promise<{ contexts: JoinContext[]; partial: boolean }> {
   assertRootFields(root, neededObjects);
   assertDatasetsOn(user, neededObjects);
@@ -719,7 +726,7 @@ async function loadContexts(
     const rootWhere = scope ? await reportFilterWhere(user as any, root, scope) : null;
     return withTransaction({ id: user.id, tenantId: user.tenantId, roleId: (user as any).roleId ?? null }, async (tx) => {
       await tx.query(`set local statement_timeout = ${REPORT_QUERY_TIMEOUT_MS}`);
-      return readDataSets(user, root, neededObjects, people, rootWhere, tx, deadline);
+      return readDataSets(user, root, neededObjects, people, rootWhere, contacts, tx, deadline);
     });
   };
   const { dataSets, partial } = await withQueryTimeout(read(), REPORT_QUERY_TIMEOUT_MS).catch((error) => {
@@ -758,6 +765,7 @@ async function readDataSets(
   neededObjects: Set<ReportObject>,
   people: string[] | null,
   rootWhere: Where | null,
+  contacts: boolean,
   tx: Queryable,
   deadline: number,
 ): Promise<{ dataSets: DataSets; partial: boolean }> {
@@ -794,6 +802,7 @@ async function readDataSets(
   const hiddenOpportunityTypes = new Set(deniedTypeIds(user as any, "opportunities", "view"));
   const opportunities = (needs("opportunity", "opportunityOwner", "stage") && opens("opportunity") ? await select("opportunities", rootOnly("opportunity", buildOpportunityWhere(user as any, null, null))) : [])
     .filter((row: any) => !hiddenOpportunityTypes.has(String(row.opportunityTypeId)));
+  const contactByLead = contacts ? await contactsOfOpportunities(user, opportunities, tx) : null;
   const hiddenActivityTypes = new Set(deniedTypeIds(user as any, "activities", "view"));
   const activities = await withoutClosedNumbers(user as any, (needs("activity", "activityType", "activityCreator") && opens("activity") ? await select("activities", rootOnly("activity", buildActivityWhere(user as any, null))) : [])
     .filter((row: any) => !hiddenActivityTypes.has(String(row.typeId))));
@@ -852,7 +861,7 @@ async function readDataSets(
     partial,
     dataSets: {
       leads: leads.map((row: any) => maskRecordForUser(user, "leads", row)),
-      opportunities: opportunities.map((row: any) => maskRecordForUser(user, "opportunities", row)),
+      opportunities: opportunities.map((row: any) => ({ ...maskRecordForUser(user, "opportunities", row), ...contactByLead?.get(String(row.leadId)) })),
       stages,
       activities: activities.map((row: any) => maskRecordForUser(user, "activities", row)),
       activityTypes,
@@ -872,6 +881,17 @@ async function readDataSets(
       customFieldValues: await visibleCustomFieldValues(user, customFieldValues, opportunities, tx),
     },
   };
+}
+
+async function contactsOfOpportunities(user: TenantUser, opportunities: any[], tx: Queryable) {
+  const ids = [...new Set(opportunities.map((row) => row.leadId).filter(Boolean).map(String))];
+  if (!ids.length) return null;
+  const rows = await query<{ id: string; name: string | null; phone: string | null; email: string | null }>(
+    `select id, name, phone, email from "Lead" where "tenantId" is not distinct from $1 and id = any($2::text[]) and "deletedAt" is null`, [user.tenantId, ids], tx);
+  return new Map(rows.map((row) => {
+    const { name, phone, email } = maskRecordForUser(user, "leads", row);
+    return [row.id, { leadName: name ?? null, phone: phone ?? null, email: email ?? null }] as const;
+  }));
 }
 
 // A value names its field by id; the field rules name it by key (per opportunity type for opportunities).
@@ -901,7 +921,7 @@ const SQL_SELECT_BY_DATASET = {
   users: 'id, name, email, "managerId", "teamId", "tenantId"',
   assignmentLogs: 'id, "tenantId", "entityType", "entityId", "assignedToId", "assignedById", "ruleId", reason, "assignedAt"',
   tasks: 'id, "tenantId", title, description, status, priority, "ownerId", "leadId", "opportunityId", "dueAt", "completedAt", "createdAt", "updatedAt"',
-  telephonyCalls: 'id, "tenantId", provider, direction, "fromNumber", "toNumber", status, duration, "agentId", "leadId", "opportunityId", "startedAt", "endedAt", "createdAt"',
+  telephonyCalls: 'id, "tenantId", provider, direction, "fromNumber", "toNumber", status, duration, "ringSeconds", "agentId", "leadId", "opportunityId", "startedAt", "endedAt", "createdAt"',
   // Case's FK columns are named relatedLeadId/relatedOpportunityId (not leadId/opportunityId like
   // every other joinable object here) -- aliased on select so the in-memory join code below can
   // treat "case" the same way it treats task/telephonyCall.
@@ -1206,7 +1226,7 @@ function pushGrouped(map: Map<string, any[]>, key: string | null | undefined, ro
 
 // A typed phone filter value is converted to the stored E.164 form (equals) or to digits (contains).
 async function phoneAwareFilters<T extends Array<{ object: string; field: string }>>(user: TenantUser, filters: T): Promise<T> {
-  if (!filters.some((filter) => filter.object === "lead" && filter.field === "phone")) return filters;
+  if (!filters.some((filter) => (filter.object === "lead" || filter.object === "opportunity") && filter.field === "phone")) return filters;
   return normalizePhoneConditionValues(filters, await getTenantPhoneCountry(user.tenantId));
 }
 
@@ -1246,16 +1266,23 @@ function coerceComparable(value: unknown) {
   return null;
 }
 
-function sortContexts(contexts: JoinContext[], orderBy: Required<ReportQueryDefinition>["orderBy"]) {
-  return [...contexts].sort((a, b) => {
-    const aValue = a[orderBy.object]?.[orderBy.field] ?? null;
-    const bValue = b[orderBy.object]?.[orderBy.field] ?? null;
-    const left = coerceComparable(aValue) ?? String(aValue ?? "");
-    const right = coerceComparable(bValue) ?? String(bValue ?? "");
-    if (left === right) return 0;
-    const result = left > right ? 1 : -1;
-    return orderBy.direction === "desc" ? -result : result;
+// For the order of rows: only a written-out date counts as one. Date.parse also reads "Lead 1" as a date,
+// and names were sorted by it.
+const sortValue = (value: unknown) => (typeof value === "string" && !Number.isFinite(Number(value)) && !/^\d{4}-\d{2}-\d{2}/.test(value) ? null : coerceComparable(value));
+
+export function sortContexts(contexts: JoinContext[], orderBy: Required<ReportQueryDefinition>["orderBy"]) {
+  const rows = contexts.map((context) => {
+    const value = context[orderBy.object]?.[orderBy.field];
+    return { context, empty: value === null || value === undefined || value === "", value: sortValue(value), text: String(value ?? "") };
   });
+  // One way of comparing for the whole column: numbers and dates only when every value is one.
+  const asText = rows.some((row) => !row.empty && row.value === null);
+  const compare = (a: (typeof rows)[number], b: (typeof rows)[number]) => {
+    if (a.empty || b.empty) return Number(b.empty) - Number(a.empty);
+    if (asText) return a.text === b.text ? 0 : a.text > b.text ? 1 : -1;
+    return a.value! - b.value!;
+  };
+  return rows.sort((a, b) => (orderBy.direction === "desc" ? -compare(a, b) : compare(a, b))).map((row) => row.context);
 }
 
 function fieldKey(object: ReportObject, field: string) {
