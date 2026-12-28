@@ -213,6 +213,14 @@ async function main() {
       await assert.rejects(() => as(user, () => listCallRecordingsForTenant(user, { leadId: otherLead })), /LEAD_NOT_FOUND/); checks++;
     }
     await assert.rejects(() => as(noLeads, () => getCallRecordingForTenant(noLeads, callId, "PLAY")), /FORBIDDEN/); checks++;
+    // Nobody answered this call: the dialler's recording of the ringing isn't offered or opened.
+    check(recordings[0].hasRecording === false, "recordings: an unanswered call has none to open");
+    await assert.rejects(() => as(other, () => getCallRecordingForTenant(other, callId, "PLAY")), /RECORDING_NOT_AVAILABLE/); checks++;
+    await rows(`update "TelephonyCallLog" set status = 'completed', duration = 42 where id = $1`, [callId]);
+    const answered = await as(other, () => listCallRecordingsForTenant(other, { leadId: otherLead })) as any[];
+    const opened = await as(other, () => getCallRecordingForTenant(other, callId, "PLAY"));
+    check(answered[0].hasRecording === true && opened.recordingUrl === `/api/telephony/call-recordings/${callId}/media?action=PLAY`, "recordings: an answered call opens at the CRM's own address, never the dialler's");
+    await rows(`update "TelephonyCallLog" set status = 'no-answer', duration = 0 where id = $1`, [callId]);
     const desk = await as(rep, () => getCallCenterWorkspaceForTenant(rep)) as any;
     check(desk.myMissedCallsToday.length === 1 && desk.myMissedCallsToday[0].leadClosed === true && desk.myMissedCallsToday[0].leadName === "Other Lead" && !told(desk), "call centre: their own call, named by their opportunity of that lead");
     const closedDesk = await as(noLeads, () => getCallCenterWorkspaceForTenant(noLeads)) as any;

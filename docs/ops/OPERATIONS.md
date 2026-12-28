@@ -195,7 +195,7 @@ It prints one line: how many workspaces it looked at and how many chats it corre
 | **An automation builder left open during the deploy** asks to reload before publishing | Reload |
 | **Imports that failed, or were rejected or cancelled, more than 14 days ago** lose their stored rows within about six hours; their report stays | Nothing |
 
-**Migration 0218 in the same deploy** (ring time of calls, 28 Dec 2026; approved by the owner that day; not committed): one new empty column on `"TelephonyCallLog"`, no row changed. It has to run before the new version starts, as `deploy.sh` does: call updates fail without it. On a rollback the column can stay.
+**Migration 0218 in the same deploy** (ring time of calls, 28 Dec 2026; approved by the owner that day; deployed 28 Dec 2026): one new empty column on `"TelephonyCallLog"`, no row changed. It has to run before the new version starts, as `deploy.sh` does: call updates fail without it. On a rollback the column can stay.
 
 *Correct old calls from the phone system's list* (once, after that release; changes the production database, so only with the owner's yes to the preview). Save the list as CSV with the call IDs as text, copy it to the server, then:
 
@@ -210,6 +210,14 @@ sudo $DC exec -T worker $FIX --workspace "<exact name>" --undo --apply < /dev/nu
 ```
 
 It prints counts and call IDs, never names or phone numbers. Take a backup first, and delete the file from the server afterwards.
+
+**The release after `sha-2a316c8`** (recording player, fewer requests, built 28 Dec 2026; no migration, no new setting; rollback `sha-2a316c8`).
+
+| What changes | What to do |
+|---|---|
+| **Recordings** open in a window from a speaker button, on answered calls only. All sound now comes through the server, up to 50 MB for each call; before, the browser opened the dialler's own link | Right after the deploy, play and download one real recording on the live CRM. If it can't be played, the window says why: note that sentence |
+| **The incoming-call window** shows calls of the last five minutes only; closing it closes it in all tabs | Nothing; old unread calls stay in the notifications |
+| **A change to a setup list** (statuses, fields, types, branding) can take up to a minute to show for other people's newly opened tabs | Nothing |
 
 ### Communications containers
 Deployed separately with `sudo deploy/vps/scripts/deploy-communications.sh <sha> --build` (built on the VPS from the same checkout; `--with-provisioner` includes the provisioner; `--allow-unready crm_ping` before the internal API is on). Running image: `unnatify-comm:sha-f99273c` (22 Dec 2026; previous `sha-f0458a2`). Settings in `deploy/vps/.env.communications` (from `communications.env.example`); secrets in `/opt/unnatify-secrets/comm/` (uid 10010, 0400) switched on by `COMM_*_HOST_FILE` lines in `.env`. Readiness: `readyz() { sudo $DC --profile comm exec -T "$1" node -e "fetch('http://127.0.0.1:8080/readyz').then(r=>r.text()).then(console.log)"; }`. Credential check: `apps/communications/src/ops/credential-check.ts` in the container. Kill switches (T1–T13 in the archived P2/P3 runbook) include `COMM_SES_SEND_MODE=off`, `COMM_TENANT_SEND_ENABLED=false`, `COMM_TENANT_DISPATCH_ENABLED=false`, platform route back to SMTP in the P1-4.7 console, per-workspace routing, the platform emergency stop.

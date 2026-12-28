@@ -34,7 +34,7 @@ function route(pageRows: Array<{ kind: string; id: string; at: string }>) {
     const text = String(sql);
     if (text.includes("union all")) return pageRows;
     if (text.includes('from "Activity"')) return [callActivity];
-    if (text.includes('from "TelephonyCallLog"')) return [{ id: "call-1", activityId: "act-1", direction: "OUTBOUND", fromNumber: "+919000000001", toNumber: "+919876543210", duration: 192, recordingUrl: "vps://x.mp3", agentId: "u-priya", status: "completed" }];
+    if (text.includes('from "TelephonyCallLog"')) return [{ id: "call-1", activityId: "act-1", direction: "OUTBOUND", fromNumber: "+919000000001", toNumber: "+919876543210", duration: 192, recorded: true, agentId: "u-priya", status: "completed" }];
     if (text.includes('from "AuditLog"') && text.includes("'UPDATE'")) return [{ id: "au-1", action: "UPDATE", entityType: "ACTIVITY", entityId: "act-1", before: { outcome: "FOLLOW_UP_NEEDED" }, after: { outcome: "SUCCESS" }, diff: { outcome: { before: "FOLLOW_UP_NEEDED", after: "SUCCESS" } }, metadata: null, userId: "u-ravi", createdAt: "2026-12-03T09:00:00.000Z" }];
     if (text.includes('from "AuditLog"') && text.includes("id = any")) return [{ id: "del-1", action: "DELETE", entityType: "NOTE", entityId: "n9", before: { id: "n9", entityType: "LEAD", entityId: "lead-1", content: "Old note\nsecond line", authorId: "u-priya", createdAt: "2026-12-01T08:00:00.000Z" }, after: null, diff: null, metadata: null, userId: "u-ravi", createdAt: "2026-12-02T10:00:00.000Z" }];
     if (text.includes('from "User"')) return [{ id: "u-priya", name: "Priya Nair", email: "p@x" }, { id: "u-ravi", name: "Ravi K", email: "r@x" }];
@@ -88,9 +88,10 @@ describe("getRecordFeedForUser", () => {
     // One-line summary (23 Dec 2026): direction and talk time, then the result in words.
     expect(item).toMatchObject({ kind: "activity", title: "Outgoing call · 3 min 12 s", outcome: { label: "Successful" }, excerpt: "Asked about hostel fees", addedBy: { text: "Plivo (call)" } });
     const labels = item.details.map((field) => field.label);
-    expect(labels).toEqual(["Notes", "Direction", "From", "To", "Agent", "Duration", "Recording", "Completed", "SLA", "Course", "Added", "Last modified"]);
+    expect(labels).toEqual(["Notes", "Direction", "From", "To", "Agent", "Duration", "Completed", "SLA", "Course", "Added", "Last modified"]);
     expect(item.details.find((field) => field.label === "To")).toMatchObject({ value: "+91-9876543210" });
-    expect(item.details.find((field) => field.label === "Recording")).toMatchObject({ href: "/api/telephony/call-recordings/call-1/media" });
+    // The speaker button on the card; no line in the details, and never the dialler's address.
+    expect(item.recording).toEqual({ callId: "call-1", incoming: false });
     expect(item.details.find((field) => field.label === "Course")).toMatchObject({ value: "MBA" });
     expect(item.details.find((field) => field.label === "Last modified")).toMatchObject({ actor: { text: "Ravi K" }, value: "2026-12-03T09:00:00.000Z" });
     // A call keeps people's edits in its history (here Ravi changed the outcome); the dialler's own
@@ -161,7 +162,7 @@ describe("getRecordFeedForUser", () => {
       const text = String(sql);
       if (text.includes("union all")) return [{ kind: "activity", id: "act-2", at: "2026-12-03T08:40:00.000Z" }, { kind: "activity", id: "act-1", at: "2026-12-03T08:30:00.000Z" }];
       if (text.includes('from "Activity"')) return [callActivity, disposition];
-      if (text.includes('from "TelephonyCallLog"')) return [{ id: "call-1", activityId: "act-1", direction: "OUTBOUND", duration: 91, recordingUrl: null, agentId: "u-priya", status: "no-answer" }];
+      if (text.includes('from "TelephonyCallLog"')) return [{ id: "call-1", activityId: "act-1", direction: "OUTBOUND", duration: 91, recorded: true, agentId: "u-priya", status: "no-answer" }];
       if (text.includes('from "CallDisposition"')) return [{ activityId: "act-2", name: "Call back later", parentName: "Follow up" }];
       return [];
     });

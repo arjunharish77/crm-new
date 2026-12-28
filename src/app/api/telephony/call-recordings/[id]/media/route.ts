@@ -1,5 +1,6 @@
 import { requireCurrentUser } from "@/lib/server/auth";
 import { readCallRecordingMediaForTenant } from "@/lib/server/call-recordings";
+import { serverError } from "@/lib/server/http";
 
 export const runtime = "nodejs";
 
@@ -21,11 +22,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       },
     });
   } catch (error) {
-    if (error instanceof Error && error.message === "UNAUTHORIZED") return new Response("Unauthorized", { status: 401 });
-    if (error instanceof Error && error.message === "FORBIDDEN") return new Response("Forbidden", { status: 403 });
-    if (error instanceof Error && ["CALL_LOG_NOT_FOUND", "RECORDING_NOT_AVAILABLE", "RECORDING_NOT_LOCAL", "RECORDING_EXPIRED"].includes(error.message)) return new Response("Recording unavailable", { status: 404 });
-    if (error instanceof Error && error.message === "RECORDING_TOO_LARGE") return new Response("This recording is too large to play here", { status: 413 });
+    if (error instanceof Error && error.message === "UNAUTHORIZED") return new Response("Your session has ended. Sign in again to listen.", { status: 401 });
+    if (error instanceof Error && error.message === "FORBIDDEN") return new Response("You don't have access to this recording.", { status: 403 });
+    if (error instanceof Error && error.message === "RECORDING_EXPIRED") return new Response("This recording has expired and is no longer kept.", { status: 404 });
+    if (error instanceof Error && ["CALL_LOG_NOT_FOUND", "RECORDING_NOT_AVAILABLE", "RECORDING_NOT_LOCAL"].includes(error.message)) return new Response("There is no recording for this call.", { status: 404 });
+    if (error instanceof Error && error.message === "RECORDING_TOO_LARGE") return new Response("This recording is too large to open here.", { status: 413 });
     if (error instanceof Error && error.message === "RECORDING_FETCH_FAILED") return new Response("The dialler didn't return the recording. Try again in a moment.", { status: 502 });
-    return new Response("Recording unavailable", { status: 500 });
+    return serverError("Failed to open the call recording", error);
   }
 }

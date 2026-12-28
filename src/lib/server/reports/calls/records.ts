@@ -119,7 +119,7 @@ const describers: Record<CallListName, Describer> = {
         const detail = byId.get(row.id);
         const outcomes: Array<string | null> = detail?.outcomes ?? [];
         return {
-          id: row.id, ...leadHref(ctx, row), ...(detail?.recorded ? { recording: row.id } : {}),
+          id: row.id, ...leadHref(ctx, row), ...(detail?.recorded && row.connected ? { recording: row.id } : {}),
           cells: {
             at: row.at, person: person(ctx, row), lead: leadName(ctx, row), number: number(ctx, row), direction: row.incoming ? "Received" : "Made",
             result: CALL_RESULT_LABELS[callResult({ status: row.status, duration: row.seconds })], seconds: row.connected ? row.seconds : null, ...(rang ? { ring: detail?.ring ?? null } : {}),

@@ -46,4 +46,4 @@ You only see calls of leads that you may open.
 
 ### Can I listen to the call?
 
-Only if **Keep call audio** is on in the bot's **Basics**. Then open the student's page and its **Communications** tab. The transcript and summary are always kept.
+Only if **Keep call audio** is on in the bot's **Basics**. Then open the student's page and its **Communications** tab, and press the speaker next to the call. The transcript and summary are always kept.

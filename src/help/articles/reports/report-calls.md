@@ -25,7 +25,7 @@ On most of them you can narrow the calls down with **Direction** (made or receiv
 
 ### Call log
 
-**Which calls were there exactly?** One row for each call, with the lead, the result, its length and the disposition. **Ring time** shows too, when your phone system tells the CRM how long the phone rang. Choose a **Person** and one day to check a single day.
+**Which calls were there exactly?** One row for each call, with the lead, the result, its length and the disposition. **Ring time** shows too, when your phone system tells the CRM how long the phone rang. Choose a **Person** and one day to check a single day. Press the speaker at the end of a row to [listen to that call](calls/make-a-call).
 
 ### Best times to call
 

@@ -37,6 +37,8 @@ The owner's brief, in short (23 and 24 Dec 2026): compact, little scrolling, not
 | Nothing to show | `EmptyState` | `src/components/common/empty-state.tsx` | One sentence and at most one action (the add button). `kind="no-match"` when filters found nothing. `variant="inline"` inside a section or table. |
 | Loading | `TableSkeleton`, `PageSkeleton`; `FormSkeleton` | `src/components/common/skeletons.tsx`; `src/components/communications/shared/form-skeleton.tsx` | A placeholder of the final size, so nothing moves when the data arrives (section 8). |
 | A state or status | `StatusBadge` | `src/components/common/status-badge.tsx` | Tinted, sentence case. Green means done or healthy, never "the request was accepted". |
+| A call's recording | `RecordingButton` | `src/components/telephony/recording-button.tsx` | The speaker on an answered call, everywhere; it opens the player window. No other way to play or download one, no link to the file, no line for it in the details. |
+| A button on a line of the Activity tab | `action` of `FeedRow` | `src/components/record-feed/feed-row.tsx` | Left of the time, beside the line's own button, never inside it. Icons only. |
 | A figure tile | `StatCard` | `src/components/dashboard/stat-card.tsx` | Compact; four to a row. |
 | Export | `QueueExportButton` | `src/components/exports/queue-export-button.tsx` | Always opens the same box (selected rows when some are ticked, this page, or everything matching; then "Start export"). No second way to export. |
 | A question before a risky action | `confirm` from the dialogs context | `src/components/common/dialogs-context.ts`, `dialogs-provider.tsx` | The app's own question, never the browser's. Needs `DialogsProvider` above it: a window mounted outside the dashboard layout must bring its own. |
@@ -119,6 +121,7 @@ All settings pages follow one layout, so a person who has learned one has learne
 - A keyboard shortcut of a page does nothing while a window, menu or pick list is open (`isBehindWindow` in `src/lib/keyboard-shortcuts.tsx`, 27 Dec 2026). Register shortcuts through that file, never with an own key listener.
 - A keyboard shortcut that opens something loaded late (search) must keep what is typed while the code arrives (`src/components/layout/search-opening.tsx`).
 - A request that every page makes must be worth it. Answers that do not change during a visit are kept per person and dropped on sign-out and impersonation (see `src/lib/session-cache-registry.ts`); never keep one person's answer for another.
+- Lists that rarely change (statuses, fields, types, branding, display settings) are read with `sharedGet` (`src/lib/shared-lists.ts`): this person's tabs share the answer for one minute, and any change sent from the browser drops it. Never for records, and never for what a person may do: every tab asks for that itself (28 Dec 2026).
 - A saved personal choice (row height, theme, open groups) is read before the first paint, not after it.
 
 ## 9. Phone, dark mode and access for everyone

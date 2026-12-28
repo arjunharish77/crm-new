@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useAuth } from "@/providers/auth-provider";
-import { apiFetch } from "@/lib/api";
+import { sharedGet } from "@/lib/shared-lists";
 import { isPartnerUser } from "@/lib/navigation-access";
 import { saveDisplaySettings } from "@/lib/date-format";
 import { savePersonalizationCache } from "@/lib/personalization-cache";
@@ -21,8 +21,8 @@ export function GeneralSettingsProvider({ children }: { children: React.ReactNod
         // The workspace's general settings are the base; only the time zone can be overridden
         // per person. Amounts always use the workspace currency.
         Promise.all([
-            readsWorkspaceSettings ? apiFetch("/settings/general").catch(() => null) : null,
-            apiFetch("/settings/personalization").catch(() => null),
+            readsWorkspaceSettings ? sharedGet<any>("/settings/general").catch(() => null) : null,
+            sharedGet<any>("/settings/personalization").catch(() => null),
         ]).then(([tenantSettings, personalization]) => {
             if (!mounted) return;
             savePersonalizationCache(personalization);

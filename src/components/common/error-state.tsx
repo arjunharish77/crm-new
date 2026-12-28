@@ -38,7 +38,7 @@ export function ErrorState({ title, description, onRetry, action, kind = "error"
                 className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-status-danger bg-status-danger/40 px-3 py-2 text-sm", kind !== "error" && "border-border bg-muted", className)}
             >
                 <Icon className={cn("size-4 shrink-0", kind === "error" ? "text-status-danger-foreground" : "text-muted-foreground")} aria-hidden />
-                <span className="min-w-0 flex-1">
+                <span className="min-w-0 grow shrink basis-40 break-words">
                     <span className="font-medium">{title ?? preset.title}.</span> {description ?? preset.description}
                 </span>
                 {onRetry && <Button size="sm" variant="outline" onClick={onRetry}><RefreshCw className="size-4" />Try again</Button>}

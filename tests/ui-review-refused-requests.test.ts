@@ -29,6 +29,6 @@ describe("no requests the role can't make", () => {
   it("general settings are read only inside a workspace, and not by partners", () => {
     const source = readFileSync("src/providers/general-settings-provider.tsx", "utf8");
     expect(source).toContain("const readsWorkspaceSettings = hasWorkspace && !isPartnerUser(");
-    expect(source).toContain('readsWorkspaceSettings ? apiFetch("/settings/general")');
+    expect(source).toContain('readsWorkspaceSettings ? sharedGet<any>("/settings/general")');
   });
 });

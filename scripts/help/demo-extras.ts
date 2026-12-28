@@ -8,6 +8,7 @@ import { createAnnotationForTenant } from "../../src/lib/server/report-annotatio
 import { createReportScheduleForTenant } from "../../src/lib/server/report-schedules";
 import { refreshTarget } from "../../src/lib/server/targets/refresh";
 import { createTarget, setNumbers } from "../../src/lib/server/targets/store";
+import { writePrivateFile } from "../../src/lib/storage/file-storage";
 import { createVoiceBot } from "../../src/lib/server/voice-bots";
 import type { McpCaller } from "../../src/lib/server/mcp/access";
 import { runTool } from "../../src/lib/server/mcp/run-tool";
@@ -30,7 +31,7 @@ type Student = { id: string; name: string; phone: string; ownerId: string };
 /** What the usual demo leaves out, because on a real server it could reach somebody: nothing here can. */
 export async function addHelpExtras(people: DemoPeople) {
     const steps: Array<[string, () => Promise<void>]> = [
-        ["modules", modules], ["API access", apiAccess], ["branding", branding], ["whatsapp", () => whatsApp(people)], ["calling", () => calling(people)],
+        ["modules", modules], ["API access", apiAccess], ["branding", branding], ["whatsapp", () => whatsApp(people)], ["calling", () => calling(people)], ["recordings", addRecordings],
         ["voice bot", () => voiceBot(people)], ["AI apps", () => aiApps(people)], ["reports", () => reports(people)],
         ["work and records", () => workAndRecords(people)], ["points", () => pointsWaiting(people)],
         ["targets", () => addTargets(people)], ["adverts", adverts], ["blocked numbers", blockedNumbers],
@@ -172,6 +173,26 @@ async function calling(people: DemoPeople) {
         await sql(`delete from "AgentAvailability" where "tenantId" = $1 and "userId" = $2`, [tenantId, userId]);
         await sql(`insert into "AgentAvailability" (id, "tenantId", "userId", status, "dailyCallCap", "lastStatusChangeAt") values ($1, $2, $3, $4, 80, now())`, [randomUUID(), tenantId, userId, status]);
     }
+}
+
+/** A silent recording on every answered call of one to five minutes. The files go where FILE_STORAGE_ROOT points. */
+export async function addRecordings() {
+    const calls = await sql<{ id: string; duration: number }>(`select id, duration from "TelephonyCallLog" where "tenantId" = $1 and status = 'completed' and duration between 60 and 300`, [tenantId]);
+    if (!calls.length) throw new Error("No answered call of one to five minutes.");
+    for (const call of calls) {
+        const key = `telephony/${tenantId}/${call.id}.mp3`;
+        await writePrivateFile(key, silence(call.duration));
+        await sql(`update "TelephonyCallLog" set "recordingUrl" = $2 where id = $1`, [call.id, `vps://${key}`]);
+    }
+}
+
+// Browsers go by what is in the file (WAV, one byte per sample), not by its name.
+function silence(seconds: number) {
+    const rate = 8000, size = rate * seconds, file = Buffer.alloc(44 + size, 128);
+    file.write("RIFF", 0); file.writeUInt32LE(36 + size, 4); file.write("WAVEfmt ", 8); file.writeUInt32LE(16, 16);
+    file.writeUInt16LE(1, 20); file.writeUInt16LE(1, 22); file.writeUInt32LE(rate, 24); file.writeUInt32LE(rate, 28);
+    file.writeUInt16LE(1, 32); file.writeUInt16LE(8, 34); file.write("data", 36); file.writeUInt32LE(size, 40);
+    return file;
 }
 
 async function voiceBot(people: DemoPeople) {

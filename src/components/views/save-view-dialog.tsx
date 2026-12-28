@@ -32,6 +32,7 @@ import { usedByLines, type UsedBy } from "@/lib/used-by";
 import { FilterConfig } from "@/types/filters";
 import { SmartViewCountChip, SmartViewModule, SmartViewScope, SmartViewSort, SmartViewTab } from "@/types/smart-views";
 import { apiFetch } from "@/lib/api";
+import { sharedGet } from "@/lib/shared-lists";
 import { fetchCached } from "@/lib/views-metadata-cache";
 import { toast } from "sonner";
 
@@ -262,8 +263,8 @@ export function SaveViewDialog({
             fetchCached("activity-types", () => apiFetch<any[]>("/activity-types")).catch(() => []),
             needsPartners ? fetchCached("partners", () => apiFetch<any[]>("/partners")).catch(() => []) : [],
             needsReports ? fetchCached("reports/custom", () => apiFetch<any[]>("/reports/custom")).catch(() => []) : [],
-            fetchCached("custom-fields:LEAD", () => apiFetch<any[]>("/custom-fields?objectType=LEAD")).catch(() => []),
-            fetchCached("custom-fields:OPPORTUNITY", () => apiFetch<any[]>("/custom-fields?objectType=OPPORTUNITY")).catch(() => []),
+            fetchCached("custom-fields:LEAD", () => sharedGet<any[]>("/custom-fields?objectType=LEAD")).catch(() => []),
+            fetchCached("custom-fields:OPPORTUNITY", () => sharedGet<any[]>("/custom-fields?objectType=OPPORTUNITY")).catch(() => []),
             needsCases ? fetchCached("case-options", () => apiFetch<CaseViewOptions>("/cases/options")).catch(() => null) : null,
         ]).then(([opportunityTypeData, activityTypeData, partnerData, reportData, leadCustomFields, opportunityCustomFields, caseOptions]) => {
             const opportunityTypes = Array.isArray(opportunityTypeData) ? opportunityTypeData : [];

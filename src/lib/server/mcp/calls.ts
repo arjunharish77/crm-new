@@ -6,6 +6,7 @@ import { listCallDispositionsForTenant } from "@/lib/server/dispositions";
 import type { McpCaller } from "@/lib/server/mcp/access";
 import { canOpenRecord, proveRecord, type RecordType } from "@/lib/server/mcp/messages";
 import { isFieldHidden } from "@/lib/server/record-privacy";
+import { isConnectedCall } from "@/lib/server/reports/calls/definitions";
 
 // Phone calls for AI apps: when, how long, who called and what was logged about it. The recording, its link,
 // its transcript and the provider's own data are never read here.
@@ -69,7 +70,7 @@ export async function readCall(user: User, id: string) {
   const agentId = extra?.agentId ?? null;
   const [names, outcomes] = await Promise.all([namesOf(user, [agentId]), outcomesByCall(user, { callLogId: call.id })]);
   return {
-    call: { id: call.id, direction: call.direction, status: call.status, duration: call.duration, ringSeconds: call.ringSeconds ?? null, startedAt: call.startedAt, endedAt: call.endedAt, agentId, agent: agentId ? names.get(agentId) ?? null : null, recorded: !!extra?.recorded, outcomes: outcomes.get(call.id) ?? [] } satisfies Call,
+    call: { id: call.id, direction: call.direction, status: call.status, duration: call.duration, ringSeconds: call.ringSeconds ?? null, startedAt: call.startedAt, endedAt: call.endedAt, agentId, agent: agentId ? names.get(agentId) ?? null : null, recorded: !!extra?.recorded && isConnectedCall(call), outcomes: outcomes.get(call.id) ?? [] } satisfies Call,
     from: call.fromNumber, to: call.toNumber, leadId: lead ? call.leadId : null, opportunityId: opportunity ? call.opportunityId : null,
   };
 }

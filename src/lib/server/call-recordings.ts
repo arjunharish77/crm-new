@@ -4,6 +4,7 @@ import { query, queryOne, execute, queryAsSystem, executeAsSystem } from "@/lib/
 import { createAuditLog } from "@/lib/server/crm";
 import { canOpenLinked } from "@/lib/server/open-links";
 import { reportsTo } from "@/lib/server/reporting-line";
+import { isConnectedCall } from "@/lib/server/reports/calls/definitions";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { readPrivateFile, deletePrivateFile } from "@/lib/storage/file-storage";
 
@@ -60,7 +61,7 @@ export async function listCallRecordingsForTenant(
   );
 
   const now = Date.now();
-  return rows.map((row) => ({
+  return rows.map((row) => ({ ...row, hasRecording: row.hasRecording && isConnectedCall(row) })).map((row) => ({
     ...row,
     isExpired: row.hasRecording && row.recordingExpiresAt ? new Date(row.recordingExpiresAt).getTime() <= now : false,
   }));
@@ -71,12 +72,13 @@ export async function listCallRecordingsForTenant(
 // Lead/Opportunity (canOpenLinked) -- deliberately broader than an admin-only gate, since reps need to
 // review their own calls, but never a blanket "any authenticated user in the tenant" the way
 // the pre-existing Telephony settings route exposed the webhook secret before this session's
-// earlier fix.
+// earlier fix. Only an answered call (some talk time, the reports' "Connected") has a recording to open:
+// diallers also send one for the ringing of a call nobody picked up (owner, 28 Dec 2026).
 async function authorizeCallRecording(user: TenantUser, callLogId: string, action: "PLAY" | "DOWNLOAD") {
   await assertTenantModule(user, "TELEPHONY");
   const tenantId = requireTenantId(user);
   const call = await queryOne<any>(
-    `select id, "recordingUrl", "recordingExpiresAt", "agentId", "leadId", "opportunityId"
+    `select id, status, duration, "recordingUrl", "recordingExpiresAt", "agentId", "leadId", "opportunityId"
      from "TelephonyCallLog" where "tenantId" = $1 and id = $2 limit 1`,
     [tenantId, callLogId],
   );
@@ -88,7 +90,7 @@ async function authorizeCallRecording(user: TenantUser, callLogId: string, actio
   if (!allowed && call.opportunityId) allowed = await canOpenLinked(user, "OPPORTUNITY", call.opportunityId);
   if (!allowed) throw new Error("FORBIDDEN");
 
-  if (!call.recordingUrl) throw new Error("RECORDING_NOT_AVAILABLE");
+  if (!call.recordingUrl || !isConnectedCall(call)) throw new Error("RECORDING_NOT_AVAILABLE");
   if (call.recordingExpiresAt && new Date(call.recordingExpiresAt).getTime() <= Date.now()) throw new Error("RECORDING_EXPIRED");
 
   await createAuditLog(user, action, "TELEPHONY_RECORDING", callLogId, null, { action }, null).catch(() => undefined);
@@ -96,14 +98,11 @@ async function authorizeCallRecording(user: TenantUser, callLogId: string, actio
   return { recordingUrl: call.recordingUrl as string };
 }
 
+// The address is always the CRM's own: the dialler's link never reaches the browser (owner, 28 Dec 2026).
 export async function getCallRecordingForTenant(user: TenantUser, callLogId: string, action: "PLAY" | "DOWNLOAD") {
   await assertTenantModule(user, "TELEPHONY");
-  const call = await authorizeCallRecording(user, callLogId, action);
-  return {
-    recordingUrl: call.recordingUrl.startsWith("vps://")
-      ? `/api/telephony/call-recordings/${encodeURIComponent(callLogId)}/media?action=${action}`
-      : call.recordingUrl,
-  };
+  await authorizeCallRecording(user, callLogId, action);
+  return { recordingUrl: `/api/telephony/call-recordings/${encodeURIComponent(callLogId)}/media?action=${action}` };
 }
 
 export async function readCallRecordingForTenant(user: TenantUser, callLogId: string, action: "PLAY" | "DOWNLOAD") {

@@ -15,6 +15,7 @@ import { CANT_OPEN_LEAD, CANT_OPEN_OPPORTUNITY, fieldValue, groupChangeEntries, 
 import { listMessageEvents } from "@/lib/server/comm-timeline";
 import { loadTimelineMessages, timelineEntry } from "@/lib/server/whatsapp/timeline";
 import { recordRealtimeRef } from "@/lib/server/realtime-record-refs";
+import { isConnectedCall } from "@/lib/server/reports/calls/definitions";
 import { entryPointLabel, latestActivityWord, timelineReason } from "@/lib/communication-timeline/events";
 import { callStatusLabel, callSummary, formatCallDuration } from "@/components/records/call-words";
 import type { FeedNoteItem, RecordFeedPage } from "@/components/records/feed-note";
@@ -179,7 +180,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
         order by "createdAt" desc, id desc`,
       [tenantId, activityIds, noteIds],
     ),
-    query<any>(`select id, "activityId"::text as "activityId", direction, "fromNumber", "toNumber", duration, "ringSeconds", "recordingUrl", "agentId", status from "TelephonyCallLog" where "tenantId" = $1 and "activityId"::text = any($2::text[])`, [tenantId, activityIds]),
+    query<any>(`select id, "activityId"::text as "activityId", direction, "fromNumber", "toNumber", duration, "ringSeconds", ("recordingUrl" is not null and ("recordingExpiresAt" is null or "recordingExpiresAt" > now())) as recorded, "agentId", status from "TelephonyCallLog" where "tenantId" = $1 and "activityId"::text = any($2::text[])`, [tenantId, activityIds]),
     query<any>(`select id, "activityId", channel, recipient, subject, body, status, dispatcher, "deliveryState", "senderIdentityId", "entryPoint", error, "acceptedAt", "snapshotId", ${heldMessageColumn(user as any, '"CommunicationOutbox"')}
       from "CommunicationOutbox" where "tenantId" = $1 and "activityId" = any($2::text[])`, [tenantId, activityIds]),
     loadCustomFieldValues(tenantId, "ACTIVITY", activityIds),
@@ -322,6 +323,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
           hasContent: !!comm.snapshotId,
         },
       } : {}),
+      ...(call?.recorded && isConnectedCall(call) ? { recording: { callId: String(call.id), incoming: String(call.direction ?? "").toUpperCase() === "INBOUND" } } : {}),
       details: [
         ...field("Notes", "LONG_TEXT", notes),
         ...(comm ? commMessageFields(comm, activity, leadClosed) : message ? [
@@ -337,7 +339,6 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
           ...field("Agent", "TEXT", agent),
           ...field("Duration", "DURATION", call.duration ?? null),
           ...field("Ring time", "DURATION", call.ringSeconds ?? null),
-          ...(call.recordingUrl ? [{ label: "Recording", type: "TEXT" as const, value: "Play recording", href: `/api/telephony/call-recordings/${encodeURIComponent(call.id)}/media` }] : []),
         ] : []),
         ...field("Due", "DATETIME", iso(activity.dueAt)),
         ...field("Completed", "DATETIME", iso(activity.completedAt)),

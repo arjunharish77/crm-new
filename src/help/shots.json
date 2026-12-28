@@ -69,6 +69,16 @@
   "height": 1356,
   "version": "798fe19d"
  },
+ "calls-recording": {
+  "width": 944,
+  "height": 464,
+  "version": "cdf9fb11"
+ },
+ "calls-recording-button": {
+  "width": 1424,
+  "height": 210,
+  "version": "f6ead5b1"
+ },
  "calls-script": {
   "width": 580,
   "height": 1328,

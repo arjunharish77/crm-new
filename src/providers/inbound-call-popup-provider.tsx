@@ -10,7 +10,7 @@ import { useAuth } from "./auth-provider";
 import { useActiveCall } from "./active-call-provider";
 import { popupOutcomeLead } from "@/lib/telephony-call-status";
 import { nextPollDelayMs } from "@/lib/active-call";
-import { readPopupOptions, shouldAutoDismiss, type InboundPopupOptions } from "@/lib/telephony-popup";
+import { isCallToPopUp, readPopupOptions, shouldAutoDismiss, type InboundPopupOptions } from "@/lib/telephony-popup";
 import { useLeadStatuses } from "@/hooks/use-lead-statuses";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -69,7 +69,7 @@ export function InboundCallPopupActions({ popup, onDismiss, onLogOutcome }: { po
 // (NotificationProvider); the default toast is suppressed for this notification type there so
 // this is the only UI reaction to an inbound call landing.
 export function InboundCallPopupProvider({ children }: { children: React.ReactNode }) {
-    const { notifications } = useNotifications();
+    const { notifications, markAsRead } = useNotifications();
     const { user } = useAuth();
     const { openOutcome } = useActiveCall();
     const seenIds = useRef(new Set<string>());
@@ -87,7 +87,7 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
 
     useEffect(() => {
         const fresh = notifications.filter(
-            (item) => item.data?.type === "INBOUND_CALL" && item.id && !seenIds.current.has(item.id),
+            (item) => isCallToPopUp(item) && item.id && !seenIds.current.has(item.id),
         );
         if (!fresh.length) return;
         for (const item of fresh) seenIds.current.add(item.id!);
@@ -97,9 +97,17 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
         ]);
     }, [notifications]);
 
+    // Closed or read anywhere (this tab, another tab, the bell): gone here too.
+    useEffect(() => {
+        const read = new Set(notifications.filter((item) => item.read).map((item) => item.id));
+        setQueue((current) => (current.some((item) => read.has(item.id)) ? current.filter((item) => !read.has(item.id)) : current));
+    }, [notifications]);
+
     const active = queue[0] ?? null;
 
+    // Marked as read, so no other tab, and no page opened later, shows the same call again.
     const dismiss = () => {
+        if (active) markAsRead(active.id);
         setQueue((current) => current.slice(1));
     };
 

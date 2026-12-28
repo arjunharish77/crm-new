@@ -318,7 +318,7 @@ Accepted, not changed:
 
 ## Version 3 (28 Dec 2026)
 
-Approved by the owner on 28 Dec 2026: "yes, build the four read-only additions and also Automations and journeys, Morning brief, Import help". Status: locally tested, reviewed (two independent reviews, findings fixed; complete CI run on 28 Dec 2026); not committed, not deployed. No migration. 101 tools in 25 groups and 15 guided prompts.
+Approved by the owner on 28 Dec 2026: "yes, build the four read-only additions and also Automations and journeys, Morning brief, Import help". Status: locally tested, reviewed (two independent reviews, findings fixed; complete CI run on 28 Dec 2026); deployed 28 Dec 2026 (`sha-2a316c8`). No migration. 101 tools in 25 groups and 15 guided prompts.
 
 | # | Addition | Tools | How it stays safe |
 |---|---|---|---|

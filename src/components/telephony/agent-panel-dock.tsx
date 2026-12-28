@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Headset, Minus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
-import { apiFetch } from "@/lib/api";
+import { sharedGet } from "@/lib/shared-lists";
 import { useAuth } from "@/providers/auth-provider";
 
 type PanelView = { enabled: false } | { enabled: true; title: string; width: number; height: number; frameUrl: string };
@@ -21,7 +21,7 @@ export function AgentPanelDock() {
     useEffect(() => {
         if (!signedIn || !telephonyOn) { setView(null); return; }
         let cancelled = false;
-        apiFetch<PanelView>("/integrations/telephony/agent-panel")
+        sharedGet<PanelView>("/integrations/telephony/agent-panel")
             .then((next) => { if (!cancelled) setView(next); })
             .catch(() => { if (!cancelled) setView(null); });
         return () => { cancelled = true; };

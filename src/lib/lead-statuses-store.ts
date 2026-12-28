@@ -1,4 +1,4 @@
-import { apiFetch } from "@/lib/api";
+import { sharedGet } from "@/lib/shared-lists";
 import { registerSessionCache, sessionCacheScope } from "@/lib/session-cache-registry";
 import type { StatusTone } from "@/lib/display/status";
 
@@ -68,7 +68,7 @@ export function loadLeadStatuses(force = false): Promise<void> {
         }
         return Promise.resolve();
     }
-    const promise = apiFetch<LeadStatus[]>("/lead-statuses")
+    const promise = sharedGet<LeadStatus[]>("/lead-statuses", { fresh: force })
         .then((rows) => {
             if (sessionCacheScope() !== scope) return;
             snapshot = { scope, statuses: Array.isArray(rows) && rows.length ? rows : LEAD_STATUS_FALLBACK, loaded: true, error: false };

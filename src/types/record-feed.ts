@@ -54,6 +54,8 @@ export type FeedItem = {
   sortAt?: string;
   message?: FeedMessage;
   whatsapp?: FeedWhatsApp;
+  // An answered call whose recording can be played: the speaker button on its card.
+  recording?: { callId: string; incoming: boolean };
   icon: string | null;
   color: string | null;
   title: string;

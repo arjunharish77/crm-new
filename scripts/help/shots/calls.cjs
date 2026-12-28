@@ -8,6 +8,16 @@ const openMyLead = async (page) => {
   await page.waitForURL(/\/dashboard\/leads\/.+/);
   await page.getByRole('button', { name: 'Call', exact: true }).first().waitFor();
 };
+// A lead with a recorded call among its latest activities.
+const recordedLead = async (find) => {
+  const leads = await find.get('/api/leads?limit=100');
+  for (const { id } of leads.data ?? leads.items ?? leads) {
+    const feed = await find.get(`/api/records/lead/${id}/feed?kind=all`);
+    if (feed.items.slice(0, 4).some((item) => item.recording)) return `/dashboard/leads/${id}`;
+  }
+  throw new Error('No lead with a recorded call: run addRecordings (demo-extras.ts).');
+};
+const speaker = (page) => page.getByRole('button', { name: 'Play recording' }).first();
 
 module.exports = [
   { id: 'calls-center', as: 'counsellor', path: '/dashboard/call-center', ready: (page) => page.getByRole('heading', { name: 'My campaigns' }) },
@@ -25,6 +35,19 @@ module.exports = [
     clip: (page) => page.locator('main aside section').first(), mark: (page) => [page.getByRole('button', { name: 'Call', exact: true })],
   },
   { id: 'calls-script', as: 'counsellor', path: '/dashboard/leads', size: [1280, 1500], steps: openMyLead, clip: script },
+  {
+    id: 'calls-recording-button', as: 'admin', path: recordedLead, ready: speaker,
+    clip: (page) => speaker(page).locator('xpath=ancestor::li[1]'), mark: (page) => [speaker(page)],
+  },
+  {
+    id: 'calls-recording', as: 'admin', path: recordedLead, ready: speaker,
+    steps: async (page) => {
+      await speaker(page).click();
+      const box = page.getByRole('dialog', { name: 'Call recording' });
+      await box.getByRole('button', { name: 'Pause', exact: true }).click();
+      await box.getByRole('slider').fill('40');
+    }, clip: dialog,
+  },
   {
     id: 'calls-confirm', as: 'counsellor', path: '/dashboard/leads',
     steps: async (page) => { await openMyLead(page); await page.getByRole('button', { name: 'Call', exact: true }).first().click(); await page.getByText('Do you want to initiate a call').waitFor(); },

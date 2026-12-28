@@ -113,12 +113,12 @@ Module keys (entitlements per workspace, set by the platform admin): CORE, LEADS
 | AI assistant, scoring, ML service | [ai-ml.md](modules/ai-ml.md) | AI assistant deployed; model scoring off |
 | MCP server: AI apps (Claude, ChatGPT) and automated agents | [mcp.md](modules/mcp.md) | version 1 deployed 27 Dec 2026 (`sha-9b80988`), version 2 the same day (`sha-fa03a99`); off for a workspace until switched on, on for the demo workspace |
 | Rewards (gamification, payouts, commission) | [rewards.md](modules/rewards.md) | deployed |
-| Help centre (public pages at `/help`) | [help-centre.md](modules/help-centre.md) | committed 27 Dec 2026 (`964fea9`), CI green; not deployed (waits for the owner) |
+| Help centre (public pages at `/help`) | [help-centre.md](modules/help-centre.md) | deployed 28 Dec 2026 (`sha-2a316c8`) |
 
 ## Status overview
 
-- **Production:** CRM `sha-fa03a99` (health output 27 Dec 2026 04:07 IST, rollback `sha-9b80988`: steps in the LEDGER entry; not yet production accepted), Communications `sha-f99273c` (rollback `sha-f0458a2`), voice-bot rebuilt from `dfa57c8`, migrations through 0214: LEDGER, 27 Dec 2026.
-- **Working tree:** `964fea9` (help centre, its Super Admin switch, the fixes found while writing it, migration 0215) is committed with CI green and not deployed. After it, not committed: targets, the last-activity filter, journeys, blocked numbers, the API reference, stage rules, application import and faults, with migrations 0216 and 0217 (27 Dec 2026, last LEDGER entry; what people will notice: [OPERATIONS §2.2](../ops/OPERATIONS.md#22-steps-for-one-release)).
+- **Production:** CRM `sha-2a316c8` (health output 28 Dec 2026 21:08 IST, migrations 0215 to 0218, rollback `sha-fa03a99`; not yet production accepted); before it `sha-fa03a99` (27 Dec 2026 04:07 IST, rollback `sha-9b80988`: steps in the LEDGER entry; not yet production accepted), Communications `sha-f99273c` (rollback `sha-f0458a2`), voice-bot rebuilt from `dfa57c8`, migrations through 0214: LEDGER, 27 Dec 2026.
+- **Working tree:** everything up to `2a316c8` (help centre, targets, stage rules, finish and safety batch, MCP version 3, ring time of calls) is deployed since 28 Dec 2026. Not committed: notes only.
 - **Program phases** (from the product readiness audit, 3 Dec 2026): A stop-ship — **done and deployed** (13 Dec); B operate safely — backups and restricted login done, the rest on hold; C first segment — partly done through Communications and branding; D usability, E admissions suite, F scale and foundations, G SMB and delighters — planned. After launch: Razorpay billing, the ML fix, the voice bot. Details: [BACKLOG.md](BACKLOG.md).
 - **Communications:** P0 exit recorded 15 Dec; P1 deployed and integration tested, Phase J canary ended early (16 Dec) by owner decision; P2/P3 live for Unnati Vidya; WhatsApp (P4/P5) through Meta deployed 25 Dec, the second part 27 Dec; P6 planned.
 

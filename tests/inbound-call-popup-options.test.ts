@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { InboundCallPopupActions } from "@/providers/inbound-call-popup-provider";
-import { readPopupOptions, shouldAutoDismiss } from "@/lib/telephony-popup";
+import { isCallToPopUp, readPopupOptions, shouldAutoDismiss } from "@/lib/telephony-popup";
 
 // The repo has no DOM test environment, so the header buttons are rendered to static markup.
 const html = (popup: Record<string, unknown>) =>
@@ -34,5 +34,16 @@ describe("inbound call popup options", () => {
     expect(shouldAutoDismiss({ hideClose: true }, { terminal: false })).toBe(false);
     expect(shouldAutoDismiss({ hideClose: true }, null)).toBe(false);
     expect(shouldAutoDismiss({ hideClose: false }, { terminal: true })).toBe(false);
+  });
+
+  it("pops up only for an unread call of the last five minutes", () => {
+    const now = Date.parse("2026-12-28T10:00:00Z");
+    const call = (timestamp: string, more = {}) => isCallToPopUp({ data: { type: "INBOUND_CALL" }, timestamp, ...more }, now);
+    expect(call("2026-12-28T09:59:40Z")).toBe(true);
+    expect(call("2026-12-28T09:55:00Z")).toBe(true);
+    expect(call("2026-12-28T09:54:59Z")).toBe(false);
+    expect(call("2026-12-26T09:00:00Z")).toBe(false);
+    expect(call("2026-12-28T09:59:40Z", { read: true })).toBe(false);
+    expect(isCallToPopUp({ data: { type: "TASK_DUE" }, timestamp: "2026-12-28T09:59:40Z" }, now)).toBe(false);
   });
 });

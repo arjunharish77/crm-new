@@ -1,7 +1,7 @@
 
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useAuth } from './auth-provider';
 import { toast } from "sonner";
 import { isChatNotification, isChatOnScreen, openChatFromNotification } from "@/lib/whatsapp/open-chat";
@@ -42,6 +42,11 @@ function patchRead(ids: string[], read: boolean) {
 }
 
 const NotificationContext = createContext<NotificationContextType | undefined>(undefined);
+
+// Reading a notification in one tab marks it as read in this person's other tabs too (and closes the
+// incoming-call popup there). Only ids are sent; a tab ignores the ones it doesn't have.
+const READ_CHANNEL = "crm-notifications-read";
+type ReadMessage = { ids: string[]; read: boolean };
 
 const API_URL = '/api';
 const SLOW_FIRST_CONNECT_MS = 3000;
@@ -133,10 +138,23 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         };
     }, [isAuthenticated]);
 
+    const otherTabs = useRef<BroadcastChannel | null>(null);
+    useEffect(() => {
+        if (typeof BroadcastChannel === "undefined") return;
+        const channel = new BroadcastChannel(READ_CHANNEL);
+        otherTabs.current = channel;
+        channel.onmessage = ({ data }: MessageEvent<ReadMessage>) => {
+            const ids = new Set(Array.isArray(data?.ids) ? data.ids : []);
+            setNotifications((prev) => (prev.some((item) => item.id && ids.has(item.id)) ? prev.map((item) => (item.id && ids.has(item.id) ? { ...item, read: data.read } : item)) : prev));
+        };
+        return () => { otherTabs.current = null; channel.close(); };
+    }, []);
+
     const unreadIds = () => notifications.filter((item) => !item.read && item.id).map((item) => item.id as string);
     const setRead = (ids: string[], read: boolean) => {
         const target = new Set(ids);
         setNotifications((prev) => prev.map((item) => (item.id && target.has(item.id) ? { ...item, read } : item)));
+        otherTabs.current?.postMessage({ ids, read } satisfies ReadMessage);
     };
 
     // "Mark all as read", with Undo (§11.6 D: a reversible change is done, then undoable).
@@ -163,6 +181,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     // Kept for existing callers: marks everything read and empties the list.
     const clearNotifications = () => {
         const ids = unreadIds();
+        setRead(ids, true);
         setNotifications([]);
         if (ids.length) patchRead(ids, true).catch(() => undefined);
     };

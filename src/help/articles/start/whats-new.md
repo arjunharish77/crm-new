@@ -10,6 +10,15 @@ You may not see everything here. Some parts are only for admins, and some depend
 
 ## Latest update
 
+### For everyone
+
+- **Listen to a call without leaving the page.** Press the speaker next to an answered call: on the lead, on the opportunity and in the call reports. You can pause, jump to a moment, listen faster and download. See [Call a student from the CRM](calls/make-a-call).
+- **Recordings only for answered calls.** A call nobody picked up has no recording to open any more.
+- **The incoming-call window shows new calls only.** Close it once, and it closes in all your tabs.
+- **Open many leads at once.** Pages in new tabs ask the CRM for less, so you reach the limit on requests much later. A change to a list in the settings, such as a new status, can take a minute to show in tabs you open.
+
+## 28 December 2026, evening
+
 ### For everyone who uses an AI app
 
 - **Ask about targets.** "Am I on track this month?" and, for managers, "Who is behind, and which open opportunities could close the gap?" See [What can I ask the AI](connect/what-ai-can-do).

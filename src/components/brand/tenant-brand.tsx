@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useState } from "react";
 import { useAuth } from "@/providers/auth-provider";
-import { apiFetch } from "@/lib/api";
+import { sharedGet } from "@/lib/shared-lists";
 import { cn } from "@/lib/utils";
 import type { PublicTenantBranding } from "@/lib/tenant-branding";
 import { BrandLogo, BrandMark } from "./brand-logo";
@@ -21,11 +21,12 @@ export function WorkspaceBrandingProvider({ children }: { children: React.ReactN
   }, []);
   useEffect(() => {
     if (!scope) return;
-    const controller = new AbortController();
-    apiFetch<PublicTenantBranding | null>("/branding", { signal: controller.signal })
-      .then(branding => { if (!controller.signal.aborted) setState({ scope, branding: branding?.displayName ? branding : null }); }) // no name: the standard logo, never a crash of the whole page
-      .catch(() => { if (!controller.signal.aborted) setState({ scope, branding: null }); });
-    return () => controller.abort();
+    let gone = false;
+    // After a change to the branding (version), the server's own answer.
+    sharedGet<PublicTenantBranding | null>("/branding", { fresh: version > 0 })
+      .then(branding => { if (!gone) setState({ scope, branding: branding?.displayName ? branding : null }); }) // no name: the standard logo, never a crash of the whole page
+      .catch(() => { if (!gone) setState({ scope, branding: null }); });
+    return () => { gone = true; };
   }, [scope, version]);
   // Never render the previous workspace's logo while a different user/tenant is loading.
   const value = { branding: scope && state.scope === scope ? state.branding : null, loading: !!scope && state.scope !== scope };

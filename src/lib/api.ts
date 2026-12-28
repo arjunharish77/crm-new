@@ -2,6 +2,7 @@ import { isPublicPagePath, loginPathFromHere } from './safe-return-path';
 import { toast } from "sonner";
 
 import { getUserFriendlyError } from './error-utils';
+import { dropSharedLists } from './shared-list-store';
 
 const API_URL = '/api';
 const API_DEBUG = process.env.NEXT_PUBLIC_API_DEBUG === 'true';
@@ -33,6 +34,7 @@ export async function apiFetch<T = any>(endpoint: string, options: RequestInit =
             return await requestApi<T>(endpoint, options);
         } finally {
             inFlight.clear();
+            dropSharedLists();
         }
     }
     // A caller that can cancel, or that sends its own headers, gets its own request.

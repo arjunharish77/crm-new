@@ -1,7 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Play } from "lucide-react";
+import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import type { CallListName, CallReportKey } from "@/lib/call-report-keys";
 import { callReportLists } from "@/lib/call-report-presentation";
@@ -12,10 +11,10 @@ import { Label } from "@/components/ui/label";
 import { Segmented } from "@/components/ui/segmented";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useConfirm } from "@/components/common/dialogs-provider";
 import { ErrorState } from "@/components/common/error-state";
 import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { ReportTable } from "@/components/reports/report-table";
+import { RecordingButton } from "@/components/telephony/recording-button";
 import { useRecordAccess } from "@/hooks/use-record-access";
 import { cn } from "@/lib/utils";
 
@@ -54,7 +53,6 @@ export function CallRecordsPanel({ reportKey, query, refresh, list, show, onChan
     }, [reportKey, question, number, attempt, refresh]);
 
     const { can } = useRecordAccess();
-    const { play, busy, notice } = useRecording();
     const current = records?.list === chosen.list ? records : null;
     const pages = current ? Math.max(1, Math.ceil(current.total / current.pageSize)) : 1;
     const first = current && current.total ? (current.page - 1) * current.pageSize + 1 : 0;
@@ -79,7 +77,6 @@ export function CallRecordsPanel({ reportKey, query, refresh, list, show, onChan
                     {can("leads", "export") && current?.total ? <QueueExportButton moduleName="REPORTS" filters={reportExportRequest(reportKey, `${question}&records=1`)} totalItems={current.total} size="sm" /> : null}
                 </div>
             </div>
-            {notice}
             {problem ? <ErrorState variant="inline" title="These records couldn't be loaded" description={problem} onRetry={() => setAttempt((value) => value + 1)} /> : null}
             {current ? (
                 <div aria-busy={loading} className={cn("space-y-2 transition-opacity", loading && "opacity-60")}>
@@ -90,7 +87,7 @@ export function CallRecordsPanel({ reportKey, query, refresh, list, show, onChan
                             paged
                             pageSize={current.pageSize}
                             linkColumn="lead"
-                            action={current.rows.some((row) => row.recording) ? { label: "Recording", render: (row) => { const id = (row as Records["rows"][number]).recording; return id ? <Button variant="outline" size="sm" disabled={busy} onClick={() => void play(id)}><Play className="size-4" />Play</Button> : null; } } : undefined}
+                            action={current.rows.some((row) => row.recording) ? { label: "Recording", render: (row) => { const id = (row as Records["rows"][number]).recording; return id ? <RecordingButton callId={id} incoming={row.cells.direction === "Received"} at={String(row.cells.at)} /> : null; } } : undefined}
                         />
                     ) : <p className="rounded-xl border bg-card p-4 text-center text-sm text-muted-foreground">Nothing here for these choices.</p>}
                     {current.total > current.pageSize || current.page > 1 ? (
@@ -106,31 +103,4 @@ export function CallRecordsPanel({ reportKey, query, refresh, list, show, onChan
             ) : problem ? null : <Skeleton className="h-64 rounded-xl" />}
         </section>
     );
-}
-
-// Recordings open only through the recording route, which checks access and logs each play.
-function useRecording() {
-    const confirm = useConfirm();
-    const [busy, setBusy] = useState(false);
-    const [link, setLink] = useState<string | null>(null);
-    const [problem, setProblem] = useState<string | null>(null);
-    const play = useCallback(async (id: string) => {
-        if (!(await confirm({ title: "Play recording?", description: "This call may have been recorded with the caller's consent under your organization's calling policy.", confirmLabel: "Play" }))) return;
-        setBusy(true);
-        setLink(null);
-        setProblem(null);
-        try {
-            const result = await apiFetch<{ recordingUrl: string }>(`/telephony/call-recordings/${encodeURIComponent(id)}?action=PLAY`);
-            const url = new URL(result.recordingUrl, window.location.origin);
-            if (!["https:", "http:"].includes(url.protocol)) throw new Error("The recording link isn't valid. Try again.");
-            setLink(url.href);
-        } catch (error: any) {
-            setProblem(error?.message || "The recording couldn't be opened. Try again.");
-        } finally {
-            setBusy(false);
-        }
-    }, [confirm]);
-    const notice = problem ? <p role="alert" className="break-words text-sm text-destructive">{problem}</p>
-        : link ? <div role="status" className="flex flex-wrap items-center gap-2 text-sm">The recording is ready.<Button asChild variant="outline" size="sm"><a href={link} target="_blank" rel="noopener noreferrer">Open recording</a></Button></div> : null;
-    return { play, busy, notice };
 }

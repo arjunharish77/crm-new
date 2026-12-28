@@ -269,7 +269,7 @@ async function readTelephonyCallLogs(user: TenantUser, limit: number, most = 500
   const currentLimit = Math.min(most, Math.max(1, Number.isFinite(limit) ? limit : 100));
   return query<any>(
     `select id, provider, "callId", direction, "fromNumber", "toNumber", status, duration, "ringSeconds",
-            "recordingUrl", "agentId", "leadId", "opportunityId", "activityId", metadata,
+            ("recordingUrl" is not null) as "hasRecording", "agentId", "leadId", "opportunityId", "activityId", metadata,
             "startedAt", "endedAt", "createdAt"
      from "TelephonyCallLog"
      where ${user.tenantId ? '"tenantId" = $1' : '"tenantId" is null'}
@@ -300,7 +300,7 @@ export async function createTelephonyCallLogForTenant(user: TenantUser, input: R
         input.fromNumber ? `From: ${input.fromNumber}` : null,
         input.toNumber ? `To: ${input.toNumber}` : null,
         input.duration ? `Duration: ${input.duration}s` : null,
-        input.recordingUrl ? `Recording: ${input.recordingUrl}` : null,
+        input.recordingUrl ? "Recording available in CRM" : null,
       ].filter(Boolean).join("\n"),
     }, { system: true });
     activityId = activity.id;

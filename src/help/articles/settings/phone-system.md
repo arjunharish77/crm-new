@@ -55,3 +55,5 @@ Open **Test** and use **Place a test call**. It makes a real call.
 ### How do I record calls?
 
 With Plivo, switch it on under **Recording** in **Provider**. Tell students that calls are recorded: put it in your [call script](settings/call-scripts).
+
+The CRM offers the recording of answered calls only, also when your dialler sends one for a call nobody picked up. See [how to listen](calls/make-a-call).

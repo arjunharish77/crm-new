@@ -11,7 +11,6 @@ const row: FeedRowModel = {
   by: { text: "Plivo (call)", href: null, kind: "TELEPHONY", isPerson: false }, at: "2026-12-03T08:30:00.000Z",
   details: [
     { label: "Notes", type: "LONG_TEXT", value: "Asked about hostel fees\nCall back Friday" },
-    { label: "Recording", type: "TEXT", value: "Play recording", href: "/api/telephony/call-recordings/call-1/media" },
     { label: "Last modified", type: "DATETIME", value: "2026-12-03T09:00:00.000Z", actor: { text: "Automation: Welcome", href: "/dashboard/automations-v2/a1", kind: "AUTOMATION", isPerson: false } },
   ],
   history: [{ id: "h1", at: "2026-12-03T09:00:00.000Z", action: "UPDATE", reason: null, by: { text: "Ravi K", href: null, kind: "USER", isPerson: true }, changes: [{ field: "outcome", label: "Outcome", type: "TEXT", before: "Follow-up needed", after: "Successful" }] }],
@@ -35,10 +34,16 @@ describe("FeedRow", () => {
     expect(button).not.toContain("Asked about hostel fees"); // the excerpt hides; the full notes are below
     expect(html.match(/Asked about hostel fees/g)).toHaveLength(1);
     expect(html).toContain('href="/dashboard/automations-v2/a1"');
-    expect(html).toContain('href="/api/telephony/call-recordings/call-1/media"');
     expect(html).toContain("Outcome");
     expect(html).toContain("Follow-up needed");
     expect(html).toContain("Ravi K");
+  });
+
+  it("puts a line's own button beside the summary button, never inside it", () => {
+    const action = createElement("button", { "aria-label": "Play recording" });
+    const html = renderToStaticMarkup(createElement(FeedRow, { row: { ...row, action }, open: false, onToggle: () => undefined }));
+    expect(html.indexOf("</button>")).toBeLessThan(html.indexOf('aria-label="Play recording"'));
+    expect(renderToStaticMarkup(createElement(FeedRow, { row, open: false, onToggle: () => undefined }))).not.toContain("pointer-events-none absolute");
   });
 
   it("renders two details with the same label without duplicate keys", () => {

@@ -8,6 +8,7 @@ import { EditorDraftProvider } from './editor-draft-provider';
 import { AiMessageDraftProvider } from './ai-message-draft-provider';
 import { clearUserScopedStorageOnSignOut, removeLegacySharedStorage, setStorageUserScope } from '@/lib/storage';
 import { resetSessionCaches, setSessionCacheScope } from '@/lib/session-cache-registry';
+import { setSharedListAccess } from '@/lib/shared-list-store';
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
@@ -31,6 +32,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setStorageUserScope(user?.tenantId, user?.id);
     // In-memory caches key their entries by this scope from this render on.
     setSessionCacheScope({ tenantId: user?.tenantId, userId: user?.id, impersonating: !!user?.isImpersonating });
+
+    // Lists shared between tabs start afresh when the server says this person's access changed.
+    setSharedListAccess(user);
 
     const fetchMe = async (): Promise<User | null> => {
         try {

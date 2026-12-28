@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/api";
+import { sharedGet } from "@/lib/shared-lists";
 import { fieldPermissionMap, type FieldPermissionModule, type FieldPermissionUser } from "@/lib/field-permission-map";
 import type { FormFieldLike } from "@/lib/forms/form-schema";
 import { formLinkedModules, type FormPlacement, type FormRecordContext, type LinkedRecord, type LinkedRecords, type RecordFieldDefinition, type RecordModule } from "@/lib/forms/record-answers";
@@ -31,7 +32,7 @@ export async function loadLinkedRecords(input: {
                 throw error;
             });
         if (!values) return null;
-        const fields = await fetchCached(`custom-fields:${objectType}`, () => apiFetch<RecordFieldDefinition[]>(`/custom-fields?objectType=${objectType}`));
+        const fields = await fetchCached(`custom-fields:${objectType}`, () => sharedGet<RecordFieldDefinition[]>(`/custom-fields?objectType=${objectType}`));
         const typeId = (module === "opportunity" ? values.opportunityTypeId : module === "activity" ? values.typeId : null) as string | null | undefined;
         return {
             id, values,

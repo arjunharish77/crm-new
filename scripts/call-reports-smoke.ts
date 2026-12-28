@@ -343,7 +343,7 @@ async function main() {
     const plain = await listCallReportRecords(counsellor, "call_log", NO_CALL_FILTERS, { pageSize: 100 }, now);
     check(plain.columns.some((column) => column.key === "number") && plain.rows.some((row) => row.cells.number), "a counsellor sees numbers");
     check(plain.rows.some((row) => row.cells.lead === "A lead you can't open" && !row.href && row.cells.number === null), "their call on a lead that moved away is counted, but the lead isn't named");
-    check(plain.rows.some((row) => row.recording), "a call with a recording says so");
+    check(plain.rows.some((row) => row.recording) && plain.rows.every((row) => !row.recording || row.cells.result === "Connected"), "an answered call with a recording says so; a call nobody answered never does");
     check(!JSON.stringify(plain).includes("recording.invalid"), "never the recording's address");
     const hidden = await load(users.hidden);
     const masked = await listCallReportRecords(hidden, "call_log", NO_CALL_FILTERS, { pageSize: 100 }, now);
@@ -606,7 +606,7 @@ async function fill(q: Query, size: { calls: number; dispositions: number; leads
             case when p = 0 then null when p = 1 then ($4::text[])[1 + ${pick("other", "array_length($4::text[], 1)")}] else leads."ownerId" end,
             case when link = 0 then null else leads.id::uuid end, case when link = 0 then leads.deal::uuid end,
             case when inbound then leads.phone else '+911140000000' end, case when inbound then '+911140000000' else leads.phone end,
-            case when s < 4 and link = 1 then 'https://recording.invalid/' || n end, case when n % 25 = 0 then jsonb_build_object('voiceBotCallId', n::text) else '{}'::jsonb end,
+            case when link = 1 then 'https://recording.invalid/' || n end, case when n % 25 = 0 then jsonb_build_object('voiceBotCallId', n::text) else '{}'::jsonb end,
             at, at + make_interval(secs => case when s < 4 then length + 11 else 20 end)
      from made join leads on leads.k = made.k and leads.k % 6 <> 0`, [tenantId, size.calls, size.leads, size.users]);
   // Half are linked to a call, the rest stand alone; a third promise a callback, some with a task.

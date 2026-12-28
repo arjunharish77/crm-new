@@ -4,7 +4,7 @@ summary: Press Call next to a phone number. The CRM connects you and logs the ca
 for: Everyone who makes calls
 order: 20
 screens: /dashboard/leads/[id], /dashboard/opportunities/[id]
-keywords: click to call, phone, dial, ring, call lead, call blocked, quiet hours, recording, incoming call, popup, script
+keywords: click to call, phone, dial, ring, call lead, call blocked, quiet hours, recording, listen, speaker, download recording, incoming call, popup, script
 related: calls/call-outcomes, calls/call-center, start/account, settings/phone-system
 module: Telephony
 ---
@@ -31,9 +31,20 @@ If your admin wrote a script for this kind of call, it is on the lead's page und
 
 If your admin switched this on, a small **Incoming call** window opens. It shows the lead with that number. From there you can open the lead, add an activity or a task, or press **Disposition**. If no lead has the number, press **Create lead**.
 
+The window opens only while the call is new, in the first five minutes. When you close it, it closes in your other tabs too. The call stays in your [notifications](my-work/notifications).
+
 ## Listen to a recording
 
-Open the lead, then the **Communications** tab. A call with a recording has a **Play** button.
+A call that was answered has a speaker next to it when there is a recording. You find it on the lead's and the opportunity's page, in **Activity** and in **Communications**, and in the call reports.
+
+1. Press the speaker next to the call.
+   ![The speaker on an answered call](calls-recording-button)
+   The recording opens in a small window and starts to play.
+   ![The recording of a call](calls-recording)
+2. Pause it, drag the line to another moment, or press **1×** to listen faster.
+3. Press **Download** if you need the file.
+
+Close the window and the sound stops.
 
 ## Common questions
 
@@ -50,6 +61,10 @@ The message says why:
 ### My phone doesn't ring. Why?
 
 Check the phone number in [your account](start/account). Your admin can also set another phone for you in [Phone system](settings/phone-system).
+
+### Why is there no speaker next to my call?
+
+Nobody answered, there was no talk time, or your phone system sent no recording. Recordings are also removed after the time your admin has set.
 
 ### Why does it say "Hidden" instead of the number?
 

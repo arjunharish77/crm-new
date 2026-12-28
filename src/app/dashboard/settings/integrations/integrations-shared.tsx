@@ -176,7 +176,7 @@ export interface CallLog {
     status: string;
     duration?: number;
     ringSeconds?: number | null;
-    recordingUrl?: string;
+    hasRecording?: boolean;
     startedAt: string;
 }
 

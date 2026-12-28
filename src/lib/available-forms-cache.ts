@@ -1,4 +1,4 @@
-import { apiFetch } from "@/lib/api";
+import { sharedGet } from "@/lib/shared-lists";
 import { registerSessionCache, sessionCacheScope } from "@/lib/session-cache-registry";
 
 // Contextual forms offered on record pages, by placement. Scoped to the signed-in workspace +
@@ -23,7 +23,7 @@ export function loadAvailableForms(placement: string): Promise<any[]> {
   const pending = formsRequests.get(key);
   if (pending) return pending;
 
-  const request = apiFetch(`/forms/available?placement=${encodeURIComponent(placement)}`)
+  const request = sharedGet<any>(`/forms/available?placement=${encodeURIComponent(placement)}`)
     .then((data: any) => {
       const forms = Array.isArray(data) ? data : [];
       formsCache.set(key, { forms, expiresAt: Date.now() + TTL_MS });

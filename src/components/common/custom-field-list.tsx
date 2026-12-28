@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pencil } from "lucide-react";
 import { toast } from "sonner";
-import { apiFetch } from "@/lib/api";
+import { sharedGet } from "@/lib/shared-lists";
 import { fetchCached } from "@/lib/views-metadata-cache";
 import { formatCustomFieldValue } from "@/components/common/custom-field-columns";
 import { DescriptionList } from "@/components/common/section";
@@ -51,7 +51,7 @@ export function CustomFieldList({ objectType, typeId, values, className, onSave 
     const [fields, setFields] = useState<FieldDefinition[]>([]);
     useEffect(() => {
         let active = true;
-        fetchCached(`custom-fields:${objectType}`, () => apiFetch<FieldDefinition[]>(`/custom-fields?objectType=${objectType}`))
+        fetchCached(`custom-fields:${objectType}`, () => sharedGet<FieldDefinition[]>(`/custom-fields?objectType=${objectType}`))
             .then((rows) => { if (active) setFields(Array.isArray(rows) ? rows : []); })
             .catch(() => { if (active) setFields([]); });
         return () => { active = false; };

@@ -67,7 +67,7 @@ describe("recording playback", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("streams the dialler's public link through the server, with its audio type", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce({ id: "call-1", recordingUrl: "https://recordings.mcube.com/a/MC-1.wav", agentId: "x", leadId: null, opportunityId: null });
+    dbMocks.queryOne.mockResolvedValueOnce({ id: "call-1", status: "completed", duration: 60, recordingUrl: "https://recordings.mcube.com/a/MC-1.wav", agentId: "x", leadId: null, opportunityId: null });
     fetchMock.mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "content-type": "application/octet-stream" } }));
     const media = await readCallRecordingMediaForTenant(admin, "call-1", "PLAY");
     expect(media.bytes.length).toBe(3);
@@ -78,14 +78,14 @@ describe("recording playback", () => {
 
   it("still plays a recording the CRM stored", async () => {
     const key = "telephony/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222.mp3";
-    dbMocks.queryOne.mockResolvedValueOnce({ id: "call-1", recordingUrl: `vps://${key}`, agentId: "x", leadId: null, opportunityId: null });
+    dbMocks.queryOne.mockResolvedValueOnce({ id: "call-1", status: "completed", duration: 60, recordingUrl: `vps://${key}`, agentId: "x", leadId: null, opportunityId: null });
     fileMocks.readPrivateFile.mockResolvedValueOnce(Buffer.from("mp3"));
     expect(await readCallRecordingMediaForTenant(admin, "call-1", "DOWNLOAD")).toEqual({ bytes: Buffer.from("mp3"), contentType: "audio/mpeg", extension: "mp3" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("says so when the dialler doesn't return the recording", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce({ id: "call-1", recordingUrl: "https://recordings.mcube.com/gone.mp3", agentId: "x", leadId: null, opportunityId: null });
+    dbMocks.queryOne.mockResolvedValueOnce({ id: "call-1", status: "completed", duration: 60, recordingUrl: "https://recordings.mcube.com/gone.mp3", agentId: "x", leadId: null, opportunityId: null });
     fetchMock.mockResolvedValueOnce(new Response("not found", { status: 404 }));
     await expect(readCallRecordingMediaForTenant(admin, "call-1", "PLAY")).rejects.toThrow("RECORDING_FETCH_FAILED");
   });

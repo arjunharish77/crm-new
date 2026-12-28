@@ -35,6 +35,9 @@ export type FeedRowModel = {
   atFull?: boolean;
   // P2 WP-L: extra content in the opened part (an email's nested history and its "Open message" button).
   extra?: ReactNode;
+  // A button on the line itself, left of the time (a call's recording). Beside the row's own button, never
+  // inside it.
+  action?: ReactNode;
 };
 
 export function useOpenSet() {
@@ -64,10 +67,7 @@ function Value({ field }: { field: FeedField }) {
   }
   const text = formatChangeValue(field.type, field.value);
   if (field.href) {
-    const external = field.href.startsWith("/api/");
-    return external
-      ? <a href={field.href} target="_blank" rel="noopener noreferrer" className="rounded-sm text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{text}<span className="sr-only"> (opens in a new tab)</span></a>
-      : <Link href={field.href} className="rounded-sm text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{text}</Link>;
+    return <Link href={field.href} className="rounded-sm text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{text}</Link>;
   }
   return <span className={cn(field.type === "LONG_TEXT" && "whitespace-pre-wrap")}>{text}</span>;
 }
@@ -104,8 +104,9 @@ export function ChangeList({ changes }: { changes: FieldChange[] }) {
 export function FeedRow({ row, open, onToggle }: { row: FeedRowModel; open: boolean; onToggle: () => void }) {
   const panelId = `feed-row-${row.id}`;
   const details = row.details ?? [];
+  const time = row.atFull ? formatWorkspaceDateTime(row.at) : formatWorkspaceTime(row.at);
   return (
-    <li className={cn(row.muted && "text-muted-foreground")}>
+    <li className={cn("relative", row.muted && "text-muted-foreground")}>
       <button
         type="button"
         aria-expanded={open}
@@ -122,7 +123,8 @@ export function FeedRow({ row, open, onToggle }: { row: FeedRowModel; open: bool
               <span className="font-medium">{row.title}</span>
               {row.meta ? <span className="text-muted-foreground"> · {row.meta}</span> : null}
             </span>
-            <time dateTime={row.at} title={formatWorkspaceDateTime(row.at)} className="shrink-0 text-xs tabular-nums text-muted-foreground">{row.atFull ? formatWorkspaceDateTime(row.at) : formatWorkspaceTime(row.at)}</time>
+            {row.action ? <span aria-hidden className="ml-auto w-8 shrink-0 max-md:w-9" /> : null}
+            <time dateTime={row.at} title={formatWorkspaceDateTime(row.at)} className="shrink-0 text-xs tabular-nums text-muted-foreground">{time}</time>
           </span>
           {!open && row.excerpt ? <span className="block truncate text-sm">{row.excerpt}</span> : null}
           {!open && row.note ? <span className="block truncate text-sm text-muted-foreground">{row.note}</span> : null}
@@ -130,6 +132,16 @@ export function FeedRow({ row, open, onToggle }: { row: FeedRowModel; open: bool
         </span>
         <ChevronDown aria-hidden size={16} className={cn("mt-1 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none", open && "rotate-180")} />
       </button>
+      {row.action ? (
+        // Over the space the summary line keeps for it: the same time and arrow, unseen, put it in place.
+        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-end gap-3 px-3 py-2.5">
+          <span className="flex h-5 items-center gap-3">
+            <span className="pointer-events-auto flex">{row.action}</span>
+            <span aria-hidden className="invisible text-xs tabular-nums">{time}</span>
+          </span>
+          <span aria-hidden className="w-4 shrink-0" />
+        </div>
+      ) : null}
       {open ? (
         <div id={panelId} role="region" aria-label={`${row.title}, details`} className="space-y-3 border-t px-3 pb-3 pt-2 sm:pl-12">
           {details.length ? (

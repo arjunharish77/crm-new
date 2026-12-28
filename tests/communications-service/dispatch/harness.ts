@@ -280,7 +280,9 @@ export async function runPerf(scenario: PerfScenario): Promise<PerfReport> {
   const measureFrom = start + scenario.warmupMs;
   const end = start + scenario.durationMs;
   const authCreated = new Map<string, number>();
-  let nextAuth = start + expo(scenario.authRate);
+  // The same bursty arrivals in every run: with real chance about 1 run in 350 had too few to measure.
+  const random = seeded(20261228);
+  let nextAuth = start + expo(scenario.authRate, random);
   let sharedOwed = 0;
   let lastTick = start;
   let tenant = 0;
@@ -290,7 +292,7 @@ export async function runPerf(scenario: PerfScenario): Promise<PerfReport> {
       const [ref] = crm.add("auth", 1, "platform");
       crm.intents.get(ref)!.createdAt = nextAuth;
       if (nextAuth >= measureFrom) authCreated.set(ref, nextAuth);
-      nextAuth += expo(scenario.authRate);
+      nextAuth += expo(scenario.authRate, random);
     }
     sharedOwed += ((t - lastTick) / 1000) * scenario.sharedRate;
     lastTick = t;
@@ -351,8 +353,19 @@ export async function runPerf(scenario: PerfScenario): Promise<PerfReport> {
   });
 }
 
-function expo(ratePerS: number): number {
-  return (-Math.log(1 - Math.random()) / ratePerS) * 1000;
+function expo(ratePerS: number, random: () => number): number {
+  return (-Math.log(1 - random()) / ratePerS) * 1000;
+}
+
+/** Repeatable numbers from 0 up to 1 (mulberry32). */
+function seeded(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 export function formatPerf(r: PerfReport): string {

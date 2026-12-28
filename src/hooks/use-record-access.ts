@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/providers/auth-provider";
-import { apiFetch } from "@/lib/api";
+import { sharedGet } from "@/lib/shared-lists";
+import { fetchCached } from "@/lib/views-metadata-cache";
 import { canUseModule, effectiveModuleLevels } from "@/lib/module-access";
 import { fieldPermissionMap } from "@/lib/field-permission-map";
 import { hasTemplateActions, templateAllows, type TemplateAction, type TemplateRecordModule } from "@/lib/template-actions";
@@ -45,18 +46,13 @@ export function useRecordAccess() {
 
 type TypeRow = { id: string; isSystem?: boolean; isActive?: boolean };
 const TYPE_PATHS = { opportunities: "/opportunity-types", activities: "/activity-types" } as const;
-const TYPE_CACHE_MS = 5 * 60 * 1000;
-const typeCache = new Map<string, { at: number; promise: Promise<TypeRow[] | null> }>();
 
+// Kept for a while in this tab, and shared with the record's Activity tab, which asks for the same list.
 function loadTypes(module: keyof typeof TYPE_PATHS): Promise<TypeRow[] | null> {
     const path = TYPE_PATHS[module];
-    const cached = typeCache.get(path);
-    if (cached && Date.now() - cached.at < TYPE_CACHE_MS) return cached.promise;
-    const promise = apiFetch<TypeRow[]>(path)
+    return fetchCached(`access-types:${path}`, () => sharedGet<TypeRow[]>(path))
         .then((rows) => (Array.isArray(rows) ? rows : null))
-        .catch(() => { typeCache.delete(path); return null; });
-    typeCache.set(path, { at: Date.now(), promise });
-    return promise;
+        .catch(() => null);
 }
 
 // Whether the person may do something with at least one opportunity / activity type. Template actions

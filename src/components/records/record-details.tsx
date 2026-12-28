@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { apiFetch } from "@/lib/api";
+import { sharedGet } from "@/lib/shared-lists";
 import { fetchCached, invalidateViewsMetadataCache } from "@/lib/views-metadata-cache";
 import { formatCustomFieldValue } from "@/components/common/custom-field-columns";
 import { DescriptionList } from "@/components/common/section";
@@ -27,7 +27,7 @@ export function useRecordLayout(): { layout: RecordLayoutSettings; loaded: boole
     const [state, setState] = useState<{ layout: RecordLayoutSettings; loaded: boolean }>({ layout: DEFAULT_RECORD_LAYOUT, loaded: false });
     useEffect(() => {
         let active = true;
-        fetchCached(LAYOUT_CACHE_KEY, () => apiFetch<RecordLayoutSettings>("/settings/record-layout"))
+        fetchCached(LAYOUT_CACHE_KEY, () => sharedGet<RecordLayoutSettings>("/settings/record-layout"))
             .then((layout) => { if (active) setState({ layout: { ...DEFAULT_RECORD_LAYOUT, ...(layout ?? {}) }, loaded: true }); })
             .catch(() => { if (active) setState({ layout: DEFAULT_RECORD_LAYOUT, loaded: true }); });
         return () => { active = false; };
@@ -44,7 +44,7 @@ export function useCustomFieldDefinitions(objectType: RecordDetailsObject): Cust
     const [fields, setFields] = useState<CustomFieldDefinition[]>([]);
     useEffect(() => {
         let active = true;
-        fetchCached(`custom-fields:${objectType}`, () => apiFetch<CustomFieldDefinition[]>(`/custom-fields?objectType=${objectType}`))
+        fetchCached(`custom-fields:${objectType}`, () => sharedGet<CustomFieldDefinition[]>(`/custom-fields?objectType=${objectType}`))
             .then((rows) => { if (active) setFields(Array.isArray(rows) ? rows : []); })
             .catch(() => { if (active) setFields([]); });
         return () => { active = false; };

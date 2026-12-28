@@ -10,6 +10,7 @@ import { newOpportunityDefaults } from "@/app/dashboard/opportunities/opportunit
 import { dispositionOutcome } from "@/app/dashboard/activities/columns";
 import { linkedTabLabel } from "@/components/detail-shell/linked-records";
 import { applyNoteChange } from "@/components/detail-shell/note-actions";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { CallRow, MessageRow } from "@/components/detail-shell/record-communications";
 import { RecordLoadErrorState, recordLoadError } from "@/components/detail-shell/record-load-error";
 import { contactFlagsSummary } from "@/components/leads/contact-flags-card";
@@ -57,14 +58,14 @@ describe("notes", () => {
 
 describe("Communications tab", () => {
   const call = { id: "c", direction: "OUTBOUND", status: "completed", duration: 517, startedAt: "2026-12-20T10:00:00.000Z", hasRecording: false, isExpired: false, transcript: null };
-  const row = (over: object) => renderToStaticMarkup(createElement(CallRow, { call: { ...call, ...over }, busy: false, onOpen: () => undefined }));
+  const row = (over: object) => renderToStaticMarkup(createElement(TooltipProvider, null, createElement(CallRow, { call: { ...call, ...over } })));
   it("reads calls in words, without a line about a missing recording", () => {
     expect(row({})).toContain("Outgoing call · 8 min 37 s");
     expect(row({})).toContain("Answered");
     expect(row({})).not.toMatch(/OUTBOUND|completed|517|recording/i);
-    expect(row({ hasRecording: true })).toContain("Play");
+    expect(row({ hasRecording: true })).toContain('aria-label="Play recording"');
     expect(row({ hasRecording: true, isExpired: true })).toContain("Recording expired");
-    expect(row({ hasRecording: true, isExpired: true })).not.toContain("Play");
+    expect(row({ hasRecording: true, isExpired: true })).not.toContain("Play recording");
   });
   it("shows a message's channel and state", () => {
     const html = renderToStaticMarkup(createElement(MessageRow, { message: { id: "m", channel: "WHATSAPP", eventType: "DELIVERED", subject: null, body: "Hello", recipient: "+919876543210", occurredAt: "2026-12-20T10:00:00.000Z" } }));

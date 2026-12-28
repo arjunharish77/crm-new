@@ -3,12 +3,15 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { FileText, Pencil } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { sharedGet } from "@/lib/shared-lists";
 import { formatWorkspaceDate, parseWorkspaceDate } from "@/lib/date-format";
 import type { ActivityType } from "@/types/activities";
 import type { FeedItem, FeedWhatsApp } from "@/types/record-feed";
 import { FeedRow, useOpenSet, type FeedRowModel } from "@/components/record-feed/feed-row";
 import { latestActivityText, MessageHistoryDialog, MessageTimelinePanel } from "@/components/record-feed/message-timeline";
 import { WhatsAppMessageDialog, WhatsAppMessagePanel } from "@/components/record-feed/whatsapp-message";
+import { RecordingButton } from "@/components/telephony/recording-button";
+import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { REALTIME_RESYNC_EVENT, RECORD_INVALIDATED_EVENT } from "@/lib/realtime-events";
 import { ErrorState } from "@/components/common/error-state";
 import { Button } from "@/components/ui/button";
@@ -23,7 +26,7 @@ type Range = "all" | "7d" | "30d" | "90d";
 const RANGE_LABEL: Record<Range, string> = { all: "Any time", "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days" };
 const RANGE_DAYS: Record<Exclude<Range, "all">, number> = { "7d": 7, "30d": 30, "90d": 90 };
 
-export function feedItemToRow(item: FeedItem, options: { onOpenMessage?: (ref: string) => void; onOpenWhatsApp?: (value: FeedWhatsApp) => void; now?: Date; extra?: ReactNode } = {}): FeedRowModel {
+export function feedItemToRow(item: FeedItem, options: { onOpenMessage?: (ref: string) => void; onOpenWhatsApp?: (value: FeedWhatsApp) => void; now?: Date; extra?: ReactNode; recordings?: boolean } = {}): FeedRowModel {
   const message = item.message;
   const whatsapp = item.whatsapp;
   return {
@@ -35,6 +38,7 @@ export function feedItemToRow(item: FeedItem, options: { onOpenMessage?: (ref: s
     // Moved up by a later event: the card keeps its own time, shown with its date.
     atFull: !!item.sortAt && formatWorkspaceDate(parseWorkspaceDate(item.sortAt)) !== formatWorkspaceDate(parseWorkspaceDate(item.at)),
     details: item.details, links: item.links, history: item.history,
+    action: item.recording && options.recordings ? <RecordingButton callId={item.recording.callId} incoming={item.recording.incoming} at={item.at} /> : undefined,
     extra: message && options.onOpenMessage ? <MessageTimelinePanel message={message} onOpen={() => options.onOpenMessage!(message.ref)} />
       : whatsapp && options.onOpenWhatsApp ? <WhatsAppMessagePanel onOpen={() => options.onOpenWhatsApp!(whatsapp)} /> : options.extra,
   };
@@ -94,10 +98,11 @@ export function RecordActivityFeed({ entityType, entityId, refreshKey = 0, canWr
   const [openMessage, setOpenMessage] = useState<string | null>(null);
   const [openWhatsApp, setOpenWhatsApp] = useState<FeedWhatsApp | null>(null);
   const { can } = useRecordAccess();
+  const telephonyEnabled = useModuleEnabled("TELEPHONY");
   const [editing, setEditing] = useState<FeedItem | null>(null);
 
   useEffect(() => {
-    apiFetch<ActivityType[]>("/activity-types").then((rows) => setTypes(Array.isArray(rows) ? rows.filter((type: any) => type.isActive !== false) : [])).catch(() => setTypes([]));
+    sharedGet<ActivityType[]>("/activity-types").then((rows) => setTypes(Array.isArray(rows) ? rows.filter((type: any) => type.isActive !== false) : [])).catch(() => setTypes([]));
   }, []);
 
   // One request at a time: a new filter or refresh cancels what is still in flight, so a slow
@@ -211,7 +216,7 @@ export function RecordActivityFeed({ entityType, entityId, refreshKey = 0, canWr
   const row = (item: FeedNoteItem) => (
     <FeedRow
       key={item.id}
-      row={feedItemToRow(item, { onOpenMessage: setOpenMessage, onOpenWhatsApp: setOpenWhatsApp, extra: extraOf(item) })}
+      row={feedItemToRow(item, { onOpenMessage: setOpenMessage, onOpenWhatsApp: setOpenWhatsApp, extra: extraOf(item), recordings: telephonyEnabled })}
       open={isOpen(item.id)}
       onToggle={() => toggle(item.id)}
     />

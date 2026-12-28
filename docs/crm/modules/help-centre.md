@@ -2,7 +2,7 @@
 
 Public pages that explain every part of the CRM in simple words, with pictures and a search. Address: `/help`. Nobody has to sign in.
 
-Status: **committed** 27 Dec 2026 (`964fea9`, CI green), not deployed. The pages about targets, blocked numbers, the API and the rest of that day's work are locally tested, not committed. See Done and Pending below.
+Status: **deployed** 28 Dec 2026 (`sha-2a316c8`), including the pages about targets, blocked numbers and the API. See Done and Pending below.
 
 ## The rule: a change isn't finished until its help page is
 
@@ -84,6 +84,7 @@ Pictures come from a made-up workspace, "Demo Institute", in the throwaway datab
 - It refuses a picture in which a real-looking name, a customer's name, a phone number that doesn't start with 123456, or an email outside example.com can be seen, or the product's name typed into a field. The product's own name, logo and web address may be seen where they are part of the CRM.
 - Window 1280 × 800, light mode, taken at double size. Show only the part that matters (`clip`), and mark at most three things.
 - In a picture's steps, open windows and fill things in, but never save: other pictures use the same workspace.
+- The demo workspace's recorded calls are silent files written where `FILE_STORAGE_ROOT` points; start the server with the same value (`addRecordings`, 28 Dec 2026).
 
 ## Owner decisions
 
@@ -105,7 +106,6 @@ Pictures come from a made-up workspace, "Demo Institute", in the throwaway datab
 
 ## Pending
 
-- The deploy of `964fea9`, on the owner's word.
 - Not seen working, written from the code: API keys, email reports, approval of an app, agent keys. The steps in Claude and ChatGPT are copied from the CRM's own screen; ChatGPT hasn't been tried.
 - No picture where the screen shows an example number outside the demo range (+91-9876543210): workspace profile, external push.
 - What the writing brought up about the CRM itself: [BACKLOG](../BACKLOG.md).
