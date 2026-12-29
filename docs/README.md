@@ -39,7 +39,8 @@ This folder is the **single source of truth** for the Unnatify CRM, its Communic
 | [marketing.md](crm/modules/marketing.md) | Legacy campaigns, journeys, frequency limits, cost/ROI, messaging Channels plan |
 | [automations.md](crm/modules/automations.md) | Automation engine and steps |
 | [applications-catalog.md](crm/modules/applications-catalog.md) | Applications, catalogue, eligibility, documents, reminders, admissions suite plan |
-| [service-desk.md](crm/modules/service-desk.md) | Cases, SLA, macros, surveys, knowledge base |
+| [service-desk.md](crm/modules/service-desk.md) | Cases, SLA, macros, surveys, knowledge base; [support inbox plan](crm/SUPPORT_INBOX_PLAN.md) (planned, not started) |
+| [internal-tickets.md](crm/modules/internal-tickets.md) | Tickets between staff: categories, chat, team notes, deadlines, approval; [plan and decisions](crm/INTERNAL_TICKETS_PLAN.md) |
 | [reports-analytics.md](crm/modules/reports-analytics.md) | Reports, dashboards, schedules, email/campaign analytics |
 | [data-import-export.md](crm/modules/data-import-export.md) | CSV import and wizard, exports, privacy exports |
 | [integrations-api.md](crm/modules/integrations-api.md) | API v1, API keys, SCIM, webhooks, forms, external push, marketplace, website push |

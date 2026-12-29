@@ -18,6 +18,7 @@ import { PageTitleProvider } from "@/components/app-states/page-title";
 import { storageGet, storageSet } from "@/lib/storage";
 import { useAuth } from "@/providers/auth-provider";
 import { AgentPanelDock } from "@/components/telephony/agent-panel-dock";
+import { TicketSummaryProvider } from "@/components/internal-tickets/ticket-summary-provider";
 import { WhatsAppChatProvider } from "@/components/whatsapp/chat-provider";
 import { DrilldownProvider } from "@/components/reports/drilldown";
 
@@ -97,6 +98,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return (
         <KeyboardShortcutsProvider>
             <PageTitleProvider>
+            <TicketSummaryProvider>
             <WhatsAppChatProvider>
             <DrilldownProvider>
             <div ref={shellRef} className="flex min-h-dvh bg-background" data-slot="app-shell">
@@ -121,6 +123,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
             </DrilldownProvider>
             </WhatsAppChatProvider>
+            </TicketSummaryProvider>
             </PageTitleProvider>
         </KeyboardShortcutsProvider>
     );

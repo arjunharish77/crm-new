@@ -20,6 +20,11 @@ describe("who sees which report (Q4)", () => {
     expect(canSeeReport(role("ALL"), "commission_payout_summary")).toBe(false);
     expect(canSeeReport(role("OWN", { payouts: "read" }), "commission_payout_summary")).toBe(true);
   });
+  it("gives everyone the internal tickets report, except a role without Internal Tickets", () => {
+    expect(canSeeReport(role("OWN", { internalTickets: "read" }), "internal_tickets")).toBe(true);
+    expect(canSeeReport(role("ALL", { internalTickets: "none" }), "internal_tickets")).toBe(false);
+    expect(canSeeReport(role("ALL", { reports: "none", internalTickets: "full" }), "internal_tickets")).toBe(false);
+  });
   it("shows leadership reports to roles that see all records", () => {
     expect(canSeeReport(head, "executive_scorecard")).toBe(true);
     expect(canSeeReport(role(undefined), "executive_scorecard")).toBe(false);

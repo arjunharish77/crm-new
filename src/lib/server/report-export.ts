@@ -56,6 +56,7 @@ const LOADERS: Record<string, Loader> = {
     return voiceBotPerformanceReport(user, filters);
   },
   case_analytics: (user, filters) => inbuilt.getCaseAnalyticsReportForTenant(user, filters),
+  internal_tickets: async (user, filters, params) => (await import("@/lib/server/internal-tickets/report")).getInternalTicketsReport(user, filters, params.get("categoryId")?.trim() || null),
   lead_source_roi: (user, filters) => inbuilt.getLeadSourceRoiReportForTenant(user, filters),
   campaign_roi: (user, filters) => inbuilt.getCampaignRoiReportForTenant(user, filters),
   journey_performance: (user, filters) => inbuilt.getJourneyPerformanceReportForTenant(user, filters),

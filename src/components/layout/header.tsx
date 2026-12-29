@@ -30,6 +30,7 @@ import { createMenuItems } from '@/lib/create-menu';
 import { CreateTaskDialog } from '@/components/tasks/create-task-dialog';
 import { lazyWindow, useOpenedOnce } from '@/components/common/lazy-window';
 import { SearchOpening, SearchOpeningContext, whenIdle } from './search-opening';
+import { useTicketAccess } from '@/components/internal-tickets/ticket-summary-provider';
 import { useModuleEnabled } from '@/components/auth/feature-gate';
 import { canUseApplications } from '@/lib/application-access';
 import { useRegisterShortcut, useKeyboardShortcutsHelp, useShortcutLabel } from '@/lib/keyboard-shortcuts';
@@ -40,14 +41,15 @@ import Link from "next/link";
 import { WorkspaceBrand } from "@/components/brand/tenant-brand";
 
 // The header is on every page of the app, so what it opens is downloaded when it is first opened
-// (UI review 23 Dec 2026, S3): search, and the Create windows for a lead, opportunity, activity, case
-// and application. The task window stays in the header's own script: closed, it still reports a task
+// (UI review 23 Dec 2026, S3): search, and the Create windows for a lead, opportunity, activity, case,
+// internal ticket and application. The task window stays in the header's own script: closed, it still reports a task
 // save that finished after its page was left (create-task-dialog).
 const loadGlobalSearch = () => import('@/components/search/global-search').then((loaded) => loaded.GlobalSearch);
 const loadCreateLead = () => import('@/app/dashboard/leads/create-lead-dialog').then((loaded) => loaded.CreateLeadDialog);
 const loadCreateOpportunity = () => import('@/app/dashboard/opportunities/create-opportunity-dialog').then((loaded) => loaded.CreateOpportunityDialog);
 const loadCreateActivity = () => import('@/app/dashboard/activities/create-activity-dialog').then((loaded) => loaded.CreateActivityDialog);
 const loadCreateCase = () => import('@/components/cases/create-case-button').then((loaded) => loaded.CreateCaseButton);
+const loadRaiseTicket = () => import('@/components/internal-tickets/raise-ticket-button').then((loaded) => loaded.RaiseTicketForPage);
 const loadCreateApplication = () => import('@/components/applications/create-application-dialog').then((loaded) => loaded.CreateApplicationDialog);
 // While search is on its way its own field stands in (search-opening), so typing is never lost.
 const GlobalSearch = lazyWindow(loadGlobalSearch, { loading: SearchOpening });
@@ -55,10 +57,11 @@ const CreateLeadDialog = lazyWindow(loadCreateLead);
 const CreateOpportunityDialog = lazyWindow(loadCreateOpportunity);
 const CreateActivityDialog = lazyWindow(loadCreateActivity);
 const CreateCaseButton = lazyWindow(loadCreateCase);
+const RaiseTicketForPage = lazyWindow(loadRaiseTicket);
 const CreateApplicationDialog = lazyWindow(loadCreateApplication);
 // Downloads ahead of the click; a failure here is reported when the window is actually opened.
 const preload = (...loaders: Array<() => Promise<unknown>>) => { for (const load of loaders) void load().catch(() => undefined); };
-const CREATE_LOADERS = { lead: loadCreateLead, opportunity: loadCreateOpportunity, activity: loadCreateActivity, case: loadCreateCase, application: loadCreateApplication } as const;
+const CREATE_LOADERS = { lead: loadCreateLead, opportunity: loadCreateOpportunity, activity: loadCreateActivity, case: loadCreateCase, ticket: loadRaiseTicket, application: loadCreateApplication } as const;
 
 export function Header({ onToggleNavigation, navigationOpen, helpOpen, onToggleHelp }: { onToggleNavigation: () => void; navigationOpen: boolean; helpOpen: boolean; onToggleHelp: () => void }) {
     const { user, logout } = useAuth();
@@ -76,13 +79,15 @@ export function Header({ onToggleNavigation, navigationOpen, helpOpen, onToggleH
     const [createOpportunityOpen, setCreateOpportunityOpen] = React.useState(false);
     const [createActivityOpen, setCreateActivityOpen] = React.useState(false);
     const [createCaseOpen, setCreateCaseOpen] = React.useState(false);
+    const [raiseTicketOpen, setRaiseTicketOpen] = React.useState(false);
     const [createApplicationOpen, setCreateApplicationOpen] = React.useState(false);
     const [searchOpen, setSearchOpen] = React.useState(false);
     const [createMenuOpen, setCreateMenuOpen] = React.useState(false);
 
     // The record on screen (lead, opportunity, case or application) and what it implies.
-    const { defaults: contextDefaults } = useRecordContext(pathname);
+    const { record: contextRecord, defaults: contextDefaults } = useRecordContext(pathname);
     const serviceDeskEnabled = useModuleEnabled('SERVICE_DESK');
+    const { canRaise: canRaiseTicket } = useTicketAccess();
     const catalogEnabled = useModuleEnabled('PRODUCT_CATALOG');
 
     // Create needs "write" on the module -- the rule the server enforces (lib/module-access.ts).
@@ -98,6 +103,7 @@ export function Header({ onToggleNavigation, navigationOpen, helpOpen, onToggleH
         canWrite: canAccessModule,
         opportunityEnabled: user?.features?.opportunityEnabled !== false,
         serviceDeskEnabled,
+        ticketsAllowed: canRaiseTicket,
         applicationsAllowed: catalogEnabled && canUseApplications(user as any, 'create'),
     });
 
@@ -139,6 +145,7 @@ export function Header({ onToggleNavigation, navigationOpen, helpOpen, onToggleH
     const createOpportunityOpened = useOpenedOnce(createOpportunityOpen);
     const createActivityOpened = useOpenedOnce(createActivityOpen);
     const createCaseOpened = useOpenedOnce(createCaseOpen);
+    const raiseTicketOpened = useOpenedOnce(raiseTicketOpen);
 
     // The person's name, not an email prefix (UI/UX plan §11.6 M).
     const displayName = user?.name?.trim() || user?.email?.split('@')[0] || 'Account';
@@ -194,6 +201,7 @@ export function Header({ onToggleNavigation, navigationOpen, helpOpen, onToggleH
                             {menuItems.includes('task') && <DropdownMenuItem onSelect={() => setCreateTaskOpen(true)}>Task</DropdownMenuItem>}
                             {menuItems.includes('activity') && <DropdownMenuItem onSelect={() => setCreateActivityOpen(true)}>Activity</DropdownMenuItem>}
                             {menuItems.includes('case') && <DropdownMenuItem onSelect={() => setCreateCaseOpen(true)}>Case</DropdownMenuItem>}
+                            {menuItems.includes('ticket') && <DropdownMenuItem onSelect={() => setRaiseTicketOpen(true)}>Internal ticket</DropdownMenuItem>}
                             {menuItems.includes('application') && <DropdownMenuItem onSelect={() => setCreateApplicationOpen(true)}>Application</DropdownMenuItem>}
                         </DropdownMenuContent>
                     </DropdownMenu>
@@ -333,6 +341,7 @@ export function Header({ onToggleNavigation, navigationOpen, helpOpen, onToggleH
                 {serviceDeskEnabled && createCaseOpened ? (
                     <CreateCaseButton open={createCaseOpen} onOpenChange={setCreateCaseOpen} relatedLeadId={contextDefaults.leadId} relatedOpportunityId={contextDefaults.opportunityId} requesterName={contextDefaults.requesterName} requesterEmail={contextDefaults.requesterEmail} requesterPhone={contextDefaults.requesterPhone} />
                 ) : null}
+                {canRaiseTicket && raiseTicketOpened ? <RaiseTicketForPage open={raiseTicketOpen} onOpenChange={setRaiseTicketOpen} record={contextRecord} /> : null}
                 {createApplicationOpen ? <CreateApplicationDialog open onClose={() => setCreateApplicationOpen(false)} defaults={{ leadId: contextDefaults.leadId, opportunityId: contextDefaults.opportunityId }} /> : null}
             </div>
         </header>

@@ -96,6 +96,21 @@ describe("the menu shows only what the role can use (B5)", () => {
     expect(canSeeApprovals(null)).toBe(false);
   });
 
+  it("Internal tickets is there only with the module on and a role that has it, never for a partner", () => {
+    const listed = () => menu().some((item) => item.name === "Internal tickets" && item.href === "/dashboard/internal-tickets");
+    const withLevel = (level: string) => ({ ...counsellor, role: { permissions: { modules: { ...counsellor.role.permissions.modules, internalTickets: level } } } });
+    session.user = admin;
+    expect(listed()).toBe(false);
+    session.modules = { INTERNAL_TICKETS: true };
+    expect(listed()).toBe(true);
+    for (const [level, there] of [["none", false], ["read", true], ["write", true], ["full", true]] as const) {
+      session.user = withLevel(level);
+      expect(listed(), level).toBe(there);
+    }
+    session.user = partner;
+    expect(listed()).toBe(false);
+  });
+
   it("uses one name each: Lists and Views, never Lead Lists or Smart Views (N2)", () => {
     session.user = admin;
     const names = menu().map((item) => item.name);

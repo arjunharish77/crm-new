@@ -29,7 +29,7 @@ The **Reports** page answers questions such as "Which source brings the most adm
 | [Sales](reports/report-sales) | How many opportunities you have, win and lose |
 | [Team](reports/report-team) | How each person works and who needs help |
 | [Calls and activity](reports/report-calls) | Calls, results and dispositions |
-| [Service](reports/report-service) | Cases and how fast they are answered |
+| [Service](reports/report-service) | Cases and internal tickets, and how fast they are solved |
 | [Marketing](reports/report-marketing) | Sources, forms and campaigns |
 | [Email](reports/report-email) | Whether your emails arrive |
 | [WhatsApp](reports/report-whatsapp) | Messages, replies and templates |

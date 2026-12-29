@@ -1,14 +1,13 @@
 ---
 title: Service reports
-summary: The Cases report: how many cases are open, whether they are answered in time, and who handles them.
-for: People who work with cases, and managers
+summary: How many cases and internal tickets are open, whether they are solved in time, and who handles them.
+for: People who work with cases or internal tickets, and managers
 order: 60
 screens: /dashboard/reports/standard/[key]
-module: Service desk
-keywords: cases report, support report, sla, response time, resolution time, ticket report, customer rating
-related: reports/read-report, service/cases, settings/service-desk
+keywords: cases report, support report, sla, response time, resolution time, ticket report, customer rating, internal tickets report, late tickets
+related: reports/read-report, service/cases, service/internal-tickets, settings/service-desk
 ---
-There is one ready-made service report. It shows how well questions and complaints are handled, for example fee receipts that students ask for.
+There are two ready-made service reports. **Cases** is about questions of students. **Internal tickets** is about requests between colleagues.
 
 ### Cases
 
@@ -32,12 +31,31 @@ Below the figures the same cases are split up:
 
 People usually change **Owner** or **Team**, and choose **This month**.
 
+### Internal tickets
+
+**Do colleagues get what they ask for, and how fast?**
+
+![The Internal tickets report](reports-tickets)
+
+| Figure | What it means |
+|---|---|
+| **Raised** | Tickets raised in the period, and how many are still open |
+| **Solved** | Marked as solved, and not reopened since |
+| **Late** | The share that missed the time to solve |
+| **Middle time to solve** | Half of the tickets took less, half took more. Waiting for the person who raised it isn't counted |
+
+The tables show the same by category, by the person handling them, and by month. Press a number to open those tickets.
+
 ## Common questions
 
 ### Which deadlines does it use?
 
 The ones your admin set for the service desk. See [Service desk settings](settings/service-desk).
 
-### Why don't I see this report?
+### Why don't I see one of these reports?
 
-Your workspace may not use the service desk, or your role can't open cases.
+Your workspace may not use that part of the CRM, or your role can't open it.
+
+### Why do two people see different numbers?
+
+Internal tickets count only when you can open them. A private ticket isn't in the figures of somebody who can't.

@@ -32,6 +32,7 @@ const MODULES = {
   GAMIFICATION: ["gamificationEnabled", ["gamification", "gamification-redemptions", "gamification-rules", "gamification-settings", "badges"]],
   PRODUCT_CATALOG: [null, ["catalog", "applications"]],
   SERVICE_DESK: [null, ["cases", "case-attachments", "case-inbound-addresses", "case-macros", "case-priorities", "case-queues", "case-sla-policies", "case-statuses", "case-types", "knowledge-base"]],
+  INTERNAL_TICKETS: [null, ["internal-tickets", "reports/inbuilt/internal-tickets"]],
   MARKETPLACE: [null, ["marketplace", "v1/apps"]],
   TELEPHONY: [null, ["agent-availability", "call-campaigns", "call-center", "call-dispositions", "call-queues", "call-scripts", "disposition-groups", "disposition-outcomes", "telephony", "integrations/telephony", "reports/inbuilt/telephony-call-performance"]],
   VOICE_BOT: [null, ["voice-bots", "reports/inbuilt/voice-bot-performance"]],
@@ -65,7 +66,7 @@ for (const file of walk(path.join(ROOT, "src/lib"), (f) => /\.(ts|tsx)$/.test(f)
 }
 
 function hasDirectCheck(text, moduleKey, flag) {
-  if (new RegExp(`(assertModuleEnabled|assertTenantModule|isModuleEnabledForTenant)\\([^)]*["']${moduleKey}["']`).test(text)) return true;
+  if (new RegExp(`(assertModuleEnabled|assertTenantModule|isModuleEnabledForTenant)\\([^)]*(?:["']${moduleKey}["']|\\b${moduleKey}_MODULE_KEY\\b)`).test(text)) return true;
   if (flag && new RegExp(`(assertFeatureEnabled|isFeatureEnabledForTenant)\\([^)]*["']${flag}["']`).test(text)) return true;
   return false;
 }

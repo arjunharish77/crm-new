@@ -15,6 +15,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { Bell } from 'lucide-react';
 import { useNotifications } from '@/providers/notification-provider';
 import { openChatFromNotification } from '@/lib/whatsapp/open-chat';
+import { ticketAlertLink } from '@/components/internal-tickets/ticket-alert';
 import { formatWorkspaceRelativeTime } from '@/lib/date-format';
 
 // Every notification's `data` payload already carries the ids needed to jump straight to the
@@ -22,6 +23,8 @@ import { formatWorkspaceRelativeTime } from '@/lib/date-format';
 // Tasks open in the tasks page's editor (?taskId=).
 export function resolveNotificationLink(data: any): string | null {
     if (!data || typeof data !== 'object') return null;
+    const ticket = ticketAlertLink(data);
+    if (ticket) return ticket;
     if (data.event === 'REPORT_SCHEDULE_APPROVAL' || data.event === 'POINTS_REVIEW') return '/dashboard/approvals';
     if (data.event === 'POINTS_REVIEW_DECIDED') return '/dashboard/my-points';
     if (data.event === 'REPORT_SCHEDULES_PAUSED' || data.event === 'REPORT_SCHEDULE_HANDED_OVER' || data.event === 'REPORT_SCHEDULE_REJECTED' || data.event === 'REPORT_SCHEDULE_APPROVAL_TAKEN_BACK') return '/dashboard/reports/schedules';
@@ -31,9 +34,12 @@ export function resolveNotificationLink(data: any): string | null {
     if (data.event === 'MCP_DAILY_LIMIT') return '/dashboard/settings/integrations/ai-apps?section=activity';
     if (data.event === 'MCP_BRIEF') return '/dashboard';
     if (data.event === 'APPLICATIONS_GIVEN') return '/dashboard/applications?owner=me';
+    if (data.event === 'CASES_GIVEN') return '/dashboard/cases?owner=me';
+    if (data.event === 'CASES_REASSIGNED') return '/dashboard/cases';
     if (data.event === 'EMAIL_PROBLEM') return '/platform-admin/communications/health';
     if (data.viewId) return `/dashboard/views?viewId=${data.viewId}`;
     if (data.entityType === 'APPLICATION' && data.entityId) return `/dashboard/applications/${encodeURIComponent(data.entityId)}`;
+    if (data.entityType === 'CASE' && data.entityId) return `/dashboard/cases/${encodeURIComponent(data.entityId)}`;
     if (data.entityType === 'OPPORTUNITY' && data.entityId) return `/dashboard/opportunities/${data.entityId}`;
     if (data.entityType === 'LEAD' && data.entityId) return `/dashboard/leads/${data.entityId}`;
     if (data.opportunityId) return `/dashboard/opportunities/${data.opportunityId}`;

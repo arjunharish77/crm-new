@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   listQuarantine: vi.fn(),
   tx: null as null | { query: ReturnType<typeof vi.fn>; calls: Array<{ sql: string; values: unknown[] }> },
   txAdmin: vi.fn(),
+  smtpSetUp: vi.fn(() => true),
 }));
 
 vi.mock("@/lib/server/auth", () => ({ requirePlatformAdmin: mocks.requirePlatformAdmin }));
@@ -28,6 +29,7 @@ vi.mock("@/lib/server/platform-audit", () => ({
     return work(mocks.tx);
   },
 }));
+vi.mock("@/lib/server/system-email", () => ({ isSystemEmailConfigured: mocks.smtpSetUp }));
 vi.mock("@/lib/server/comm-suppression", async (original) => ({ ...(await original<object>()), listPlatformEmailSuppressions: mocks.listSuppressions }));
 vi.mock("@/lib/server/comm-projection", () => ({ listQuarantinedProviderEvents: mocks.listQuarantine }));
 
@@ -235,6 +237,25 @@ describe("route change", () => {
     const same = await PATCH(req("", "PATCH", { route: "SMTP", expectedRoute: "SMTP", confirmation: "SMTP", reason: "rollback test" }));
     expect(await same.json()).toEqual({ code: "ROUTE_UNCHANGED" });
     expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  it("without the platform's SMTP account, refuses SMTP and the trial but always allows SES", async () => {
+    const { PATCH } = await routes.root();
+    mocks.smtpSetUp.mockReturnValue(false);
+    try {
+      for (const route of ["SMTP", "SES_CANARY"]) {
+        const tx = fakeTx({ settings: { systemEmailRoute: "SES", canaryUserIds: [] } });
+        const refused = await PATCH(req("", "PATCH", { route, expectedRoute: "SES", confirmation: route, reason: "rollback test" }));
+        expect(refused.status).toBe(409);
+        expect(await refused.json()).toMatchObject({ code: "SMTP_NOT_SET_UP" });
+        expect(tx.calls).toEqual([]);
+      }
+      expect(mocks.audit).not.toHaveBeenCalled();
+      fakeTx({ settings: { systemEmailRoute: "SMTP", canaryUserIds: [] } });
+      expect((await PATCH(req("", "PATCH", { route: "SES", expectedRoute: "SMTP", confirmation: "SES", reason: "SES only" }))).status).toBe(200);
+    } finally {
+      mocks.smtpSetUp.mockReturnValue(true);
+    }
   });
 
   it("a failed audit fails the request (the transaction rolls back) and logs no address", async () => {

@@ -12,6 +12,23 @@ You may not see everything here. Some parts are only for admins, and some depend
 
 ### For everyone
 
+- **Internal tickets.** Ask a colleague or another team to do something, for example to correct a fee receipt, and see who works on it and by when. Every ticket has its own chat, and no email is sent. You can raise one from a student's page. Your admin has to switch it on. See [Raise an internal ticket](service/raise-internal-ticket).
+- **A better case page.** The conversation is in the middle, with the box to write in always below it. Notes for colleagues have their own colour. Articles, files and history have their own tabs on the right. The button **Reassign** is now called **Assign**. See [Work on a case](service/work-on-case).
+- **Change many cases or tickets at once.** Tick them in the list, then assign them, change the status or the priority, add a note and more. A colleague who gets many gets one alert. See [The Cases page](service/cases) and [The Internal tickets page](service/internal-tickets).
+- **An alert about a case opens the case.** Before, pressing it did nothing.
+
+### For admins
+
+- **Set up internal tickets.** Choose the categories, who works on each, who sees them, the deadlines and whether a ticket needs a yes first. See [Set up internal tickets](settings/internal-tickets).
+
+### For everyone who uses WhatsApp
+
+- **Blue ticks are easier to see.** Two bright blue ticks mean the student has read your message. See [Chat with a student on WhatsApp](messages/whatsapp-chat).
+
+## 28 December 2026, late evening
+
+### For everyone
+
 - **Listen to a call without leaving the page.** Press the speaker next to an answered call: on the lead, on the opportunity and in the call reports. You can pause, jump to a moment, listen faster and download. See [Call a student from the CRM](calls/make-a-call).
 - **Recordings only for answered calls.** A call nobody picked up has no recording to open any more.
 - **The incoming-call window shows new calls only.** Close it once, and it closes in all your tabs.

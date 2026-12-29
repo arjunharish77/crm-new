@@ -39,10 +39,10 @@ The three dots in the row have more:
 
 1. Press the three dots, then **Deactivate user**. They can't sign in any more.
 2. A window asks who gets their work. Choose the **New owner**.
-3. Choose what to hand over: leads, open opportunities, tasks, cases and applications.
+3. Choose what to hand over: leads, open opportunities, tasks, cases, applications and internal tickets.
 4. Press **Hand over**.
 
-Press **Not now** to do it later with **Hand over records**. Closed work stays with the old person, so your reports stay right.
+Press **Not now** to do it later with **Hand over records**. Closed work stays with the old person, so your reports stay right. Private internal tickets that you can't open aren't counted here. They are shared out again within their category.
 
 ## Common questions
 

@@ -132,6 +132,7 @@ export const RIGHT_NEEDS_MODULE: Record<string, string[]> = {
     journeys: ["JOURNEY_ORCHESTRATION"],
     "voice-bot-bulk": ["VOICE_BOT"],
     cases: ["SERVICE_DESK"],
+    "internal-tickets": ["INTERNAL_TICKETS"],
     "reports-manager": ["REPORTS"],
     "reports-workspace": ["REPORTS"],
     "reports-payouts": ["REPORTS", "PAYOUTS"],

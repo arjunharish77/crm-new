@@ -152,6 +152,29 @@ describe("drill-down", () => {
         expect(presentReport("case_analytics", report, { teamId: "team-1" }).tables.flatMap((table) => table.rows).some((row) => row.href)).toBe(false);
     });
 
+    it("opens the internal tickets behind the figures: every tab and status, the same dates, category and person", () => {
+        const figures = { raised: 3, solved: 1, open: 2, late: 1, reopened: 0, solveMedian: 90, solveAverage: 120, replyMedian: null, replyAverage: null };
+        const report = {
+            totals: figures, categoryId: "c1", byCategory: [{ categoryId: "c1", category: "Documents", ...figures }],
+            byHandler: [{ handlerId: "p1", handler: "Asha Verma", ...figures }, { handlerId: null, handler: null, ...figures, raised: 1 }], byMonth: [{ month: "2026-12-01", ...figures }], categories: [],
+        };
+        const view = presentReport("internal_tickets", report, { from: "2026-12-01", to: "2026-12-31" });
+        const query = (href: string | undefined) => { const [path, search] = (href ?? "").split("?"); expect(path).toBe("/dashboard/internal-tickets"); return Object.fromEntries(new URLSearchParams(search)); };
+        const link = (key: string, index: number) => query(view.tables.find((table) => table.key === key)!.rows[index].href);
+        const base = { tab: "all", show: "all", from: "2026-12-01", to: "2026-12-31", categoryId: "c1" };
+        expect(link("categories", 0)).toEqual(base);
+        expect(link("handlers", 0)).toEqual({ ...base, handlerId: "p1" });
+        expect(link("handlers", 1)).toEqual({ ...base, handlerId: "none" });
+        expect(view.figures.map((figure) => figure.href && query(figure.href))).toEqual([base, { ...base, show: "RESOLVED,CLOSED" }, undefined, undefined, undefined]);
+        expect(query(presentReport("internal_tickets", report, { ownerId: "p1" }).figures[0].href)).toEqual({ tab: "all", show: "all", handlerId: "p1", categoryId: "c1" });
+        // The list has no team filter, so it couldn't show the same tickets.
+        const team = presentReport("internal_tickets", report, { teamId: "team-1" });
+        expect([...team.figures, ...team.tables.flatMap((table) => table.rows)].some((entry) => entry.href)).toBe(false);
+        expect(view.tables.find((table) => table.key === "handlers")!.rows[1].cells.handler).toBe("Nobody yet");
+        expect(problems(view)).toEqual([]);
+        expect(presentReport("internal_tickets", { ...report, totals: { ...figures, raised: 0 } }).empty).toBe(true);
+    });
+
     it("covers the reports whose records have a list", () => {
         for (const [key, endpoint] of [["funnel_conversion_by_stage", "funnel-by-stage"], ["rep_performance", "rep-performance"], ["sla_response_breaches", "sla-response-breaches"], ["activity_call_volume_trends", "activity-call-volume-trends"], ["cohort_funnel_progression", "cohort-funnel-progression"], ["automation_performance", "automation-performance"], ["form_drop_off", "form-drop-off"], ["commission_payout_summary", "commission-payout-summary"]]) {
             const view = presentReport(key, REAL[endpoint]);

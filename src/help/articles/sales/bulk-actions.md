@@ -5,7 +5,7 @@ for: Anyone who can edit leads
 order: 70
 screens: /dashboard/leads, /dashboard/opportunities
 keywords: bulk update, mass update, assign many, select all, bulk delete, undo, reassign, tick
-related: sales/find-leads, sales/lists, settings/recycle-bin
+related: sales/find-leads, sales/lists, settings/recycle-bin, service/cases, service/internal-tickets
 ---
 A counsellor is on leave and forty leads need a new owner. Don't open them one by one.
 
@@ -28,7 +28,7 @@ A counsellor is on leave and forty leads need a new owner. Don't open them one b
 | **Call with voice bot** | A [voice bot](calls/voice-bots) calls them |
 | **Delete** | They go to the recycle bin |
 
-You only see the buttons your role allows. **Opportunities** has a similar bar, without status and lists.
+You only see the buttons your role allows. **Opportunities** has a similar bar, without status and lists. So do [Cases](service/cases) and [Internal tickets](service/internal-tickets), with their own buttons.
 
 ## Update a field, with a look first
 

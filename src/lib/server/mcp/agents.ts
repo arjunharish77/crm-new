@@ -61,7 +61,7 @@ function agentRole(tools: readonly McpTool[], recordAccess: AgentRecords, templa
   const records: ModuleLevel = tools.some((tool) => tool.level !== "read") ? "write" : "read";
   const modules: Record<string, ModuleLevel> = {
     leads: records, opportunities: records, activities: records, tasks: records, reports: "read",
-    views: "none", dashboard: "none", forms: "none", automations: "none", payouts: "none", partners: "none", admin: "none", integrations: "none", voiceBots: "none",
+    views: "none", dashboard: "none", forms: "none", automations: "none", payouts: "none", partners: "none", admin: "none", integrations: "none", voiceBots: "none", internalTickets: "none",
   };
   const allowed = effectiveModuleLevels({ role: { permissions: { modules: template?.permissions?.modules } } });
   for (const [key, level] of Object.entries(allowed)) {

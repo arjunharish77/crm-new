@@ -40,6 +40,7 @@ import { GET as reviewRoute } from "../src/app/api/admin/users/[id]/access-revie
 import { GET as peopleRoute } from "../src/app/api/admin/users/[id]/access-review/people/route";
 import { GET as whyRoute } from "../src/app/api/admin/users/[id]/access-review/why/route";
 import { POST as reassignRoute } from "../src/app/api/assignment/reassign/route";
+import { GET as internalTicketsRoute } from "../src/app/api/internal-tickets/route";
 import { GET as leadRoute } from "../src/app/api/leads/[id]/route";
 import { DELETE as leadsDeleteRoute } from "../src/app/api/leads/bulk/route";
 import { GET as leadsRoute, POST as leadCreateRoute } from "../src/app/api/leads/route";
@@ -78,6 +79,8 @@ async function main() {
 
   try {
     for (const id of tenants) await q(`insert into "Tenant" (id, name, "updatedAt") values ($1, 'Access check smoke', now())`, [id]);
+    // Off unless switched on; the levels below are compared with it on, as every other module is.
+    await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status, "updatedAt") values ($1, $2, 'INTERNAL_TICKETS', 'ENABLED', now())`, [randomUUID(), tenantId]);
 
     // ---- the workspace ---------------------------------------------------------------------------------------------
     const role = async (tenant: string, name: string, permissions: Record<string, unknown>) => {
@@ -494,6 +497,17 @@ async function main() {
       if (key === "opportunities") equal([(await widgetAnswer(widgets.deals)).status, (await widgetAnswer(widgets.leads)).status], [403, 200], "with Opportunities off a dashboard doesn't count them either");
       await switchOn(moduleKey);
     }
+
+    // Internal tickets is off unless Super Admin switched it on: no row means off, so it is switched by its row's status.
+    const tickets = async (status: "ENABLED" | "DISABLED" | null) => {
+      await switchOn("INTERNAL_TICKETS");
+      if (status) await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status, "updatedAt") values ($1, $2, 'INTERNAL_TICKETS', $3, now())`, [randomUUID(), tenantId, status]);
+      const seen = await review(admin);
+      return [await statusOf(internalTicketsRoute, "/api/internal-tickets"), part(seen, "internalTickets").value, right(seen, "internal-tickets").value];
+    };
+    for (const status of [null, "DISABLED"] as const) equal(await tickets(status), [403, "Off for this workspace", "Off for this workspace"], `internal tickets with ${status ?? "no"} switch: the page says off and the list refuses an admin`);
+    equal(await tickets("ENABLED"), [200, "Raise and assign", "Every ticket that isn't private"], "switched on, an admin sees every ticket that isn't private");
+    equal([right(await review(own), "internal-tickets").value, right(await review(partner), "internal-tickets").value], ["Not every ticket", "No access"], "others are told not every ticket opens, a partner login gets none");
 
     console.log(`access-review-smoke: ${checks} checks passed`);
   } finally {

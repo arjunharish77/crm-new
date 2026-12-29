@@ -4,7 +4,7 @@ summary: All questions and complaints in one list, with who solves each and by w
 for: Everyone who helps students with questions
 order: 10
 screens: /dashboard/cases
-keywords: tickets, support, complaint, service desk, help desk, queue, overdue, sla
+keywords: tickets, support, complaint, service desk, help desk, queue, overdue, sla, bulk, many cases at once, tick, select all, assign many
 related: service/add-case, service/work-on-case, settings/service-desk
 module: Service desk
 ---
@@ -31,7 +31,30 @@ A case is a question or a complaint that somebody has to solve. For example, a s
 | **Owner** | The person who solves it |
 | **Resolve by** | The time it should be solved |
 
+## Change many cases at once
+
+1. Tick the boxes on the left. The box at the top ticks the whole page.
+   ![Three cases ticked, with the bar of actions](service-cases-bulk)
+2. If the list is longer than one page, press **Select all … matching** in the bar.
+3. Press what you want to do, fill in the window and confirm.
+
+| Button | What happens |
+|---|---|
+| **Assign** | All get the same new owner. You must give a reason. The new owner gets one alert, not one for each |
+| **Take** | You become the owner of all |
+| **Status** or **Priority** | All get the new one |
+| **More** | Change the queue or the type, add the same internal note, or pause and resume the deadline |
+| **Export** | Downloads the ticked cases, if your role allows it |
+
+You can change up to 1,000 cases at a time. If some can't be changed, the window lists them with the reason. The others are done.
+
+> Important: closing cases can send the students a message that asks for a rating. The window says how many at most, before you confirm.
+
 ## Common questions
+
+### Can I undo a change to many cases?
+
+No, there is no undo button. Tick the cases again and choose what they had before. The **History** tab of each case shows it.
 
 ### Which cases can I see?
 

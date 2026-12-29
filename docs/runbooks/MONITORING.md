@@ -94,9 +94,23 @@ Record the date of each check in `docs/LEDGER.md`, without the URLs.
 
 **Switching the email service off on purpose:** its last heartbeats stay in the table `comm.service_heartbeat`, so `email:service-silent` keeps coming, and Super Admins get a notice every 24 hours, until it runs again or those rows are removed. Expect it for a planned stop; for good, remove the rows (a production database change: the owner's approval first).
 
-## 5. Not built yet (phase B B3)
+## 5. Sentry (errors inside the app)
 
-- B3-3 Sentry scrubbing of personal data in exception text, and Sentry alert rules.
+**What is sent.** Errors of the web server, the worker and the browser, when `SENTRY_DSN_WEB` / `SENTRY_DSN_WORKER` are set. No cookies, request bodies, IP addresses or console lines; the person only as an id. Since the release after `sha-5f881b7` (task B3-3) the texts of an error are masked too, before they leave: email addresses become `[email]`, phone numbers (8 or more digits) `[phone]`, long tokens `[token]`, and the part of a web address after `?` is left out, because a search for a name is in it. Record ids, dates, status codes and constraint names stay readable. **A name inside an error's own text can't be recognised**, so it isn't masked. Code: `src/lib/log-redaction.ts` (`redactPersonalData`, `redactSentryEvent`); test: `tests/error-reporting-scrub.test.ts`. The server's own log lines aren't changed by this; they stay on the server.
+
+**Alert rules (owner, once, in Sentry's website; about 10 minutes).** For each of the two projects (web, worker): Alerts › Create alert › Issues, then two rules, both sent by email to the people who get the Better Stack alerts (D4):
+
+| Rule | When | Repeat |
+|---|---|---|
+| New error | a new issue is created, or a resolved one comes back | at most once every 30 minutes per issue |
+| Many errors | one issue is seen more than 20 times in 10 minutes (or the nearest time Sentry offers) | at most once every 60 minutes per issue |
+
+Use Sentry's "Send test notification" on each rule and note the date in `docs/LEDGER.md`.
+
+**Also check in each project's settings, under Security & Privacy:** "Data Scrubber" and "Prevent Storing of IP Addresses" are on. They are a second net; the masking above doesn't depend on them.
+
+## 6. Not built yet (phase B B3)
+
 - B3-4 Caddy access logs with 180-day shipping to S3 (CERT-In).
 - B3-5 incident and breach runbook.
 

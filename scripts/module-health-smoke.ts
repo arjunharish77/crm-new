@@ -115,6 +115,18 @@ async function main() {
     const setupNotices = (await one(`select count(*)::int as n from "Notification" where "tenantId" = $1 and data ->> 'event' = 'MODULE_HEALTH_PROBLEM' and data ->> 'kind' not in ('CONNECTOR_FAILING', 'WORKER_BACKLOG')`, [tenant])).n;
     check(setupNotices === 0, "setup-incomplete and stale data never notify");
 
+    // Internal tickets: off unless switched on; nobody working on a category, then a ticket nobody closed.
+    check(h.INTERNAL_TICKETS.state === "DISABLED" && h.INTERNAL_TICKETS.issues.length === 0, `internal tickets start switched off (${h.INTERNAL_TICKETS.state})`);
+    await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status) values ($1, $2, 'INTERNAL_TICKETS', 'ENABLED')`, [randomUUID(), tenant]);
+    const category = randomUUID();
+    await q(`insert into "InternalTicketCategory" (id, "tenantId", name) values ($1, $2, 'Smoke')`, [category, tenant]);
+    h = await health();
+    check(h.INTERNAL_TICKETS.state === "SETUP_INCOMPLETE" && h.INTERNAL_TICKETS.checksFailed === 0, "a category nobody works on -> setup incomplete");
+    await q(`insert into "InternalTicketCategoryTarget" (id, "tenantId", "categoryId", kind, "targetId") values ($1, $2, $3, 'TEAM', 'x')`, [randomUUID(), tenant, category]);
+    for (const [index, minutes] of [5, 60].entries()) await q(`insert into "InternalTicket" (id, "tenantId", number, "categoryId", subject, status, visibility, "closeAt") values ($1, $2, $3, $4, 'Smoke', 'RESOLVED', 'PEOPLE', now() - ($5 || ' minutes')::interval)`, [randomUUID(), tenant, 1001 + index, category, minutes]);
+    h = await health();
+    check(h.INTERNAL_TICKETS.state === "WORKER_BACKLOG" && h.INTERNAL_TICKETS.issues[0].count === 1, `a ticket that should have closed an hour ago -> behind (${h.INTERNAL_TICKETS.issues[0]?.message})`);
+
     // Dependency and trial states.
     await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status) values ($1, $2, 'MARKETING', 'DISABLED')`, [randomUUID(), tenant]);
     h = await health();

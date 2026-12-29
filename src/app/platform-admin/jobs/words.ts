@@ -65,6 +65,7 @@ const AREA_WORDS: Record<string, string> = {
     mcp: "clean-up and reminders for AI apps",
     transfers: "recovery of stuck imports and exports",
     cases: "case deadlines, surveys and alerts",
+    internalTickets: "deadlines and closing of internal tickets",
     modules: "module trials and health checks",
     metrics: "metric snapshots",
     reports: "scheduled reports",

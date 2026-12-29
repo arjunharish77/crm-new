@@ -1,33 +1,35 @@
 ---
 title: Work on a case
-summary: Read the case, write comments, add files, hand it over and close it when it is solved.
+summary: Read the case, write comments, add files, assign it and close it when it is solved.
 for: Everyone who can open Cases
 order: 30
 screens: /dashboard/cases/[id]
-keywords: case page, reply, answer by email, comment, internal note, macro, reassign, close case, resolve, attachment, sla, pause
+keywords: case page, reply, answer by email, comment, internal note, macro, assign, reassign, hand over, close case, resolve, attachment, sla, pause
 related: service/cases, service/knowledge-base, messages/send-email
 module: Service desk
 ---
-Open a case to see the whole question in one place: who asked, what was done and what is still open.
+Open a case to see the whole question in one place: who asked, what was done and what is still open. The conversation is in the middle, and the box to write in is always below it. What you need to know about the case is on the right.
 
 ![A case page](service-case)
 
-1. Read the **Description** and the **Comments**.
+1. Read the **Description** and the comments below it.
 2. Need more about the student? Press **Open lead**.
-3. Change the **Status** as soon as you start, so others know you are on it.
+3. Press the coloured status under the subject and choose a new one as soon as you start, so others know you are on it.
 4. Write down what you find.
    ![Write a comment on a case](service-case-comments)
-5. When it is solved, change the **Status** to a closed one, such as **Resolved**.
+5. When it is solved, change the status to a closed one, such as **Resolved**.
+
+On a phone, press **Details** to see what is on the right, and the three dots for **Assign** and **Raise ticket**.
 
 ## Write a comment
 
-1. Type in the comment box.
-2. For a note to your colleagues, leave **Internal note** ticked and press **Save note**.
-3. For an answer you gave the student, for example on the phone, take the tick away and press **Save without sending**.
+1. Choose **Internal note** or **Answer** above the box. A note is only for your colleagues and has its own colour.
+2. Type your text.
+3. Press **Save note**. For an answer you already gave the student, for example on the phone, press **Save without sending**.
 
 ## Answer by email
 
-1. Type your answer in the comment box and take the tick away from **Internal note**.
+1. Choose **Answer** above the box and type your text.
 2. Press **Email this answer**. The email window opens with your text and the subject of the case.
    ![Email this answer](service-case-email)
 3. Read it once more and press **Send**.
@@ -42,16 +44,16 @@ If your workspace has ready-made replies, choose one under **Apply a macro…** 
 
 ## Add a file
 
-Press **Add file** under **Attachments**. A file can be up to 25 MB.
+Press the paperclip under the box, or open the **Files** tab on the right and press **Add file**. A file can be up to 25 MB. All files of the case are in that tab.
 
-## Hand it to a colleague
+## Assign it to a colleague
 
-1. Press **Reassign**.
-   ![The Reassign case window](service-case-reassign)
+1. Press **Assign**.
+   ![The Assign case window](service-case-reassign)
 2. Choose the **New owner** and write a **Reason**. Both are needed.
-3. Press **Reassign**.
+3. Press **Assign**.
 
-You may lose sight of the case after this. The window warns you.
+You may lose sight of the case after this. The window warns you. The conversation shows who got the case, when and why.
 
 ## Common questions
 
@@ -67,8 +69,8 @@ A comment that isn't an internal note counts as the first answer, also when it i
 
 ### I am waiting for the student. Does the time go on?
 
-Press **Pause** next to **SLA running**. Press **Resume** when the student has answered.
+Press **Pause** next to **Deadlines**. Press **Resume** when the student has answered.
 
 ### Where do I see earlier questions from this student?
 
-Open **Communication history** on the right and press **Show**.
+Open the **History** tab on the right. It shows earlier cases and messages, and every change to this case.

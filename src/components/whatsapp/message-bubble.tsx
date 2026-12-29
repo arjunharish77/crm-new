@@ -15,14 +15,14 @@ import type { MessageStatus } from "@/lib/whatsapp/rules";
 export const messageText = (message: ChatMessage) => message.body || message.file?.name || kindName(message.kind) || "Message";
 
 // How far our message got, the way WhatsApp shows it (owner, 25 Dec 2026): one tick sent, two delivered,
-// two blue read, a red mark when it didn't go. The word is there for screen readers and on hover.
+// two blue read (a brighter blue and thicker, 28 Dec 2026: they looked grey), a red mark when it didn't go. The word is there for screen readers and on hover.
 const TICKS: Record<Exclude<MessageStatus, "RECEIVED">, { icon: typeof Check; tone: string }> = {
     QUEUED: { icon: Clock, tone: "text-muted-foreground" },
     SENDING: { icon: Clock, tone: "text-muted-foreground" },
     ACCEPTED: { icon: Check, tone: "text-muted-foreground" },
     SENT: { icon: Check, tone: "text-muted-foreground" },
     DELIVERED: { icon: CheckCheck, tone: "text-muted-foreground" },
-    READ: { icon: CheckCheck, tone: "text-status-info-foreground" },
+    READ: { icon: CheckCheck, tone: "text-message-read [&_svg]:stroke-3" },
     FAILED: { icon: CircleAlert, tone: "text-destructive" },
     UNKNOWN: { icon: CircleHelp, tone: "text-status-warning-foreground" },
 };

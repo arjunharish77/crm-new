@@ -4,6 +4,7 @@ import { z } from "zod";
 import { queryAsSystem, type Queryable } from "@/lib/db/query";
 import { normalizeRecipientForHash, listPlatformEmailSuppressions, type PlatformSuppressionFilters, type PlatformSuppressionRow } from "@/lib/server/comm-suppression";
 import { withPlatformAdminTransaction, writePlatformAuditRow } from "@/lib/server/platform-audit";
+import { isSystemEmailConfigured } from "@/lib/server/system-email";
 
 // Communications P1-4.7 (p1-4-auth-system-templates.md; P1_PLAN §7): the Super Admin console for
 // platform (authentication/system) email. Route control, the canary allowlist, a message overview,
@@ -37,6 +38,7 @@ export type PlatformCommConsoleErrorCode =
   | "INVALID_INPUT"
   | "CONFIRMATION_MISMATCH"
   | "ROUTE_UNCHANGED"
+  | "SMTP_NOT_SET_UP"
   | "SETTINGS_CHANGED"
   | "USER_NOT_FOUND"
   | "USER_AMBIGUOUS"
@@ -59,6 +61,7 @@ const STATUS: Record<PlatformCommConsoleErrorCode, number> = {
   INVALID_INPUT: 400,
   CONFIRMATION_MISMATCH: 400,
   ROUTE_UNCHANGED: 409,
+  SMTP_NOT_SET_UP: 409,
   SETTINGS_CHANGED: 409,
   USER_NOT_FOUND: 404,
   USER_AMBIGUOUS: 409,
@@ -284,6 +287,8 @@ export type CanaryUserView = {
 
 export type PlatformEmailRouteStatus = {
   route: SystemEmailRoute;
+  /** The platform's own SMTP account is set on the server. Without it, SES is the only route. */
+  smtpSetUp: boolean;
   updatedAt: string | null;
   updatedBy: string | null;
   canaryLimit: number;
@@ -331,6 +336,7 @@ export async function getPlatformEmailRouteStatus(client?: Queryable): Promise<P
 
   return {
     route: settings.systemEmailRoute,
+    smtpSetUp: isSystemEmailConfigured(),
     updatedAt: settings.updatedAt ? new Date(settings.updatedAt).toISOString() : null,
     updatedBy: settings.updatedBy,
     canaryLimit: PLATFORM_CANARY_MAX,
@@ -343,6 +349,9 @@ export async function getPlatformEmailRouteStatus(client?: Queryable): Promise<P
 
 export async function changePlatformEmailRoute(actor: ConsoleActor, input: z.infer<typeof routeChangeSchema>, ctx: ConsoleRequestContext = {}) {
   if (input.confirmation.trim() !== input.route) throw new PlatformCommConsoleError("CONFIRMATION_MISMATCH");
+  // Both other routes send (some) sign-in email through the SMTP account: without one, nobody
+  // outside the trial could reset a password.
+  if (input.route !== "SES" && !isSystemEmailConfigured()) throw new PlatformCommConsoleError("SMTP_NOT_SET_UP");
   return withPlatformAdminTransaction(actor, {}, async tx => {
     const before = await lockSettings(tx);
     if (before.systemEmailRoute !== input.expectedRoute) throw new PlatformCommConsoleError("SETTINGS_CHANGED");

@@ -10,7 +10,7 @@ export type ReportRangeKey = (typeof REPORT_RANGE_KEYS)[number];
 
 /** `more`: the filters only the call and disposition reports have. `madeByDefault`: looks at calls
  *  made or at calls received, never at both. */
-export type ReportFilterSupport = { dates: boolean; owner: boolean; more?: CallFilterName[]; madeByDefault?: boolean; /** The WhatsApp reports' own filters (our number, account, template, source). */ whatsapp?: WhatsAppFilterName[] };
+export type ReportFilterSupport = { dates: boolean; owner: boolean; more?: CallFilterName[]; madeByDefault?: boolean; /** The WhatsApp reports' own filters (our number, account, template, source). */ whatsapp?: WhatsAppFilterName[]; /** The person isn't an owner, and is called this on the filter bar. */ person?: string };
 
 // Which reports take which filters. Anomaly detection and the forecast use fixed recent windows,
 // so they take owner/team only; automation, form and split-test reports aren't owned by anyone.
@@ -23,6 +23,7 @@ export const REPORT_FILTER_SUPPORT: Record<string, ReportFilterSupport> = {
     reassignment_impact: { dates: true, owner: true },
     activity_call_volume_trends: { dates: true, owner: true },
     case_analytics: { dates: true, owner: true },
+    internal_tickets: { dates: true, owner: true, person: "Handled by" },
     telephony_call_performance: { dates: true, owner: true },
     voice_bot_performance: { dates: true, owner: false },
     next_best_action_performance: { dates: true, owner: true },

@@ -19,9 +19,11 @@ export type SendEmailButtonProps = {
   variant?: "header" | "bar";
   /** The button's words, where "Email" alone doesn't say what is sent (a case's answer). */
   label?: string;
+  /** The one thing to do here: a filled button, not an outlined one. */
+  main?: boolean;
 };
 
-export function SendEmailButton({ blockedReason, loading = false, onOpen, variant = "header", label = "Email" }: SendEmailButtonProps) {
+export function SendEmailButton({ blockedReason, loading = false, onOpen, variant = "header", label = "Email", main = false }: SendEmailButtonProps) {
   const reasonId = useId();
   const disabled = !!blockedReason;
   const click = async () => {
@@ -51,13 +53,13 @@ export function SendEmailButton({ blockedReason, loading = false, onOpen, varian
     <Button
       type="button"
       size="sm"
-      variant="outline"
+      variant={main ? "default" : "outline"}
       onClick={click}
       aria-disabled={disabled || undefined}
       aria-describedby={disabled ? reasonId : undefined}
       aria-busy={loading || undefined}
       data-send-email={disabled ? "blocked" : "ready"}
-      className={cn(disabled && "cursor-not-allowed opacity-50 hover:bg-background")}
+      className={cn(disabled && "cursor-not-allowed opacity-50", disabled && !main && "hover:bg-background")}
     >
       {content}
     </Button>

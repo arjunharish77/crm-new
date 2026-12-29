@@ -8,17 +8,17 @@ keywords: knowledge base, article, suggested articles, faq, ready answer, catego
 related: service/work-on-case, settings/service-desk
 module: Service desk
 ---
-Many students ask the same thing, for example which documents are accepted. Write the answer once as an article. The CRM then shows it next to every case that looks like it.
+Many students ask the same thing, for example which documents are accepted. Write the answer once as an article. The CRM then offers it on every case that looks like it.
 
 ## Use an article
 
-1. Open the case and look at **Suggested articles** on the right.
+1. Open the case and choose the **Articles** tab on the right.
    ![A suggested article, opened](service-case-articles)
 2. Press an article to read it.
 3. Press **Insert in reply**. The text goes into the comment box, where you can change it.
 4. Under **Was this helpful?**, press **Yes** or **No**. This helps your admin to improve the articles.
 
-An article you insert is meant for the student. **Save without sending** keeps it on the case; it isn't emailed. If it is only for your team, tick **Internal note** and press **Save note**.
+An article you insert is meant for the student. **Save without sending** keeps it on the case; it isn't emailed. If it is only for your team, choose **Internal note** and press **Save note**.
 
 ## Write an article
 

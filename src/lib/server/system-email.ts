@@ -1,8 +1,11 @@
 import nodemailer, { type Transporter } from "nodemailer";
 import { appBaseUrlString } from "@/lib/app-url";
 
-// Account emails sent by the platform itself, not by a workspace (decision 16, 2026-10-02:
-// platform SMTP). Used for password-reset links. Configured once per deployment:
+// The old way to send the platform's own account emails (decision 16, 2026-10-02: platform SMTP).
+// Since 16 Dec 2026 they go through the communications service (SES); this account was kept as the
+// way back until 30 Dec 2026 (P1 Q7) and can then be removed from the server's settings
+// (docs/ops/OPERATIONS.md, "Removing the old SMTP account"). Everything works without it as long as
+// PLATFORM_AUTH_EMAIL_ROUTE and PLATFORM_INVITATION_EMAIL are "intent" and the route is SES.
 //
 //   SYSTEM_SMTP_HOST      smtp.example.com
 //   SYSTEM_SMTP_PORT      587 (or 465 with SYSTEM_SMTP_SECURE=true)
@@ -12,8 +15,7 @@ import { appBaseUrlString } from "@/lib/app-url";
 //   SYSTEM_EMAIL_FROM     "Unnatify <no-reply@example.com>"
 //   APP_URL               https://crm.example.com (for links in the email)
 //
-// Until host and from address are set, nothing is sent and the "Forgot password?" link stays
-// hidden. Credentials are never logged.
+// Until host and from address are set, nothing is sent this way. Credentials are never logged.
 
 // replyTo: the platform support mailbox (SYSTEM_EMAIL_REPLY_TO, platform-email-templates.ts); omitted when unset.
 export type SystemEmail = { to: string; subject: string; text: string; html?: string; replyTo?: string };

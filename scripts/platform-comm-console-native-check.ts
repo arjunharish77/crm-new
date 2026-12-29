@@ -42,6 +42,9 @@ import { claimCommWork } from "../src/lib/server/comm-claims";
 import { expireCommIntents, reconcileCommAttempts } from "../src/lib/server/comm-intent-jobs";
 import { readCommOperationSettings } from "../src/lib/server/comm-operation-support";
 
+delete process.env.SYSTEM_SMTP_HOST;
+delete process.env.SYSTEM_EMAIL_FROM;
+
 const captured: string[] = [];
 for (const level of ["log", "warn", "error", "info"] as const) {
   const original = console[level].bind(console);
@@ -155,6 +158,16 @@ async function main() {
   assert.deepEqual(added, { userId: U3, canaryUserCount: 2 });
   assert.equal((await auditRows("PLATFORM_EMAIL_CANARY_USER_ADDED")).length, 1);
   ok("canary add by email (case-insensitive) audited; platform admin refused as already included; unlisted removal refused");
+
+  // ---- without the platform's own SMTP account --------------------------------------------------
+  assert.equal((await getPlatformEmailRouteStatus()).smtpSetUp, false);
+  await assert.rejects(changePlatformEmailRoute(admin, { route: "SMTP", expectedRoute: "SES_CANARY", confirmation: "SMTP", reason: "no account here" }), /SMTP_NOT_SET_UP/);
+  assert.equal((await auditRows("PLATFORM_EMAIL_ROUTE_CHANGED")).length, 0);
+  ok("no SMTP account on the server: switching to SMTP is refused and nothing is audited");
+  // The rest is the drill as it was while the account was set (nothing is sent through it here).
+  process.env.SYSTEM_SMTP_HOST = "smtp.example.invalid";
+  process.env.SYSTEM_EMAIL_FROM = "no-reply@example.invalid";
+  assert.equal((await getPlatformEmailRouteStatus()).smtpSetUp, true);
 
   // ---- route status / preview / masking ---------------------------------------------------------
   const status = await getPlatformEmailRouteStatus();

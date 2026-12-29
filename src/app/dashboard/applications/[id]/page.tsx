@@ -11,6 +11,7 @@ import { PageSkeleton } from "@/components/common/skeletons";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
+import { RecordTicketsCard, useRecordTickets, type RecordTickets } from "@/components/internal-tickets/record-tickets-tab";
 import { HistoryCard } from "@/components/governance/history-card";
 import { useRecordTitle } from "@/components/app-states/page-title";
 import { applicationLinks } from "@/lib/application-links";
@@ -28,7 +29,7 @@ import { RecordActivityFeed } from "@/components/detail-shell/record-activity-fe
 import { PageTabs, usePageTab, type PageTab } from "@/components/common/page-tabs";
 import { useRecordAccess } from "@/hooks/use-record-access";
 import { SendEmailButton } from "@/components/communications/composer/send-email-button";
-import { Phone, PhoneCall } from "lucide-react";
+import { Phone, PhoneCall, TicketCheck } from "lucide-react";
 export default function ApplicationDetail({ params }: { params: Promise<{ id: string }> }) {
     const { id } = use(params);
     const [record, setRecord] = useState<any>(null),
@@ -41,6 +42,7 @@ export default function ApplicationDetail({ params }: { params: Promise<{ id: st
     useRecordTitle(record?.applicationNumber);
     const emailComposer = useEmailComposer("LEAD", lead?.id ?? null, lead?.email ?? null);
     const [feedKey, setFeedKey] = useState(0);
+    const tickets = useRecordTickets({ type: "APPLICATION", id, label: record?.applicationNumber || "This application" }, !!record);
     // A lead they can't open isn't asked for.
     const leadId: string | null = record?.leadClosed ? null : record?.leadId ?? null;
     useEffect(() => {
@@ -79,7 +81,7 @@ export default function ApplicationDetail({ params }: { params: Promise<{ id: st
                 <div role="status" aria-label="Loading application…"><PageSkeleton /></div>
             ) : (
                 <>
-                    <PageHeader title={record.applicationNumber} description={record.applicantName || (record.leadClosed ? CLOSED_LEAD : "Applicant unavailable")} backHref="/dashboard/applications" backLabel="Applications" />
+                    <PageHeader title={record.applicationNumber} description={record.applicantName || (record.leadClosed ? CLOSED_LEAD : "Applicant unavailable")} backHref="/dashboard/applications" backLabel="Applications" secondaryActions={tickets.canRaise ? <Button size="sm" variant="outline" onClick={tickets.raise}><TicketCheck className="size-4" />Raise ticket</Button> : undefined} />
                     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 text-sm">
                         {applicationLinks(record).map((link) => (
                             <span key={link.label} className="min-w-0 break-words">
@@ -131,9 +133,10 @@ export default function ApplicationDetail({ params }: { params: Promise<{ id: st
                             ))}
                         </dl>
                     </Card>
-                    <ApplicationBody id={id} record={record} leadId={lead?.id ?? null} feedKey={feedKey} onChanged={() => setAttempt((n) => n + 1)} />
+                    <ApplicationBody id={id} record={record} leadId={lead?.id ?? null} feedKey={feedKey} tickets={tickets} onChanged={() => setAttempt((n) => n + 1)} />
                     <HistoryCard entityType="APPLICATION" entityId={id} refreshKey={attempt} />
                     {lead ? <EmailComposerDialog composer={emailComposer} recordLabel={lead.name} onSent={() => setFeedKey((n) => n + 1)} /> : null}
+                    {tickets.element}
                 </>
             )}
         </div>
@@ -146,7 +149,7 @@ const BODY_TABS: PageTab<"documents" | "activity">[] = [{ value: "documents", la
 // What is worked on (documents, eligibility) beside what is done about it (the next stage) and
 // what was done before, so the page is about one screen on a desktop and one column on a phone.
 // The applicant's calls, messages and notes are one tab away, for people who can open the lead.
-function ApplicationBody({ id, record, leadId, feedKey, onChanged }: { id: string; record: any; leadId: string | null; feedKey: number; onChanged: () => void }) {
+function ApplicationBody({ id, record, leadId, feedKey, tickets, onChanged }: { id: string; record: any; leadId: string | null; feedKey: number; tickets: RecordTickets; onChanged: () => void }) {
     const [tab, setTab] = usePageTab(BODY_TABS, "documents");
     const { canWriteNotes } = useRecordAccess();
     const shown = leadId ? tab : "documents";
@@ -172,6 +175,7 @@ function ApplicationBody({ id, record, leadId, feedKey, onChanged }: { id: strin
             </div>
             <div className="min-w-0 space-y-4">
                 <ChangeStage applicationId={id} stageId={record.stageId} workflow={workflow} onChanged={onChanged} />
+                <RecordTicketsCard tickets={tickets} />
                 <Card className="min-w-0 gap-2 p-4">
                     <h2 className="font-semibold">Stage history</h2>
                     {history.length ? (

@@ -46,8 +46,8 @@ export type FeedWhatsApp = { chatId: string; message: ChatMessage };
 
 export type FeedItem = {
   id: string;
-  kind: "activity" | "note" | "deleted";
-  entity: "ACTIVITY" | "NOTE";
+  kind: "activity" | "note" | "deleted" | "ticket";
+  entity: "ACTIVITY" | "NOTE" | "TICKET";
   // The item's own time (an email's original send time, never moved).
   at: string;
   // Where the item sorts when a later event moved it (P2 WP-L activitySortAt); absent = `at`.

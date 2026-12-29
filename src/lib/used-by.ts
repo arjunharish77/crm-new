@@ -7,7 +7,7 @@ export type UseKind =
   | "journey" | "campaign" | "callCampaign" | "template" | "whatsappTemplate" | "whatsappNumber"
   | "stage" | "outcome" | "assignmentRule" | "scoringRule" | "recommendedAction" | "pointsRule" | "dependentField"
   | "permissionTemplate" | "role" | "salesGroup" | "team" | "person" | "agent"
-  | "exportRule" | "importTemplate" | "exportTemplate" | "integration" | "voiceBot" | "layout";
+  | "exportRule" | "importTemplate" | "exportTemplate" | "integration" | "voiceBot" | "layout" | "ticketCategory";
 
 /** One entry per kind. `names`: a few of them, without the ones only their owner may see. */
 export type UsedBy = Array<{ kind: UseKind; count: number; names: string[] }>;
@@ -53,6 +53,7 @@ const NOUNS: Record<UseKind, [string, string]> = {
   exportTemplate: ["export template", "export templates"],
   integration: ["integration", "integrations"],
   voiceBot: ["voice bot", "voice bots"],
+  ticketCategory: ["category of internal tickets", "categories of internal tickets"],
   layout: ["list of fields on screen", "lists of fields on screen"],
 };
 

@@ -23,7 +23,7 @@ export const isTableExport = (value: unknown): value is TableExportKey => TABLE_
 
 /** The lead details each file carries, for the workspace's export approval rules. */
 export const TABLE_EXPORT_CONTACTS: Record<TableExportKey, string[]> = {
-  CASES: ["name", "email", "phone"], APPLICATIONS: ["name"], CALL_LOGS: ["phone"], VOICE_BOT_CALLS: ["name", "phone"], METRIC_RECORDS: ["name"], WHATSAPP_MESSAGES: ["name", "phone"],
+  CASES: ["name", "email", "phone"], APPLICATIONS: ["name"], CALL_LOGS: ["phone"], VOICE_BOT_CALLS: ["name", "phone"], METRIC_RECORDS: ["name"], WHATSAPP_MESSAGES: ["name", "phone"], INTERNAL_TICKETS: ["name"],
 };
 
 /** The rows a file holds, and the cut when there were more. */
@@ -56,11 +56,15 @@ const TABLES: Record<TableExportKey, Table> = {
     async rows(user, params, chosen) {
       const { listCasesForTenant } = await import("@/lib/repositories/cases-postgres");
       const sort = params.get("sort");
-      const cases = onlyChosen(await everyPage(async (page) => (await listCasesForTenant(user, {
+      // The ticked ones are asked for by themselves, also when one has left the filters since.
+      const which = chosen ? { ids: [...chosen] } : {
         ...Object.fromEntries(["statusId", "priorityId", "queueId", "ownerId", "typeId", "teamId", "state", "leadId", "opportunityId", "q"].map((name) => [name, params.get(name)])),
         createdFrom: params.get("from"), createdTo: params.get("to"),
+      };
+      const cases = await everyPage(async (page) => (await listCasesForTenant(user, {
+        ...which,
         sort: sort ? { id: sort, desc: params.get("dir") !== "asc" } : null, page, limit: PAGE,
-      })).data), chosen);
+      })).data);
       const [statuses, priorities, types, queues, owners] = await Promise.all([
         namesOf(user.tenantId, "CaseStatus", cases.map((row) => row.statusId)), namesOf(user.tenantId, "CasePriority", cases.map((row) => row.priorityId)),
         namesOf(user.tenantId, "CaseType", cases.map((row) => row.typeId)), namesOf(user.tenantId, "CaseQueue", cases.map((row) => row.queueId)),
@@ -144,6 +148,26 @@ const TABLES: Record<TableExportKey, Table> = {
     async rows(user, params, chosen) {
       const { messageLogFileRows } = await import("@/lib/server/whatsapp/message-log");
       return messageLogFileRows(user, params, READ_ROWS, chosen);
+    },
+  },
+  // The list only: no chat, no team notes, no answers.
+  INTERNAL_TICKETS: {
+    module: "INTERNAL_TICKETS",
+    allowed: async (user) => (await import("@/lib/module-access")).canUseModule(user as any, "internalTickets", "read"),
+    async rows(user, params, chosen) {
+      const [{ allTickets }, { ticketFilters }, { LINK_TYPE_LABELS, STATUS_LABELS }, { PRIORITY_LABELS }] = await Promise.all([
+        import("@/lib/server/internal-tickets/list"), import("@/lib/server/internal-tickets/filters"), import("@/lib/internal-tickets/types"), import("@/lib/internal-tickets/category"),
+      ]);
+      const day = (value: string | null) => (value ? new Date(value) : null);
+      // By id: a ticket that moved to another page while the file was being read is in it once.
+      const filters = ticketFilters(params);
+      const tickets = new Map((await allTickets(user, chosen ? { ids: [...chosen], sort: filters.sort } : filters, READ_ROWS)).map((ticket) => [ticket.id, ticket]));
+      return [...tickets.values()].map((ticket) => ({
+        Number: ticket.code, Subject: ticket.subject, Category: ticket.category.name, Status: STATUS_LABELS[ticket.status], Priority: PRIORITY_LABELS[ticket.priority],
+        "Raised by": ticket.raiser?.name ?? null, "Raised for": ticket.raisedFor?.name ?? null, "Handled by": ticket.handler?.name ?? null, "Assigned team": ticket.team,
+        "Linked to": ticket.link ? [LINK_TYPE_LABELS[ticket.link.type], ticket.link.label].filter(Boolean).join(": ") : null,
+        "Time to solve ends": day(ticket.solveDueAt), Late: ticket.late ? "Yes" : "No", "Times reopened": ticket.reopenCount, Raised: day(ticket.createdAt), Resolved: day(ticket.resolvedAt), Closed: day(ticket.closedAt),
+      }));
     },
   },
 };

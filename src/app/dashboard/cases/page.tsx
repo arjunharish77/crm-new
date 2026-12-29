@@ -8,7 +8,11 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ColumnDef } from "@tanstack/react-table";
-import { LifeBuoy, Plus } from "lucide-react";
+import { CirclePause, CirclePlay, Flag, Hand, Inbox, LifeBuoy, ListChecks, Plus, StickyNote, Tag, UserCog } from "lucide-react";
+import { BulkCaseWindow, type BulkCaseKind } from "@/components/cases/bulk-case-window";
+import { SelectionBar } from "@/components/common/selection-bar";
+import { useRowTicks } from "@/hooks/use-row-ticks";
+import { casePriorityTone, caseStatusTone } from "@/components/cases/case-badges";
 import { SlaBadge } from "@/components/cases/sla-badge";
 import { CASE_NONE, CASE_PAGE_SIZES, NO_CASE_FILTERS, caseListNarrowed, caseListRequest, caseListUrlSearch, parseCaseListUrl, type CaseListUrl } from "@/components/cases/case-list-url";
 import { newCaseQueueWarning, type CaseQueueOption } from "@/components/cases/case-visibility";
@@ -37,12 +41,6 @@ import { personName } from "@/lib/person-name";
 
 const ALL = "__all__";
 
-const PRIORITY_TONE: Record<string, "neutral" | "info" | "warning" | "danger"> = {
-    Low: "neutral",
-    Medium: "info",
-    High: "warning",
-    Urgent: "danger",
-};
 
 // The address holds the search, filters, order and page; useSearchParams needs a Suspense boundary.
 export default function CasesPage() {
@@ -72,6 +70,10 @@ function CasesList() {
     const [queues, setQueues] = useState<CaseQueueOption[]>([]);
     const [types, setTypes] = useState<any[]>([]);
     const [users, setUsers] = useState<any[]>([]);
+
+    const request = caseListRequest(list).split("?")[1] ?? "";
+    const ticks = useRowTicks({ rows: data, total: totalItems, listPath: "/cases", request });
+    const [bulk, setBulk] = useState<BulkCaseKind | null>(null);
 
     const [configError, setConfigError] = useState(false);
     const [subjectError, setSubjectError] = useState<string | null>(null);
@@ -159,7 +161,7 @@ function CasesList() {
             header: "Status",
             size: 130,
             enableSorting: true,
-            cell: ({ row }) => <Badge tone="neutral">{statusById.get(row.original.statusId)?.name ?? "—"}</Badge>,
+            cell: ({ row }) => <Badge tone={caseStatusTone(statusById.get(row.original.statusId))}>{statusById.get(row.original.statusId)?.name ?? "—"}</Badge>,
         },
         {
             accessorKey: "priorityId",
@@ -168,7 +170,7 @@ function CasesList() {
             enableSorting: true,
             cell: ({ row }) => {
                 const name = priorityById.get(row.original.priorityId)?.name ?? "—";
-                return <Badge tone={PRIORITY_TONE[name] ?? "neutral"}>{name}</Badge>;
+                return <Badge tone={casePriorityTone(name)}>{name}</Badge>;
             },
         },
         {
@@ -266,7 +268,7 @@ function CasesList() {
     return (
         <div className="min-w-0">
             <PageHeader title="Cases" description="Track and resolve support cases." actions={<>
-                <QueueExportButton moduleName="REPORTS" filters={tableExportRequest("CASES", new URLSearchParams(caseListRequest(list).split("?")[1]))} />
+                <QueueExportButton moduleName="REPORTS" filters={tableExportRequest("CASES", new URLSearchParams(request))} />
                 <Button onClick={openCreate}><Plus className="size-4" />Create case</Button>
             </>} />
             {configError ? <ErrorState variant="inline" description="Statuses, priorities and queues couldn't be loaded, so filtering and new cases are limited." onRetry={fetchConfig} className="mb-3" /> : null}
@@ -319,6 +321,7 @@ function CasesList() {
                     error={fetchError}
                     onRetry={fetchData}
                     getRowId={(row) => row.id}
+                    {...ticks.table}
                     onRowClick={(row) => router.push(`/dashboard/cases/${row.id}`)}
                     totalItems={totalItems}
                     pageIndex={list.page}
@@ -334,11 +337,11 @@ function CasesList() {
                             <div className="space-y-1">
                                 <div className="flex items-start justify-between gap-2">
                                     <span className="min-w-0 break-words font-medium [overflow-wrap:anywhere]">#{row.caseNumber} · {row.subject}</span>
-                                    <Badge tone="neutral">{statusById.get(row.statusId)?.name ?? "—"}</Badge>
+                                    <Badge tone={caseStatusTone(statusById.get(row.statusId))}>{statusById.get(row.statusId)?.name ?? "—"}</Badge>
                                 </div>
                                 {row.requesterName ? <div className="truncate text-sm text-muted-foreground">{row.requesterName}</div> : null}
                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                                    {priority ? <Badge tone={PRIORITY_TONE[priority] ?? "neutral"}>{priority}</Badge> : null}
+                                    {priority ? <Badge tone={casePriorityTone(priority)}>{priority}</Badge> : null}
                                     <span>{personName(owner, "Unassigned")}</span>
                                     {row.resolutionDueAt ? <SlaBadge due={row.resolutionDueAt} resolvedAt={row.resolvedAt} /> : null}
                                 </div>
@@ -358,6 +361,25 @@ function CasesList() {
                     }}
                 />
             </Card>
+            <SelectionBar
+                className="max-md:in-data-[chat-button=on]:bottom-36 md:in-data-[chat-button=on]:max-w-[calc(100vw-176px)]"
+                {...ticks.bar}
+                actions={[
+                    { label: "Assign", icon: <UserCog className="size-4" />, onClick: () => setBulk("assign") },
+                    { label: "Take", icon: <Hand className="size-4" />, onClick: () => setBulk("take") },
+                    { label: "Status", icon: <ListChecks className="size-4" />, onClick: () => setBulk("status") },
+                    { label: "Priority", icon: <Flag className="size-4" />, onClick: () => setBulk("priority") },
+                ]}
+                more={[
+                    { label: "Change queue", icon: <Inbox className="size-4" />, onClick: () => setBulk("queue") },
+                    { label: "Change type", icon: <Tag className="size-4" />, onClick: () => setBulk("type") },
+                    { label: "Add internal note", icon: <StickyNote className="size-4" />, onClick: () => setBulk("note") },
+                    { label: "Pause deadline", icon: <CirclePause className="size-4" />, onClick: () => setBulk("pause") },
+                    { label: "Resume deadline", icon: <CirclePlay className="size-4" />, onClick: () => setBulk("resume") },
+                ]}
+                extra={<QueueExportButton moduleName="REPORTS" size="sm" variant="ghost" filters={tableExportRequest("CASES", new URLSearchParams(request))} selectedIds={ticks.exportIds} totalItems={totalItems} />}
+            />
+            {bulk ? <BulkCaseWindow kind={bulk} selected={ticks.count} resolveIds={ticks.resolveIds} choices={{ statuses, priorities, queues, types }} seesAll={isAdmin} onClose={() => setBulk(null)} onDone={() => { ticks.clear(); void fetchData(); }} /> : null}
 
             <StandardDialog
                 open={createOpen}

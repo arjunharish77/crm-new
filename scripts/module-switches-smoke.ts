@@ -18,6 +18,7 @@ import { enqueueWebhookEvent, processWebhookOutbox } from "../src/lib/server/web
 import { recordTelephonyCallEvent } from "../src/lib/server/telephony-webhook";
 import { captureInboundLead } from "../src/lib/server/inbound-webhooks";
 import { listCasesForTenant } from "../src/lib/repositories/cases-postgres";
+import { assertTicketsOpen } from "../src/lib/server/internal-tickets/access";
 import { enqueueAppEvent } from "../src/lib/server/marketplace-events";
 import { listPayoutCyclesForTenant, canCurrentUserAccessPayoutModule } from "../src/lib/server/payouts";
 import { listOpportunityTypesForTenant, listAvailableFormsForPlacement } from "../src/lib/server/crm";
@@ -77,7 +78,7 @@ async function main() {
     check(new ModuleDependencyError("x") instanceof Error, "dependency error type");
 
     // 4. Impact scan runs against the real schema (every query valid, nothing fabricated).
-    for (const moduleKey of ["DATA_PLATFORM", "TELEPHONY", "AUTOMATIONS", "MARKETING", "PAYOUTS", "SERVICE_DESK", "PRODUCT_CATALOG"]) {
+    for (const moduleKey of ["DATA_PLATFORM", "TELEPHONY", "AUTOMATIONS", "MARKETING", "PAYOUTS", "SERVICE_DESK", "PRODUCT_CATALOG", "INTERNAL_TICKETS"]) {
       const items = await getModuleDisableImpact(tenant, moduleKey);
       assert.ok(items.length > 0 && items.every((item) => item.count === 0), `${moduleKey} impact`);
     }
@@ -127,6 +128,20 @@ async function main() {
     check(Array.isArray(await listOpportunityTypesForTenant(member)) && (await listOpportunityTypesForTenant(member)).length === 0, "opportunity types empty (not an error) while Opportunities is off");
     await setTenantModuleStatus(actor, tenant, "FORMS", "DISABLED", "smoke");
     check((await listAvailableFormsForPlacement(member, "LEAD_DETAIL")).length === 0, "lead-page forms panel empty while Forms is off");
+
+    // 8. Internal tickets: off until the Super Admin switches it on; what is open is kept, and counted before it is switched off.
+    const state = async () => (await getEffectiveModuleStates(tenant)).states.INTERNAL_TICKETS;
+    check((await state()) === false, "a workspace without a switch of its own has no internal tickets");
+    await rejectsWith(assertTicketsOpen(member), /MODULE_DISABLED:INTERNAL_TICKETS/, "internal tickets refused while never switched on");
+    await setTenantModuleStatus(actor, tenant, "INTERNAL_TICKETS", "ENABLED", "smoke");
+    check((await state()) === true && (await assertTicketsOpen(member)) === tenant, "open once it is switched on");
+    const category = randomUUID();
+    await q(`insert into "InternalTicketCategory" (id, "tenantId", name) values ($1, $2, 'Smoke')`, [category, tenant]);
+    for (const [index, status] of ["OPEN", "RESOLVED", "CLOSED", "REJECTED"].entries()) await q(`insert into "InternalTicket" (id, "tenantId", number, "categoryId", subject, status, visibility) values ($1, $2, $3, $4, 'Smoke', $5, 'PEOPLE')`, [randomUUID(), tenant, 1001 + index, category, status]);
+    check((await getModuleDisableImpact(tenant, "INTERNAL_TICKETS"))[0].count === 2, "the tickets that aren't over are counted before it is switched off");
+    await setTenantModuleStatus(actor, tenant, "INTERNAL_TICKETS", "DISABLED", "smoke");
+    await rejectsWith(assertTicketsOpen(member), /MODULE_DISABLED:INTERNAL_TICKETS/, "refused again once it is off");
+    check((await q(`select count(*)::int as n from "InternalTicket" where "tenantId" = $1`, [tenant])).rows[0].n === 4, "and its tickets are still there");
 
     console.log(JSON.stringify({ status: "passed", checks, concurrencyRounds: 8 }));
   } finally {

@@ -7,7 +7,7 @@ vi.mock("@/lib/db/query", () => ({ query: queryMock, queryOne: vi.fn(async () =>
 vi.mock("@/lib/server/crm", () => ({ assertRecordVisibleForUser: visible }));
 vi.mock("@/lib/server/phone", () => ({ getTenantPhoneSettings: vi.fn(async () => ({ defaultPhoneCountry: "IN", phoneDisplayFormat: "DASHED" })), getTenantPhoneCountry: vi.fn(async () => "IN") }));
 vi.mock("@/lib/repositories/lead-statuses-postgres", () => ({ listLeadStatusesForTenant: vi.fn(async () => []) }));
-vi.mock("@/lib/repositories/opportunities-postgres", () => ({ listOpportunityTypesForTenant: vi.fn(async () => []) }));
+vi.mock("@/lib/repositories/opportunities-postgres", () => ({ listOpportunityTypesForTenant: vi.fn(async () => []), buildWhere: () => ({ sql: `where "tenantId" = $1`, values: ["t1"] }) }));
 vi.mock("@/lib/repositories/automations-postgres", () => ({ runAutomationsForEvent: vi.fn() }));
 vi.mock("@/lib/repositories/custom-field-values-postgres", () => ({
   loadCustomFieldValues: vi.fn(async () => Object.assign(new Map([["act-1", { course: "mba" }]]), { labels: { course: "Course" } })),
@@ -77,6 +77,18 @@ describe("record feed helpers", () => {
     expect(typeOnly.sql).not.toContain('from "Note"');
     expect(typeOnly.sql).toContain('"typeId" = $');
     expect(typeOnly.sql).toContain("before->>'typeId' = $");
+  });
+
+  it("adds a ticket's lines only for somebody who may open tickets, with the ticket list's own rule", () => {
+    const options = { kind: "all", cursor: null, since: null, limit: 25 };
+    const viewer = { user: { id: "u-ravi" }, id: "u-ravi", tenantId: "t1", admin: false, teamId: null, groupIds: [], categoryIds: ["c1"], namedCategoryIds: [], reportIds: [] };
+    expect(buildFeedQuery(admin, "LEAD", "lead-1", options).sql).not.toContain("InternalTicket");
+    const lead = buildFeedQuery(admin, "LEAD", "lead-1", { ...options, tickets: viewer });
+    expect(lead.sql.match(/union all/g)).toHaveLength(5);
+    expect(lead.sql.match(/"visibility" <> 'PRIVATE'/g)!.length).toBeGreaterThanOrEqual(2);
+    expect(lead.values).toContain("u-ravi");
+    expect(lead.sql).not.toContain(`"linkType" = 'OPPORTUNITY'`);
+    expect(buildFeedQuery(admin, "OPPORTUNITY", "opp-1", { ...options, tickets: viewer }).sql).toContain(`t."linkType" = 'OPPORTUNITY'`);
   });
 });
 

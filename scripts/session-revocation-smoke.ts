@@ -15,6 +15,7 @@ import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
 import bcrypt from "bcryptjs";
 import { getPool } from "../src/lib/db/pool";
+import { runWithTenantContext } from "../src/lib/db/tenant-context";
 import { getUserFromToken, signAuthToken } from "../src/lib/server/auth";
 import { createUserSession } from "../src/lib/server/sessions";
 import { updateTenantScopedUser } from "../src/lib/server/admin";
@@ -49,7 +50,8 @@ async function main() {
       const token = await signAuthToken({ sub: userId, email: "x", name: "x", tenantId, roleId: roleA, isPlatformAdmin: false, platformAdminId: null, sid: session.id } as any);
       return { token, sessionId: session.id };
     };
-    const works = async (token: string) => !!(await getUserFromToken(token));
+    // In its own context: before Node 24 the person a token belongs to would stay the one acting in the steps below.
+    const works = (token: string) => runWithTenantContext({ tenantId: null, userId: null, roleId: null }, async () => !!(await getUserFromToken(token)));
 
     // Deactivate, then reactivate.
     const userA = await person();

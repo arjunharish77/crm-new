@@ -52,6 +52,11 @@ The owner's brief, in short (23 and 24 Dec 2026): compact, little scrolling, not
 | Numbers that get no calls or messages | `BlockedNumbers` | `src/components/communications/blocked-numbers.tsx` | One list for calls, SMS and WhatsApp (`channel`), used on their settings pages. Lifting a block asks for a reason. |
 | An icon saved by name | `NamedIcon` | `src/components/common/named-icon.tsx` | Never `import * as Icons from "lucide-react"`: it adds the whole icon library to the page. Import icons by name. |
 | A window or panel that is rarely opened | `lazyWindow`, `useOpenedOnce` | `src/components/common/lazy-window.tsx` | Loads its code on first open with an instant "Loading…", retries once, and if the code cannot be fetched shows a Reload message while the page stays up. Never plain `next/dynamic` for these: a failed load would take the whole page down (section 8). |
+| Ticking rows and doing one thing to all of them | `useRowTicks`, `SelectionBar`, `BulkWindow` | `src/hooks/use-row-ticks.ts`, `src/components/common/selection-bar.tsx`, `src/components/bulk-actions/bulk-window.tsx` | At most about four buttons in the bar, the rest in `more`, Export in `extra`; only buttons the person may use. The window sends the rows a part at a time (at most 1,000 in all), goes on where it stopped after a problem, and lists refused ones by reason. The server does each row with the function of one alone: `runBulk`, and `sendRunAlert` for one alert instead of many (`src/lib/server/bulk-actions.ts`). Used by cases, internal tickets and applications. |
+| A chat or a whole record in a window over another page | `useTicketWindow`, `TicketWindow` | `src/components/internal-tickets/use-ticket-window.ts`, `ticket-window.tsx` | The open record is in the address (`?ticket=`), so a link, a refresh and Back work. One view component serves the window and the full page. The hook is a file of its own, so the page behind doesn't load the chat. Full screen on a phone. |
+| A record that is a conversation (an internal ticket, a case) | `ConversationPage`, `ConversationShell`, `ConversationHeading`, `DetailBlock`, `DetailRow`; `ConversationMessage`, `ConversationEvent`, `ConversationDay` | `src/components/conversation/record-frame.tsx`, `message.tsx` | One panel as tall as the screen: heading with the actions, the chat with its writing box always in sight, details at the right (320 to 352 px, a switch when narrow). Details looked at now and then go behind tabs there. What only colleagues see is a note: yellow, a line around it and its own words. |
+| Somebody's initials | `PersonAvatar` | `src/components/conversation/person-avatar.tsx` | 28 px beside messages, 20 px in a line of facts. Always with the name next to it. |
+| A short message with bold, lists, links and @names | `TicketEditor` | `src/components/internal-tickets/ticket-editor.tsx` | Loads the editor when shown. Sends JSON that the server checks again (`src/lib/internal-tickets/message-doc.ts`), never HTML. What only the team may read has the yellow box and its own words on the button. |
 | A module or permission check in a screen | `ModuleGate`, `useModuleAccess`, `useRecordAccess` | `src/components/common/module-gate.tsx`, `src/hooks/` | Hide what the person cannot use. The server decides; the screen only reflects it. |
 
 ## 3. Sizes, spacing and colour
@@ -108,7 +113,8 @@ All settings pages follow one layout, so a person who has learned one has learne
 ## 7. Record pages and lists
 
 - A list page: `PageHeader`, `ListToolbar`, `DataTable`. Search, filters, sort and page live in the address (`useUrlState`, `use-url-paging.ts`) so Back returns to the same place.
-- A record page follows the lead page: facts in a strip or a narrow column, the work (activity, tasks, messages) in the wide column with page tabs. Long card lists are paged.
+- A record that is a conversation follows the internal ticket and case pages (`src/components/conversation/`).
+- Any other record page follows the lead page: facts in a strip or a narrow column, the work (activity, tasks, messages) in the wide column with page tabs. Long card lists are paged.
 - Dashboards and reports: tiles on one row, filters on one line, chart and first table side by side on wide screens. Every table can be exported; a figure that can be drilled into opens its records in a window.
 - Every report, inbuilt or made by an AI app, is a `ReportView` (`src/lib/report-presentation.ts`) drawn by `src/components/reports/report-view.tsx`; a new kind of report only makes that view. `links` on a chart make its bars and points open their records, `href` does it for a figure or a row, and `more` on a table adds "See them all" under a list that was cut. A widget that shows part of a report uses the same view (`presentReportPart`).
 - Reports respect what the viewer may see. A screen never shows a field the server masked, and never works out a hidden value itself.
@@ -136,7 +142,7 @@ All settings pages follow one layout, so a person who has learned one has learne
 ## 10. Words
 
 - Sentence case everywhere: "Add status", "Report limits and working hours".
-- The same word for the same thing: Add (new), Edit, Save changes, Archive (with Undo), Delete (asks first), Export, Workspace (never "tenant"), Super Admin, Sign in.
+- The same word for the same thing: Assign (give a ticket or case to a person or team; not "Pass on" or "Reassign"), Add (new), Edit, Save changes, Archive (with Undo), Delete (asks first), Export, Workspace (never "tenant"), Super Admin, Sign in.
 - Say the thing, not the mechanism: "Task deadlines", not "SLA policies"; "Left to send", not "Headroom"; "Custom report not found", with the code small underneath when support needs it.
 - Help text is one sentence under the box. Long explanations go behind "How to connect" style windows.
 - Numbers carry their unit beside the box. Empty means something specific: say what ("Empty: not tracked").
@@ -168,7 +174,8 @@ All settings pages follow one layout, so a person who has learned one has learne
 | One window for add and edit, with "More options" | `src/components/tasks/create-task-dialog.tsx`, `task-form.ts` |
 | A long window split into tabs | `src/app/dashboard/settings/automation/assignment-rules/rule-builder.tsx` |
 | A list page | `src/app/dashboard/leads/page.tsx`, `src/app/dashboard/tasks/page.tsx` |
-| A record page | `src/app/dashboard/leads/[id]/page.tsx` (the reference), `src/app/dashboard/cases/[id]/page.tsx` |
+| A record page | `src/app/dashboard/leads/[id]/page.tsx` (the reference) |
+| A record that is a conversation | `src/components/internal-tickets/ticket-view.tsx`, `src/app/dashboard/cases/[id]/page.tsx` |
 | Placeholders that match the final layout | `src/app/dashboard/exports/page.tsx`, `ReportLibrarySkeleton` in `src/components/reports/report-library.tsx` |
 | Late loading with an instant response | `src/components/layout/header.tsx` (Create windows, search), `src/components/whatsapp/chat-provider.tsx` |
 | Paged card list | `src/components/detail-shell/record-communications.tsx` |

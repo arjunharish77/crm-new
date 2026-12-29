@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
-import { AudioLines, ClipboardList, GitMerge, GraduationCap, LifeBuoy, ListPlus, Mail, MoreHorizontal, NotebookPen, Pencil, Phone, PhoneCall, Plus, Share2, Sparkles, Star, Target, Users } from "lucide-react";
+import { AudioLines, ClipboardList, GitMerge, GraduationCap, LifeBuoy, ListPlus, Mail, MoreHorizontal, NotebookPen, Pencil, Phone, PhoneCall, Plus, Share2, Sparkles, Star, Target, TicketCheck, Users } from "lucide-react";
 import { useBackToList } from "@/hooks/use-back-to-list";
 import { apiFetch } from "@/lib/api";
 import { Lead } from "@/types/leads";
@@ -40,6 +40,8 @@ import { NextBestActionPanel } from "@/components/next-best-action/nba-panel";
 import { CallScriptPanel } from "@/components/telephony/call-script-panel";
 import { AiAssistantPanel } from "@/components/ai/ai-assistant-panel";
 import { DetailMenuItems, DetailPageHeader, type DetailMenuItem } from "@/components/detail-shell/detail-page-header";
+import { RecordTicketsPanel, useRecordTickets } from "@/components/internal-tickets/record-tickets-tab";
+import { useTicketAccess } from "@/components/internal-tickets/ticket-summary-provider";
 import { LinkedRecordsPanel, linkedTabLabel, tabCountLabel, useLinkedApplications, useLinkedCases } from "@/components/detail-shell/linked-records";
 import { RecordCommunications } from "@/components/detail-shell/record-communications";
 import { RecordLoadErrorState, recordLoadError, type RecordLoadError } from "@/components/detail-shell/record-load-error";
@@ -67,7 +69,7 @@ import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { formatMoney } from "@/lib/display/format";
 import { PhoneText } from "@/components/common/phone-text";
 
-const TABS = ["activity", "details", "opportunities", "tasks", "applications", "cases", "communications", "scoring", "history"] as const;
+const TABS = ["activity", "details", "opportunities", "tasks", "applications", "cases", "tickets", "communications", "scoring", "history"] as const;
 type Tab = (typeof TABS)[number];
 
 function hasIntegrationsPermission(user: any) {
@@ -109,7 +111,8 @@ export default function LeadDetailPage() {
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<RecordLoadError | null>(null);
     const applicationsOn = catalogEnabled && canUseApplications(user, "read");
-    const [tab, setTab] = useUrlState<Tab>("tab", "activity", { allowed: TABS.filter((name) => (name !== "scoring" || modelScoringOn) && (name !== "applications" || applicationsOn) && (name !== "cases" || serviceDeskEnabled)) });
+    const { open: ticketsOpen } = useTicketAccess();
+    const [tab, setTab] = useUrlState<Tab>("tab", "activity", { allowed: TABS.filter((name) => (name !== "scoring" || modelScoringOn) && (name !== "applications" || applicationsOn) && (name !== "cases" || serviceDeskEnabled) && (name !== "tickets" || ticketsOpen)) });
     const [feedKey, setFeedKey] = useState(0);
     const [tasksRefreshKey, setTasksRefreshKey] = useState(0);
     const [isFavorite, setIsFavorite] = useState(false);
@@ -131,6 +134,7 @@ export default function LeadDetailPage() {
 
     const applications = useLinkedApplications({ entityType: "LEAD", entityId: leadId }, applicationsOn);
     const cases = useLinkedCases({ entityType: "LEAD", entityId: leadId }, serviceDeskEnabled && !!lead);
+    const tickets = useRecordTickets({ type: "LEAD", id: leadId, label: lead?.name || lead?.email || "This lead" }, !!lead);
 
     const loadData = useCallback(async () => {
         setLoadError(null);
@@ -265,6 +269,7 @@ export default function LeadDetailPage() {
         { label: "Other activity", icon: <Plus className="size-4" />, onSelect: () => setShowActivityDialog(true), hidden: !telephonyEnabled || !canLogActivity },
         { label: "Opportunity", icon: <Target className="size-4" />, onSelect: () => setShowOpportunityDialog(true), hidden: !canCreateOpportunity, separatorBefore: true },
         { label: "Case", icon: <LifeBuoy className="size-4" />, onSelect: () => setShowCaseDialog(true), hidden: !serviceDeskEnabled },
+        { label: "Internal ticket", icon: <TicketCheck className="size-4" />, onSelect: tickets.raise, hidden: !tickets.canRaise },
         { label: "Application", icon: <GraduationCap className="size-4" />, onSelect: () => setShowApplicationDialog(true), hidden: !catalogEnabled || !canUseApplications(user, "create") },
     ];
     const menuItems: DetailMenuItem[] = [
@@ -360,6 +365,7 @@ export default function LeadDetailPage() {
                                 { value: "tasks", label: tabCountLabel("Tasks", tasks.length) },
                                 ...(applicationsOn ? [{ value: "applications" as const, label: linkedTabLabel("Applications", applications) }] : []),
                                 ...(serviceDeskEnabled && !cases.denied ? [{ value: "cases" as const, label: linkedTabLabel("Cases", cases) }] : []),
+                                ...(tickets.shown ? [{ value: "tickets" as const, label: tickets.tabLabel }] : []),
                                 { value: "communications", label: "Communications" },
                                 ...(modelScoringOn ? [{ value: "scoring" as const, label: "Scoring" }] : []),
                                 { value: "history", label: "History" },
@@ -428,6 +434,8 @@ export default function LeadDetailPage() {
 
                             {tab === "cases" && serviceDeskEnabled && !cases.denied && <LinkedRecordsPanel linked={cases} noun="case" nouns="Cases" createLabel="Create case" onCreate={() => setShowCaseDialog(true)} />}
 
+                            {tab === "tickets" && tickets.shown && <RecordTicketsPanel tickets={tickets} />}
+
                             {tab === "communications" && <RecordCommunications entityType="LEAD" entityId={lead.id} />}
 
                             {tab === "scoring" && modelScoringOn && <PredictiveScorePanel recordType="LEAD" recordId={lead.id} score={lead.predictiveScore} />}
@@ -467,6 +475,7 @@ export default function LeadDetailPage() {
             <CreateOpportunityDialog open={showOpportunityDialog} onOpenChange={setShowOpportunityDialog} defaultLeadId={lead.id} trigger={<span hidden />} onSuccess={afterOpportunityCreated} />
             {showApplicationDialog ? <CreateApplicationDialog open onClose={() => { setShowApplicationDialog(false); applications.reload(); }} defaults={{ leadId: lead.id }} /> : null}
             {serviceDeskEnabled ? <CreateCaseButton open={showCaseDialog} onOpenChange={(next) => { setShowCaseDialog(next); if (!next) cases.reload(); }} relatedLeadId={lead.id} requesterName={lead.name} requesterEmail={lead.email} requesterPhone={lead.phoneReviewReason ? null : lead.phone} /> : null}
+            {tickets.element}
             <ExternalPushDialog open={showPushDialog} onClose={() => setShowPushDialog(false)} leadId={leadId} linkedOpportunities={opportunities} onPushed={() => setPushRefreshKey((key) => key + 1)} />
             {telephonyEnabled && <LogCallOutcomeDialog open={showLogOutcomeDialog} onClose={() => setShowLogOutcomeDialog(false)} leadId={leadId} onLogged={() => { setFeedKey((key) => key + 1); loadData(); }} />}
             <CallWithVoiceBotDialog open={showVoiceBotDialog} onClose={() => setShowVoiceBotDialog(false)} count={1} noun={["lead", "leads"]} recordName={lead.name} resolveTargets={async () => [{ leadId: lead.id }]} />

@@ -6,6 +6,7 @@ import { applyRecordScopeClause } from "@/lib/server/record-scope";
 import { maskFieldsForUser } from "@/lib/server/field-permissions";
 import { maskLinkedColumns } from "@/lib/server/record-privacy";
 import { createAuditLog } from "@/lib/server/crm";
+import { clearLeadAnswersSql } from "@/lib/server/internal-tickets/lead-answers";
 import { forgetDeletedRecordsOfLead } from "@/lib/server/recycle-bin";
 import { writePrivateFile, deletePrivateFile } from "@/lib/storage/file-storage";
 import { assertAccountActiveForDownload } from "@/lib/server/file-download-guards";
@@ -363,6 +364,7 @@ export async function runPrivacyDeleteForLead(user: TenantUser, leadId: string) 
       (await execute(`delete from "Note" where "tenantId" = $1 and "entityType" = 'OPPORTUNITY' and "entityId" = any($2::text[])`, [tenantId, opportunityIds]));
     deletedCounts.opportunityStageHistory = await execute(`delete from "OpportunityStageHistory" where "tenantId" = $1 and "opportunityId" = any($2::text[])`, [tenantId, opportunityIds]);
     deletedCounts.formSubmissions = await execute(`delete from "FormSubmission" where "tenantId" = $1 and ("leadId" = $2 or (id = any($3::text[]) and "leadId" is null))`, [tenantId, leadId, deleted.formSubmissionIds]);
+    deletedCounts.internalTicketAnswers = await execute(clearLeadAnswersSql(`t."leadId" = $2 or t."opportunityId" = any($3::text[])`), [tenantId, leadId, opportunityIds]);
     deletedCounts.leadListMemberships = await execute(`delete from "LeadListMember" where "tenantId" = $1 and "leadId" = $2`, [tenantId, leadId]);
     deletedCounts.recordScores =
       (await execute(`delete from "RecordScore" where "tenantId" = $1 and "recordType" = 'LEAD' and "recordId" = $2`, [tenantId, leadId])) +

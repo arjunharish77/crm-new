@@ -17,7 +17,7 @@ This page shows one person and everything that happened with them. Read it befor
 ## The marked parts
 
 1. **Status**: where the lead is now. The owner is next to it. See [change a lead](sales/update-lead).
-2. **Add**: a note, a task, an activity, an opportunity, a case or an application.
+2. **Add**: a note, a task, an activity, an opportunity, a case, an internal ticket or an application.
 3. **The three dots**: edit, share, add to favourites and more.
 4. **Contact**: press the email to write, or **Call** to phone.
 5. **The tabs**: the full story, sorted by subject.
@@ -35,12 +35,13 @@ The large buttons at the top are for the things you do most: [email](messages/se
 
 | Tab | What you find |
 |---|---|
-| **Activity** | Calls, messages, notes and visits, newest first. Press a line to read all of it |
+| **Activity** | Calls, messages, notes and visits, newest first, and when an internal ticket was raised or closed. Press a line to read all of it |
 | **Details** | Every field of this lead |
 | **Opportunities** | What this person may buy. See [opportunities](sales/opportunities) |
 | **Tasks** | What still has to be done |
 | **Applications** | Applications for a programme, with documents |
 | **Cases** | Questions and complaints |
+| **Internal tickets** | What you asked colleagues to do for this student. See [raise an internal ticket](service/raise-internal-ticket) |
 | **Communications** | Messages sent to and received from this person |
 | **History** | Who changed which field, and when |
 

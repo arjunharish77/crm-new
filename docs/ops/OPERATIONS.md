@@ -211,7 +211,7 @@ sudo $DC exec -T worker $FIX --workspace "<exact name>" --undo --apply < /dev/nu
 
 It prints counts and call IDs, never names or phone numbers. Take a backup first, and delete the file from the server afterwards.
 
-**The release after `sha-2a316c8`** (recording player, fewer requests, built 28 Dec 2026; no migration, no new setting; rollback `sha-2a316c8`).
+**The release after `sha-2a316c8`** (recording player, fewer requests, built and deployed 28 Dec 2026 as `sha-5f881b7`; no migration, no new setting; rollback `sha-2a316c8`).
 
 | What changes | What to do |
 |---|---|
@@ -262,11 +262,39 @@ Account **433464105528**, region **ap-south-1**, CLI profile **`unnatify-product
 
 `npm run env:check` (`scripts/check-env-documented.js`) verifies every setting the code reads is documented (70 CRM + 30 service settings on 16 Dec). On the VPS, `sudo python3 deploy/vps/scripts/check-upgrade-env.py` checks secret files, modes, rotation dates (warns from day 80) and shared values without printing any value.
 
+### Removing the old SMTP account (prepared 29 Dec 2026; needs the owner's yes, from 30 Dec 2026)
+
+Password-reset links, invitations and two-step verification notices go through SES since 16 Dec 2026. The platform's own SMTP account (`SYSTEM_SMTP_*`) was kept for 14 days as the way back (P1 Q7). This takes it off the server. It doesn't touch the SMTP connectors of workspaces (Settings › Integrations) or the website's own email settings. Do it after the release that contains this section, outside 02:30–04:00 IST; web and worker restart, about a minute.
+
+1. **Check first.** Both lines must say `intent`, and Platform admin › Communications › Platform email must show "Current route: SES". If not, stop here.
+
+   ```sh
+   cd /opt/unnatify-crm
+   DC="docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env"
+   sudo $DC exec -T web printenv PLATFORM_AUTH_EMAIL_ROUTE PLATFORM_INVITATION_EMAIL
+   ```
+
+2. **Take the lines out** (a copy of the file stays beside it, readable by root only, never in Git), and restart. The last command prints 0.
+
+   ```sh
+   sudo sed -i.before-smtp-removal -E '/^(SYSTEM_SMTP_[A-Z]+|SYSTEM_EMAIL_FROM)=/d' deploy/vps/.env
+   sudo chmod 600 deploy/vps/.env.before-smtp-removal
+   sudo $DC up -d --no-deps --no-build --pull never --force-recreate --wait web worker
+   sudo $DC exec -T web sh -c 'env | grep -c "^SYSTEM_SMTP_"'
+   ```
+
+3. **Check after.** `curl -s https://app.unnatify.com/api/health` is ok; "Forgot password?" on the sign-in page sends you a link; the Platform email page says "SES is the only route".
+4. **A few days later:** `sudo rm deploy/vps/.env.before-smtp-removal` (it holds secrets), and close the mail account or change its password at the mail provider. First make sure nothing else uses that account, such as the website.
+
+**Way back:** put the removed lines back into `deploy/vps/.env` from the copy and repeat the restart. Don't copy the whole old file over the new one after a later deploy: it also holds the version number.
+
+**Later, in code (needs a migration, so its own approval):** remove the SMTP branch itself and the routes `SMTP` and `SES_CANARY`, whose name is still the default of the settings row.
+
 ## 6. Emergency switches
 
 - **Module emergency suspension** (any module, one or all tenants), even without the UI: `EMERGENCY="$DC run --rm --no-deps worker npx tsx scripts/module-emergency.ts"`; always `--dry-run` first; `--actor <active platform admin email> --reason "<incident>"`; `suspend` / `lift` restore each tenant's previous status; new tenants don't inherit a suspension (re-run). Details: [../crm/modules/platform-admin.md](../crm/modules/platform-admin.md).
 - **Communications emergency stop:** Platform admin › Communications › Controls (typed confirmation, reason); platform auth mail continues.
-- **Platform email route:** P1-4.7 console (SES ↔ SMTP; switching back cancels queued SES intents).
+- **Platform email route:** P1-4.7 console (SES ↔ SMTP; switching back cancels queued SES intents). Once the SMTP account is removed (section 5), SES is the only route and the console offers no other.
 - **Workspace email routing:** Platform admin › Email routing (LEGACY / SES_CANARY / SES / BLOCKED; Unnati Vidya rollback allowed until 29 Dec 2026 23:39 IST).
 - **Custom domains:** `TENANT_CUSTOM_DOMAINS_ENABLED=false` + recreate web.
 - **Voice bots:** module off by default; disable per workspace.
@@ -276,12 +304,12 @@ Account **433464105528**, region **ap-south-1**, CLI profile **`unnatify-product
 ## 7. Monitoring
 
 - `/api/health` (database, redis, worker, version). `deploy/vps/scripts/healthcheck.sh`.
-- Sentry (hosted) for web and worker (user id only).
+- Sentry (hosted) for web, worker and browser: user id only, and emails, phone numbers and tokens masked in the error texts (locally tested 29 Dec 2026). Alert rules: [MONITORING.md](../runbooks/MONITORING.md) section 5, set by the owner in Sentry.
 - Platform admin: Module Health, Email health (heartbeats, queue ages, quota headroom, quarantine/DLQ jobs, stuck UNKNOWN/manual-decision counts, credit reconciliation, per-tenant route and reputation).
 - AWS CloudWatch alarms for SES bounce/complaint rates, queue age and DLQs → email.
 - **Ops check and alerts (B3-0/1/2, deployed in `f99273c` and installed 22 Dec 2026; alerts proven):** `deploy/vps/scripts/ops-check.sh` every 5 minutes from root cron; one heartbeat to Better Stack (D3) with short reasons on failure; restarts `web`/`worker` once after 3 unhealthy checks (never postgres, redis, caddy or the comm containers); app numbers from `scripts/ops/ops-metrics.ts --check` in the worker container (since 28 Dec 2026, locally tested, also urgent email problems). Owner setup, install, proof and the meaning of every reason: [runbooks/MONITORING.md](../runbooks/MONITORING.md).
 - **Container limits and PostgreSQL tuning (B2-2, built 22 Dec 2026, **deployed and applied** 22 Dec in `f99273c`; swap 4 GB on):** every service in `docker-compose.yml` rotates logs (10 MB × 5) and has a memory limit; PostgreSQL `mem_limit` 5g (no swap, `oom_score_adj -500`) with tuned flags (`shared_buffers=1536MB`, `max_connections=150`, …); Redis `--maxmemory 512mb --maxmemory-policy noeviction`; web/worker 2g with `NODE_OPTIONS=--max-old-space-size=1536`. Adjusted to the 22 Dec B2-1 baseline (website 1536m, voice bot 2g, PostgreSQL reservation 2g); images pinned to PostgreSQL 16.14, Redis 7.4.9 (both Redis services), Caddy 2.11.4. Applying them restarts PostgreSQL and Redis once (a short outage): see §1.2.
-- Still not built (phase B B3): Sentry scrubbing and alert rules (B3-3), Caddy access logs with 180-day shipping (B3-4), breach runbook (B3-5).
+- Still not built (phase B B3): Caddy access logs with 180-day shipping (B3-4), breach runbook (B3-5).
 
 ## 8. Third-party setup still to provide (from the archived setup guide)
 

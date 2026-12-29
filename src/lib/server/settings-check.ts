@@ -25,7 +25,6 @@ export const REQUIRED_SETTINGS: Rule[] = [
 
 export const RECOMMENDED_SETTINGS: Rule[] = [
   { name: "BOOTSTRAP_TOKEN", why: "first-run setup is turned off without it" },
-  { name: "SYSTEM_SMTP_HOST", why: "password-reset emails are turned off without it" },
   { name: "SENTRY_DSN_WEB", why: "server and browser errors aren't reported to Sentry without it" },
   { name: "SENTRY_DSN_WORKER", why: "background-job errors aren't reported to Sentry without it" },
 ];
@@ -52,6 +51,12 @@ export function checkSettings(env: Record<string, string | undefined> = process.
     if (rule.name === "SENTRY_DSN_WEB" && process_ !== "web") continue;
     if (rule.name === "SENTRY_DSN_WORKER" && process_ !== "worker") continue;
     if (!env[rule.name]?.trim()) warnings.push(`${rule.name} is not set: ${rule.why}`);
+  }
+  // Password-reset emails leave through the communications service (SES), or, on an old setup,
+  // through an SMTP account of the platform's own. Without either, "Forgot password?" is off.
+  const throughService = env.PLATFORM_AUTH_EMAIL_ROUTE?.trim().toLowerCase() === "intent";
+  if (!throughService && !(env.SYSTEM_SMTP_HOST?.trim() && env.SYSTEM_EMAIL_FROM?.trim())) {
+    warnings.push("PLATFORM_AUTH_EMAIL_ROUTE is not \"intent\": password-reset emails are turned off without it");
   }
   return { errors, warnings };
 }

@@ -18,6 +18,7 @@ import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 import { codeWithDetail, emailRouteLabel, outboxStatusLabel } from "@/lib/communication-copy/codes";
 import { humanizeEnum } from "@/lib/display/status";
 import { countOf } from "@/lib/display/labels";
+import { cn } from "@/lib/utils";
 
 // Communications P1-4.7: Super Admin console for platform (sign-in and security) email. The API
 // answers with error codes only; the texts live here. Addresses are shown masked (first character +
@@ -45,6 +46,7 @@ const ERROR_TEXT: Record<string, string> = {
     INVALID_INPUT: "Check the values and try again (a reason needs at least 3 characters).",
     CONFIRMATION_MISMATCH: "The confirmation text didn't match.",
     ROUTE_UNCHANGED: "That route is already active.",
+    SMTP_NOT_SET_UP: "The server has no SMTP account, so SES is the only route.",
     SETTINGS_CHANGED: "Someone else changed the settings. Reload and try again.",
     USER_NOT_FOUND: "No active user has that email address.",
     USER_AMBIGUOUS: "More than one user matches. Use the user id instead.",
@@ -96,7 +98,7 @@ function Counts({ title, values, label }: { title: string; values: Record<string
 // ---------------------------------------------------------------------------------------------
 type CanaryUser = { userId: string; name: string | null; emailMasked: string; tenantName: string | null; deleted: boolean; isPlatformAdmin: boolean; pendingSesIntents: number };
 type RouteStatus = {
-    route: Route; updatedAt: string | null; canaryLimit: number; canaryUsers: CanaryUser[];
+    route: Route; smtpSetUp: boolean; updatedAt: string | null; canaryLimit: number; canaryUsers: CanaryUser[];
     platformAdmins: Array<{ userId: string; name: string | null; emailMasked: string }>;
     queuedSesIntents: number; cancelPreview: Record<Route, number>;
 };
@@ -191,10 +193,13 @@ function RouteAndCanary() {
 
     if (failed) return <ErrorState title="Route settings couldn't be loaded" onRetry={load} />;
     if (!status) return <Loading />;
+    // SMTP and the trial both need the platform's own SMTP account on the server.
+    const choices = ROUTES.filter((route) => route !== status.route && (route === "SES" || status.smtpSetUp));
+    const onlySes = status.route === "SES" && !status.smtpSetUp;
     return (
         <>
         {reasonDialog}
-        <div className="grid min-w-0 gap-3 xl:grid-cols-2 xl:items-start">
+        <div className={cn("grid min-w-0 gap-3", !onlySes && "xl:grid-cols-2 xl:items-start")}>
             <Card className="min-w-0 gap-3 p-4">
                 <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-sm font-semibold">Current route</h2>
@@ -204,22 +209,27 @@ function RouteAndCanary() {
                 <p className="text-sm text-muted-foreground">
                     The route is chosen once when each email is created, so an email is never sent twice. {status.queuedSesIntents === 1 ? "1 SES email is" : `${status.queuedSesIntents} SES emails are`} queued now.
                 </p>
-                <div className="flex flex-wrap items-end gap-2">
+                {status.smtpSetUp ? null : onlySes ? (
+                    <p className="text-sm text-muted-foreground">SES is the only route: the server has no SMTP account.</p>
+                ) : (
+                    <p role="alert" className="text-sm text-destructive">The server has no SMTP account, so {status.route === "SMTP" ? "these emails can't be sent" : "only trial users and Super Admins get these emails"}. Change the route to SES.</p>
+                )}
+                {choices.length ? <div className="flex flex-wrap items-end gap-2">
                     <div className="min-w-0 flex-1 basis-64 space-y-1.5 sm:max-w-xs">
                         <Label htmlFor="platform-email-route">Change to</Label>
                         <Select value={target} onValueChange={(value) => setTarget(value as Route)} disabled={busy}>
                             <SelectTrigger id="platform-email-route" className="w-full"><SelectValue placeholder="Choose a route" /></SelectTrigger>
                             <SelectContent>
-                                {ROUTES.filter((route) => route !== status.route).map((route) => <SelectItem key={route} value={route}>{ROUTE_LABEL[route]}</SelectItem>)}
+                                {choices.map((route) => <SelectItem key={route} value={route}>{ROUTE_LABEL[route]}</SelectItem>)}
                             </SelectContent>
                         </Select>
                     </div>
                     <Button variant="outline" disabled={busy || !target || target === status.route} onClick={() => { if (target) void switchTo(target); }}>Change route…</Button>
-                </div>
+                </div> : null}
                 {target && target !== status.route ? <p className="text-sm text-muted-foreground">{consequence(target, status)}</p> : null}
             </Card>
 
-            <Card className="min-w-0 gap-3 p-4">
+            {onlySes ? null : <Card className="min-w-0 gap-3 p-4">
                 <div>
                     <h2 className="text-sm font-semibold">SES trial users ({status.canaryUsers.length} of {status.canaryLimit})</h2>
                     <p className="text-xs text-muted-foreground">Used only while the route is the SES trial. Super Admins are always included.</p>
@@ -255,7 +265,7 @@ function RouteAndCanary() {
                         {status.platformAdmins.map((admin) => <li key={admin.userId}><Badge variant="outline">{admin.name} · {admin.emailMasked}</Badge></li>)}
                     </ul>
                 </div>
-            </Card>
+            </Card>}
         </div>
         </>
     );

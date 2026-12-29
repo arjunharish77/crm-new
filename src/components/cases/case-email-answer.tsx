@@ -29,7 +29,7 @@ export function CaseEmailAnswer({ record, text, onSent }: {
   };
   return (
     <>
-      <SendEmailButton label="Email this answer" blockedReason={composer.blockedReason ?? answerBlockedReason(composer.context?.recipient, record.requesterEmail)} loading={composer.loading} onOpen={composer.openComposer} />
+      <SendEmailButton main label="Email this answer" blockedReason={composer.blockedReason ?? answerBlockedReason(composer.context?.recipient, record.requesterEmail)} loading={composer.loading} onOpen={composer.openComposer} />
       <EmailComposerDialog composer={composer} recordLabel={record.requesterName || "the lead"} start={{ subject: answerSubject(record), text }} onSent={keep} />
     </>
   );

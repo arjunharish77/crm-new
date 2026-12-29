@@ -41,6 +41,7 @@ export const MUTABLE_NOTIFICATION_CATEGORIES: Array<{ value: string; label: stri
     { value: "MENTIONS", label: "Notes that mention me" },
     { value: "REASSIGNMENT", label: "Records reassigned to or from me" },
     { value: "CASES", label: "Case updates" },
+    { value: "TICKETS", label: "Internal ticket updates" },
     { value: "APPLICATIONS", label: "Application document reminders" },
     { value: "VIEWS", label: "Activity on shared views" },
     { value: "NBA", label: "Recommended actions waiting for approval" },

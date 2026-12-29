@@ -54,7 +54,7 @@ const SCOPE_BEING_PREPARED: Record<ExportScope, string> = {
 };
 
 const SCOPE_DESCRIPTIONS: Record<ExportScope, string> = {
-  SELECTED: "Only the rows checked in this page.",
+  SELECTED: "Only the rows you ticked.",
   CURRENT_PAGE: "Only the rows currently visible here.",
   FULL_VIEW: "Every record matching the current filters.",
 };
@@ -95,8 +95,9 @@ export function QueueExportButton({
   const exportFormat = fileTypes.includes(chosenFormat) ? chosenFormat : "CSV";
   const selected = React.useMemo(() => cleanIds(selectedIds), [selectedIds]);
   const currentPage = React.useMemo(() => cleanIds(currentPageIds), [currentPageIds]);
-  // Saved templates belong to the lists that offer a choice of rows, as before.
-  const offersTemplates = selectedIds !== undefined || currentPageIds !== undefined;
+  // Saved templates belong to the lists that offer a choice of rows, as before. A table's own file (table-exports.ts)
+  // has fixed columns, and a template of another table would bring that table's rows.
+  const offersTemplates = (selectedIds !== undefined || currentPageIds !== undefined) && filters.reportKind !== "TABLE";
   // The rows the box stands on follow the ticks (exportScopeFor), until the person chooses otherwise.
   const [pickedScope, setPickedScope] = React.useState<PickedExportScope>(null);
   const scope = exportScopeFor(pickedScope, selected.length, currentPage.length);

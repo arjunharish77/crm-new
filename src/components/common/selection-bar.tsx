@@ -1,8 +1,9 @@
 "use client";
 
 import * as React from "react";
-import { X } from "lucide-react";
+import { MoreHorizontal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 
 export type SelectionAction = {
@@ -16,14 +17,17 @@ export type SelectionAction = {
 // Appears when rows are selected (UI/UX plan §11.6 F): "N selected · Select all M matching",
 // verb actions, destructive actions last. Sits below the dialog layer (z-40, B9) so any
 // confirmation it opens is on top. Pass `totalMatching` and `onSelectAllMatching` to offer
-// selecting every row the filters match, not only the visible page.
-export function SelectionBar({ count, totalMatching, allMatchingSelected, onSelectAllMatching, onClear, actions, className }: {
+// selecting every row the filters match, not only the visible page. With more than about four actions,
+// the ones used less often go into `more`; `extra` is for a control with a box of its own, such as Export.
+export function SelectionBar({ count, totalMatching, allMatchingSelected, onSelectAllMatching, onClear, actions, more = [], extra, className }: {
     count: number;
     totalMatching?: number;
     allMatchingSelected?: boolean;
     onSelectAllMatching?: () => void;
     onClear: () => void;
     actions: SelectionAction[];
+    more?: SelectionAction[];
+    extra?: React.ReactNode;
     className?: string;
 }) {
     if (count <= 0) return null;
@@ -57,6 +61,15 @@ export function SelectionBar({ count, totalMatching, allMatchingSelected, onSele
                         </Button>
                     </React.Fragment>
                 ))}
+                {more.length ? (
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild><Button size="sm" variant="ghost"><MoreHorizontal className="size-4" />More</Button></DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" side="top">
+                            {more.map((action) => <DropdownMenuItem key={action.label} disabled={action.disabled} variant={action.destructive ? "destructive" : "default"} onSelect={action.onClick}>{action.icon}{action.label}</DropdownMenuItem>)}
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                ) : null}
+                {extra}
             </div>
         </div>
     );

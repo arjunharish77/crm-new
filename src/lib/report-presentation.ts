@@ -167,6 +167,15 @@ function casesLink(context: ReportContext, narrowed: Record<string, string> = {}
     return params.size ? `/dashboard/cases?${params}` : "/dashboard/cases";
 }
 
+/** The tickets list with the report's dates, category and person. It has no team filter, so a team gives no links. */
+function ticketsLink(context: ReportContext, narrowed: Record<string, string | null | undefined> = {}) {
+    if (context.teamId) return undefined;
+    // The page opens on the person's last tab and on open tickets unless the address says otherwise (internal-tickets/list-url.ts).
+    const params = new URLSearchParams({ tab: "all", show: "all" });
+    for (const [key, value] of Object.entries({ from: context.from, to: context.to, handlerId: context.ownerId, ...narrowed })) if (value) params.set(key, value);
+    return `/dashboard/internal-tickets?${params}`;
+}
+
 function periodConditions(context: ReportContext): Condition[] {
     const from = context.from ? workspaceDateInputToIso(context.from) : null;
     const to = context.to ? endOfDay(context.to) : null;
@@ -583,6 +592,49 @@ const REPORTS: Record<string, Present> = {
             ],
             method: "Cases count on the day they were opened. On time means within the case SLA policy.",
             empty: n(totals.totalCases) === 0,
+        };
+    },
+
+    internal_tickets(report, context) {
+        const totals = report.totals ?? {};
+        const chosen = { categoryId: report.categoryId };
+        const rows = (value: unknown): Row[] => list(value).map((row) => ({ ...row, lateRate: ratio(n(row.late), n(row.raised)) }));
+        const FIGURES: ColumnSpec[] = [
+            ["raised", "Raised", "count", "sum"], ["solved", "Solved", "count", "sum"], ["open", "Still open", "count", "sum"], ["late", "Late", "count", "sum"], ["lateRate", "Late share", "rate"], ["reopened", "Reopened", "count", "sum"],
+            ["solveMedian", "Middle time to solve", "minutes"], ["solveAverage", "Average time to solve", "minutes"], ["replyMedian", "Middle time to first reply", "minutes"], ["replyAverage", "Average time to first reply", "minutes"],
+        ];
+        // Middle values and averages of the rows can't be added up: the report has them for all tickets together.
+        const all = { lateRate: ratio(n(totals.late), n(totals.raised)), solveMedian: totals.solveMedian, solveAverage: totals.solveAverage, replyMedian: totals.replyMedian, replyAverage: totals.replyAverage };
+        const categories = byLargest(rows(report.byCategory), "raised");
+        const handlers = byLargest(rows(report.byHandler), "raised").map((row) => ({ ...row, handler: row.handler ?? "Nobody yet" }));
+        const months = rows(report.byMonth);
+        const every = ticketsLink(context, chosen);
+        const solved = ticketsLink(context, { ...chosen, show: "RESOLVED,CLOSED" });
+        const series = [{ key: "raised", label: "Raised" }, { key: "solved", label: "Solved" }];
+        return {
+            figures: [
+                { ...figure("Raised", totals.raised, "count", `${formatReportValue(n(totals.open), "count")} still open`), ...(every ? { href: every, hrefLabel: "Open these tickets" } : {}) },
+                { ...figure("Solved", totals.solved, "count", `${formatReportValue(n(totals.reopened), "count")} reopened`), ...(solved ? { href: solved, hrefLabel: "Open the solved tickets" } : {}) },
+                figure("Late", all.lateRate, "rate", `${formatReportValue(n(totals.late), "count")} late`),
+                figure("Middle time to solve", totals.solveMedian, "minutes", `${formatReportValue(totals.solveAverage, "minutes")} on average`),
+                figure("Middle time to first reply", totals.replyMedian, "minutes", `${formatReportValue(totals.replyAverage, "minutes")} on average`),
+            ],
+            charts: months.length > 1
+                ? [{ kind: "bar", title: "Tickets raised each month, and how many of them are solved", type: "count", series, rows: months.map((row) => ({ label: formatReportValue(row.month, "date"), raised: n(row.raised), solved: n(row.solved) })) }]
+                : bars("Tickets by category", categories, "category", series),
+            tables: [
+                table("categories", "By category", categories, [["category", "Category"], ...FIGURES], { totals: all, link: (row) => ticketsLink(context, { categoryId: row.categoryId }), linkLabel: (row) => `Open the tickets in ${row.category}` }),
+                table("handlers", "By person handling", handlers, [["handler", "Handled by"], ...FIGURES], { totals: all, link: (row) => ticketsLink(context, { ...chosen, handlerId: row.handlerId ?? "none" }), linkLabel: (row) => (row.handlerId ? `Open the tickets ${row.handler} handles` : "Open the tickets nobody handles yet") }),
+                table("months", "By month", [...months].reverse(), [["month", "Month starting", "date"], ...FIGURES], { totals: all }),
+            ],
+            method: "Tickets count on the day they were raised, and only the ones you can open.",
+            definitions: [
+                { label: "Solved", text: "Marked as solved or closed, and not reopened since. Cancelled and rejected tickets are neither solved nor open." },
+                { label: "Late", text: "Missed the time to solve once, or is past it now." },
+                { label: "Middle time", text: "Half of the tickets took less and half took more. One very slow ticket doesn't move it." },
+                { label: "Time to solve", text: "From when the team got the ticket until it was solved, by the clock. Time spent waiting for the person who raised it isn't counted." },
+            ],
+            empty: n(totals.raised) === 0,
         };
     },
 

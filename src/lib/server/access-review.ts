@@ -18,6 +18,7 @@ import { canOpenEveryCase } from "@/lib/server/case-access";
 import { exportAccessDenial, type ExportModuleName } from "@/lib/server/exports";
 import { isLeadPhoneHiddenFor } from "@/lib/server/field-permissions";
 import { hasIntegrationsAccess } from "@/lib/server/integrations-access";
+import { isTicketAdmin } from "@/lib/server/internal-tickets/access";
 import { listModulesForTenantAdmin } from "@/lib/server/module-access";
 import { getEffectiveModuleStates } from "@/lib/server/module-entitlements";
 import { AccessDeniedError } from "@/lib/server/module-access-error";
@@ -325,6 +326,9 @@ async function rightsOf(person: Person, layers: Layer[], parts: ReviewLine[], ty
   lines.push({ key: "applications", label: "Applications", value: applications.length === 4 ? "Everything" : applications.length ? applications.map((action) => ({ read: "view", create: "add", update: "change", manage: "manage" })[action]).join(", ").replace(/^./, (letter) => letter.toUpperCase()) : "No access", from: role, tone: applications.length === 4 ? "ok" : applications.length ? "limited" : "off" });
   const everyCase = canOpenEveryCase(person);
   lines.push({ key: "cases", label: "Cases", value: everyCase ? "Every case" : "Not every case", detail: everyCase ? undefined : "A case opens for its owner, the members of its queue and people who can open its lead", from: role, tone: everyCase ? "ok" : "limited" });
+  if (person.isPartner || !canUseModule(person, "internalTickets", "read")) lines.push({ key: "internal-tickets", label: "Internal tickets", value: "No access", from: person.isPartner ? "Partner logins never get this" : partFrom(parts, "internalTickets"), tone: "off" });
+  else if (isTicketAdmin(person)) lines.push({ key: "internal-tickets", label: "Internal tickets", value: "Every ticket that isn't private", detail: "A private one opens only for the people on it and the people its category names", from: role, tone: "ok" });
+  else lines.push({ key: "internal-tickets", label: "Internal tickets", value: "Not every ticket", detail: "Their own, their team's, those they follow, those of people below them, and categories everyone can see. Private ones only if they are on it or its category names them", from: "Each category's settings", tone: "limited" });
 
   for (const [audience, key, label] of [["MANAGER", "reports-manager", "Reports for managers"], ["ALL_RECORDS", "reports-workspace", "Workspace-wide reports"], ["PAYOUTS", "reports-payouts", "Payout reports"]] as const) {
     const report = reportOf(audience);

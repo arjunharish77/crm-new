@@ -11,7 +11,7 @@ const chosen = { from: "2026-12-01", to: "2026-12-31", ownerIds: ["u2"], teamId:
 
 // Reports whose person is whoever did the work, not a record's owner.
 const BY_PERSON = [
-  "task_sla_performance", "task_productivity", "activity_call_volume_trends", "case_analytics", "telephony_call_performance", "admissions_funnel", "partner_performance", "gamification_activity", "targets",
+  "task_sla_performance", "task_productivity", "activity_call_volume_trends", "case_analytics", "internal_tickets", "telephony_call_performance", "admissions_funnel", "partner_performance", "gamification_activity", "targets",
   "counsellor_day_summary", "counsellor_performance", "call_log", "calls_by_hour", "disposition_summary", "disposition_log", "call_disposition_gaps", "callback_follow_up", "missed_calls", "disposition_results",
 ];
 

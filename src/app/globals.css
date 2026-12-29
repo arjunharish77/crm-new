@@ -89,6 +89,8 @@
   --status-danger-foreground: #8c1d18;
   --status-info: #d6ecfa;
   --status-info-foreground: #0b5a85;
+  /* WhatsApp "read" ticks: as bright as it can be and still 3:1 on a bubble in every theme. */
+  --message-read: #0a7cff;
   --status-neutral: #F2F4F7;
   --status-neutral-foreground: #344054;
   --status-accent: #ece3fb;
@@ -175,6 +177,7 @@
   --status-danger-foreground: #ffb4ab;
   --status-info: #0f3149;
   --status-info-foreground: #9ccfff;
+  --message-read: #4db2ff;
   --status-neutral: #1F242F;
   --status-neutral-foreground: #CECFD2;
   --status-accent: #33264f;
@@ -503,6 +506,7 @@ html.dark[data-color-theme="grape"] {
   --color-status-danger-foreground: var(--status-danger-foreground);
   --color-status-info: var(--status-info);
   --color-status-info-foreground: var(--status-info-foreground);
+  --color-message-read: var(--message-read);
   --color-status-neutral: var(--status-neutral);
   --color-status-neutral-foreground: var(--status-neutral-foreground);
   --color-status-accent: var(--status-accent);

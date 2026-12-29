@@ -1,6 +1,6 @@
 // Lists that can be exported but have no export module of their own: the workspace's ExportRequest table
 // allows a fixed set of modules, so these go through REPORTS with reportKind "TABLE" (lib/server/table-exports.ts).
-export const TABLE_EXPORTS = ["CASES", "APPLICATIONS", "CALL_LOGS", "VOICE_BOT_CALLS", "METRIC_RECORDS", "WHATSAPP_MESSAGES"] as const;
+export const TABLE_EXPORTS = ["CASES", "APPLICATIONS", "CALL_LOGS", "VOICE_BOT_CALLS", "METRIC_RECORDS", "WHATSAPP_MESSAGES", "INTERNAL_TICKETS"] as const;
 export type TableExportKey = (typeof TABLE_EXPORTS)[number];
 
 /** Files with phone numbers or email addresses of leads need the template's Export for leads, like the leads file. */

@@ -95,7 +95,7 @@ export function HandOverDialog({ person, onClose, onDone }: { person: { id: stri
                                         </div>
                                     ))}
                                 </fieldset>
-                                <p className="text-xs text-muted-foreground">Closed opportunities, cases and applications and finished tasks stay with {person.name}, so past reports don&apos;t change.</p>
+                                <p className="text-xs text-muted-foreground">Closed opportunities, cases and applications{counts.tickets === undefined ? "" : ", solved tickets"} and finished tasks stay with {person.name}, so past reports don&apos;t change.{counts.tickets === undefined ? "" : " Private tickets you can't open aren't counted here."}</p>
                             </div>
                         )}
         </StandardDialog>

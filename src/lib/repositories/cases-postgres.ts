@@ -48,7 +48,7 @@ type TenantUser = {
   isPlatformAdmin?: boolean;
 };
 
-async function assertServiceDeskEnabled(user: TenantUser) {
+export async function assertServiceDeskEnabled(user: TenantUser) {
   const tenantId = requireTenantId(user);
   await assertModuleEnabled(tenantId, "SERVICE_DESK", { isPlatformAdmin: user.isPlatformAdmin });
   return tenantId;
@@ -235,6 +235,8 @@ async function writeCaseAuditLog(
 // ─── Case CRUD ──────────────────────────────────────────────────────────────────────────
 
 export type CaseFilters = {
+  // Only these, for a file of the ticked rows.
+  ids?: readonly string[] | null;
   statusId?: string | null;
   priorityId?: string | null;
   // An id, or "none" for cases without one; ownerId also takes "me".
@@ -276,9 +278,8 @@ function wholeNumber(value: number | undefined, fallback: number) {
   return Number.isFinite(value) ? Math.trunc(value as number) : fallback;
 }
 
-// Only the cases this person can open (case-access.ts), in the page and in the total.
-export async function listCasesForTenant(user: TenantUser, filters: CaseFilters = {}) {
-  const tenantId = await assertServiceDeskEnabled(user);
+// Only the cases this person can open (case-access.ts), under these filters. Placeholders from $1.
+async function caseListWhere(user: TenantUser, tenantId: string, filters: CaseFilters): Promise<{ clauses: string[]; values: unknown[] }> {
   const clauses = ['"tenantId" = $1'];
   const values: unknown[] = [tenantId];
   applyCaseScopeClause(clauses, values, user as CaseAccessUser, 1);
@@ -296,6 +297,7 @@ export async function listCasesForTenant(user: TenantUser, filters: CaseFilters 
     }
   }
 
+  if (filters.ids) { values.push([...filters.ids]); clauses.push(`id = any($${values.length}::text[])`); }
   if (filters.teamId) {
     if (canFilterByOwnerTeam(user)) {
       values.push(filters.teamId);
@@ -335,7 +337,19 @@ export async function listCasesForTenant(user: TenantUser, filters: CaseFilters 
     ].filter(Boolean);
     clauses.push(`(${searched.join(" or ")})`);
   }
+  return { clauses, values };
+}
 
+/** What "Select all matching" selects: the ids behind the list's own filters, `most` of them, newest first. */
+export async function caseIdsForTenant(user: TenantUser, filters: CaseFilters, most: number): Promise<{ ids: string[]; truncated: boolean; cap: number }> {
+  const { clauses, values } = await caseListWhere(user, await assertServiceDeskEnabled(user), filters);
+  const rows = await query<{ id: string }>(`select id from "Case" where ${clauses.join(" and ")} order by "createdAt" desc, id limit $${values.length + 1}`, [...values, most + 1]);
+  return { ids: rows.slice(0, most).map((row) => row.id), truncated: rows.length > most, cap: most };
+}
+
+export async function listCasesForTenant(user: TenantUser, filters: CaseFilters = {}) {
+  const tenantId = await assertServiceDeskEnabled(user);
+  const { clauses, values } = await caseListWhere(user, tenantId, filters);
   const page = Math.max(1, wholeNumber(filters.page, 1));
   const limit = Math.min(200, Math.max(1, wholeNumber(filters.limit, 25)));
   const offset = (page - 1) * limit;

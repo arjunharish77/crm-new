@@ -31,6 +31,7 @@ You can choose, for example:
 - **Notes that mention me**
 - **Records reassigned to or from me**
 - **Incoming calls**
+- **Internal ticket updates**
 - **Scheduled report failures**
 
 Messages about the safety of your account always arrive.

@@ -47,6 +47,18 @@ export const PERMISSION_MODULES: PermissionModule[] = [
             full: { label: "Manage", description: "Can also build bots, their knowledge, numbers and providers" },
         },
     },
+    {
+        // Who may open which ticket is decided per ticket (lib/server/internal-tickets/access.ts); this only says what
+        // a person may start: raising one, and assigning one. The routes check the level themselves.
+        key: "internalTickets", label: "Internal Tickets", description: "Tickets staff raise to each other", apiPrefixes: ["/api/internal-tickets"],
+        levelLabels: {
+            unset: { label: "Not set (raise and assign)", description: "Can raise tickets, answer them, and assign the ones their team handles" },
+            none: { label: "No access", description: "No Internal Tickets at all" },
+            read: { label: "Answer only", description: "Can work on tickets given to them, not raise or assign any" },
+            write: { label: "Raise", description: "Can also raise tickets, not assign them to someone else" },
+            full: { label: "Raise and assign", description: "Can also assign a ticket their team handles to someone else, with a reason" },
+        },
+    },
 ];
 
 // The workspace modules (Settings › Workspace › Modules; the platform catalog's keys) each part of a role
@@ -62,6 +74,7 @@ export const ROLE_MODULE_WORKSPACE_MODULES: Readonly<Record<string, readonly str
     payouts: ["PAYOUTS", "PARTNERS"],
     partners: ["PARTNERS"],
     voiceBots: ["VOICE_BOT"],
+    internalTickets: ["INTERNAL_TICKETS"],
 };
 
 // Reports is switched off by a module too, but not everything of it stops (owner's answer of 26 Dec 2026: the
@@ -150,6 +163,8 @@ const READ_ONLY_POSTS = [/^\/api\/reports\/query$/, /^\/api\/reports\/favourites
 
 export function moduleNeedForRequest(method: string, pathname: string): ModuleNeed {
     const verb = method.toUpperCase();
+    // Answering a ticket needs no more than opening it; raising and assigning are checked by their own routes.
+    if (matchesPrefix(pathname, "/api/internal-tickets")) return "read";
     if (verb === "GET" || verb === "HEAD" || verb === "OPTIONS") return "read";
     if (verb === "POST" && READ_ONLY_POSTS.some((pattern) => pattern.test(pathname))) return "read";
     if (verb === "DELETE") return "full";
@@ -173,6 +188,7 @@ const MODULE_PAGES: Array<[string, string]> = [
     ["/dashboard/reports", "reports"],
     ["/dashboard/forms", "forms"],
     ["/dashboard/automations-v2", "automations"],
+    ["/dashboard/internal-tickets", "internalTickets"],
 ];
 
 export function permissionModuleForPage(pathname: string): PermissionModule | null {

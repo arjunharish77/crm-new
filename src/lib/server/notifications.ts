@@ -20,6 +20,7 @@ export type NotificationCategory =
   | "REPORTS"
   | "CALLS"
   | "CASES"
+  | "TICKETS"
   | "APPLICATIONS"
   | "NBA"
   // A target was reached.

@@ -72,6 +72,7 @@ export const INBUILT_REPORT_OPTIONS: InbuiltReportOption[] = [
     report("voice_bot_performance", "Voice bots", "Calls and activity", "voice-bot-performance", "Calls, answers and results for each voice bot.", { module: "VOICE_BOT" }),
 
     report("case_analytics", "Cases", "Service", "case-analytics", "Open cases, response and resolution times met, and who is handling them.", { module: "SERVICE_DESK" }),
+    report("internal_tickets", "Internal tickets", "Service", "internal-tickets", "Tickets staff raise to each other: how many are solved, how many are late, and how long they take.", { module: "INTERNAL_TICKETS" }),
 
     report("lead_source_roi", "Return by lead source", "Marketing", "lead-source-roi", "What each lead source costs and what it brings in."),
     report("campaign_roi", "Return by journey", "Marketing", "campaign-roi", "What each marketing journey costs and the won value credited to it.", { module: "MARKETING" }),

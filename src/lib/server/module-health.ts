@@ -1,6 +1,7 @@
 import { redactForLog } from "@/lib/log-redaction";
 import { query, queryAsSystem, queryOne } from "@/lib/db/query";
 import { runWithTenantContext } from "@/lib/db/tenant-context";
+import { moduleStatusWhenNoRow } from "@/lib/module-availability";
 import { requiredModules } from "@/lib/module-dependencies";
 import { getEffectiveModuleStates } from "@/lib/server/module-entitlements";
 import { platformModuleAvailability } from "@/lib/server/platform-modules";
@@ -177,6 +178,16 @@ export const MODULE_HEALTH_CHECKS: Record<string, Check[]> = {
       sql: `select (exists (select 1 from "Case" where "tenantId" = $1)
               and not exists (select 1 from "CaseAnalyticsSnapshot" where "tenantId" = $1 and "generatedAt" > now() - interval '1 hour'))::int as count` },
   ],
+  INTERNAL_TICKETS: [
+    { kind: "SETUP_INCOMPLETE", message: "Nobody works on any ticket category yet, so new tickets go to no one.", action: { label: "Set up internal tickets", href: "/dashboard/settings/service/internal-tickets" },
+      sql: exists(`select 1 from "InternalTicketCategory" c join "InternalTicketCategoryTarget" t on t."tenantId" = c."tenantId" and t."categoryId" = c.id where c."tenantId" = $1 and c."isActive"`) },
+    // Mirrors the closing and the missed deadlines of the sweep (lib/server/internal-tickets/jobs.ts).
+    { kind: "WORKER_BACKLOG", noun: ["internal ticket", "internal tickets"], job: "internalTickets.sweep",
+      sql: `select count(*)::int as count from "InternalTicket" where "tenantId" = $1
+            and ((status = 'RESOLVED' and "closeAt" <= now() - ${GRACE})
+              or (status in ('OPEN', 'IN_PROGRESS') and "firstRepliedAt" is null and "firstReplyMissedAt" is null and "firstReplyDueAt" <= now() - ${GRACE})
+              or (status in ('OPEN', 'IN_PROGRESS') and "solveMissedAt" is null and "solveDueAt" <= now() - ${GRACE}))` },
+  ],
   DATA_PLATFORM: [
     // Mirrors webhooks.processOutbox's claim condition.
     { kind: "WORKER_BACKLOG", noun: ["webhook delivery", "webhook deliveries"], job: "webhooks.processOutbox",
@@ -258,7 +269,7 @@ async function evaluate(tenantId: string): Promise<ModuleHealth[]> {
     if (isCore) return { ...base, moduleKey: key, state: "HEALTHY", checked: false };
     if (platformModuleAvailability(key) !== "AVAILABLE") return { ...base, moduleKey: key, state: "NOT_AVAILABLE" };
     const entitlement = byKey.get(key);
-    if (entitlement?.status === "DISABLED") return { ...base, moduleKey: key, state: "DISABLED" };
+    if ((entitlement?.status ?? moduleStatusWhenNoRow(key)) === "DISABLED") return { ...base, moduleKey: key, state: "DISABLED" };
     if (entitlement?.status === "SUSPENDED") {
       if (entitlement.lastAction === "TRIAL_EXPIRED") return { ...base, moduleKey: key, state: "TRIAL_EXPIRED" };
       if (entitlement.lastAction === "DEPENDENCY_SUSPENDED") {

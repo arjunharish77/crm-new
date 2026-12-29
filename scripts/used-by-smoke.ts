@@ -106,6 +106,8 @@ async function main() {
     await put("ExportTemplate", { id: randomUUID(), name: "Lead sheet", moduleName: "LEADS", columns: ["customFields.city"] });
     await put("ExternalIntegration", { id: randomUUID(), name: "Student system", config: { body: "{\"town\":\"{{lead.city}}\"}" } });
     await put("VoiceBot", { id: randomUUID(), name: "Caller", config: { saveTo: "lead.city" } });
+    await put("InternalTicketCategory", { id: randomUUID(), name: "Letters", config: { questions: [{ id: "town", label: "Town", type: "TEXT", leadField: "city" }] } });
+    await put("InternalTicketCategory", { id: randomUUID(), name: "No city", config: { leadCardFields: ["city_name"] } });
     await put("PermissionTemplate", { id: randomUUID(), name: "Counsellors", permissions: { fieldPermissions: { lead: { city: "readonly" } } } });
     await put("Role", { id: randomUUID(), name: "Partner", permissions: { fieldPermissions: { leads: { city: "hidden" }, opportunities: { city: "hidden" } } } });
     const area = await field("lead", "area", { label: "Area" });
@@ -119,7 +121,7 @@ async function main() {
       form: ["Draft form", "Enquiry form"], automation: ["Set the city"], journey: ["Welcome journey"], list: ["Pune leads"], report: ["Leads by city"],
       dashboardCard: [2, "My card"], metric: ["Cities"], target: ["Pune enrolments"], campaign: ["Open day"], callCampaign: ["Call Pune"], template: ["By field id"],
       whatsappTemplate: ["city_offer"], outcome: ["Which city?"], assignmentRule: ["Pune team"], scoringRule: ["Local lead"], recommendedAction: ["Ask the city"],
-      exportRule: ["city"], importTemplate: ["Fair sheet"], exportTemplate: ["Lead sheet"], integration: ["Student system"], voiceBot: ["Caller"],
+      exportRule: ["city"], importTemplate: ["Fair sheet"], exportTemplate: ["Lead sheet"], integration: ["Student system"], voiceBot: ["Caller"], ticketCategory: ["Letters"],
       view: [2, "Two tabs"], permissionTemplate: ["Counsellors"], role: ["Partner"], dependentField: ["Area"], layout: ["Lead details"],
     };
     for (const kind of new Set([...Object.keys(expected), ...Object.keys(found)])) equal((found as any)[kind], (expected as any)[kind], `lead field: ${kind}`);
@@ -169,7 +171,9 @@ async function main() {
     await put("WhatsAppNumber", { id: randomUUID(), verifiedName: "Admissions", displayPhone: "+91 1234567890", teamIds: [team], isActive: true });
     await put("TargetNumber", { id: randomUUID(), targetId: target, scope: "TEAM", subjectId: team, amount: 5 });
     await put("CustomReport", { id: randomUUID(), name: "Hidden view", module: "LEADS", chartType: "SAVED_VIEW", isPublic: false, createdBy: colleague, config: { teamIds: [team] } });
-    equal(await uses("team", team), { person: ["Asha"], callCampaign: ["Team calls"], whatsappNumber: ["Admissions"], target: ["Pune enrolments"], view: [1] }, "a team, somebody's private view without its name");
+    const letters = await put("InternalTicketCategory", { id: randomUUID(), name: "Certificates", config: {} });
+    await put("InternalTicketCategoryTarget", { id: randomUUID(), categoryId: letters, kind: "TEAM", targetId: team });
+    equal(await uses("team", team), { ticketCategory: ["Certificates"], person: ["Asha"], callCampaign: ["Team calls"], whatsappNumber: ["Admissions"], target: ["Pune enrolments"], view: [1] }, "a team, somebody's private view without its name");
 
     // ---- a view, told to its owner and to admins before they change it ----
     const view = await put("CustomReport", { id: randomUUID(), name: "Hot leads", module: "LEADS", chartType: "SAVED_VIEW", isPublic: true, createdBy: asha, config: { scope: "SHARED", tabs: [{ module: "LEADS" }] } });

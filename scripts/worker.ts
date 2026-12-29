@@ -56,6 +56,7 @@ import { computeDueMetricGrainSnapshots } from "@/lib/server/metrics";
 import { dispatchCaseSurveys } from "@/lib/repositories/case-survey-postgres";
 import { refreshCaseAnalyticsSnapshots } from "@/lib/server/inbuilt-reports";
 import { runHousekeeping } from "@/lib/server/housekeeping";
+import { sweepInternalTickets } from "@/lib/server/internal-tickets/jobs";
 import { runMcpUpkeep } from "@/lib/server/mcp/daily";
 import { refreshDueKnowledge } from "@/lib/server/voice-bot-knowledge";
 import { dispatchVoiceBotCalls } from "@/lib/server/voice-bot-calls";
@@ -181,6 +182,7 @@ const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   "cases.dispatchSurveys": () => dispatchCaseSurveys(100),
   "cases.refreshAnalyticsSnapshots": () => refreshCaseAnalyticsSnapshots(50),
   "cases.alertStaleUnassigned": () => alertStaleUnassignedCases(24),
+  "internalTickets.sweep": () => sweepInternalTickets(),
   "metrics.computeGrainSnapshots": () => computeDueMetricGrainSnapshots(200),
   // heavy: each is its own bounded scan across tenants, so the per-tenant fairness wrapper only
   // applies to the dynamically enqueued exports.process and imports.process (processHeavyJob).

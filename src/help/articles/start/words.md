@@ -19,6 +19,7 @@ related: sales/leads, sales/opportunities, start/find-your-way
 | **Call outcome** | What you choose after a call: interested, no answer, call back |
 | **Application** | A student's application for one programme and intake, with documents |
 | **Case** | A question or a complaint that someone has to solve |
+| **Internal ticket** | A request from you to a colleague, with a chat of its own |
 | **List** | A group of leads you put together, or that fills itself |
 | **View** | A saved set of tabs, each with its own filters and count |
 | **Campaign** | One message or call plan for many people |

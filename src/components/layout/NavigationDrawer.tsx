@@ -66,7 +66,7 @@ export function NavigationDrawer({ open, isMobile, toggleDrawer }: { open: boole
         const button = (
             <Link
                 href={item.href}
-                aria-label={item.count ? `${item.name}, ${item.count} waiting` : item.name}
+                aria-label={item.count ? `${item.name}, ${item.count} ${item.countWord ?? "waiting"}` : item.name}
                 aria-current={active ? "page" : undefined}
                 onClick={() => { if (isMobile) toggleDrawer(); }}
                 // Quiet navigation (UI/UX plan decision 24): the active item is a light grey fill

@@ -197,7 +197,7 @@
  "messages-chat": {
   "width": 856,
   "height": 1336,
-  "version": "34db6484"
+  "version": "7fd96eb6"
  },
  "messages-chat-button": {
   "width": 2560,
@@ -232,7 +232,7 @@
  "messages-inbox": {
   "width": 2140,
   "height": 1502,
-  "version": "b909cd21"
+  "version": "d496289c"
  },
  "messages-log": {
   "width": 2140,
@@ -312,7 +312,7 @@
  "my-work-notification-choices": {
   "width": 2560,
   "height": 1120,
-  "version": "daff474e"
+  "version": "adb4b0dc"
  },
  "my-work-notifications": {
   "width": 2560,
@@ -399,7 +399,7 @@
  "reports-list": {
   "width": 2560,
   "height": 1600,
-  "version": "7d8258a3",
+  "version": "c8784d00",
   "marks": 2
  },
  "reports-metric-new": {
@@ -447,6 +447,11 @@
   "height": 1800,
   "version": "f74a52a6"
  },
+ "reports-tickets": {
+  "width": 2560,
+  "height": 1800,
+  "version": "73c2466e"
+ },
  "reports-whatsapp": {
   "width": 2560,
   "height": 1800,
@@ -490,7 +495,7 @@
  "sales-application": {
   "width": 2560,
   "height": 1800,
-  "version": "9b512cff"
+  "version": "a39496ad"
  },
  "sales-application-documents": {
   "width": 1224,
@@ -560,8 +565,8 @@
  },
  "sales-lead-add": {
   "width": 440,
-  "height": 478,
-  "version": "1c28d004"
+  "height": 542,
+  "version": "7c1b7db0"
  },
  "sales-lead-contact-off": {
   "width": 612,
@@ -591,7 +596,7 @@
  "sales-lead-page": {
   "width": 2560,
   "height": 1600,
-  "version": "5c58bd54",
+  "version": "0c673752",
   "marks": 5
  },
  "sales-lead-share": {
@@ -654,7 +659,7 @@
  "sales-opportunity": {
   "width": 2560,
   "height": 1600,
-  "version": "be032225",
+  "version": "349ad6ae",
   "marks": 4
  },
  "sales-opportunity-lost": {
@@ -686,7 +691,7 @@
  "screen-parts": {
   "width": 2560,
   "height": 1600,
-  "version": "d3db9a55",
+  "version": "c17cace4",
   "marks": 4
  },
  "search-results": {
@@ -702,22 +707,22 @@
  "service-case": {
   "width": 2560,
   "height": 1800,
-  "version": "66354159"
+  "version": "0b64f723"
  },
  "service-case-articles": {
   "width": 696,
-  "height": 856,
-  "version": "255e9d6d"
+  "height": 1124,
+  "version": "6e9f19fb"
  },
  "service-case-comments": {
-  "width": 1416,
-  "height": 608,
-  "version": "734d3f76"
+  "width": 1444,
+  "height": 1198,
+  "version": "5209a9bb"
  },
  "service-case-email": {
   "width": 1400,
   "height": 1356,
-  "version": "a96fbf6c"
+  "version": "f84d5547"
  },
  "service-case-new": {
   "width": 1256,
@@ -726,13 +731,19 @@
  },
  "service-case-reassign": {
   "width": 944,
-  "height": 608,
-  "version": "6914d097"
+  "height": 572,
+  "version": "89922cd4"
  },
  "service-cases": {
   "width": 2560,
   "height": 1600,
-  "version": "ee1572a0"
+  "version": "fed7b18e"
+ },
+ "service-cases-bulk": {
+  "width": 2560,
+  "height": 1600,
+  "version": "3a41c839",
+  "marks": 2
  },
  "settings-access-check": {
   "width": 1920,
@@ -862,7 +873,7 @@
  "settings-home": {
   "width": 2560,
   "height": 1600,
-  "version": "d97d8ffc"
+  "version": "c5d8eaea"
  },
  "settings-insights-catalog": {
   "width": 2560,
@@ -991,8 +1002,8 @@
  },
  "settings-role-window": {
   "width": 1856,
-  "height": 1716,
-  "version": "21f2faa0"
+  "height": 1886,
+  "version": "c121d222"
  },
  "settings-sales-group-new": {
   "width": 1256,
@@ -1094,6 +1105,16 @@
   "height": 1472,
   "version": "592983f2"
  },
+ "settings-ticket-category": {
+  "width": 2460,
+  "height": 1228,
+  "version": "43d4e650"
+ },
+ "settings-tickets": {
+  "width": 2460,
+  "height": 1054,
+  "version": "48bbf957"
+ },
  "settings-user-invite": {
   "width": 1256,
   "height": 1882,
@@ -1128,6 +1149,39 @@
   "width": 1800,
   "height": 1400,
   "version": "99abd2d8"
+ },
+ "ticket-page": {
+  "width": 2560,
+  "height": 1720,
+  "version": "69740453"
+ },
+ "ticket-raise": {
+  "width": 1256,
+  "height": 1466,
+  "version": "f413da94"
+ },
+ "ticket-team-note": {
+  "width": 2560,
+  "height": 1720,
+  "version": "006aab52",
+  "marks": 2
+ },
+ "tickets-lead-tab": {
+  "width": 2560,
+  "height": 1600,
+  "version": "95be0ab6",
+  "marks": 2
+ },
+ "tickets-list": {
+  "width": 2560,
+  "height": 1600,
+  "version": "8904d978"
+ },
+ "tickets-list-bulk": {
+  "width": 2560,
+  "height": 1600,
+  "version": "887f0d53",
+  "marks": 2
  },
  "two-factor": {
   "width": 2140,

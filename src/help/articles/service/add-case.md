@@ -33,7 +33,7 @@ This is the best way. The case is linked to the student, and the name is filled 
 
 ### Who gets the case?
 
-If you choose a queue, its members get new cases in turn. Without a queue, a case may have no owner yet. Then open it, press **Reassign** and choose who solves it.
+If you choose a queue, its members get new cases in turn. Without a queue, a case may have no owner yet. Then open it, press **Assign** and choose who solves it.
 
 ### It warns that I won't be able to open the case
 

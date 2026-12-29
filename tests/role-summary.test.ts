@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PERMISSION_MODULES } from "@/lib/module-access";
+import { PERMISSION_MODULES, canUseModule } from "@/lib/module-access";
 import { describeRecordAccess, describeRoleModules, isAdminRole, summarizeRoleAccess, userCountText } from "@/app/dashboard/settings/access/roles/role-summary";
 
 const texts = (modules: unknown) => describeRoleModules({ modules }).set.map((item) => `${item.label}: ${item.text}`);
@@ -10,6 +10,9 @@ describe("role cards", () => {
       "Leads: View, create and edit", "Tasks: View only", "Views: Full access", "Reports: No access",
     ]);
     expect(texts({ voiceBots: "write" })).toEqual(["Voice bots: Use"]);
+    expect((["none", "read", "write", "full"] as const).map((level) => texts({ internalTickets: level })[0])).toEqual([
+      "Internal Tickets: No access", "Internal Tickets: Answer only", "Internal Tickets: Raise", "Internal Tickets: Raise and assign",
+    ]);
   });
 
   it("reads detailed permissions instead of printing [object Object]", () => {
@@ -28,6 +31,9 @@ describe("role cards", () => {
     expect(set).toHaveLength(1);
     expect(notLimited).toContain("Opportunities");
     expect(notLimited).not.toContain("Leads");
+    // A role that never set Internal Tickets isn't limited: it counts as raise and assign.
+    expect(notLimited).toContain("Internal Tickets");
+    expect(canUseModule({ role: { permissions: { modules: { leads: "none" } } } } as any, "internalTickets", "full")).toBe(true);
     expect(describeRoleModules(null).set).toEqual([]);
     expect(describeRoleModules({ modules: { leads: null } }).set).toEqual([]);
   });

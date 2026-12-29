@@ -4,6 +4,10 @@ import { writeAuditRow } from "@/lib/server/audit-write";
 import { assignCaseToUser } from "@/lib/repositories/cases-postgres";
 import { updateTaskForTenant } from "@/lib/repositories/tasks-postgres";
 import { reassignRecordOwner } from "@/lib/server/distribution-engine";
+import { ticketViewer } from "@/lib/server/internal-tickets/access";
+import { TicketError } from "@/lib/server/internal-tickets/errors";
+import { handedOverTickets, handOverTicket } from "@/lib/server/internal-tickets/hand-over";
+import { AccessDeniedError } from "@/lib/server/module-access-error";
 import { isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { createUserNotification } from "@/lib/server/notifications";
 import { getEffectiveSecurityPolicy } from "@/lib/server/security-policy";
@@ -13,7 +17,7 @@ import { describeHandover, HANDOVER_BATCH, HANDOVER_KINDS, type HandoverCounts, 
 // teams. Each record goes through the same change as on its own page, so the assignment history, the
 // approval rule for owner changes and the automations apply. The two people are told once, not once per record.
 
-const OPEN: Record<HandoverKind, { module?: string; from: string; name: string }> = {
+const OPEN: Record<Exclude<HandoverKind, "tickets">, { module?: string; from: string; name: string }> = {
   leads: { from: `"Lead" r where r."tenantId"::text = $1 and r."ownerId"::text = $2 and r."mergedIntoId" is null`, name: `coalesce(r.name, 'Lead')` },
   opportunities: {
     from: `"Opportunity" r left join "StageDefinition" s on s.id = r."stageId"
@@ -42,15 +46,28 @@ async function person(tenantId: string, id: string, active: boolean): Promise<Pe
      where "tenantId"::text = $1 and id::text = $2 and ($3 = false or ("deletedAt" is null and coalesce(status, 'ACTIVE') = 'ACTIVE'))`, [tenantId, id, active]);
 }
 
-/** What this person has that can be handed over. Parts of the CRM that are switched off are left out. */
+/** This person's open work of one kind, its values from $1. Null for a part of the CRM that is switched off. */
+async function openWork(admin: Admin, tenantId: string, kind: HandoverKind, personId: string): Promise<{ from: string; values: unknown[]; name: string } | null> {
+  if (kind === "tickets") {
+    if (!(await isModuleEnabledForTenant(tenantId, "INTERNAL_TICKETS"))) return null;
+    const viewer = await ticketViewer(admin as any).catch((error) => {
+      if (error instanceof AccessDeniedError) return null;
+      throw error;
+    });
+    return viewer && { ...handedOverTickets(viewer, personId), name: `'Ticket IT-' || r."number"` };
+  }
+  const { module, from, name } = OPEN[kind];
+  return module && !(await isModuleEnabledForTenant(tenantId, module)) ? null : { from, name, values: [tenantId, personId] };
+}
+
+/** What this person has that can be handed over, without the parts of the CRM that are switched off and the private tickets this admin can't open. */
 export async function handoverCounts(admin: Admin, personId: string): Promise<HandoverCounts> {
   const tenantId = String(admin.tenantId);
   if (!(await person(tenantId, personId, false))) throw new Error("USER_NOT_FOUND");
   const counts: HandoverCounts = {};
   for (const kind of HANDOVER_KINDS) {
-    const { module, from } = OPEN[kind];
-    if (module && !(await isModuleEnabledForTenant(tenantId, module))) continue;
-    counts[kind] = (await queryOne<{ count: number }>(`select count(*)::int as count from ${from}`, [tenantId, personId]))?.count ?? 0;
+    const work = await openWork(admin, tenantId, kind, personId);
+    if (work) counts[kind] = (await queryOne<{ count: number }>(`select count(*)::int as count from ${work.from}`, work.values))?.count ?? 0;
   }
   return counts;
 }
@@ -65,6 +82,7 @@ async function moveApplication(admin: Admin, id: string, fromId: string, toId: s
 }
 
 function reasonFor(error: unknown): string {
+  if (error instanceof TicketError) return error.status === 404 ? "you don't have access to it" : error.message;
   const code = error instanceof Error ? error.message : "";
   if (code === "REASSIGNMENT_LIMIT_EXCEEDED") return "it has reached the limit for owner changes in your security settings";
   if (code.startsWith("MODULE_DISABLED")) return "this part of the CRM is switched off";
@@ -102,9 +120,12 @@ export async function handOverRecords(admin: Admin, personId: string, input: { n
   const step: HandoverStep = { moved: 0, pendingApproval: 0, failures: [], next: null };
   const kind = input.cursor ? input.cursor.kind : kinds[0];
   if (!kind || !kinds.includes(kind)) return step;
+  const work = await openWork(admin, tenantId, kind, personId);
+  if (!work) return step;
   const rows = await query<{ id: string; name: string }>(
-    `select r.id::text as id, ${OPEN[kind].name} as name from ${OPEN[kind].from} and r.id::text > $3 order by r.id::text limit ${HANDOVER_BATCH}`,
-    [tenantId, personId, input.cursor?.after ?? ""]);
+    `select r.id::text as id, ${work.name} as name from ${work.from} and r.id::text > $${work.values.length + 1} order by r.id::text limit ${HANDOVER_BATCH}`,
+    [...work.values, input.cursor?.after ?? ""]);
+  const viewer = kind === "tickets" && rows.length ? await ticketViewer(admin as any) : null;
 
   // One that already waits for approval isn't asked for again: approving the second request later would
   // take the record back from whoever has it by then.
@@ -122,6 +143,7 @@ export async function handOverRecords(admin: Admin, personId: string, input: { n
         if (done && (done as { pendingApproval?: boolean }).pendingApproval) { step.pendingApproval++; continue; }
       } else if (kind === "tasks") done = await updateTaskForTenant(admin, row.id, { ownerId: to.id });
       else if (kind === "cases") done = await assignCaseToUser(admin, row.id, { newOwnerId: to.id, reason, tellPreviousOwner: false });
+      else if (viewer) done = await handOverTicket(viewer, row.id, personId, to.id, reason);
       else done = await moveApplication(admin, row.id, personId, to.id);
       if (done) step.moved++;
       else step.failures.push({ label: row.name, reason: "you don't have access to it" });

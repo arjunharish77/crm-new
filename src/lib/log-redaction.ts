@@ -8,6 +8,8 @@
 //   `Bearer`/`Basic` credential has that part replaced with "[redacted]".
 // - Cycles become "[circular]"; input is bounded (depth, node count, array length, string
 //   length) so a huge or hostile object can't stall the logger.
+// - What goes to Sentry also loses email addresses, phone numbers, long tokens and web-address
+//   queries (redactPersonalData, further down). Log lines on the server don't.
 //
 // The output is JSON-equivalent to the input apart from the redactions: plain objects and arrays
 // are copied, `toJSON` is honoured like JSON.stringify does, and Error instances stay Errors (same
@@ -131,21 +133,118 @@ export function redactForLog<T>(value: T): T {
   }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Personal data (OPS-8, phase B B3-3). Only for what leaves for Sentry: the server's own log lines
+// stay on the server and keep their detail. An error's text can quote a student's email or phone
+// number (a database "duplicate key" message, a mail server's refusal), so it is masked here.
+// Ids (UUIDs), dates, status codes, short numbers and the names of constraints stay readable.
+// ---------------------------------------------------------------------------------------------
+export const PERSONAL_EMAIL = "[email]";
+export const PERSONAL_PHONE = "[phone]";
+export const LONG_TOKEN = "[token]";
+
+// The parts have a length limit, so a long text without an "@" is still read in linear time.
+const EMAIL = /[\p{L}\p{N}._+'-]{1,64}(?:@|%40)[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63}){1,8}/gu;
+const URL_QUERY = /(https?:\/\/[^\s?#"'<>]{1,2000})\?[^\s"'<>)]+/g;
+const KEPT = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:19|20)\d\d-[01]\d-[0-3]\d(?:[T ][0-2]\d:[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?)?(?!\d)/gi;
+const TOKEN = /[A-Za-z0-9+/_-]{32,}={0,2}/g;
+// Eight or more digits, with an optional + and single or double spaces, dashes or brackets between.
+const PHONE = /(^|[^A-Za-z0-9]|%2B)\+?\d(?:[\s()-]{0,2}\d){7,}(?![A-Za-z0-9])/g;
+
+// A long run is a token when it is all hex, or mixes capitals, small letters and several digits.
+// "Lead_tenantId_normalizedPhone_key", an error code or a file path is none of these.
+function isToken(run: string) {
+  if (/^[0-9a-f]+$/i.test(run)) return true;
+  return /[A-Z]/.test(run) && /[a-z]/.test(run) && (run.match(/\d/g)?.length ?? 0) >= 4;
+}
+
+const maskNumbers = (text: string) => text
+  .replace(TOKEN, (run) => (isToken(run) ? LONG_TOKEN : run))
+  .replace(PHONE, (_match, lead: string) => `${lead === "%2B" ? "" : lead}${PERSONAL_PHONE}`);
+
+/** Masks email addresses, phone numbers, long tokens and web-address queries in a text. */
+export function redactPersonalData(text: string): string {
+  const masked = text.replace(EMAIL, PERSONAL_EMAIL).replace(URL_QUERY, "$1?[query]");
+  let out = "";
+  let from = 0;
+  for (const kept of masked.matchAll(KEPT)) {
+    out += maskNumbers(masked.slice(from, kept.index)) + kept[0];
+    from = kept.index + kept[0].length;
+  }
+  return out + maskNumbers(masked.slice(from));
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+// Runs on the copy redactForLog made, which is bounded and has no cycles.
+function maskDeep(value: unknown): unknown {
+  if (typeof value === "string") return redactPersonalData(value);
+  if (Array.isArray(value)) return value.map(maskDeep);
+  if (!isRecord(value) || Object.getPrototypeOf(value) !== Object.prototype) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, maskDeep(item)]));
+}
+
+const URL_KEYS = new Set(["url", "from", "to"]);
+const QUERY_KEYS = new Set(["http.query", "http.fragment"]);
+const withoutQuery = (url: string) => url.split(/[?#]/, 1)[0];
+
+// A search typed into the CRM is in the address ("?search=a name"), so the query is left out whole.
+function maskCrumb(crumb: unknown): unknown {
+  if (!isRecord(crumb)) return crumb;
+  const { data, ...rest } = crumb;
+  const out = maskDeep(rest) as Record<string, unknown>;
+  // Numbers and dates of the crumb itself aren't strings, so only its words change.
+  if (data !== undefined) {
+    out.data = maskDeep(isRecord(data)
+      ? Object.fromEntries(Object.entries(data).filter(([key]) => !QUERY_KEYS.has(key)).map(([key, item]) => [key, URL_KEYS.has(key) && typeof item === "string" ? withoutQuery(item) : item]))
+      : data);
+  }
+  return out;
+}
+
+// Stack frames, release, event/trace/debug ids and the user's id are left alone: they carry no
+// personal data and Sentry needs them to group an error and find its source.
+function maskSentryEvent(event: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...event };
+  for (const key of ["message", "transaction", "logentry", "extra", "tags"]) {
+    if (out[key] !== undefined) out[key] = maskDeep(out[key]);
+  }
+  if (isRecord(out.contexts)) {
+    out.contexts = Object.fromEntries(Object.entries(out.contexts).map(([key, item]) => {
+      if (key === "trace") return [key, item];
+      // Next.js adds the page's address here; its query is left out like everywhere else.
+      return [key, maskDeep(isRecord(item) && typeof item.request_path === "string" ? { ...item, request_path: withoutQuery(item.request_path) } : item)];
+    }));
+  }
+  if (isRecord(out.exception) && Array.isArray(out.exception.values)) {
+    out.exception = {
+      ...out.exception,
+      values: out.exception.values.map((item: unknown) => (isRecord(item) && typeof item.value === "string" ? { ...item, value: redactPersonalData(item.value) } : item)),
+    };
+  }
+  if (isRecord(out.request) && typeof out.request.url === "string") {
+    out.request = { ...out.request, url: redactPersonalData(withoutQuery(out.request.url)) };
+  }
+  if (Array.isArray(out.breadcrumbs)) out.breadcrumbs = out.breadcrumbs.map(maskCrumb);
+  return out;
+}
+
 /**
  * Sentry `beforeSend`: the whole event (message, exception values and stacks, extra, contexts,
- * tags, request headers/data/url, breadcrumbs, user) goes through the same redactor.
+ * tags, request headers/data/url, breadcrumbs, user) goes through the same redactor, and then its
+ * texts lose personal data (redactPersonalData).
  */
 export function redactSentryEvent<T>(event: T): T {
   if (!event || typeof event !== "object") return event;
   // The SDK's own processing metadata (scopes, the normalized request it already filtered) is
   // never sent; it is kept as is so the SDK's later steps still see real objects.
   const { sdkProcessingMetadata, ...rest } = event as Record<string, unknown>;
-  const redacted = redactForLog(rest);
+  const redacted = maskSentryEvent(redactForLog(rest));
   return (sdkProcessingMetadata === undefined ? redacted : { ...redacted, sdkProcessingMetadata }) as T;
 }
 
 /** Sentry `beforeBreadcrumb`: message and data of a breadcrumb that is kept. */
 export function redactBreadcrumb<T>(crumb: T): T {
   if (!crumb || typeof crumb !== "object") return crumb;
-  return redactForLog(crumb);
+  return maskCrumb(redactForLog(crumb)) as T;
 }

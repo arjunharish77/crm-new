@@ -1,7 +1,7 @@
 // Handing over a person's records (ADM-3). Work that is finished stays with the person who did it, so
 // reports of the past keep their numbers.
 
-export const HANDOVER_KINDS = ["leads", "opportunities", "tasks", "cases", "applications"] as const;
+export const HANDOVER_KINDS = ["leads", "opportunities", "tasks", "cases", "applications", "tickets"] as const;
 export type HandoverKind = (typeof HANDOVER_KINDS)[number];
 
 export const HANDOVER_LABELS: Record<HandoverKind, [string, string]> = {
@@ -10,6 +10,7 @@ export const HANDOVER_LABELS: Record<HandoverKind, [string, string]> = {
   tasks: ["open task", "open tasks"],
   cases: ["open case", "open cases"],
   applications: ["open application", "open applications"],
+  tickets: ["open internal ticket", "open internal tickets"],
 };
 
 export const HANDOVER_BATCH = 100;

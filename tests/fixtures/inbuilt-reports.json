@@ -9992,5 +9992,133 @@
     "result": "Won"
    }
   ]
+ },
+ "internal-tickets": {
+  "reportKey": "internal_tickets",
+  "generatedAt": "2026-12-29T05:30:00.000Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-11-24",
+   "to": "2026-12-23",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "categoryId": null,
+  "totals": {
+   "raised": 6,
+   "solved": 3,
+   "open": 2,
+   "late": 2,
+   "reopened": 1,
+   "solveMedian": 480,
+   "solveAverage": 580,
+   "replyMedian": 60,
+   "replyAverage": 60
+  },
+  "byCategory": [
+   {
+    "categoryId": "00000000-0000-4000-9000-000000000401",
+    "category": "Fee corrections",
+    "raised": 4,
+    "solved": 2,
+    "open": 1,
+    "late": 2,
+    "reopened": 1,
+    "solveMedian": 840,
+    "solveAverage": 840,
+    "replyMedian": 60,
+    "replyAverage": 60
+   },
+   {
+    "categoryId": "00000000-0000-4000-9000-000000000402",
+    "category": "Letters",
+    "raised": 2,
+    "solved": 1,
+    "open": 1,
+    "late": 0,
+    "reopened": 0,
+    "solveMedian": 60,
+    "solveAverage": 60,
+    "replyMedian": null,
+    "replyAverage": null
+   }
+  ],
+  "byHandler": [
+   {
+    "handlerId": "00000000-0000-4000-9000-000000000411",
+    "handler": "Person A",
+    "raised": 3,
+    "solved": 1,
+    "open": 1,
+    "late": 1,
+    "reopened": 0,
+    "solveMedian": 480,
+    "solveAverage": 480,
+    "replyMedian": 30,
+    "replyAverage": 30
+   },
+   {
+    "handlerId": "00000000-0000-4000-9000-000000000412",
+    "handler": "Person B",
+    "raised": 2,
+    "solved": 2,
+    "open": 0,
+    "late": 1,
+    "reopened": 1,
+    "solveMedian": 630,
+    "solveAverage": 630,
+    "replyMedian": 90,
+    "replyAverage": 90
+   },
+   {
+    "handlerId": null,
+    "handler": null,
+    "raised": 1,
+    "solved": 0,
+    "open": 1,
+    "late": 0,
+    "reopened": 0,
+    "solveMedian": null,
+    "solveAverage": null,
+    "replyMedian": null,
+    "replyAverage": null
+   }
+  ],
+  "byMonth": [
+   {
+    "month": "2026-11-01",
+    "raised": 1,
+    "solved": 1,
+    "open": 0,
+    "late": 0,
+    "reopened": 0,
+    "solveMedian": 480,
+    "solveAverage": 480,
+    "replyMedian": 30,
+    "replyAverage": 30
+   },
+   {
+    "month": "2026-12-01",
+    "raised": 5,
+    "solved": 2,
+    "open": 2,
+    "late": 2,
+    "reopened": 1,
+    "solveMedian": 630,
+    "solveAverage": 630,
+    "replyMedian": 90,
+    "replyAverage": 90
+   }
+  ],
+  "categories": [
+   {
+    "id": "00000000-0000-4000-9000-000000000401",
+    "name": "Fee corrections"
+   },
+   {
+    "id": "00000000-0000-4000-9000-000000000402",
+    "name": "Letters"
+   }
+  ]
  }
 }

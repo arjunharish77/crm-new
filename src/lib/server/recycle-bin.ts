@@ -4,6 +4,7 @@ import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
 import { RECYCLE_BIN_DAYS, RECYCLE_BIN_MAX_IDS, type RecycleBinEntry, type RecycleBinType, type RestoreResult } from "@/lib/recycle-bin";
 import { invalidateReportRollupsForTenant } from "@/lib/server/report-rollups";
 import { writeAuditRow, type AuditWriter } from "@/lib/server/audit-write";
+import { clearLeadAnswersSql } from "@/lib/server/internal-tickets/lead-answers";
 import { assertNotImpersonating } from "@/lib/server/sessions";
 import { deletePrivateFile } from "@/lib/storage/file-storage";
 
@@ -277,6 +278,12 @@ async function forget(db: Run, items: Gone[]): Promise<string[]> {
       await db.run(`delete from "CustomFieldValue" where "tenantId" = $1 and "recordId" = any($2::text[])`, [tenantId, ids]);
       for (const table of ["RecordScoreHistory", "RecordScore", "NextBestActionDecisionLog", "NextBestActionCandidate", "NextBestActionRecommendation"]) {
         await db.run(`delete from "${table}" where "tenantId" = $1 and "recordType" = $2 and "recordId" = any($3::text[])`, [tenantId, type, ids]);
+      }
+      // The internal tickets that were about the lead. Only one that hasn't been linked to a lead since.
+      if (type === "LEAD") {
+        await db.run(clearLeadAnswersSql(`t."leadId" is null and t.id in (
+          select linked.id from "RecycleBinItem" b, jsonb_array_elements_text(case when jsonb_typeof(b.snapshot #> '{links,InternalTicket.leadId}') = 'array' then b.snapshot #> '{links,InternalTicket.leadId}' else '[]'::jsonb end) linked(id)
+           where b."tenantId" = $1 and b."recordType" = 'LEAD' and b."recordId" = any($2::text[]))`), [tenantId, ids]);
       }
     }
   }

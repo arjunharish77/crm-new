@@ -15,6 +15,7 @@ module.exports = [
   { id: 'reports-call-results', as: 'manager', path: report('telephony_call_performance'), size: [1280, 900], ready: (page) => page.getByText('Connect rate').first() },
   { id: 'reports-best-times', as: 'manager', path: report('calls_by_hour'), size: [1280, 1100], ready: (page) => page.getByText('By hour').first() },
   { id: 'reports-cases', as: 'admin', path: report('case_analytics'), size: [1280, 900], ready: (page) => page.getByRole('table').first() },
+  { id: 'reports-tickets', as: 'admin', path: report('internal_tickets'), size: [1280, 900], ready: (page) => page.getByRole('table').first() },
   { id: 'reports-forms', as: 'admin', path: report('form_results'), size: [1280, 900], ready: (page) => page.getByRole('table').first() },
   { id: 'reports-whatsapp', as: 'admin', path: report('whatsapp_messages'), size: [1280, 900], ready: (page) => page.getByRole('table').first() },
   { id: 'reports-commission', as: 'admin', path: report('commission_payout_summary', ''), size: [1280, 900], ready: (page) => page.getByRole('table').first() },

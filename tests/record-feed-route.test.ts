@@ -23,7 +23,7 @@ describe("record feed routes", () => {
   it("passes the paging options to the feed", async () => {
     const response = await getFeed(new Request("http://x/api?cursor=abc&kind=notes&since=2026-12-01T00:00:00.000Z"), params("lead"));
     expect(response.status).toBe(200);
-    expect(feed).toHaveBeenCalledWith(expect.anything(), "LEAD", "x1", { cursor: "abc", kind: "notes", since: "2026-12-01T00:00:00.000Z" });
+    expect(feed).toHaveBeenCalledWith(expect.anything(), "LEAD", "x1", { cursor: "abc", kind: "notes", since: "2026-12-01T00:00:00.000Z", tickets: true });
   });
 
   it("answers 404 when the person can't open the record and 400 for other record types", async () => {

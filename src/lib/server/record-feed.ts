@@ -19,6 +19,11 @@ import { isConnectedCall } from "@/lib/server/reports/calls/definitions";
 import { entryPointLabel, latestActivityWord, timelineReason } from "@/lib/communication-timeline/events";
 import { callStatusLabel, callSummary, formatCallDuration } from "@/components/records/call-words";
 import type { FeedNoteItem, RecordFeedPage } from "@/components/records/feed-note";
+import { ticketCode, ticketPath } from "@/lib/internal-tickets/types";
+import { applyLinkedRecordClause } from "@/lib/server/case-access";
+import { ticketScopeSql, ticketViewer, type TicketViewer } from "@/lib/server/internal-tickets/access";
+import { AccessDeniedError } from "@/lib/server/module-access-error";
+import { hideContactsInText } from "@/lib/server/record-privacy";
 import type { ChangeEntry, FeedField, FeedItem } from "@/types/record-feed";
 
 // The Activity tab: activities, notes and tombstones of one lead or
@@ -32,11 +37,16 @@ import type { ChangeEntry, FeedField, FeedItem } from "@/types/record-feed";
 // (CommunicationMessageEvent) and a reference for the sandboxed history modal; its content is never
 // read here (it exists only in the sealed snapshot). The page also carries the record's opaque
 // realtime ref (realtime-record-refs.ts), returned only after the record-visibility check.
+//
+// Internal tickets about the record have a line when raised and one when closed. Nothing is stored for them: they are
+// read with the ticket list's own rule, so only somebody who can open the ticket gets its lines. Only for a reader
+// that asks (`tickets`): the timeline AI apps read doesn't.
 
 type FeedUser = { id: string; tenantId: string | null; role?: any; permissionTemplates?: any[] | null; teamId?: string | null; isTenantAdmin?: boolean | null; isPlatformAdmin?: boolean | null; recordScopeActorId?: string | null };
 export type FeedEntity = "LEAD" | "OPPORTUNITY";
-export type FeedOptions = { cursor?: string | null; kind?: string | null; since?: string | null; limit?: number };
+export type FeedOptions = { cursor?: string | null; kind?: string | null; since?: string | null; limit?: number; tickets?: boolean };
 type Cursor = { at: string; id: string };
+type TicketLine = { id: string; number: number; subject: string; raiserId: string | null; writtenById: string | null; closedBy: string | null; createdAt: Date; closedAt: Date | null };
 
 export const FEED_PAGE_SIZE = 25;
 const CHANNEL_LABEL: Record<string, string> = { EMAIL: "Email", WHATSAPP: "WhatsApp", SMS: "SMS" };
@@ -80,7 +90,7 @@ export function userNotes(notes: string | null | undefined, kind: "call" | "mess
 // The activity sort key (spec §5 index: activity_sort_at DESC, id DESC; migration 0194 indexes this expression).
 export const ACTIVITY_SORT_KEY = 'coalesce("activitySortAt", "createdAt")';
 
-export function buildFeedQuery(user: FeedUser, entityType: FeedEntity, entityId: string, options: { kind: string; cursor: Cursor | null; since: string | null; limit: number }) {
+export function buildFeedQuery(user: FeedUser, entityType: FeedEntity, entityId: string, options: { kind: string; cursor: Cursor | null; since: string | null; limit: number; tickets?: TicketViewer | null }) {
   // Notes-only pages never use the activity scope, and an unused parameter would fail to bind.
   const scope = options.kind === "notes" ? null : buildWhere(user as any, null);
   const values: unknown[] = scope ? [...scope.values] : [];
@@ -99,6 +109,14 @@ export function buildFeedQuery(user: FeedUser, entityType: FeedEntity, entityId:
   if (options.kind === "all" || options.kind === "notes") {
     branches.push(`select 'note' as kind, id, "createdAt" as at from "Note" where "tenantId" = ${tenant} and "entityType" = '${entityType}' and "entityId" = ${record}${window('"createdAt"', "id")}`);
     branches.push(`select 'deleted' as kind, id, "createdAt" as at from "AuditLog" where "tenantId" = ${tenant} and action = 'DELETE' and "entityType" = 'NOTE' and before->>'entityType' = '${entityType}' and before->>'entityId' = ${record}${window('"createdAt"', "id")}`);
+  }
+  if (options.tickets) {
+    const about = [`t."tenantId" = ${tenant}`, ticketScopeSql(options.tickets, values)];
+    if (entityType === "OPPORTUNITY") about.push(`t."linkType" = 'OPPORTUNITY'`);
+    applyLinkedRecordClause(about, values, user as any, Number(tenant.slice(1)), entityType, entityId, `t."${link}"`);
+    // One ticket can have both lines, so each has an id of its own.
+    const line = (kind: string, at: string, more = "") => `select '${kind}' as kind, t.id || ':${kind}' as id, ${at} as at from "InternalTicket" t where ${about.join(" and ")}${more}${window(at, `(t.id || ':${kind}')`)}`;
+    branches.push(line("ticket_raised", `t."createdAt"`), line("ticket_closed", `t."closedAt"`, ` and t.status = 'CLOSED' and t."closedAt" is not null`));
   }
   // `atText` keeps the database's microseconds: a cursor rounded to milliseconds would repeat or skip
   // rows that share a millisecond.
@@ -145,6 +163,16 @@ export function dispositionNotes(notes: string | null | undefined): string | nul
 
 const PINNED_LIMIT = 10;
 
+/** Null when Internal Tickets is off, or closed to this person. */
+async function ticketReader(user: FeedUser): Promise<TicketViewer | null> {
+  try {
+    return await ticketViewer(user as any);
+  } catch (error) {
+    if (error instanceof AccessDeniedError || (error instanceof Error && error.message.startsWith("MODULE_DISABLED"))) return null;
+    throw error;
+  }
+}
+
 export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntity, entityId: string, options: FeedOptions): Promise<RecordFeedPage> {
   await assertRecordVisibleForUser(user as any, entityType, entityId);
   if (!user.tenantId) return { items: [], nextCursor: null };
@@ -155,10 +183,12 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
   // Notes were never part of that module, so a role without it still sees notes.
   const kind = canUseModule(user as any, "activities", "read") ? options.kind || "all" : "notes";
   const cursor = decodeFeedCursor(options.cursor);
-  const page = buildFeedQuery(user, entityType, entityId, { kind, cursor, since, limit });
+  // Under "All types" only, also for a role without activities, which gets notes there.
+  const tickets = options.tickets && (options.kind || "all") === "all" ? await ticketReader(user) : null;
+  const page = buildFeedQuery(user, entityType, entityId, { kind, cursor, since, limit, tickets });
   const withPinned = !cursor && !since && (kind === "all" || kind === "notes");
   const [found, pinnedNotes] = await Promise.all([
-    query<{ kind: "activity" | "note" | "deleted"; id: string; at: string | Date; atText?: string }>(page.sql, page.values),
+    query<{ kind: "activity" | "note" | "deleted" | "ticket_raised" | "ticket_closed"; id: string; at: string | Date; atText?: string }>(page.sql, page.values),
     withPinned
       ? query<any>(`select ${NOTE_COLUMNS} from "Note" where "tenantId" = $1 and "entityType" = $2 and "entityId" = $3 and "isPinned" order by "createdAt" desc, id desc limit ${PINNED_LIMIT}`, [tenantId, entityType, entityId])
       : [],
@@ -168,8 +198,9 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
   const activityIds = ids("activity");
   const noteIds = [...new Set([...ids("note"), ...pinnedNotes.map((note) => note.id)])];
   const tombstoneIds = ids("deleted");
+  const ticketIds = [...ids("ticket_raised"), ...ids("ticket_closed")].map((id) => id.split(":")[0]);
 
-  const [activities, notes, deletedRows, audits, calls, messages, customValues, types] = await Promise.all([
+  const [activities, notes, deletedRows, audits, calls, messages, customValues, types, ticketRows] = await Promise.all([
     query<any>(`select ${ACTIVITY_COLUMNS}, "latestEventAt", "latestEventType", "activitySortAt" from "Activity" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, activityIds]),
     query<any>(`select ${NOTE_COLUMNS} from "Note" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, noteIds]),
     query<AuditRowLike>(`select id, action, "entityType", "entityId", before, after, diff, metadata, "userId", "createdAt" from "AuditLog" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, tombstoneIds]),
@@ -185,6 +216,9 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
       from "CommunicationOutbox" where "tenantId" = $1 and "activityId" = any($2::text[])`, [tenantId, activityIds]),
     loadCustomFieldValues(tenantId, "ACTIVITY", activityIds),
     listActivityTypesForTenant(user as any),
+    tickets
+      ? query<TicketLine>(`select id, "number", subject, "raiserId", "writtenById", "closedBy", "createdAt", "closedAt" from "InternalTicket" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, ticketIds])
+      : [],
   ]);
 
   const tombstones = await withReadableHistory(user as any, deletedRows);
@@ -210,6 +244,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
     ...[...notes, ...pinnedNotes].flatMap((row) => [row.authorId, row.updatedBy]),
     ...tombstones.flatMap((row: any) => [row.before?.createdBy, row.before?.authorId]),
     ...calls.map((row) => row.agentId),
+    ...ticketRows.flatMap((row) => [row.raiserId, row.closedBy]),
   ].filter(Boolean);
   const recordIds = activities.flatMap((row) => [row.leadId, row.opportunityId]).filter(Boolean);
   const ctx = await loadHistoryContext(user, [...audits, ...tombstones], { userIds, recordIds });
@@ -401,6 +436,20 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
     };
   };
 
+  const ticketItem = (ticket: TicketLine, id: string, closed: boolean): FeedItem => {
+    const code = ticketCode(ticket.number);
+    const subject = ticket.writtenById === user.id ? ticket.subject : hideContactsInText(user as any, ticket.subject);
+    const by: ChangeActor = closed && !ticket.closedBy ? { text: "Closed by itself", href: null, kind: "SYSTEM", isPerson: false } : actorOf(null, closed ? ticket.closedBy : ticket.raiserId, ctx);
+    const at = iso(closed ? ticket.closedAt : ticket.createdAt)!;
+    return {
+      id, kind: "ticket", entity: "TICKET", at, icon: "Ticket", color: null,
+      title: closed ? `Internal ticket ${code} was closed` : `${ticket.raiserId ? by.text : "Someone who left"} raised internal ticket ${code}`,
+      outcome: null, excerpt: subject, addedBy: by, details: field("Subject", "TEXT", subject),
+      links: [{ label: `Open ticket ${code}`, href: ticketPath(ticket.id) }], lastModified: null, history: [],
+    };
+  };
+
+  const ticketById = new Map(ticketRows.map((row) => [row.id, row]));
   const activityById = new Map(activities.map((row) => [row.id, row]));
   const noteById = new Map(notes.map((row) => [row.id, row]));
   const tombstoneById = new Map(tombstones.map((row) => [row.id, row]));
@@ -408,6 +457,10 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
     if (row.kind === "activity" && activityById.has(row.id)) return [activityItem(activityById.get(row.id), row.atText ?? iso(row.at))];
     if (row.kind === "note" && noteById.has(row.id)) return [noteItem(noteById.get(row.id))];
     if (row.kind === "deleted" && tombstoneById.has(row.id)) return [tombstoneItem(tombstoneById.get(row.id)!)];
+    if (row.kind === "ticket_raised" || row.kind === "ticket_closed") {
+      const ticket = ticketById.get(row.id.split(":")[0]);
+      return ticket ? [ticketItem(ticket, row.id, row.kind === "ticket_closed")] : [];
+    }
     return [];
   });
   const last = rows[rows.length - 1];

@@ -69,6 +69,7 @@ export function StandardReport({ option, address }: { option: InbuiltReportOptio
     const [filters, setFilters] = useReportFilters(key, address);
     const [choice, setChoice] = useState(REPORT_CHOICES[key]?.initial ?? "");
     const [opportunityType, setOpportunityType] = useState(ALL);
+    const [ticketCategory, setTicketCategory] = useState(ALL);
     const [emailGroupBy, setEmailGroupBy] = useState<string | null>(null);
     const [whatsApp, setWhatsApp] = useState<WhatsAppReportChoice>({});
     const [report, setReport] = useState<any>(null);
@@ -86,10 +87,11 @@ export function StandardReport({ option, address }: { option: InbuiltReportOptio
     const query = useMemo(() => new URLSearchParams({
         ...(REPORT_CHOICES[key] ? { [REPORT_CHOICES[key].param]: choice } : {}),
         ...(key === "funnel_conversion_by_stage" && opportunityType !== ALL ? { opportunityType } : {}),
+        ...(key === "internal_tickets" && ticketCategory !== ALL ? { categoryId: ticketCategory } : {}),
         ...emailReportParams(key, emailGroupBy),
         ...whatsAppReportParams(key, whatsApp),
         ...filterParams,
-    }).toString(), [key, choice, opportunityType, emailGroupBy, whatsApp, filterParams]);
+    }).toString(), [key, choice, opportunityType, ticketCategory, emailGroupBy, whatsApp, filterParams]);
 
     // Runs on opening and again whenever a filter or choice changes; an answer to an older question
     // is dropped. The figures on screen stay until the new ones arrive.
@@ -130,6 +132,7 @@ export function StandardReport({ option, address }: { option: InbuiltReportOptio
     const available: string[] | null = Array.isArray(report?.availableDimensions) ? report.availableDimensions : null;
     const choices = definition?.options.filter(([value]) => (value !== "SCORE_BAND" || scoringOn) && (key !== "cohort_funnel_progression" || !available || available.includes(value)));
     const types: Array<{ id: string; name: string }> = Array.isArray(report?.opportunityTypes) ? report.opportunityTypes : [];
+    const ticketCategories: Array<{ id: string; name: string }> = key === "internal_tickets" && Array.isArray(report?.categories) ? report.categories : [];
     const denied = problem?.status === 403;
     const names = useMemo(() => Object.fromEntries((Array.isArray(report?.people) ? report.people : []).filter((row: any) => row?.personId).map((row: any) => [row.personId, String(row.person)])) as Record<string, string>, [report]);
 
@@ -158,13 +161,14 @@ export function StandardReport({ option, address }: { option: InbuiltReportOptio
                             {support ? <ReportFilterBar support={support} value={filters} onChange={setFilters} names={names} /> : null}
                             {definition && choices ? <ChoiceSelect id="report-choice" label={definition.label} value={choice} onChange={setChoice} options={choices} /> : null}
                             {key === "funnel_conversion_by_stage" && types.length > 1 ? <ChoiceSelect id="report-type" label="Opportunity type" value={opportunityType} onChange={setOpportunityType} options={[[ALL, "All types"], ...types.map((type): [string, string] => [type.id, type.name])]} /> : null}
+                            {ticketCategories.length > 1 ? <ChoiceSelect id="report-ticket-category" label="Category" value={ticketCategory} onChange={setTicketCategory} options={[[ALL, "All categories"], ...ticketCategories.map((item): [string, string] => [item.id, item.name])]} /> : null}
                             <EmailReportGroupBySelect reportKey={key} value={emailGroupBy} onChange={setEmailGroupBy} />
                             <WhatsAppReportFilters reportKey={key} value={whatsApp} onChange={setWhatsApp} />
                         </div>
                     ) : null}
                     {problem ? <ErrorState variant={view ? "inline" : "page"} title="This report couldn't be loaded" description={problem.message} onRetry={reload} /> : null}
                     {view ? <div aria-busy={loading} className={cn("transition-opacity", loading && "opacity-60")}>
-                        <ReportView view={view} emptyHint={support?.dates ? (support.owner ? `Try other dates or another ${support.more || support.whatsapp ? "person" : "owner"}.` : "Try other dates.") : "Figures appear here once there is something to count."}>
+                        <ReportView view={view} emptyHint={support?.dates ? (support.owner ? `Try other dates or another ${support.more || support.whatsapp || support.person ? "person" : "owner"}.` : "Try other dates.") : "Figures appear here once there is something to count."}>
                             {isCallReportKey(key) ? (
                                 <section aria-label="Records" className="flex flex-wrap items-center gap-2">
                                     <span className="text-sm text-muted-foreground">See the records:</span>

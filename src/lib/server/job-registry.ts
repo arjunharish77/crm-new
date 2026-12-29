@@ -241,6 +241,10 @@ const operationalEntries = makeRegistry({
     name: "targets.refresh", queueClass: "operational", isRecurring: true, repeatMs: 5 * 60_000, isTenantScoped: false,
     description: "Counts the running weeks and months of every target, gives and takes back the points of its steps, and closes the ones that are over (lib/server/targets/refresh.ts).",
   },
+  "internalTickets.sweep": {
+    name: "internalTickets.sweep", queueClass: "operational", isRecurring: true, repeatMs: 60_000, isTenantScoped: false,
+    description: "Internal tickets: warnings before a deadline, missed deadlines, closing after \"resolved\", approval reminders, sharing out tickets nobody has, and files that were never sent (lib/server/internal-tickets/jobs.ts).",
+  },
   "housekeeping.run": {
     name: "housekeeping.run",
     queueClass: "operational",

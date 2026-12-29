@@ -308,7 +308,7 @@ export function RoleDialog({
                                             <p className="text-xs text-muted-foreground">{module.description}</p>
                                         </div>
                                         <Select value={field.value as string} onValueChange={field.onChange}>
-                                            <SelectTrigger id={`role-${module.key}`} className="w-36 shrink-0">
+                                            <SelectTrigger id={`role-${module.key}`} className="min-h-8 w-36 shrink-0 whitespace-normal text-left leading-4 data-[size=default]:h-auto data-[size=default]:max-md:h-auto max-md:min-h-10 *:data-[slot=select-value]:line-clamp-2">
                                                 <SelectValue>{levelsFor(module).find((level) => level.value === field.value)?.label}</SelectValue>
                                             </SelectTrigger>
                                             <SelectContent>

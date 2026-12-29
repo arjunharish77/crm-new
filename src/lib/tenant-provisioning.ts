@@ -53,5 +53,6 @@ export const MODULE_COVERAGE_NOTES:Record<string,string>={
  TELEPHONY:'Off: call center, campaigns, scripts, dispositions, recordings, click-to-call and telephony reports are blocked, and provider call events are refused. Existing call activities stay on lead timelines.',
  VOICE_BOT:'Off: voice bot settings, numbers, providers and bot calls are blocked. Bot activities already logged stay on lead timelines. Not offered at launch: new workspaces start with it off.',
  MCP:'Off: Claude, ChatGPT and automated agents get no answer for this workspace, from their next request. Connections and settings are kept. New workspaces start with it off.',
+ INTERNAL_TICKETS:'Off: nobody can raise, open or answer internal tickets, and nothing about them is sent. Tickets, chats and files are kept and come back when it is switched on again. New workspaces start with it off.',
  DATA_PLATFORM:'Off: outbound webhooks (pending deliveries are cancelled), inbound lead capture, external push and the dedupe & merge center are blocked. Imports, exports, audit logs and GDPR requests stay available.',
 };

@@ -7,7 +7,7 @@ import { requestPasswordResetByEmail } from "@/lib/server/password-policy";
 import { passwordResetAvailable, passwordResetMayRun } from "@/lib/server/comm-platform-producer";
 
 // "Forgot password?" (decision 16). Public. The sign-in page asks whether it's available (the
-// deployment has an SMTP account); POST always gives the same answer, whether or not the email
+// platform can send email); POST always gives the same answer, whether or not the email
 // belongs to an account, and the email is sent after the reply.
 export async function GET() {
   return NextResponse.json({ available: await passwordResetAvailable() });

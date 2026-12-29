@@ -46,6 +46,8 @@ const SOURCES: Source[] = [
   { kind: "exportTemplate", bare: true, sql: `select t.name, t."moduleName" as record, concat_ws(' ', t.filters, t.columns) as text from "ExportTemplate" t where t."tenantId" = $1 and t."deletedAt" is null` },
   { kind: "integration", sql: `select t.name, null as record, concat_ws(' ', t."endpointUrl", t.config) as text from "ExternalIntegration" t where t."tenantId" = $1` },
   { kind: "voiceBot", sql: `select t.name, null as record, t.config::text as text from "VoiceBot" t where t."tenantId" = $1 and t."archivedAt" is null` },
+  // The details of a lead a ticket shows, and the ones its questions start with.
+  { kind: "ticketCategory", bare: true, sql: `select t.name, 'LEAD' as record, concat_ws(' ', jsonb_path_query_array(t.config, '$.leadCardFields'), jsonb_path_query_array(t.config, '$.questions[*].leadField')) as text from "InternalTicketCategory" t where t."tenantId" = $1` },
 ];
 
 // The lists of fields an admin chose for the record pages and the call outcome window.

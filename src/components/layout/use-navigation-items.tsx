@@ -3,10 +3,11 @@
 import * as React from "react";
 import {
     Activity, AtSign, AudioLines, BadgeDollarSign, BarChart3, BriefcaseBusiness, CheckSquare, Download, FileText, Globe, Inbox, LayoutDashboard,
-    LayoutList, LayoutTemplate, LifeBuoy, List, ListTodo, MailSearch, Megaphone, MessageCircle, MessagesSquare, Phone, Route, SlidersHorizontal, Sparkles, Star, Trophy, Users, WandSparkles,
+    LayoutList, LayoutTemplate, LifeBuoy, List, ListTodo, MailSearch, Megaphone, MessageCircle, MessagesSquare, Phone, Route, SlidersHorizontal, Sparkles, Star, TicketCheck, Trophy, Users, WandSparkles,
     type LucideIcon,
 } from "lucide-react";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { useTicketAccess, useTicketSummary } from "@/components/internal-tickets/ticket-summary-provider";
 import { useWhatsAppChat } from "@/components/whatsapp/chat-provider";
 import { useAiRequests } from "@/hooks/use-ai-requests";
 import { useCommunicationsAccess } from "@/hooks/use-communications-access";
@@ -22,7 +23,7 @@ import { useAuth } from "@/providers/auth-provider";
 
 // The pages this person can open, in menu order. The main menu and the search ("Go to") both read
 // this list, so a page has one name and one rule everywhere (UI review 23 Dec 2026, N2 and B5).
-export type NavigationItem = { name: string; href: string; icon: LucideIcon; keywords?: string[]; count?: number };
+export type NavigationItem = { name: string; href: string; icon: LucideIcon; keywords?: string[]; count?: number; /** What the count is of, for screen readers; "waiting" when left out. */ countWord?: string };
 export type NavigationGroup = { title: string | null; items: NavigationItem[] };
 
 const COMMUNICATIONS_ICONS: Record<CommunicationsSectionKey, LucideIcon> = {
@@ -50,6 +51,8 @@ export function useNavigationItems(): { groups: NavigationGroup[]; items: Naviga
     const { enabled: whatsAppInbox } = useWhatsAppChat();
     // What AI apps asked this person to confirm; shown to whoever can get such requests.
     const aiRequests = useAiRequests();
+    const { open: ticketsOpen } = useTicketAccess();
+    const unreadTickets = useTicketSummary().summary?.unread ?? 0;
     const [partnerPayouts, setPartnerPayouts] = React.useState(true);
 
     React.useEffect(() => {
@@ -61,7 +64,7 @@ export function useNavigationItems(): { groups: NavigationGroup[]; items: Naviga
 
     return React.useMemo(() => {
         const features = (user as any)?.features ?? {};
-        const visible = (entries: Entry[]): NavigationItem[] => entries.filter((entry) => entry.enabled !== false).map((entry) => ({ name: entry.name, href: entry.href, icon: entry.icon, ...(entry.keywords ? { keywords: entry.keywords } : {}), ...(entry.count ? { count: entry.count } : {}) }));
+        const visible = (entries: Entry[]): NavigationItem[] => entries.filter((entry) => entry.enabled !== false).map((entry) => ({ name: entry.name, href: entry.href, icon: entry.icon, ...(entry.keywords ? { keywords: entry.keywords } : {}), ...(entry.count ? { count: entry.count, ...(entry.countWord ? { countWord: entry.countWord } : {}) } : {}) }));
 
         if (isPartner) {
             const items = visible([
@@ -100,6 +103,7 @@ export function useNavigationItems(): { groups: NavigationGroup[]; items: Naviga
             ] },
             { title: "Service", items: [
                 { name: "Cases", href: "/dashboard/cases", icon: LifeBuoy, enabled: serviceDeskEnabled },
+                { name: "Internal tickets", href: "/dashboard/internal-tickets", icon: TicketCheck, enabled: ticketsOpen, count: unreadTickets, countWord: "unread", keywords: ["raise ticket", "staff tickets", "help from a colleague"] },
                 { name: "Call center", href: "/dashboard/call-center", icon: Phone, enabled: telephonyEnabled },
                 { name: "Voice bots", href: "/dashboard/voice-bots", icon: AudioLines, enabled: voiceBotsEnabled },
             ] },
@@ -137,5 +141,5 @@ export function useNavigationItems(): { groups: NavigationGroup[]; items: Naviga
             // Settings is for admins (decision 8); everyone has My account in the account menu.
             settings: admin ? { name: "Settings", href: "/dashboard/settings", icon: SlidersHorizontal } : null,
         };
-    }, [user, isPartner, can, admin, serviceDeskEnabled, telephonyEnabled, voiceBotsEnabled, applicationsEnabled, marketingEnabled, journeysEnabled, communications, partnerPayouts, whatsAppInbox, aiRequests]);
+    }, [user, isPartner, can, admin, serviceDeskEnabled, telephonyEnabled, voiceBotsEnabled, applicationsEnabled, marketingEnabled, journeysEnabled, communications, partnerPayouts, whatsAppInbox, aiRequests, ticketsOpen, unreadTickets]);
 }

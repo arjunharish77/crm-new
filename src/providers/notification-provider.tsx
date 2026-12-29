@@ -2,9 +2,11 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useAuth } from './auth-provider';
 import { toast } from "sonner";
 import { isChatNotification, isChatOnScreen, openChatFromNotification } from "@/lib/whatsapp/open-chat";
+import { isAboutSeveralTickets, isTicketMessageOnScreen, ticketAlertLink } from "@/components/internal-tickets/ticket-alert";
 import { REALTIME_RESYNC_EVENT, RECORD_INVALIDATED_EVENT } from "@/lib/realtime-events";
 
 interface Notification {
@@ -48,15 +50,27 @@ const NotificationContext = createContext<NotificationContextType | undefined>(u
 const READ_CHANNEL = "crm-notifications-read";
 type ReadMessage = { ids: string[]; read: boolean };
 
+// One alert about many records grows while they are being changed (sendRunAlert, lib/server/bulk-actions.ts): the newer
+// one takes the place of the earlier one, in the list and as a pop-up.
+const runOf = (item: Notification): string | null => (typeof item.data?.bulkKey === "string" ? item.data.bulkKey : null);
+const withoutEarlier = (items: Notification[], newer: Notification[]) => {
+    const runs = new Set(newer.map(runOf).filter(Boolean));
+    return runs.size ? items.filter((item) => item.read || !runs.has(runOf(item))) : items;
+};
+
 const API_URL = '/api';
 const SLOW_FIRST_CONNECT_MS = 3000;
 
 export function NotificationProvider({ children }: { children: React.ReactNode }) {
     const { isAuthenticated } = useAuth();
+    const router = useRouter();
     const [notifications, setNotifications] = useState<Notification[]>([]);
     // Read items stay in the list, dimmed, until the next load (UI/UX plan §11.6 M), so the
     // count comes from the list rather than a separate counter that could drift.
     const unreadCount = notifications.filter((item) => !item.read).length;
+
+    // The live connection stays open while the functions below change with every render.
+    const readRef = useRef<(id: string | undefined) => void>(() => undefined);
 
     useEffect(() => {
         if (!isAuthenticated) return;
@@ -103,28 +117,36 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
                 setNotifications((prev) => {
                     const seen = new Set(prev.map((item) => item.id).filter(Boolean));
-                    return [...normalized.filter((item) => !item.id || !seen.has(item.id)), ...prev];
+                    const fresh = normalized.filter((item) => !item.id || !seen.has(item.id));
+                    return [...fresh, ...withoutEarlier(prev, fresh)];
                 });
                 return;
             }
 
+            // Reading the open ticket's chat reads its alert too (the server does the same).
+            const ticketOnScreen = isTicketMessageOnScreen(payload?.data);
             const newNotification: Notification = {
                 id: payload.id,
                 ...payload,
+                ...(ticketOnScreen ? { read: true } : {}),
                 timestamp: new Date().toISOString()
             };
 
             setNotifications(prev => {
                 if (newNotification.id && prev.some((item) => item.id === newNotification.id)) return prev;
-                return [newNotification, ...prev];
+                return [newNotification, ...withoutEarlier(prev, [newNotification])];
             });
 
             // Inbound calls get their own rich popup (InboundCallPopupProvider), driven off
             // this same `notifications` array -- the default toast is redundant for that type.
-            if (newNotification.data?.type !== "INBOUND_CALL" && !isChatOnScreen(newNotification.data)) {
+            if (newNotification.data?.type !== "INBOUND_CALL" && !isChatOnScreen(newNotification.data) && !ticketOnScreen) {
+                const ticket = ticketAlertLink(newNotification.data);
+                const run = runOf(newNotification);
                 toast(newNotification.title, {
+                    ...(run ? { id: run } : {}),
                     description: newNotification.message,
                     ...(isChatNotification(newNotification.data) ? { action: { label: "Open chat", onClick: () => { openChatFromNotification(newNotification.data); } } } : {}),
+                    ...(ticket ? { action: { label: isAboutSeveralTickets(newNotification.data) ? "Open tickets" : "Open ticket", onClick: () => { readRef.current(newNotification.id); router.push(ticket); } } } : {}),
                 });
             }
         };
@@ -136,7 +158,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         return () => {
             eventSource.close();
         };
-    }, [isAuthenticated]);
+    }, [isAuthenticated, router]);
 
     const otherTabs = useRef<BroadcastChannel | null>(null);
     useEffect(() => {
@@ -192,6 +214,8 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         setRead([id], true);
         patchRead([id], true).catch(() => undefined);
     };
+
+    useEffect(() => { readRef.current = markAsRead; });
 
     return (
         <NotificationContext.Provider value={{

@@ -29,6 +29,15 @@ describe("settings check at start-up (round-2 plan O2)", () => {
     expect(checkSettings({ ...good, APP_URL: "app.unnatify.com" }).errors).toEqual([]);
   });
 
+  it("warns that password-reset emails are off only when neither way to send them is set", () => {
+    const off = (env: Record<string, string>) => checkSettings({ ...good, ...env }).warnings.some((w) => w.includes("password-reset"));
+    expect(off({})).toBe(true);
+    expect(off({ PLATFORM_AUTH_EMAIL_ROUTE: "smtp" })).toBe(true);
+    expect(off({ SYSTEM_SMTP_HOST: "smtp.example.com" })).toBe(true); // no From address: it can't send
+    expect(off({ SYSTEM_SMTP_HOST: "smtp.example.com", SYSTEM_EMAIL_FROM: "no-reply@example.com" })).toBe(false);
+    expect(off({ PLATFORM_AUTH_EMAIL_ROUTE: "intent" })).toBe(false); // SES only, the SMTP account removed
+  });
+
   it("only warns about optional settings, per process", () => {
     expect(checkSettings(good, "web").warnings.some((w) => w.startsWith("SENTRY_DSN_WEB"))).toBe(true);
     expect(checkSettings(good, "web").warnings.some((w) => w.startsWith("SENTRY_DSN_WORKER"))).toBe(false);

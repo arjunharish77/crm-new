@@ -10,6 +10,14 @@ describe("resolveNotificationLink", () => {
     expect(resolveNotificationLink({ event: "MCP_CONNECTED" })).toBe("/dashboard/account/ai-apps?section=connections");
     expect(resolveNotificationLink({ event: "MCP_DAILY_LIMIT" })).toBe("/dashboard/settings/integrations/ai-apps?section=activity");
   });
+  it("opens the internal ticket itself, whatever happened on it", () => {
+    for (const type of ["MESSAGE", "APPROVAL", "RAISED_FOR_YOU", "PRIORITY", "FOLLOWED_CLOSED"]) {
+      expect(resolveNotificationLink({ type: `INTERNAL_TICKET_${type}`, entityType: "INTERNAL_TICKET", ticketId: "t1", entityId: "t1", link: "/dashboard/internal-tickets/t1" })).toBe("/dashboard/internal-tickets/t1");
+    }
+    // Never an address taken from the alert, only its ticket.
+    expect(resolveNotificationLink({ type: "INTERNAL_TICKET_MESSAGE", link: "https://example.com" })).toBeNull();
+    expect(resolveNotificationLink({ type: "INTERNAL_TICKET_MESSAGE", ticketId: "../a" })).toBe("/dashboard/internal-tickets/..%2Fa");
+  });
   it("opens My day for a morning brief", () => expect(resolveNotificationLink({ event: "MCP_BRIEF", briefId: "b1" })).toBe("/dashboard"));
   it("opens Approvals for points that wait, and My points once they are decided", () => {
     expect(resolveNotificationLink({ event: "POINTS_REVIEW", reviewId: "r1" })).toBe("/dashboard/approvals");
