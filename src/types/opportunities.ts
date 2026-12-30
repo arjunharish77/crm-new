@@ -44,6 +44,8 @@ export interface Opportunity {
     lead?: Lead | null;
     // One opportunity whose lead this person can't open: only whether it can be called.
     closedLead?: { canBeCalled: boolean };
+    /** What was sent in on a portal behind it; null for somebody who may not open that. */
+    portalSubmission?: { number: number; portalName: string; href: string } | null;
     opportunityType?: OpportunityType;
     stage?: StageDefinition;
     owner?: { id: string; name: string; email: string } | null;

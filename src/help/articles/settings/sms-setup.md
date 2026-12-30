@@ -4,31 +4,33 @@ summary: Connect the company that sends your SMS, and write the texts you will u
 for: Admins
 order: 520
 screens: /dashboard/settings/messaging/sms
-keywords: blocked numbers, stop, opt out, sms gateway, sms provider, dlt, sender id, api, template, text message, delivery webhook
+keywords: msg91, plivo, twilio, blocked numbers, stop, opt out, sms gateway, sms provider, dlt, sender id, api, template, text message, delivery webhook
 related: messages/sms, marketing/marketing-campaigns, settings/snippets, settings/sending-limits
 ---
-The CRM sends SMS through an SMS company that you choose. You need an account with one that has a web API. Only workspace admins can do this.
+The CRM sends SMS through an SMS company that you choose: MSG91, Plivo, Twilio, or any other with a web API. You need your own account there. Only workspace admins can do this.
 
 ## Connect your provider
 
 1. Open **Settings** › **Messaging & AI** › **SMS**.
 2. On **Provider**, press **Add a provider**.
-3. Type a **Name**, and the sender your provider gave you under **Sender or number**.
-4. Fill in **Provider API address** and **Method**. Your provider's guide for developers has both.
-5. Choose the **Phone output format** that your provider wants, for example with or without the +.
-6. Open **Advanced (JSON)** for the key and the text of the request. Ask your IT person or the provider for help with this part.
-7. Press **Save provider**.
+3. Type a **Name** and choose your company under **SMS provider**.
+4. Fill in its fields, such as **Sender ID** and **Auth key**. You find them in your account there.
+   ![Adding an SMS provider](settings-sms-provider)
+5. Press **Save provider**.
 
-> Important: type the key only into this window, under the secret part. Never send it by chat or email. The CRM hides it after you save.
+> Important: type the key only into this window. Never send it by chat or email. The CRM hides it after you save.
 
-After you save, the CRM gives you a **Delivery webhook** address. Paste it into your provider's website, so that the CRM knows which messages arrived.
+Your company isn't in the list? Choose **Another provider (its web API)** and ask your IT person or the provider for help.
+
+The list then shows a **Delivery webhook** address. Enter it at your provider, so that the CRM knows which SMS arrived. To try it all, make an SMS campaign and press **Send test**.
 
 ## Write a text
 
 1. Open **Templates** and press **New template**.
 2. Type a **Template name** and the **Message**.
    ![An SMS template](settings-sms-template)
-3. Press **Save template**.
+3. For India, fill in **DLT template ID**.
+4. Press **Save template**.
 
 Write a field in curly brackets, such as `{{leadName}}`, where the student's name should go.
 
@@ -41,13 +43,25 @@ Write a field in curly brackets, such as `{{leadName}}`, where the student's nam
 - To block a number, press **Add number**.
 - To allow SMS again, find the number, press **Lift…** and type why. Do this only when the student asked for it.
 
-A lead with **Do not SMS** switched on stays blocked. Turn that off on [their page](messages/do-not-contact) too.
+A lead with **Do not SMS** switched on stays blocked. Turn that off on [their page](messages/do-not-contact) too. Only a portal's sign-in code still reaches them.
 
 ## Common questions
 
-### My provider asks for registered texts (DLT)
+### What is DLT?
 
-In India, SMS companies send only texts that you registered. Write the text here exactly as you registered it, and ask your provider which ids to add to the request.
+In India, phone companies deliver only texts registered on a DLT portal. Write the text exactly as you registered it. Without the ID the SMS will probably not arrive.
+
+### Can the CRM send sign-in codes by SMS?
+
+Yes, for your [portals](service/portal-sign-in). Make a template with `{{code}}` where the code should go, and choose it in the settings of the portal.
+
+### What is the MSG91 template ID?
+
+MSG91 keeps its own copy of each text, with `##name##` for a field. Copy its ID here. If a field has another name there, type it under **Names in MSG91**.
+
+### Can Plivo and Twilio send to India?
+
+Plivo uses an international route, so students may see another number. For Twilio, register your sender there first.
 
 ### How do I see if messages go out?
 

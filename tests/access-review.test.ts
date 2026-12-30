@@ -120,7 +120,7 @@ describe("access check: a module switched off for the whole workspace", () => {
   });
 
   it("which workspace modules a part of a role needs is one list, read by the export rules and by this page", () => {
-    expect(ROLE_MODULE_WORKSPACE_MODULES).toEqual({ opportunities: ["OPPORTUNITIES"], forms: ["FORMS"], automations: ["AUTOMATIONS"], payouts: ["PAYOUTS", "PARTNERS"], partners: ["PARTNERS"], voiceBots: ["VOICE_BOT"], internalTickets: ["INTERNAL_TICKETS"] });
+    expect(ROLE_MODULE_WORKSPACE_MODULES).toEqual({ opportunities: ["OPPORTUNITIES"], forms: ["FORMS"], automations: ["AUTOMATIONS"], payouts: ["PAYOUTS", "PARTNERS"], partners: ["PARTNERS"], voiceBots: ["VOICE_BOT"], internalTickets: ["INTERNAL_TICKETS"], portals: ["PORTALS"] });
     // Every key is a part of a role, and a part with no entry needs nothing (never an object's built-in name).
     for (const key of Object.keys(ROLE_MODULE_WORKSPACE_MODULES)) expect(PERMISSION_MODULES.some((entry) => entry.key === key), key).toBe(true);
     expect([workspaceModulesOf("leads"), workspaceModulesOf("reports"), workspaceModulesOf(null), workspaceModulesOf("toString"), workspaceModulesOf("constructor")]).toEqual([[], [], [], [], []]);

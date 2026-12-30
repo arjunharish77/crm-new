@@ -3,7 +3,7 @@
 import * as React from "react";
 import {
     Activity, AtSign, AudioLines, BadgeDollarSign, BarChart3, BriefcaseBusiness, CheckSquare, Download, FileText, Globe, Inbox, LayoutDashboard,
-    LayoutList, LayoutTemplate, LifeBuoy, List, ListTodo, MailSearch, Megaphone, MessageCircle, MessagesSquare, Phone, Route, SlidersHorizontal, Sparkles, Star, TicketCheck, Trophy, Users, WandSparkles,
+    LayoutList, LayoutTemplate, LifeBuoy, List, PanelsTopLeft, ListTodo, MailSearch, Megaphone, MessageCircle, MessagesSquare, Phone, Route, SlidersHorizontal, Sparkles, Star, TicketCheck, Trophy, Users, WandSparkles,
     type LucideIcon,
 } from "lucide-react";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
@@ -44,6 +44,7 @@ export function useNavigationItems(): { groups: NavigationGroup[]; items: Naviga
     // Voice bots (voice bot plan wave B): the builder is for people who manage bots.
     const voiceBotsEnabled = useModuleEnabled("VOICE_BOT") && telephonyEnabled && voiceBotAccess(user as any) === "manage";
     const applicationsEnabled = useModuleEnabled("PRODUCT_CATALOG");
+    const portalsEnabled = useModuleEnabled("PORTALS");
     const marketingEnabled = useModuleEnabled("MARKETING");
     const journeysEnabled = useModuleEnabled("JOURNEY_ORCHESTRATION");
     const { access: communications } = useCommunicationsAccess();
@@ -110,6 +111,7 @@ export function useNavigationItems(): { groups: NavigationGroup[]; items: Naviga
             { title: "Marketing & automation", items: [
                 { name: marketing ?? "Journeys", href: "/dashboard/marketing", icon: Route, enabled: !!marketing, keywords: ["journeys", "costs", "roi", "opt-outs"] },
                 { name: "Forms", href: "/dashboard/forms", icon: FileText, enabled: features.formBuilderEnabled !== false && can("forms") },
+                { name: "Portals", href: "/dashboard/portals", icon: PanelsTopLeft, enabled: portalsEnabled && can("portals"), keywords: ["website", "application portal", "student portal", "landing page", "online application", "submissions", "fees"] },
                 { name: "Automations", href: "/dashboard/automations-v2", icon: WandSparkles, enabled: features.automationEnabled !== false && can("automations"), keywords: ["workflow"] },
             ] },
             // One Campaigns entry for every channel (owner decision Q3, 23 Dec 2026), then the email pages.
@@ -141,5 +143,5 @@ export function useNavigationItems(): { groups: NavigationGroup[]; items: Naviga
             // Settings is for admins (decision 8); everyone has My account in the account menu.
             settings: admin ? { name: "Settings", href: "/dashboard/settings", icon: SlidersHorizontal } : null,
         };
-    }, [user, isPartner, can, admin, serviceDeskEnabled, telephonyEnabled, voiceBotsEnabled, applicationsEnabled, marketingEnabled, journeysEnabled, communications, partnerPayouts, whatsAppInbox, aiRequests, ticketsOpen, unreadTickets]);
+    }, [user, isPartner, can, admin, serviceDeskEnabled, telephonyEnabled, voiceBotsEnabled, applicationsEnabled, portalsEnabled, marketingEnabled, journeysEnabled, communications, partnerPayouts, whatsAppInbox, aiRequests, ticketsOpen, unreadTickets]);
 }

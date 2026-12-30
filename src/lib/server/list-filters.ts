@@ -22,6 +22,9 @@ export function listFilterColumns(user: TeamFilterViewer, table: '"Lead"' | '"Op
 
 const NAME_FIELDS = new Set(["name", "leadName", "company", "title"]);
 
+/** Conditions on a record type's custom fields, with what is hidden from this person taken out. */
+export const customFilterColumns = (user: FieldPermissionUser, module: FieldPermissionModule, columns: Map<string, FilterColumnEntry>) => withoutHiddenContacts(user, hideFilterColumns(user, module, columns));
+
 /**
  * A phone number or email address typed into a name, a title or a custom field is shown as
  * "[number hidden]" to someone who may not see contacts. A filter on such a field is compared without it

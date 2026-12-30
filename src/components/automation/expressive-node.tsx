@@ -42,6 +42,7 @@ const ICONS: Record<string, any> = {
     assign_owner: User,
     change_stage: Database,
     change_application_stage: Database,
+    update_application: Database,
     notify_user: Bell,
     remove_tag: MinusCircle,
     increment_score: Database,
@@ -53,7 +54,8 @@ const ICONS: Record<string, any> = {
 
 function fieldText(value: unknown) {
     return String(value || "")
-        .replace(/^(lead|opportunity|activity|application)\./, "")
+        .replace(/^(lead|opportunity|activity|application|portal)\./, "")
+        .replace(/^customFields\./, "")
         .replace(/([A-Z])/g, " $1")
         .replace(/_/g, " ")
         .replace(/^./, (letter) => letter.toUpperCase());
@@ -81,7 +83,7 @@ function summarizeNode(data: Record<string, any>) {
     }
 
     const updates = Array.isArray(data.updates) ? data.updates : data.field ? [data] : [];
-    if (["update_field", "update_lead", "update_opportunity", "update_activity"].includes(data.type) && updates.length > 0) {
+    if (["update_field", "update_lead", "update_opportunity", "update_activity", "update_application"].includes(data.type) && updates.length > 0) {
         const first = updates[0];
         const suffix = updates.length > 1 ? ` +${updates.length - 1} more` : "";
         return `Set ${fieldText(first.field)} to ${valueText(first.value)}${suffix}`;

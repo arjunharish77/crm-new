@@ -75,7 +75,7 @@ export const targetUnit = (definition: TargetDefinition): TargetUnit =>
   definition.kind === "READY" ? targetMetric(definition.metric)?.unit ?? "count" : definition.of === "count" ? "count" : definition.unit;
 /** Whether whose record it is can differ between then and now. */
 export const hasOwnerHistory = (definition: TargetDefinition) =>
-  definition.kind === "READY" ? Boolean(targetMetric(definition.metric)?.owned) : definition.records === "lead" || definition.records === "opportunity";
+  definition.kind === "READY" ? Boolean(targetMetric(definition.metric)?.owned) : definition.records === "lead" || definition.records === "opportunity" || definition.records === "application";
 
 // ---- Weeks and months, as days "2027-01-04" in the workspace's time zone ----
 

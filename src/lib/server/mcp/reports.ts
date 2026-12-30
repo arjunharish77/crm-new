@@ -63,6 +63,7 @@ const MORE_RECORDS: Partial<Record<MoreReportKey, Record<string, string>>> = {
 /** Not offered to AI apps, and why. */
 export const LEFT_OUT_REPORTS: Readonly<Record<string, string>> = {
   partner_performance: "Partners are not in the first version.",
+  portal_results: "Read with the portals tools: get_portal_results.",
   internal_tickets: "Internal tickets are not given to AI apps.",
   commission_payout_summary: "Commission and payouts are never given to AI apps.",
   payout_disputes: "Commission and payouts are never given to AI apps.",

@@ -39,6 +39,9 @@ export const filtersInput = {
   match: z.enum(["all", "any"]).default("all").describe("Whether every condition must be true, or any of them"),
 };
 
+export const customFieldsInput = z.record(z.string().max(120), z.union([z.string().max(10_000), z.number(), z.boolean(), z.null(), z.array(z.string().max(500)).max(100)]))
+  .refine((value) => Object.keys(value).length <= 50).optional().describe("Custom fields by their key from describe_fields. null empties one.");
+
 export const pageInput = {
   page: z.int().min(1).max(10_000).default(1),
   limit: z.int().min(1).max(50).default(20).describe("Records per page, up to 50"),

@@ -141,7 +141,8 @@ function routeOpen(person: Person, route: ActionRoute): { open: boolean; moduleK
   return { open: canUseModule(person, requirement.module.key, requirement.need), moduleKey: requirement.module.key };
 }
 
-const EXPORT_MODULE: Record<TemplateRecordModule, ExportModuleName> = { leads: "LEADS", opportunities: "OPPORTUNITIES", activities: "ACTIVITIES" };
+type RoutedModule = Exclude<TemplateRecordModule, "applications">;
+const EXPORT_MODULE: Record<RoutedModule, ExportModuleName> = { leads: "LEADS", opportunities: "OPPORTUNITIES", activities: "ACTIVITIES" };
 
 function exportDenialFrom(person: Person, layers: Layer[], parts: ReviewLine[], denial: string): string {
   if (denial === "PARTNER") return "Partner logins can't export this";
@@ -161,7 +162,7 @@ function templateFrom(layers: Layer[], scope: string, action: TemplateAction, fi
   return lastAgreeing(layers.map((layer) => ({ from: layer.from, value: templateActionSetting(layer.only, scope, action) })), final) ?? TOGETHER;
 }
 
-function actionCell(person: Person, layers: Layer[], parts: ReviewLine[], module: TemplateRecordModule, action: TemplateAction, typeId: string | null): ActionCell {
+function actionCell(person: Person, layers: Layer[], parts: ReviewLine[], module: RoutedModule, action: TemplateAction, typeId: string | null): ActionCell {
   const scope = templateScope(module, typeId);
   const setting = scope ? templateActionSetting(person, scope, action) : null;
   const byTemplate = templateAllows(person, module, action, typeId);
@@ -185,7 +186,20 @@ function actionCell(person: Person, layers: Layer[], parts: ReviewLine[], module
   return { allowed: true, from: isAdmin(person) ? adminFrom(person) : templateSource() ?? partFrom(parts, moduleKey) };
 }
 
-function typeRow(person: Person, layers: Layer[], parts: ReviewLine[], module: TemplateRecordModule, group: string, key: string, label: string, typeId: string | null): TypeRow {
+// Applications have rights of their own in a role (canUseApplications), which asks the template as well.
+const APPLICATION_RIGHT: Partial<Record<TemplateAction, "read" | "create" | "update">> = { view: "read", create: "create", edit: "update", export: "read" };
+function applicationCell(person: Person, layers: Layer[], action: TemplateAction): ActionCell {
+  if (action === "import" && !isWorkspaceAdmin(person)) return { allowed: false, from: ADMINS_ONLY };
+  if (action === "import") return { allowed: true, from: adminFrom(person) };
+  const right = APPLICATION_RIGHT[action];
+  if (!right) return null;
+  if (isAdmin(person)) return { allowed: true, from: adminFrom(person) };
+  const setting = templateActionSetting(person, "application", action);
+  const allowed = canUseApplications(person, right) && templateAllows(person, "applications", action);
+  return { allowed, from: setting === null || (!allowed && setting) ? roleFrom(person) : templateFrom(layers, "application", action, setting) };
+}
+
+function typeRow(person: Person, layers: Layer[], parts: ReviewLine[], module: RoutedModule, group: string, key: string, label: string, typeId: string | null): TypeRow {
   const cells = Object.fromEntries(TEMPLATE_ACTIONS.map((action) => [action, actionCell(person, layers, parts, module, action, typeId)])) as TypeRow["cells"];
   return { key, group, label, cells };
 }
@@ -201,6 +215,7 @@ function typesOf(person: Person, layers: Layer[], parts: ReviewLine[], opportuni
     for (const type of own) rows.push(typeRow(person, layers, parts, module, group, `${prefix}:${type.id}`, type.name, type.id));
     if (own.length < types.length || !types.length) rows.push(typeRow(person, layers, parts, module, group, prefix, own.length ? others : every, null));
   }
+  rows.push({ key: "application", group: "Applications", label: "Applications", cells: Object.fromEntries(TEMPLATE_ACTIONS.map((action) => [action, applicationCell(person, layers, action)])) as TypeRow["cells"] });
   return rows;
 }
 
@@ -208,7 +223,7 @@ function typesOf(person: Person, layers: Layer[], parts: ReviewLine[], opportuni
 
 type CustomField = { key: string; label: string };
 
-function fieldLines(person: Person, layers: Layer[], module: FieldPermissionModule, scope: "lead" | "opportunity" | "activity", typeId: string | null, custom: Map<string, string>): FieldLine[] {
+function fieldLines(person: Person, layers: Layer[], module: FieldPermissionModule, scope: "lead" | "opportunity" | "activity" | "application", typeId: string | null, custom: Map<string, string>): FieldLine[] {
   const map = fieldPermissionMap(person, module, typeId);
   const order = TEMPLATE_BASE_FIELDS[scope].map((field) => field.key);
   return Object.entries(map)
@@ -227,6 +242,8 @@ function fieldsOf(person: Person, layers: Layer[], opportunityTypes: TypeInfo[],
   const groups: FieldGroup[] = [];
   const lead = fieldLines(person, layers, "leads", "lead", null, custom);
   if (lead.length) groups.push({ key: "lead", label: "Leads", fields: lead });
+  const application = fieldLines(person, layers, "applications", "application", null, custom);
+  if (application.length) groups.push({ key: "application", label: "Applications", fields: application });
   for (const [module, scope, types, every] of [
     ["opportunities", "opportunity", opportunityTypes, "Every opportunity type"],
     ["activities", "activity", activityTypes, "Every activity type"],
@@ -329,6 +346,12 @@ async function rightsOf(person: Person, layers: Layer[], parts: ReviewLine[], ty
   if (person.isPartner || !canUseModule(person, "internalTickets", "read")) lines.push({ key: "internal-tickets", label: "Internal tickets", value: "No access", from: person.isPartner ? "Partner logins never get this" : partFrom(parts, "internalTickets"), tone: "off" });
   else if (isTicketAdmin(person)) lines.push({ key: "internal-tickets", label: "Internal tickets", value: "Every ticket that isn't private", detail: "A private one opens only for the people on it and the people its category names", from: role, tone: "ok" });
   else lines.push({ key: "internal-tickets", label: "Internal tickets", value: "Not every ticket", detail: "Their own, their team's, those they follow, those of people below them, and categories everyone can see. Private ones only if they are on it or its category names them", from: "Each category's settings", tone: "limited" });
+
+  const portalsOpen = !person.isPartner && canUseModule(person, "portals", "read");
+  lines.push(!portalsOpen
+    ? { key: "portal-submissions", label: "Portal submissions", value: "No access", from: person.isPartner ? "Partner logins never get this" : partFrom(parts, "portals"), tone: "off" }
+    : { key: "portal-submissions", label: "Portal submissions", value: admin ? "Every submission" : "Not every submission", detail: admin ? undefined : "Those of leads they can open", from: role, tone: admin ? "ok" : "limited" });
+  lines.push(yesNo("portal-publish", "Publish a portal to live", portalsOpen && isWorkspaceAdmin(person), admin ? role : ADMINS_ONLY));
 
   for (const [audience, key, label] of [["MANAGER", "reports-manager", "Reports for managers"], ["ALL_RECORDS", "reports-workspace", "Workspace-wide reports"], ["PAYOUTS", "reports-payouts", "Payout reports"]] as const) {
     const report = reportOf(audience);

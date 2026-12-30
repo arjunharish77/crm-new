@@ -20,6 +20,8 @@ related: sales/leads, sales/opportunities, start/find-your-way
 | **Application** | A student's application for one programme and intake, with documents |
 | **Case** | A question or a complaint that someone has to solve |
 | **Internal ticket** | A request from you to a colleague, with a chat of its own |
+| **Portal** | A website of yours where people apply or send a request, and follow what happens |
+| **Submission** | What one person fills in and sends on a portal |
 | **List** | A group of leads you put together, or that fills itself |
 | **View** | A saved set of tabs, each with its own filters and count |
 | **Campaign** | One message or call plan for many people |

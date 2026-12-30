@@ -33,6 +33,7 @@ const MODULES = {
   PRODUCT_CATALOG: [null, ["catalog", "applications"]],
   SERVICE_DESK: [null, ["cases", "case-attachments", "case-inbound-addresses", "case-macros", "case-priorities", "case-queues", "case-sla-policies", "case-statuses", "case-types", "knowledge-base"]],
   INTERNAL_TICKETS: [null, ["internal-tickets", "reports/inbuilt/internal-tickets"]],
+  PORTALS: [null, ["portals", "reports/inbuilt/portals"]],
   MARKETPLACE: [null, ["marketplace", "v1/apps"]],
   TELEPHONY: [null, ["agent-availability", "call-campaigns", "call-center", "call-dispositions", "call-queues", "call-scripts", "disposition-groups", "disposition-outcomes", "telephony", "integrations/telephony", "reports/inbuilt/telephony-call-performance"]],
   VOICE_BOT: [null, ["voice-bots", "reports/inbuilt/voice-bot-performance"]],

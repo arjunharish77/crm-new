@@ -9,7 +9,7 @@ const state = vi.hoisted(() => ({
   stop: false,
   reputation: "NORMAL",
   calls: [] as Array<{ sql: string; params: unknown[] }>,
-  intent: [] as Array<{ entryPoint: string; actor: any; body: any }>,
+  intent: [] as Array<{ entryPoint: string; actor: any; body: any; options?: any }>,
   intentResult: null as null | { refuse?: string },
   template: null as Record<string, unknown> | null,
   // Do-not-contact flags (owner decision 14 Dec 2026) of the message's lead.
@@ -58,8 +58,8 @@ vi.mock("@/lib/server/comm-send-intent", () => {
   }
   return {
     SendIntentError,
-    createSendIntent: vi.fn(async (entryPoint: string, actor: unknown, body: unknown) => {
-      state.intent.push({ entryPoint, actor, body });
+    createSendIntent: vi.fn(async (entryPoint: string, actor: unknown, body: unknown, _deps?: unknown, options?: unknown) => {
+      state.intent.push({ entryPoint, actor, body, ...(options ? { options } : {}) });
       if (state.intentResult?.refuse) throw new SendIntentError(state.intentResult.refuse);
       return { status: 202, entryPoint, messages: [{ index: 0, messageRef: "msg-1", duplicate: false }], refused: [] };
     }),
@@ -95,6 +95,16 @@ describe("do-not-contact flags at legacy enqueue (owner decision 14 Dec 2026)", 
     expect(events().map(call => call.params[6])).toEqual([{ reason: "DO_NOT_EMAIL" }, { reason: "DO_NOT_EMAIL" }, { reason: "DO_NOT_EMAIL" }]);
     // The lead's opt-outs are the flags now: the legacy per-record consent table isn't read for a lead.
     expect(state.calls.some(call => call.sql.includes('from "CommunicationConsent"') && call.sql.includes("channel = $4"))).toBe(false);
+  });
+  it("a portal's sign-in code goes out all the same (owner, 30 Dec 2026); its news and receipts don't", async () => {
+    state.leadFlags = { ...noFlags, doNotEmail: true };
+    const sent = [];
+    for (const sourceType of ["PORTAL_CODE", "PORTAL_MESSAGE", "PORTAL_RECEIPT"]) sent.push((await queue(sessionUser, email({ sourceType }))).status);
+    expect(sent).toEqual(["QUEUED", "SUPPRESSED", "SUPPRESSED"]);
+    state.route = routeRow("SES");
+    await queue(sessionUser, email({ sourceType: "PORTAL_CODE", mergedFields: [] }));
+    await queue(sessionUser, email({ sourceType: "PORTAL_MESSAGE", mergedFields: [] }));
+    expect(state.intent.map((call) => call.options)).toEqual([{ mergedFields: [], signInCode: true }, { mergedFields: [] }]);
   });
   it("Do not SMS / Do not WhatsApp block that channel only (DO_NOT_SMS / DO_NOT_WHATSAPP); email still goes", async () => {
     state.leadFlags = { ...noFlags, doNotSms: true };

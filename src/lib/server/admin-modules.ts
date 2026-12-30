@@ -1,3 +1,4 @@
+import { createObjectDefinition } from "@/lib/repositories/object-definitions";
 import type { CountryCode, PhoneDisplayFormat } from "@/lib/phone";
 import { archiveItemForTenant } from "@/lib/server/archive-items";
 import { assertModuleEnabled, assertTenantModule } from "@/lib/server/module-entitlements";
@@ -83,6 +84,7 @@ async function getObjectDefinitionId(tenantId: string, objectType: string) {
     LEAD: "lead",
     OPPORTUNITY: "opportunity",
     ACTIVITY: "activity",
+    APPLICATION: "application",
   };
   const objectName = objectNameMap[objectType.toUpperCase()];
   if (!objectName) throw new Error(`Unsupported object type: ${objectType}`);
@@ -91,8 +93,8 @@ async function getObjectDefinitionId(tenantId: string, objectType: string) {
     'select id from "ObjectDefinition" where "tenantId" = $1 and name = $2 limit 1',
     [tenantId, objectName],
   );
-  if (!row?.id) throw new Error(`Missing object definition for ${objectType}`);
-  return row.id;
+  // A workspace gets these on first use.
+  return row?.id ?? createObjectDefinition(tenantId, objectName, objectName[0].toUpperCase() + objectName.slice(1));
 }
 
 function normalizeFieldType(type?: string) {

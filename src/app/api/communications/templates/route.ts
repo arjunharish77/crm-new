@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { requireTenantAdmin } from "@/lib/server/auth";
-import { listCommunicationTemplatesForTenant, upsertCommunicationTemplateForTenant } from "@/lib/server/communications";
+import { MessagingSettingError, listCommunicationTemplatesForTenant, upsertCommunicationTemplateForTenant } from "@/lib/server/communications";
 import { createTemplate, listTemplateCatalogue } from "@/lib/server/communication-template-catalogue";
 import { createTemplateSchema, listFilterSchema } from "@/lib/communication-templates/content";
 import { parseTemplateBody, parseTemplateInput, templateErrorResponse, templateJson } from "@/lib/server/communication-template-http";
-import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { badRequest, forbidden, serverError, unauthorized, userMessage } from "@/lib/server/http";
 
 // GET without `view` and PUT are the existing plain-text template endpoints (settings → messaging),
 // unchanged. GET ?view=catalogue and POST are the P3 WP-3B catalogue (editor types, design JSON,
@@ -48,6 +48,7 @@ export async function PUT(request: Request) {
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
+    if (error instanceof MessagingSettingError) return userMessage(error.message);
     if (error instanceof Error && error.message === "TEMPLATE_DESIGNED_IN_BUILDER") {
       return NextResponse.json({ error: "This template is designed in Communications › Templates. Edit it there.", errorCode: "TEMPLATE_DESIGNED_IN_BUILDER" }, { status: 409 });
     }

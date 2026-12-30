@@ -117,8 +117,8 @@ describe("syncFieldRuleSettings", () => {
   });
   it("refuses rules and dependencies on activity fields", async () => {
     objectName = "activity";
-    await expect(run(roll, { rules: { minLength: 2 } })).rejects.toThrow(/lead and opportunity fields only/);
-    await expect(run(course, { dependsOn: { parentId: "f-university" } })).rejects.toThrow(/lead and opportunity fields only/);
+    await expect(run(roll, { rules: { minLength: 2 } })).rejects.toThrow(/lead, opportunity and application fields only/);
+    await expect(run(course, { dependsOn: { parentId: "f-university" } })).rejects.toThrow(/lead, opportunity and application fields only/);
   });
   it("carries a reworded parent option into the children's maps, and leaves a removed one tied", async () => {
     dependencies = [{ id: "d1", sourceFieldId: "f-university", targetFieldId: "f-course", condition: { optionParents: { MBA: ["Manipal", "Amity"], BCA: ["Manipal"] } } }];

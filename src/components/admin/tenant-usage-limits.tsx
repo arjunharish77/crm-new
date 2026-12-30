@@ -87,7 +87,7 @@ export function TenantUsageLimits({ endpoint, editable }: { endpoint: string; ed
                                 </div>
                             )}
                             {percent !== null && percent >= 100 && <p className="mt-1 text-xs text-destructive">Limit reached: new {row.metric === "MONTHLY_MESSAGES" ? "messages are not sent" : row.metric === "STORAGE" ? "uploads are refused" : "activations are refused"}.</p>}
-                            {row.metric === "MONTHLY_MESSAGES" && <p className="mt-1 text-xs text-muted-foreground">Month {usage.period}. Password resets and other system messages never count.</p>}
+                            {row.metric === "MONTHLY_MESSAGES" && <p className="mt-1 text-xs text-muted-foreground">Month {usage.period}. Password resets and other system messages never count. Portal sign-in codes count, but always go out.</p>}
                         </div>
                     );
                 })}

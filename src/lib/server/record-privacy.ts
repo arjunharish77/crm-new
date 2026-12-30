@@ -9,7 +9,7 @@ import { maskFieldsForUser, NAMED_FIELDS } from "@/lib/server/field-permissions"
 
 type User = FieldPermissionUser;
 
-const SCOPE = { opportunities: "opportunity:", activities: "activity:" } as const;
+const SCOPE = { opportunities: "opportunity:", activities: "activity:", applications: "application" } as const;
 
 export { isFieldHidden };
 
@@ -215,7 +215,7 @@ export function maskCaseForUser<T extends Record<string, any> | null | undefined
 
 // --- Saved changes (the audit log) ---
 
-const MODULE_OF_ENTITY: Record<string, FieldPermissionModule> = { LEAD: "leads", OPPORTUNITY: "opportunities", ACTIVITY: "activities" };
+const MODULE_OF_ENTITY: Record<string, FieldPermissionModule> = { LEAD: "leads", OPPORTUNITY: "opportunities", ACTIVITY: "activities", APPLICATION: "applications" };
 // Records about the workspace's own people and set-up: their emails and phones aren't a customer's.
 const STAFF_ENTITIES = /^(USER|PARTNER|ROLE|PERMISSION_TEMPLATE|TEAM|TENANT|SECURITY|SENDER|DOMAIN|AGENT|IMPERSONATION|SALES_GROUP|PAYOUT|INVOICE|COMMISSION|INTEGRATION|BRANDING)/;
 const CONTACT_COLUMNS: Record<string, string> = { leadName: "name", leadEmail: "email", leadPhone: "phone", applicantName: "name", requesterName: "name", requesterEmail: "email", requesterPhone: "phone" };

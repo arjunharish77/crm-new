@@ -17,6 +17,13 @@ const SHOW: Record<ApplicationShow, { state?: 'OPEN' | 'CLOSED'; documents?: 'NE
     needed: { state: 'OPEN', documents: 'NEEDED' }, review: { state: 'OPEN', documents: 'TO_REVIEW' }, ready: { state: 'OPEN', documents: 'COMPLETE' },
 };
 
+/** The conditions on application fields (`fields=[...]`, the same shape as on leads). Something unreadable filters by nothing. */
+function fieldConditions(params: URLSearchParams) {
+    const raw = params.get('fields');
+    if (!raw || raw.length > 20_000) return null;
+    try { const read = JSON.parse(raw); return read && typeof read === 'object' ? read : null; } catch { return null; }
+}
+
 /** Address parameters as the options of listApplications. Anything unknown is left out. */
 export function applicationListFilters(params: URLSearchParams, userId: string) {
     const text = (key: string) => params.get(key)?.trim().slice(0, 200) || null;
@@ -26,6 +33,7 @@ export function applicationListFilters(params: URLSearchParams, userId: string) 
         leadId: text('leadId'), opportunityId: text('opportunityId'),
         stageName: text('stage'), programId: text('program'),
         ownerId: owner === MINE ? userId : owner,
+        fields: fieldConditions(params),
         ...(Object.hasOwn(SHOW, show) ? SHOW[show as ApplicationShow] : {}),
     };
 }

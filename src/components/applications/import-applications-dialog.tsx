@@ -10,7 +10,7 @@ import { checkCsvFileMeta, checkCsvText } from "@/components/imports/import-mapp
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiFetch } from "@/lib/api";
-import { APPLICATION_IMPORT_UNDO_DAYS, applicationRowsOfFile, type ApplicationImportCells, type ApplicationImportCheck, type RecentApplicationImport } from "@/lib/application-import";
+import { APPLICATION_IMPORT_UNDO_DAYS, applicationRowsOfFile, type ApplicationImportCheck, type ApplicationImportField, type ApplicationImportLine, type RecentApplicationImport } from "@/lib/application-import";
 import { formatWorkspaceDate, formatWorkspaceDateTime } from "@/lib/date-format";
 import { formatCount } from "@/lib/display/format";
 import { downloadCsv } from "@/lib/table-download";
@@ -24,16 +24,19 @@ const Name = ({ children }: { children: string }) => <strong className="font-med
 export function ImportApplicationsDialog({ onClose, onChanged }: { onClose: () => void; onChanged: () => void }) {
     const box = useRef<HTMLInputElement>(null);
     const confirm = useConfirm();
-    const [file, setFile] = useState<{ name: string; rows: ApplicationImportCells[]; lines: number[]; ignored: string[] } | null>(null);
+    const [file, setFile] = useState<{ name: string; rows: ApplicationImportLine[]; lines: number[]; ignored: string[]; filled: string[] } | null>(null);
+    const [fields, setFields] = useState<ApplicationImportField[]>([]);
     const [check, setCheck] = useState<ApplicationImportCheck | null>(null);
     const [problem, setProblem] = useState<string | null>(null);
     const [busy, setBusy] = useState<"check" | "save" | null>(null);
     const [recent, setRecent] = useState<RecentApplicationImport[]>([]);
     const [undoing, setUndoing] = useState<string | null>(null);
-    const send = (rows: ApplicationImportCells[], lines: number[], fileName: string, save: boolean) => apiFetch<ApplicationImportCheck>("/applications/import", { method: "POST", body: JSON.stringify({ rows, lines, fileName, save }) });
+    const send = (rows: ApplicationImportLine[], lines: number[], fileName: string, save: boolean) => apiFetch<ApplicationImportCheck>("/applications/import", { method: "POST", body: JSON.stringify({ rows, lines, fileName, save }) });
     // Earlier imports are an extra: without them the window still works.
-    const readRecent = useCallback(() => apiFetch<{ imports: RecentApplicationImport[] }>("/applications/import").then((answer) => setRecent(answer.imports)).catch(() => undefined), []);
-    useEffect(() => { void readRecent(); }, [readRecent]);
+    const readRecent = useCallback(() => apiFetch<{ imports: RecentApplicationImport[]; fields: ApplicationImportField[] }>("/applications/import").then((answer) => { const own = answer.fields ?? []; setRecent(answer.imports); setFields(own); return own; }).catch(() => [] as ApplicationImportField[]), []);
+    // A file chosen before the answer is here waits for it, or its columns for own fields would be passed over.
+    const ownFields = useRef<Promise<ApplicationImportField[]> | null>(null);
+    useEffect(() => { ownFields.current = readRecent(); }, [readRecent]);
 
     const choose = async (chosen: File) => {
         setProblem(null); setCheck(null); setFile(null);
@@ -43,7 +46,7 @@ export function ImportApplicationsDialog({ onClose, onChanged }: { onClose: () =
         try {
             const read = checkCsvText(chosen.name, await chosen.text());
             if (!read.ok) return setProblem(read.error);
-            const found = applicationRowsOfFile(read.file.headers, read.file.rows);
+            const found = applicationRowsOfFile(read.file.headers, read.file.rows, fields.length ? fields : await (ownFields.current ?? []));
             if (typeof found === "string") return setProblem(found);
             setCheck(await send(found.rows, read.file.lines, chosen.name, false));
             setFile({ name: chosen.name, lines: read.file.lines, ...found });
@@ -103,6 +106,7 @@ export function ImportApplicationsDialog({ onClose, onChanged }: { onClose: () =
                 <div className="space-y-1 text-muted-foreground">
                     <p>A CSV file with one application in each row. It needs a <Name>program</Name>, and a <Name>phone</Name> or an <Name>email</Name> to find the lead, who must already be in the CRM.</p>
                     <p>You can also give the <Name>university</Name>, <Name>stage</Name>, <Name>course</Name>, <Name>intake</Name>, <Name>owner</Name> (their email), <Name>number</Name> (the old one, or leave it empty for a new one) and <Name>created</Name> (the date). Automations don&apos;t start for imported applications.</p>
+                    {fields.length ? <p>Your own fields are filled by a column with the field&apos;s name: {fields.slice(0, 6).map((field) => field.label).join(", ")}{fields.length > 6 ? ` and ${fields.length - 6} more` : ""}.</p> : null}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                     <input ref={box} type="file" accept=".csv,.txt,text/csv" className="sr-only" tabIndex={-1} aria-label="CSV file" onChange={(event) => { const chosen = event.target.files?.[0]; event.target.value = ""; if (chosen) void choose(chosen); }} />
@@ -114,6 +118,7 @@ export function ImportApplicationsDialog({ onClose, onChanged }: { onClose: () =
                 {check ? (
                     <div className="space-y-2">
                         <p aria-live="polite"><strong className="font-medium">{formatCount(check.ready)} {check.ready === 1 ? "row is" : "rows are"} ready.</strong>{check.problems ? ` ${formatCount(check.problems)} ${check.problems === 1 ? "has a problem and is" : "have a problem and are"} left out.` : ""}</p>
+                        {file?.filled.length ? <p className="text-xs text-muted-foreground">Your own fields in this file: {file.filled.join(", ")}.</p> : null}
                         {file?.ignored.length ? <p className="text-xs text-muted-foreground">Columns the CRM doesn&apos;t use: {file.ignored.slice(0, 8).join(", ")}{file.ignored.length > 8 ? ` and ${file.ignored.length - 8} more` : ""}.</p> : null}
                         <div className="max-h-80 overflow-auto rounded-lg border">
                             <Table>
@@ -126,7 +131,7 @@ export function ImportApplicationsDialog({ onClose, onChanged }: { onClose: () =
                                             <TableCell><span className="block">{row.program || "—"}</span><span className="block text-xs text-muted-foreground">{[row.stage, row.intake].filter(Boolean).join(" · ")}</span></TableCell>
                                             <TableCell>{row.owner || "—"}</TableCell>
                                             <TableCell>{row.number ?? <span className="text-muted-foreground">A new one</span>}</TableCell>
-                                            <TableCell className="min-w-48 whitespace-normal">{row.problem ? <span className="text-destructive">{row.problem}</span> : <>Created{row.created ? ` on ${formatWorkspaceDate(row.created)}` : ""}{row.opportunity ? <span className="block text-xs text-muted-foreground">Linked to {row.opportunity}</span> : null}</>}</TableCell>
+                                            <TableCell className="min-w-48 whitespace-normal">{row.problem ? <span className="text-destructive">{row.problem}</span> : <>Created{row.created ? ` on ${formatWorkspaceDate(row.created)}` : ""}{row.opportunity ? <span className="block text-xs text-muted-foreground">Linked to {row.opportunity}</span> : null}{row.fields ? <span className="block text-xs text-muted-foreground">{row.fields} of your own fields</span> : null}</>}</TableCell>
                                         </TableRow>
                                     ))}
                                 </TableBody>

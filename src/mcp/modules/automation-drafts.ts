@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ABANDONED_MOST } from "@/lib/automation-portal-triggers";
 import { TRIGGER_NAMES } from "@/lib/server/mcp/automation-catalogue";
 import { describeOptions, listWorkflows, mayReadAutomations, mayWriteAutomations, mayWriteJourneys, openWorkflow, saveAutomationDraft, saveJourneyDraft } from "@/lib/server/mcp/automation-drafts";
 import { LIMITS } from "@/lib/server/mcp/automation-steps";
@@ -17,6 +18,13 @@ const steps = z.array(z.record(z.string(), z.unknown())).max(LIMITS.steps).optio
   .describe('The steps in order, each an object with "step" and its settings, exactly as describe_automation_options writes them. For a change, give all steps again: the list replaces the old one.');
 const trigger = z.enum(TRIGGER_NAMES);
 const typeIds = { opportunityTypeId: plainId("For triggers of opportunities").optional(), activityTypeId: plainId("For triggers of activities").optional() };
+
+// A trigger's own settings; describe_automation_options says which ones a trigger has and what they can be.
+const triggerSettings = {
+  changedFields: z.array(z.string().min(1).max(120)).max(50).optional().describe("Only for APPLICATION_UPDATED: start only when one of these changes"),
+  portalId: plainId("For portal triggers").optional(), formId: plainId("For portal triggers").optional(), feeId: plainId("For triggers about portal fees").optional(), programId: plainId("For portal triggers").optional(),
+  sentIn: z.enum(["FIRST", "AGAIN"]).optional(), includePart: z.boolean().optional(), after: z.int().min(1).max(ABANDONED_MOST.hours).optional(), afterUnit: z.enum(["hours", "days"]).optional(),
+};
 
 export const automationDraftsModule: McpModule = {
   key: "automation-drafts",
@@ -66,7 +74,7 @@ export const automationDraftsModule: McpModule = {
       version: 1, level: "everyday", callers: ["PERSON"], permission: { allowed: mayWriteAutomations }, workspaceModules: ["AUTOMATIONS"],
       input: z.strictObject({
         automationId: plainId("The automation to change; leave out for a new one").optional(), version, name: line(120).optional(), description,
-        trigger: z.strictObject({ type: trigger, ...typeIds }).optional().describe("What starts it"), steps,
+        trigger: z.strictObject({ type: trigger, ...typeIds, ...triggerSettings }).optional().describe("What starts it, with its settings from describe_automation_options"), steps,
       }),
       async run(people, input) {
         const { id, wasLive } = await saveAutomationDraft(people, input);

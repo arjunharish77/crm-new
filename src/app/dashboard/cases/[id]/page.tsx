@@ -197,7 +197,7 @@ export default function CaseDetailPage() {
         try {
             await apiFetch(`/cases/${params.id}/comments`, { method: "POST", body: JSON.stringify({ body: commentBody.trim(), isInternal: commentInternal }) });
             setCommentBody("");
-            toast.success(commentInternal ? "Note saved" : "Saved, not sent");
+            toast.success(commentInternal ? "Note saved" : record?.portalName ? "Answered on the portal" : "Saved, not sent");
             void fetchCase();
         } catch (error: any) {
             toast.error(error?.message || "The comment couldn't be added");

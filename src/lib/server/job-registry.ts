@@ -245,6 +245,14 @@ const operationalEntries = makeRegistry({
     name: "internalTickets.sweep", queueClass: "operational", isRecurring: true, repeatMs: 60_000, isTenantScoped: false,
     description: "Internal tickets: warnings before a deadline, missed deadlines, closing after \"resolved\", approval reminders, sharing out tickets nobody has, and files that were never sent (lib/server/internal-tickets/jobs.ts).",
   },
+  "portals.sweep": {
+    name: "portals.sweep", queueClass: "operational", isRecurring: true, repeatMs: 60_000, isTenantScoped: false,
+    description: "Portals: tells people what changed about what they sent in, tries again what couldn't be written to the CRM, asks the virus scanner, reminds of unfinished forms, checks web addresses and clears what is over (lib/server/portals/watch.ts).",
+  },
+  "portalPayments.sweep": {
+    name: "portalPayments.sweep", queueClass: "operational", isRecurring: true, repeatMs: 60_000, isTenantScoped: false,
+    description: "Portal payments: asks the gateways about payments that are still open, sends and follows refunds, says that a fee is late, compares with the gateways once a day and passes on news that wasn't told yet (lib/server/portals/payments/sweep.ts).",
+  },
   "housekeeping.run": {
     name: "housekeeping.run",
     queueClass: "operational",

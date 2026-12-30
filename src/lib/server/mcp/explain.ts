@@ -8,6 +8,7 @@ import { MANUAL_EMAIL_ERROR_MESSAGES, ManualEmailError } from "@/lib/server/manu
 import type { McpOutcome } from "@/lib/server/mcp/activity";
 import { McpRefusedError } from "@/lib/server/mcp/refused";
 import { AccessDeniedError, ModuleAccessError } from "@/lib/server/module-access-error";
+import { PortalError } from "@/lib/server/portals/errors";
 import { ReportScheduleError } from "@/lib/server/reports/calls/email";
 import { RateLimitExceededError } from "@/lib/server/rate-limit";
 import { TaskLinkNotAllowedError } from "@/lib/server/task-link-error";
@@ -49,6 +50,8 @@ export function explain(error: unknown): { outcome: McpOutcome; text: string } |
   if (error instanceof RateLimitExceededError) return { outcome: "LIMIT", text: "Too many of these in a short time. Try again later." };
   if (error instanceof ReportScheduleError) return { outcome: "INVALID", text: `Nothing was saved: ${error.userMessage}` };
   if (error instanceof DispositionInputError) return { outcome: "INVALID", text: `Nothing was changed: ${error.userMessage}` };
+  // Portals: written for the person who reads it. A mistake in a document is put into words before it gets here.
+  if (error instanceof PortalError) return { outcome: error.status === 404 ? "NOT_FOUND" : error.status === 403 ? "REFUSED" : error.status === 429 ? "LIMIT" : "INVALID", text: error.message };
   const message = error instanceof Error ? error.message : "";
   if (Object.hasOwn(REFUSALS, message)) return { outcome: "INVALID", text: REFUSALS[message] };
   // Not which record it is like: this account may not be allowed to see that one.

@@ -41,6 +41,7 @@ export const INBUILT_REPORT_OPTIONS: InbuiltReportOption[] = [
     report("funnel_explorer", "Where deals get stuck", "Sales", "funnel-explorer", "How long deals sit in each stage, where they are lost, and which segments win most.", { feature: "opportunityEnabled" }),
     report("close_reasons", "Why opportunities are won or lost", "Sales", "more/close_reasons", "The reasons chosen when opportunities were won or lost, what they were worth and who owned them.", { module: "OPPORTUNITIES", feature: "opportunityEnabled" }),
     report("admissions_funnel", "Admissions funnel", "Sales", "more/admissions_funnel", "Applications by stage, program, intake and person, and the documents still missing.", { module: "PRODUCT_CATALOG" }),
+    report("portal_results", "Portal results", "Sales", "portal-results", "The way from a visit to a paid fee on a portal: where people stop, and who hasn't finished.", { module: "PORTALS" }),
     report("partner_performance", "Partner performance", "Sales", "more/partner_performance", "Leads, wins and first response for each partner, with commission for people with payouts access.", { module: "PARTNERS" }),
     report("cohort_funnel_progression", "Lead groups over time", "Sales", "cohort-funnel-progression", "How far each group of leads, such as each month's new leads, gets through the stages."),
     report("period_comparison", "This period and last period", "Sales", "period-comparison", "Leads, opportunities, wins and win rate next to the period before."),

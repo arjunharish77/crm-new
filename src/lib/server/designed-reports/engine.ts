@@ -386,7 +386,7 @@ async function grouped(context: Context, set: DesignSet, groups: DesignGroup[], 
 /** Stages in the pipeline's order, dates in time, fixed choices as they are listed; null for anything else. */
 async function naturalOrder(context: Context, field: Field): Promise<((value: string | null) => number | string) | null> {
   if (field.type === "date") return (value) => value ?? "9999";
-  if (field.names === "stage" || field.names === "casePriority" || field.names === "caseStatus" || field.names === "leadStatus") {
+  if (field.names === "stage" || field.names === "casePriority" || field.names === "caseStatus" || field.names === "leadStatus" || field.names === "applicationStage" || field.names === "intake") {
     const list = await context.names(field.names);
     return (value) => (value === null ? Number.MAX_SAFE_INTEGER : list.order(value));
   }
@@ -461,7 +461,7 @@ async function listed(context: Context, set: DesignSet, keys: string[], options:
       cells[`v${index}`] = closed || await shownValue(context, field, row[`v${index}`]);
     }
     const id = encodeURIComponent(row.id);
-    const href = set.records === "lead" ? `/dashboard/leads/${id}` : set.records === "opportunity" ? `/dashboard/opportunities/${id}` : set.records === "task" ? `/dashboard/tasks?taskId=${id}` : set.records === "case" ? `/dashboard/cases/${id}`
+    const href = set.records === "lead" ? `/dashboard/leads/${id}` : set.records === "opportunity" ? `/dashboard/opportunities/${id}` : set.records === "task" ? `/dashboard/tasks?taskId=${id}` : set.records === "case" ? `/dashboard/cases/${id}` : set.records === "application" ? `/dashboard/applications/${id}`
       : row.open_lead_id ? `/dashboard/leads/${encodeURIComponent(row.open_lead_id)}` : row.open_opportunity_id ? `/dashboard/opportunities/${encodeURIComponent(row.open_opportunity_id)}` : undefined;
     rows.push({ id: row.id, cells, ...(href ? { href, name: set.records === "activity" ? "the record" : `the ${RECORD[set.records].one}` } : {}) });
   }

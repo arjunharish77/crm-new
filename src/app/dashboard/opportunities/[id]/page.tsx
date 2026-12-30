@@ -336,6 +336,7 @@ export default function OpportunityDetailPage() {
                                     </ul>
                                 </div>
                             ) : <p className="text-sm text-muted-foreground">No linked lead.</p>}
+                            {opportunity.portalSubmission ? <p className="mt-2 text-sm"><span className="text-muted-foreground">Portal: </span><Link href={opportunity.portalSubmission.href} className="break-words font-medium hover:underline">{opportunity.portalSubmission.portalName}, no. {opportunity.portalSubmission.number}</Link></p> : null}
                         </section>
                         {lead || opportunity.closedLead ? <ContactFlagsCard entityType="OPPORTUNITY" entityId={opportunity.id} /> : null}
                         <div className="p-2 empty:hidden"><CallScriptPanel recordType="OPPORTUNITY" recordId={opportunity.id} /></div>

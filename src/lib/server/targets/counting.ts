@@ -102,7 +102,7 @@ export async function countedRowsSql(tenantId: string, definition: TargetDefinit
   else {
     const found = await workspaceRecordsSql(tenantId, definition, from, to, timeZone, now);
     const values = [...found.values, tenantId];
-    const history = definition.records === "lead" ? "LEAD" : definition.records === "opportunity" ? "OPPORTUNITY" : null;
+    const history = definition.records === "lead" ? "LEAD" : definition.records === "opportunity" ? "OPPORTUNITY" : definition.records === "application" ? "APPLICATION" : null;
     const person = history && definition.credit === "THEN" ? ownerAt(`$${values.length}`, history, "f.id", "f.at", "f.owner_id") : "f.owner_id";
     base = { sql: `select '${definition.records.toUpperCase()}' as record_type, f.id as record_id, f.at, f.value, ${person} as person_id from (${found.sql}) f`, values };
   }

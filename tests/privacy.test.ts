@@ -13,6 +13,8 @@ vi.mock("@/lib/db/query", () => dbMocks);
 vi.mock("@/lib/server/crm", () => crmMocks);
 vi.mock("@/lib/server/privacy-do-not-contact", () => keepMocks);
 vi.mock("@/lib/storage/file-storage", () => storageMocks);
+// What portals hold about somebody is checked with a real database (scripts/portals-smoke.ts).
+vi.mock("@/lib/server/portals/erase", () => ({ portalDataAbout: vi.fn(async () => null), erasePortalPerson: vi.fn(async () => ({ accounts: 0, submissions: 0, storedFiles: [] })) }));
 
 import {
   createPrivacyRequestForContact,

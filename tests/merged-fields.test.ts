@@ -5,6 +5,7 @@ vi.mock("@/lib/db/query", () => ({ query: (...args: unknown[]) => query(...args)
 
 import { STANDARD_TEMPLATE_FIELDS } from "@/lib/communication-templates/fields";
 import {
+  portalCodeSql,
   heldMessageColumn, heldMessageSql, heldNoteIds, heldNotesSql, historyWithoutNotes, mayHoldMessages, mergedFieldsPayload, mergedTokenFields,
   mergedVariableFields, mergeFieldLists, readableNotesSql, readablePayload, TEXT_LEFT_OUT, TEXT_LEFT_OUT_SQL, withReadableHistory, withReadableNotes,
 } from "@/lib/server/merged-fields";
@@ -61,7 +62,8 @@ describe("who is asked about at all", () => {
       expect(mayHoldMessages(user)).toBe(false);
       expect(heldMessageSql(user)).toBeNull();
       expect(heldNotesSql(user)).toBeNull();
-      expect(heldMessageColumn(user)).toBe('false as "heldBack"');
+      // Only a portal's sign-in code is held back, from everybody.
+      expect(heldMessageColumn(user)).toBe(`(${portalCodeSql()} or false) as "heldBack"`);
       expect(readableNotesSql(user, "notes")).toBe("notes");
       const rows = [{ id: "a1", notes: "Hello" }];
       expect(await withReadableNotes(user, rows)).toBe(rows);

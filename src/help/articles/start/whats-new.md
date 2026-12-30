@@ -16,10 +16,35 @@ You may not see everything here. Some parts are only for admins, and some depend
 - **A better case page.** The conversation is in the middle, with the box to write in always below it. Notes for colleagues have their own colour. Articles, files and history have their own tabs on the right. The button **Reassign** is now called **Assign**. See [Work on a case](service/work-on-case).
 - **Change many cases or tickets at once.** Tick them in the list, then assign them, change the status or the priority, add a note and more. A colleague who gets many gets one alert. See [The Cases page](service/cases) and [The Internal tickets page](service/internal-tickets).
 - **An alert about a case opens the case.** Before, pressing it did nothing.
+- **Send a student the link to your portal** from the lead, by email, SMS or WhatsApp, and see if they opened it. See [Send somebody the link to a portal](service/portal-invite).
+- **More details on applications.** An application can have your own fields, such as an interview score. You see them on the page and in the list, and can filter by them. See [Your own fields on applications](sales/application-fields).
+
+### For people who work with what comes in through a portal
+
+- **Interviews.** People choose a time for an online interview, out of the hours your interviewers set. You see, move and cancel them in one list. See [Work with booked interviews](service/portal-interview-bookings).
+- **Fill in the form for somebody,** or see their pages as they see them. See [Fill in a form for somebody](service/portal-help-person).
+- **Save an application as a PDF.** The person can do it too. See [Save an application as a PDF](service/portal-pdf).
+- **See where people stop.** The tab **Results** and the report **Portal results** show how many started, sent in and paid, and who didn't finish. See [See where people stop on a portal](service/portal-results).
+
+### For people who build portals
+
+- **Portals.** Build your own website where people apply or send a request, upload papers, pay fees and see where it stands. Everything arrives in the CRM. Your workspace needs this part, and an admin has to open it in your role. See [What portals are](service/portals).
+- **Everything to do on one page.** Form, documents, payment and interview stand together. A step can wait until a fee is paid, and a complete form is sent in by itself when the money arrives. See [Show everything to do on one page](service/portal-journey).
+- **News by SMS and WhatsApp.** Choose for each kind of news which template goes to the phone. See [Send portal news](service/portal-messages).
+- **Show people your own fields** of their application, such as their room in the hostel. See [Choose what people see](service/portal-what-people-see).
+- **Test before anybody sees it.** Put a portal on a test address, let a few people try it, then an admin publishes it. You can go back to an older version. See [Test a portal and publish it](service/publish-portal).
+- **Build it with an AI app** such as Claude, from a design you have. The app can also tell you how many people started, sent in and paid. See [Build a portal with an AI app](service/portal-ai).
 
 ### For admins
 
+- **Choose who works with portals.** Each role gets a level for Portals, and none has access until you choose one. See [Decide what each role can do](settings/roles).
+- **Your own fields for applications,** for all programs or for one. A stage can ask for them, imports fill them, and reports and targets can use them. See [Your own fields on applications](sales/application-fields).
+- **Reports about applications.** Choose **Applications** as the records of a report, a metric or a target. See [Build your own report](reports/build-report).
+- **Automations for portals and applications.** Start one when a form isn't finished, a fee is late or a field of an application changes. See [Automations for applications and portals](marketing/portal-automations).
+- **Take fees on portals** through your own payment gateway, with receipts, GST and a rule for refunds. You decide for each fee when it is due: before the form opens, while filling in, after sending in, or at a stage. See [Set up payments for portals](settings/portal-payments).
+- **Privacy requests cover portals.** The copy and the deletion include portal accounts, answers and uploaded files. See [Answer a data privacy request](settings/privacy-requests).
 - **Set up internal tickets.** Choose the categories, who works on each, who sees them, the deadlines and whether a ticket needs a yes first. See [Set up internal tickets](settings/internal-tickets).
+- **Connect MSG91, Plivo or Twilio for SMS.** Choose your company from a list and fill in a few fields. Each SMS template now has a place for its DLT template ID. See [Set up SMS](settings/sms-setup).
 
 ### For everyone who uses WhatsApp
 
@@ -89,8 +114,8 @@ You may not see everything here. Some parts are only for admins, and some depend
 - **You are told when calls can't be started.** When the phone system refuses the CRM's calls, for example because a key is no longer valid, admins get a notification, and [Connection health](connect/integrations) says so. It also shows failing messages and webhooks.
 - **Find the applications that need you.** Filter by stage, program and owner, or see only those with documents to review. You can also give applications to somebody else, or move them to another stage, one by one or many at once. See [The Applications page](sales/applications).
 - **Reach the student from the application.** Email and WhatsApp are beside **Call**, and the tab **Applicant's activity** shows what was said before. See [Work on an application](sales/application-page).
-- **Import applications from a file.** Bring in the applications you kept in a spreadsheet, with their old numbers, stages and dates, and undo an import that went wrong. See [The Applications page](sales/applications).
-- **Automations for applications.** Start one when an application is made, changes stage, or gets a document uploaded or reviewed. A new step moves the application to its next stage. See [Build an automation](marketing/build-automation).
+- **Import applications from a file.** Bring in the applications you kept in a spreadsheet, with their old numbers, stages and dates, and undo an import that went wrong. See [Import applications from a file](sales/import-applications).
+- **Automations for applications.** Start one when an application is made, changes stage, or gets a document uploaded or reviewed. A new step moves the application to its next stage. See [Automations for applications and portals](marketing/portal-automations).
 - **Automations use up-to-date details.** New automations read the lead and the opportunity as they are now, with your own fields. In older ones an admin can turn on **Use up-to-date details**. See [Build an automation](marketing/build-automation).
 - **Times in automations are your workspace's time.** Before, a task due at 10:00 could be due hours later, because the time was read in another time zone. Look at the times in your automations if somebody made them earlier or later on purpose. Conditions with "before" or "after" a day also start that day at your own midnight.
 - **A condition with a date "on" a day works.** It never matched before. Look at points rules, commission rules and automations that use it: they may start to act now. See [Build an automation](marketing/build-automation).

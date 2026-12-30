@@ -26,7 +26,7 @@ Settings is where admins set up the CRM for everyone: the people, the lead statu
 | **Data model** | Fields, statuses, stages, duplicates, recycle bin |
 | **Sales automation** | Who gets new leads, scores, task rules |
 | **Calling** | Phone system, call outcomes, scripts, campaigns |
-| **Service desk** | How cases are sorted and answered |
+| **Service desk** | Cases, help articles, internal tickets and payments on portals |
 | **Messaging & AI** | Email, WhatsApp, SMS and the AI assistant |
 | **Integrations** | Other systems connected to the CRM |
 | **Analytics** | Notes on charts, and the list of your data |

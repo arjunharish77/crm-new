@@ -31,8 +31,8 @@ interface Role {
 
 // Every module's level, for the tooltip on the short summary. The role window shows the same in full.
 function accessDetail(permissions: Role["permissions"]) {
-    const { set, notLimited } = describeRoleModules(permissions);
-    return [...set.map((item) => `${item.label}: ${item.text}`), ...(notLimited.length ? [`Not limited: ${notLimited.join(", ")}`] : [])].join("\n");
+    const { set, notLimited, closed } = describeRoleModules(permissions);
+    return [...set.map((item) => `${item.label}: ${item.text}`), ...(notLimited.length ? [`Not limited: ${notLimited.join(", ")}`] : []), ...(closed.length ? [`Not set, so no access: ${closed.join(", ")}`] : [])].join("\n");
 }
 
 // Roles as a table (second UI review, L3): one line per role with who has it, which records they

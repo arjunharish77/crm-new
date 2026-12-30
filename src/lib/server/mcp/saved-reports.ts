@@ -19,7 +19,7 @@ type User = any;
 type Item = { object?: string; field?: string; label?: string };
 
 const MONEY_AND_PARTNERS = new Set(["commissionLedger", "partner", "payout"]);
-const ROOTS: Record<string, string> = { lead: "leads", opportunity: "opportunities", activity: "activities" };
+const ROOTS: Record<string, string> = { lead: "leads", opportunity: "opportunities", activity: "activities", application: "applications" };
 
 const itemsOf = (definition: ReportQueryDefinition): Item[] => [...(definition.fields ?? []), ...(definition.filters ?? []), ...(definition.orderBy ? [definition.orderBy] : [])];
 

@@ -7,7 +7,7 @@ const GROUPS: Array<{ id: string; title: string; types: string[] }> = [
     { id: "messages", title: "Messages", types: ["send_email", "send_whatsapp_template", "call_with_voice_bot", "notify_user", "send_case_acknowledgement", "send_case_response"] },
     { id: "waiting", title: "Waiting", types: ["wait", "wait_until_activity", "wait_for_engagement"] },
     { id: "branching", title: "Branching", types: ["condition", "multi_if_else", "compare", "split_test", "stop"] },
-    { id: "records", title: "Records", types: ["update_lead", "update_opportunity", "update_activity", "change_stage", "change_application_stage", "clear_field", "add_opportunity", "add_activity", "tag_lead", "remove_tag", "add_to_list", "remove_from_list", "star_lead"] },
+    { id: "records", title: "Records", types: ["update_lead", "update_opportunity", "update_activity", "change_stage", "update_application", "change_application_stage", "clear_field", "add_opportunity", "add_activity", "tag_lead", "remove_tag", "add_to_list", "remove_from_list", "star_lead"] },
     { id: "owners", title: "Owners and sharing", types: ["assign_owner", "distribute_lead", "distribute_opportunity", "share_opportunity", "stop_share_opportunity"] },
     { id: "tasks", title: "Tasks", types: ["create_task", "apply_task_playbook", "update_task", "assign_task", "reschedule_task", "complete_task"] },
     { id: "cases", title: "Cases", types: ["create_case", "update_case", "assign_case", "add_case_to_queue", "escalate_case", "add_case_comment", "apply_case_macro", "pause_case_sla", "resume_case_sla", "close_case", "reopen_case"] },

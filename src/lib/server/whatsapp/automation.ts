@@ -1,5 +1,5 @@
 import type { Queryable } from "@/lib/db/query";
-import { stepSettings, WHATSAPP_STEP, whatsAppStepProblem, type WhatsAppStepProblem } from "@/lib/whatsapp/automation-step";
+import { stepSettings, WHATSAPP_STEP, whatsAppStepProblem, withPortalWords, type WhatsAppStepProblem } from "@/lib/whatsapp/automation-step";
 import { nextQuietHoursExit } from "@/lib/server/communications";
 import { getTenantTimeZone } from "@/lib/server/date-format";
 import { canUseModule } from "@/lib/module-access";
@@ -24,12 +24,12 @@ export class AutomationWhatsAppStepInvalidError extends Error {
 
 const NUMBERS = `from public."WhatsAppNumber" n join public."WhatsAppConnection" c on c.id = n."connectionId" and c."tenantId" = n."tenantId" and c.status = 'ACTIVE' where n."tenantId" = $1 and n."isActive"`;
 
-/** Checked when a workflow goes live; a draft can be incomplete. */
 /**
  * Checked when a workflow goes live; a draft can be incomplete. Only a workspace admin can put an
  * automation live, and an admin may use every number, so a number's teams (W16) need no check here.
+ * `triggerType`: what starts it; the portal's details fit only a trigger that has them.
  */
-export async function assertWhatsAppStepsValid(tenantId: string | null, workflow: unknown, client: Queryable) {
+export async function assertWhatsAppStepsValid(tenantId: string | null, workflow: unknown, client: Queryable, triggerType?: unknown) {
   const nodes = (workflow as { nodes?: Array<{ id?: unknown; data?: Record<string, unknown> }> } | null)?.nodes;
   for (const node of Array.isArray(nodes) ? nodes : []) {
     const data = node?.data ?? {};
@@ -37,7 +37,7 @@ export async function assertWhatsAppStepsValid(tenantId: string | null, workflow
     const refuse = (problem: WhatsAppStepProblem) => { throw new AutomationWhatsAppStepInvalidError(String(node.id ?? ""), problem); };
     if (!tenantId || (await whatsAppState(client, tenantId)) === "OFF") return refuse("WHATSAPP_OFF");
     const template = data.templateId ? (await client.query<TemplateRow>(`select ${TEMPLATE_COLUMNS} from public."WhatsAppTemplate" t where t."tenantId" = $1 and t.id = $2`, [tenantId, String(data.templateId)])).rows[0] ?? null : null;
-    const problem = whatsAppStepProblem(data, template);
+    const problem = whatsAppStepProblem(data, template, triggerType);
     if (problem) return refuse(problem);
     const numbers = (await client.query<{ id: string; connectionId: string }>(`select n.id, n."connectionId" ${NUMBERS} and n."connectionId" = $2 and ($3::text is null or n.id = $3)`, [tenantId, template!.connectionId, data.numberId ? String(data.numberId) : null])).rows;
     if (!numbers.length) return refuse("NUMBER_UNAVAILABLE");
@@ -49,9 +49,12 @@ export async function assertWhatsAppStepsValid(tenantId: string | null, workflow
 export type TemplateStepResult = { sent: true; template: string } | { sent: false; reason: string } | { until: Date };
 
 /** Sends the step's template to a lead. A refusal (Do not WhatsApp, no phone, an empty blank) is the step's result, not a failed run. */
-/** `opportunityId`: the opportunity the automation runs on; its opportunity blanks read that one (W13). */
-export async function sendTemplateStep(tx: Queryable, input: { tenantId: string; leadId: string | null; opportunityId?: string | null; data: Record<string, unknown>; idempotencyKey: string }): Promise<TemplateStepResult> {
-  const { tenantId, leadId, data } = input;
+/**
+ * `opportunityId`: the opportunity the automation runs on; its opportunity blanks read that one (W13).
+ * `portal`: the words of the portal's details, when a portal started the automation.
+ */
+export async function sendTemplateStep(tx: Queryable, input: { tenantId: string; leadId: string | null; opportunityId?: string | null; portal?: Record<string, string> | null; data: Record<string, unknown>; idempotencyKey: string }): Promise<TemplateStepResult> {
+  const { tenantId, leadId } = input, data = withPortalWords(input.data, input.portal ?? {});
   if (!leadId) return { sent: false, reason: "This record has no lead." };
   // A login code is wanted now, whatever the hour: it never waits for the morning (W15).
   const kind = (await tx.query<{ category: string; components: TemplateRow["components"] }>(`select category, components from public."WhatsAppTemplate" where "tenantId" = $1 and id = $2`, [tenantId, String(data.templateId ?? "")])).rows[0];

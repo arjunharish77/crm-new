@@ -9,7 +9,7 @@ import { automationDraftsModule } from "@/mcp/modules/automation-drafts";
 const field = (key: string, kind: FieldOfRecord["kind"], canSet = true, options?: string[]): [string, FieldOfRecord] => [key, { field: key, label: key, kind, canSet, ...(options ? { options: options.map((value) => ({ value, label: `${value} label` })) } : {}) }];
 const catalogue: Catalogue = {
   fields: new Map([field("lead.status", "choice", true, ["NEW", "CONTACTED"]), field("lead.source", "text"), field("lead.score", "number", false), field("lead.ownerId", "person", false), field("lead.visit", "date"), field("lead.vip", "yes_no"), field("opportunity.amount", "number")]),
-  steps: new Set(STEP_NAMES), currentRecord: "lead", taskGoesTo: "the lead's owner", shows: { tags: true, tasks: true, ownerOf: new Set(["lead", "opportunity"]), activity: (type) => type === "a1" }, ownerOf: new Set(["lead"]), people: new Map([["u1", "Asha"]]), stages: new Map([["s1", "Admission: Applied"]]), activityTypes: new Map([["a1", "Follow up"]]),
+  applicationStages: new Set(["Applied", "Documents received"]), steps: new Set(STEP_NAMES), currentRecord: "lead", taskGoesTo: "the lead's owner", shows: { tags: true, tasks: true, ownerOf: new Set(["lead", "opportunity"]), activity: (type) => type === "a1" }, ownerOf: new Set(["lead"]), people: new Map([["u1", "Asha"]]), stages: new Map([["s1", "Admission: Applied"]]), activityTypes: new Map([["a1", "Follow up"]]),
   emailTemplates: new Map([["e1", { id: "e1", name: "Welcome", version: 2, subject: "Hello", purpose: "MARKETING" }]]),
   whatsAppTemplates: new Map([["w1", { id: "w1", name: "hello", language: "en", text: "Hi {{1}}, see you {{2}}", blanks: [{ key: "body.1", label: "Blank 1" }, { key: "body.2", label: "Blank 2" }], defaults: { "body.1": { source: "lead.name", fallback: "there" } } }]]),
 };
@@ -147,6 +147,38 @@ describe("who goes on where, when a step changes", () => {
   });
 });
 
+describe("steps about an application", () => {
+  const cat: Catalogue = { ...catalogue, fields: new Map([...catalogue.fields, field("application.customFields.abc_id", "text"), field("application.customFields.fee_done", "yes_no"), field("application.stageName", "choice", false, ["Applied"])]) };
+  const make = (steps: unknown[], old?: Workflow) => buildWorkflow(readSteps(steps), cat, "APPLICATION_UPDATED", old);
+  const steps = [{ step: "set_fields", values: [{ field: "application.customFields.abc_id", value: "77" }, { field: "application.customFields.fee_done", value: true }] }, { step: "clear_field", field: "application.customFields.abc_id" }, { step: "clear_field", field: "lead.source" }, { step: "change_application_stage", stage: "Documents received" }];
+  it("are saved as the builder saves them, and read back the same", () => {
+    const saved = make(steps);
+    expect(saved.nodes.slice(1).map((node) => node.data)).toMatchObject([
+      { type: "update_application", label: "Update application", updates: [{ field: "customFields.abc_id", value: "77" }, { field: "customFields.fee_done", value: "true" }] },
+      { type: "clear_field", field: "application.customFields.abc_id" }, { type: "clear_field", field: "source" }, { type: "change_application_stage", stageName: "Documents received" },
+    ]);
+    const read = readWorkflow(saved, cat);
+    expect(read.writable).toEqual(readSteps(steps));
+    expect(make(read.steps, saved)).toEqual(saved);
+    expect(() => assertWorkflowStepsSupported(saved)).not.toThrow();
+    for (const node of saved.nodes) for (const scope of ["application", "portal"]) expect(nodeAllowedForScope(String(node.data.type), scope)).toBe(true);
+  });
+  it("another stage is another setting, not another name for the same one", () => {
+    const [first, second] = ["Applied", "Documents received"].map((stage) => make([{ step: "change_application_stage", stage }]));
+    expect(versionOf(first.nodes[1].data)).not.toBe(versionOf({ ...second.nodes[1].data, nodeId: first.nodes[1].data.nodeId }));
+  });
+  it("refuse what isn't there, and don't show a closed field", () => {
+    const why = (step: unknown) => { try { make([step]); return "saved"; } catch (error) { return (error as Error).message; } };
+    expect(why({ step: "change_application_stage", stage: "Nowhere" })).toContain("applicationStages");
+    expect(why({ step: "set_fields", values: [{ field: "application.stageName", value: "Applied" }] })).toContain("can't be set");
+    expect(why({ step: "set_fields", values: [{ field: "application.customFields.abc_id", value: "x" }, { field: "lead.source", value: "x" }] })).toContain("more than one record");
+    for (const closed of ["lead.status", "lead.score", "lead.nothing", "application.customFields.zorb"]) expect(why({ step: "clear_field", field: closed })).not.toBe("saved");
+    const less = readWorkflow(make(steps), { ...catalogue, applicationStages: new Set() });
+    expect(JSON.stringify(less)).not.toMatch(/abc_id|77|Documents received/);
+    expect(less.writable).toBeNull();
+  });
+});
+
 describe("a trigger that can be about a lead or an opportunity", () => {
   const either: Catalogue = { ...catalogue, currentRecord: null, taskGoesTo: null };
   const only = (data: Record<string, unknown>) => ({ nodes: [{ id: "t", data: { type: "trigger", label: "Trigger" } }, { id: "x", data }], edges: [{ source: "t", target: "x" }] });
@@ -220,6 +252,13 @@ describe("what is refused", () => {
     expect(refusal([{ step: "send_whatsapp", templateId: "w1" }])).toContain("body.2");
     expect(refusal([{ step: "send_whatsapp", templateId: "w1", blanks: [{ blank: "body.2", from: "lead.phone" }] }])).toContain("blanks.0.from");
   });
+  it("a portal's detail in a WhatsApp blank, unless a portal starts it with that detail", () => {
+    const steps = [{ step: "send_whatsapp", templateId: "w1", blanks: [{ blank: "body.2", from: "portal.feeName" }] }];
+    expect(refusal(steps)).toMatch(/^Nothing was saved: /);
+    // The catalogue holds the details its trigger has.
+    const due = { ...catalogue, fields: new Map([...catalogue.fields, ["portal.feeName", catalogue.fields.get("lead.source")!]]) };
+    expect(JSON.stringify(buildWorkflow(readSteps(steps), due, "PORTAL_FEE_DUE"))).toContain('"body.2":{"source":"portal.feeName"}');
+  });
   it("too many steps, too deep, too long a wait, and steps nobody would reach", () => {
     expect(refusal(Array.from({ length: LIMITS.steps }, () => ({ step: "add_tag", tag: "x" })))).toBe("saved");
     expect(refusal([...Array.from({ length: LIMITS.steps - 1 }, () => ({ step: "add_tag", tag: "x" })), { step: "if", conditions: [{ field: "lead.source", value: "x" }], yes: [{ step: "stop" }], no: [] }])).toContain("too many steps");
@@ -257,7 +296,7 @@ describe("the tools", () => {
     expect(allowed(person({ automations: "write", journeys: "full" }, { isPartner: true }))).toEqual([]);
   });
   it("offer no trigger that the CRM never starts, and none of an app or a case", () => {
-    expect(TRIGGER_NAMES.filter((name) => /DATE$|INTERVAL|APP_EVENT|CASE|APPLICATION|_ON_OPPORTUNITY/.test(name))).toEqual([]);
+    expect(TRIGGER_NAMES.filter((name) => /_DATE$|INTERVAL|APP_EVENT|CASE|_ON_OPPORTUNITY/.test(name))).toEqual([]);
     expect(Object.keys(STEP_HELP)).toEqual(STEP_NAMES);
   });
   it("make a version of letters only, the same for the same content", () => {

@@ -5,6 +5,7 @@
  * Run: tsx scripts/mcp-agents-smoke.ts
  */
 import { randomUUID } from "crypto";
+import Redis from "ioredis";
 import assert from "node:assert/strict";
 import * as agentsRoute from "../src/app/api/settings/ai-apps/agents/route";
 import * as agentRoute from "../src/app/api/settings/ai-apps/agents/[id]/route";
@@ -114,6 +115,8 @@ async function main() {
     const tools = (await rpc(agent.key, "tools/list")).json.result.tools.map((entry: any) => entry.name).sort();
     check(JSON.stringify(tools) === JSON.stringify([...READS, "who_am_i"].sort()), "it is offered exactly the ticked tools and who_am_i");
     for (const entry of MCP_TOOLS.filter((candidate) => !tools.includes(candidate.name))) check(!(await tool(agent.key, entry.name)).ok, `a tool that isn't ticked is refused: ${entry.name}`);
+    // One call for every tool there is comes near the 120 requests a minute; what follows starts afresh.
+    if (process.env.REDIS_URL) { const redis = new Redis(process.env.REDIS_URL), keys = await redis.keys(`ratelimit:mcp:${tenantId}:*`); if (keys.length) await redis.del(...keys); redis.disconnect(); }
     const me = (await tool(agent.key, "who_am_i")).data;
     check(me.kind === "automated agent" && me.name === agent.body.agent.name && me.sees === "all records of the workspace" && !me.changesAllowed && !me.isWorkspaceAdmin && me.contactDetails === "hidden", "it knows what it is");
     check((await namesOf(agent.key)).length === 4 && !(await namesOf(agent.key)).includes(leads.foreign), "all records: of this workspace only");

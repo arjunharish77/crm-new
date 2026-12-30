@@ -3,6 +3,7 @@ import { badRequest } from "@/lib/server/http";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { runCustomReportForTenant } from "@/lib/server/crm";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
+import { applicationReportFields, applicationReportNames } from "@/lib/server/application-report-rows";
 import { reportQueryErrorResponse } from "@/lib/server/report-query-errors";
 import {
   executeReportQueryForTenant,
@@ -14,7 +15,8 @@ export async function GET(request: Request) {
   try {
     const user = await requireCurrentUser(request);
     await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-    return NextResponse.json({ objects: getReportQueryCatalog(user) });
+    const [ownFields, applicationNames] = await Promise.all([applicationReportFields(user), applicationReportNames(user)]);
+    return NextResponse.json({ objects: getReportQueryCatalog(user), ownFields, applicationNames });
   } catch (error) {
     return reportQueryErrorResponse(error, "Failed to fetch report query catalog");
   }

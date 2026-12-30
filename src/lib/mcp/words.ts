@@ -26,7 +26,7 @@ export const levelWords = (value: string) => MCP_LEVEL_WORDS[value] ?? "Other";
 
 const RECORD_WORDS: Record<string, [one: string, many: string]> = {
   LEAD: ["lead", "leads"], OPPORTUNITY: ["opportunity", "opportunities"], ACTIVITY: ["activity", "activities"],
-  TASK: ["task", "tasks"], CASE: ["case", "cases"], APPLICATION: ["application", "applications"], CALL: ["call", "calls"],
+  TASK: ["task", "tasks"], CASE: ["case", "cases"], APPLICATION: ["application", "applications"], CALL: ["call", "calls"], PORTAL: ["portal", "portals"],
 };
 
 /** "3 leads", "1 task", "12 records" (a search finds several kinds), or "" for none. */

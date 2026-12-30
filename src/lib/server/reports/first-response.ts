@@ -25,7 +25,7 @@ type ReportUser = { id: string; tenantId: string | null; teamId?: string | null;
 
 // Sent or logged by the system, not a person. Calls and meetings may also arrive through an
 // integration that a person used (a phone system, an API), so those count for them.
-const AUTOMATIC = ["AUTOMATION", "JOURNEY", "CAMPAIGN", "VOICE_BOT", "WEB_FORM", "ASSIGNMENT_RULE", "WEBSITE_TRACKING", "RETENTION", "SYSTEM", "AI_AGENT"];
+const AUTOMATIC = ["AUTOMATION", "JOURNEY", "CAMPAIGN", "VOICE_BOT", "WEB_FORM", "ASSIGNMENT_RULE", "WEBSITE_TRACKING", "RETENTION", "SYSTEM", "AI_AGENT", "PORTAL"];
 const AUTOMATIC_MESSAGE = [...AUTOMATIC, "API_KEY", "APP", "INBOUND_WEBHOOK", "MESSAGE_PROVIDER", "SCIM", "IMPORT"];
 
 /**

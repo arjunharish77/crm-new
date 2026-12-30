@@ -8,6 +8,7 @@
 //
 // A module a role doesn't mention is allowed (that's how roles worked before enforcement, and
 // several seeded roles set only some modules). Tenant and platform admins are never limited.
+// Portals is the one exception (owner, 30 Dec 2026): a role that says nothing about it has no access (`whenUnset`).
 // Permission templates override the role module by module, in the same order as field
 // permissions: sales-group templates, then the role's template, then the user's own.
 
@@ -20,6 +21,8 @@ export type PermissionModule = {
     key: string; label: string; description: string; apiPrefixes: string[]; apiExceptions?: string[];
     // What each level means for this module, where the general wording doesn't fit, and what
     // "not set" means (Voice bots: use, not manage).
+    /** The level of a role that doesn't mention this module. Left out: not limited. */
+    whenUnset?: ModuleLevel;
     levelLabels?: Partial<Record<ModuleLevel | "unset", { label: string; description: string }>>;
 };
 
@@ -59,6 +62,18 @@ export const PERMISSION_MODULES: PermissionModule[] = [
             full: { label: "Raise and assign", description: "Can also assign a ticket their team handles to someone else, with a reason" },
         },
     },
+    {
+        // The routes check the level themselves (lib/server/portals/access.ts). Publishing to live and refunds are for
+        // workspace admins, whatever a role says.
+        key: "portals", label: "Portals", description: "The websites where people apply, and what they send in", apiPrefixes: ["/api/portals"], whenUnset: "none",
+        levelLabels: {
+            unset: { label: "Not set (no access)", description: "No Portals at all, until this is set" },
+            none: { label: "No access", description: "No Portals at all" },
+            read: { label: "Work on submissions", description: "Can open submissions of leads they can see, check files and answer questions" },
+            write: { label: "Build", description: "Can also build pages and forms and put them on staging, not on live" },
+            full: { label: "Manage", description: "Can also change portal settings, web addresses, fees and testers. Only admins publish to live" },
+        },
+    },
 ];
 
 // The workspace modules (Settings › Workspace › Modules; the platform catalog's keys) each part of a role
@@ -75,6 +90,7 @@ export const ROLE_MODULE_WORKSPACE_MODULES: Readonly<Record<string, readonly str
     partners: ["PARTNERS"],
     voiceBots: ["VOICE_BOT"],
     internalTickets: ["INTERNAL_TICKETS"],
+    portals: ["PORTALS"],
 };
 
 // Reports is switched off by a module too, but not everything of it stops (owner's answer of 26 Dec 2026: the
@@ -94,6 +110,9 @@ export const ROLE_MODULE_PARTLY_OFF: Readonly<Record<string, { module: string; s
 export function workspaceModulesOf(roleModule: string | null | undefined): readonly string[] {
     return roleModule && Object.prototype.hasOwnProperty.call(ROLE_MODULE_WORKSPACE_MODULES, roleModule) ? ROLE_MODULE_WORKSPACE_MODULES[roleModule] : [];
 }
+
+/** Levels of modules that a role has to name before anybody gets in. */
+const WHEN_UNSET: Readonly<Record<string, ModuleLevel>> = Object.fromEntries(PERMISSION_MODULES.flatMap((entry) => entry.whenUnset ? [[entry.key, entry.whenUnset]] : []));
 
 const RANK: Record<ModuleLevel, number> = { none: 0, read: 1, write: 2, full: 3 };
 
@@ -129,7 +148,7 @@ export function effectiveModuleLevels(user: UserLike | null | undefined): Record
 export function canUseModule(user: UserLike | null | undefined, key: string, need: ModuleNeed = "read", levels = effectiveModuleLevels(user)) {
     if (!user) return false;
     if (user.isTenantAdmin || user.isPlatformAdmin) return true;
-    const level = levels[key];
+    const level = levels[key] ?? WHEN_UNSET[key];
     if (!level) return true;
     return RANK[level] >= RANK[need];
 }
@@ -164,7 +183,7 @@ const READ_ONLY_POSTS = [/^\/api\/reports\/query$/, /^\/api\/reports\/favourites
 export function moduleNeedForRequest(method: string, pathname: string): ModuleNeed {
     const verb = method.toUpperCase();
     // Answering a ticket needs no more than opening it; raising and assigning are checked by their own routes.
-    if (matchesPrefix(pathname, "/api/internal-tickets")) return "read";
+    if (matchesPrefix(pathname, "/api/internal-tickets") || matchesPrefix(pathname, "/api/portals")) return "read";
     if (verb === "GET" || verb === "HEAD" || verb === "OPTIONS") return "read";
     if (verb === "POST" && READ_ONLY_POSTS.some((pattern) => pattern.test(pathname))) return "read";
     if (verb === "DELETE") return "full";
@@ -189,6 +208,7 @@ const MODULE_PAGES: Array<[string, string]> = [
     ["/dashboard/forms", "forms"],
     ["/dashboard/automations-v2", "automations"],
     ["/dashboard/internal-tickets", "internalTickets"],
+    ["/dashboard/portals", "portals"],
 ];
 
 export function permissionModuleForPage(pathname: string): PermissionModule | null {

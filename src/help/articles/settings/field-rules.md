@@ -9,7 +9,7 @@ related: settings/fields, sales/import-leads, marketing/build-form
 ---
 A field can check what people type. It can also change its choices because of another field. Both keep your data clean.
 
-These tabs are only on fields of leads and opportunities, and a tab shows only when it fits the type of the field.
+These tabs are only on fields of leads, opportunities and applications, and a tab shows only when it fits the type of the field.
 
 ## Example: a mark between 0 and 100
 

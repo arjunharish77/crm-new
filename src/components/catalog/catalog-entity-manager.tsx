@@ -27,7 +27,7 @@ import { cn } from "@/lib/utils";
 import type { CatalogEntityKey } from "@/lib/repositories/catalog-postgres";
 import { useConfirm } from "@/components/common/dialogs-provider";
 
-export type CatalogFieldType = "text" | "textarea" | "number" | "boolean" | "date" | "select";
+export type CatalogFieldType = "text" | "textarea" | "number" | "boolean" | "date" | "select" | "choices";
 
 export type CatalogFieldConfig = {
   key: string;
@@ -36,6 +36,8 @@ export type CatalogFieldConfig = {
   options?: { value: string; label: string }[];
   placeholder?: string;
   defaultValue?: string | number | boolean;
+  /** Shown under the field; for "choices" also when there is nothing to choose from. */
+  help?: string;
 };
 
 interface CatalogEntityManagerProps {
@@ -65,6 +67,7 @@ export function singular(label: string) {
   if (/(us|ss|x|ch|sh)es$/.test(text)) return text.slice(0, -2);
   return text.endsWith("s") ? text.slice(0, -1) : text;
 }
+const emptyOf = (field: CatalogFieldConfig) => (field.type === "boolean" ? false : field.type === "choices" ? [] : "");
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 export function CatalogEntityManager({
@@ -117,7 +120,7 @@ export function CatalogEntityManager({
   const defaultFormData = (): Record<string, unknown> => {
     const defaults: Record<string, unknown> = {};
     for (const field of fields) {
-      defaults[field.key] = field.defaultValue ?? (field.type === "boolean" ? false : "");
+      defaults[field.key] = field.defaultValue ?? emptyOf(field);
     }
     return defaults;
   };
@@ -132,7 +135,7 @@ export function CatalogEntityManager({
     setEditingItem(item);
     const values: Record<string, unknown> = {};
     for (const field of fields) {
-      values[field.key] = item[field.key] ?? (field.type === "boolean" ? false : "");
+      values[field.key] = item[field.key] ?? emptyOf(field);
     }
     setFormData(values);
     setDialogOpen(true);
@@ -264,6 +267,25 @@ export function CatalogEntityManager({
                   />
                   {field.label}
                 </label>
+              );
+            }
+            if (field.type === "choices") {
+              const chosen = Array.isArray(formData[field.key]) ? (formData[field.key] as string[]) : [];
+              return (
+                <fieldset key={field.key} className="min-w-0 space-y-1.5 sm:col-span-2">
+                  <legend className="text-sm font-medium">{field.label}</legend>
+                  {field.options?.length ? (
+                    <div className="grid max-h-40 gap-x-4 gap-y-1.5 overflow-y-auto rounded-lg border p-2 sm:grid-cols-2">
+                      {field.options.map((option) => (
+                        <label key={option.value} className="flex min-w-0 items-center gap-2 text-sm">
+                          <Checkbox checked={chosen.includes(option.value)} onCheckedChange={(checked) => setFormData({ ...formData, [field.key]: checked ? [...chosen, option.value] : chosen.filter((value) => value !== option.value) })} />
+                          <span className="min-w-0 truncate" title={option.label}>{option.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  ) : null}
+                  {field.help ? <p className="text-xs text-muted-foreground">{field.help}</p> : null}
+                </fieldset>
               );
             }
             return (

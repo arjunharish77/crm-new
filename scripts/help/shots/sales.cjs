@@ -13,7 +13,9 @@ const open = (list, name) => async (page) => {
 const openLead = async (page, name = 'Demo Student 1') => { await open('/dashboard/leads', name)(page); await page.getByRole('tab', { name: 'Activity', exact: true }).waitFor(); await page.getByText('Prefers a call after 6 pm').waitFor(); };
 const openDeal = async (page) => { await page.locator('main a[href^="/dashboard/opportunities/"]').first().click(); await page.waitForURL(/opportunities\/[0-9a-f-]{20,}/); await page.getByRole('tab', { name: 'Activity', exact: true }).waitFor(); await page.waitForLoadState('networkidle', { timeout: 6000 }).catch(() => {}); };
 const more = async (page) => { await button(page, 'More actions').click(); await page.getByRole('menu').waitFor(); };
-const openApplication = async (page) => { await page.getByRole('link', { name: 'APP-2026-000015' }).click(); await page.getByRole('heading', { name: 'Document checklist' }).waitFor(); await page.waitForLoadState('networkidle', { timeout: 6000 }).catch(() => {}); };
+const loaded = async (page) => { await page.getByRole('heading', { name: 'Document checklist' }).waitFor(); for (const words of ['Loading checklist…', 'Loading eligibility…']) await page.getByText(words).waitFor({ state: 'hidden' }); };
+const changeStage = (page) => page.locator('main section, main [data-slot=card]').filter({ has: page.getByRole('heading', { name: 'Change stage' }) }).last();
+const openApplication = async (page) => { await page.getByRole('link', { name: 'APP-2026-000015' }).click(); await loaded(page); await page.waitForLoadState('networkidle', { timeout: 6000 }).catch(() => {}); };
 const tickLeads = async (page, count = 3) => {
   await page.getByRole('link', { name: 'Demo Student 2', exact: true }).waitFor();
   for (let index = 0; index < count; index++) await page.getByRole('checkbox', { name: 'Select row' }).nth(index).click();
@@ -22,11 +24,11 @@ const tickLeads = async (page, count = 3) => {
 const applicationsFile = () => {
   const file = path.join(os.tmpdir(), 'applications 2026.csv');
   fs.writeFileSync(file, [
-    'email,program,university,stage,intake,number,created',
-    'demo.student1@example.com,MBA,University 3,Fee paid,Aug 2026,OLD-1042,2026-06-30',
-    'demo.student2@example.com,MBA,University 3,Under review,Jan 2027,OLD-1043,2026-11-12',
-    'demo.student3@example.com,B.Tech CSE,University 2,,Aug 2026,,',
-    'demo.student4@example.com,MBA,,,,,',
+    'email,program,university,stage,intake,number,created,study mode',
+    'demo.student1@example.com,MBA,University 3,Fee paid,Aug 2026,OLD-1042,2026-06-30,Full time',
+    'demo.student2@example.com,MBA,University 3,Under review,Jan 2027,OLD-1043,2026-11-12,Online',
+    'demo.student3@example.com,B.Tech CSE,University 2,,Aug 2026,,,Full time',
+    'demo.student4@example.com,MBA,,,,,,',
   ].join('\n'));
   return file;
 };
@@ -153,15 +155,15 @@ module.exports = [
     id: 'sales-opportunity-lost', as: 'counsellor', path: '/dashboard/opportunities',
     steps: async (page) => { await page.getByRole('radio', { name: /^Open/ }).click(); await page.waitForTimeout(1200); await openDeal(page); await button(page, 'Mark as Lost').click(); await dialog(page).waitFor(); }, clip: dialog,
   },
-  { id: 'sales-applications', as: 'admin', path: '/dashboard/applications', ready: (page) => page.getByRole('link', { name: 'APP-2026-000016' }) },
+  { id: 'sales-applications', as: 'admin', path: '/dashboard/applications?q=Demo%20Student', ready: (page) => page.getByRole('link', { name: /^APP-/ }).first() },
   {
-    id: 'sales-application-new', as: 'counsellor', path: '/dashboard/applications', size: [1280, 900],
-    steps: async (page) => { await button(page, 'Create application').click(); await dialog(page).getByText('The application number is assigned when you save.').waitFor(); }, clip: dialog,
+    id: 'sales-application-new', as: 'counsellor', path: '/dashboard/applications?q=Demo%20Student', size: [1280, 900],
+    steps: async (page) => { await button(page, 'Create application').click(); await dialog(page).getByText('The application number is assigned when you save.').waitFor(); await dialog(page).getByText('Loading available choices…').waitFor({ state: 'hidden' }); }, clip: dialog,
   },
   {
-    id: 'sales-applications-bulk', as: 'admin', path: '/dashboard/applications', size: [1280, 900],
+    id: 'sales-applications-bulk', as: 'admin', path: '/dashboard/applications?q=Demo%20Student', size: [1280, 900],
     steps: async (page, { pick }) => {
-      await page.getByRole('link', { name: 'APP-2026-000016' }).waitFor();
+      await page.getByRole('link', { name: /^APP-/ }).first().waitFor();
       for (const index of [0, 1, 2]) await page.getByRole('checkbox', { name: 'Select row' }).nth(index).click();
       await button(page, 'Change stage').click(); await dialog(page).waitFor();
       await pick(page, dialog(page).getByRole('combobox', { name: 'New stage' }), 'Under review');
@@ -173,15 +175,26 @@ module.exports = [
     steps: async (page) => { await button(page, 'Import').click(); await dialog(page).locator('input[type=file]').setInputFiles(applicationsFile()); await dialog(page).getByText(/ready\./).waitFor(); }, clip: dialog,
   },
   {
-    id: 'sales-application', as: 'admin', path: '/dashboard/applications', size: [1280, 900],
-    steps: async (page) => { await page.getByRole('link', { name: 'APP-2026-000015' }).click(); await page.getByRole('heading', { name: 'Document checklist' }).waitFor(); },
+    id: 'sales-application', as: 'admin', path: '/dashboard/applications?q=APP-2026-000015', size: [1280, 900],
+    steps: async (page) => { await openApplication(page); },
   },
   {
-    id: 'sales-application-documents', as: 'admin', path: '/dashboard/applications', size: [1280, 1200],
+    // An application of the program whose stage "Under review" asks for fields; the window is left without saving.
+    id: 'sales-application-stage-fields', as: 'admin', path: '/dashboard/applications?q=APP-2026-000028', size: [1280, 1400],
+    steps: async (page, { pick }) => {
+      await page.getByRole('link', { name: 'APP-2026-000028' }).click();
+      await loaded(page);
+      const card = changeStage(page);
+      await pick(page, card.getByRole('combobox').first(), 'Under review');
+      await card.getByText('Interview score').waitFor();
+    }, clip: (page) => changeStage(page),
+  },
+  {
+    id: 'sales-application-documents', as: 'admin', path: '/dashboard/applications?q=APP-2026-000015', size: [1280, 1200],
     steps: async (page) => { await openApplication(page); }, clip: (page) => page.locator('main section, main [data-slot=card]').filter({ has: page.getByRole('heading', { name: 'Document checklist' }) }).last(),
   },
   {
-    id: 'sales-application-stage', as: 'admin', path: '/dashboard/applications', size: [1280, 1400],
+    id: 'sales-application-stage', as: 'admin', path: '/dashboard/applications?q=APP-2026-000015', size: [1280, 1400],
     steps: async (page) => { await openApplication(page); }, clip: (page) => page.locator('main section, main [data-slot=card]').filter({ has: page.getByRole('heading', { name: 'Change stage' }) }).last(),
   },
   { id: 'sales-application-numbering', as: 'admin', path: '/dashboard/applications/numbering', size: [1280, 900], ready: (page) => page.getByText('Example with sequence 1') },

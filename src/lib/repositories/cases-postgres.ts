@@ -368,17 +368,20 @@ export async function listCasesForTenant(user: TenantUser, filters: CaseFilters 
 }
 
 // What was sent or came in around this case, to say of each comment whether it reached the requester.
-async function commentEvents(tenantId: string, row: { id: string; relatedLeadId: string | null }): Promise<CommentEvents> {
+/** The portal a case came from, when the person can read its answers there (src/lib/server/portals/messages.ts). */
+const casePortal = (tenantId: string, caseId: string) => queryOne<{ name: string; askedAt: Date }>(`select p.name, m."createdAt" as "askedAt" from "PortalMessage" m join "Portal" p on p."tenantId" = m."tenantId" and p.id = m."portalId" where m."tenantId" = $1 and m."caseId" = $2 and m."from" = 'PERSON' order by m."createdAt" limit 1`, [tenantId, caseId]);
+
+async function commentEvents(tenantId: string, row: { id: string; relatedLeadId: string | null }, askedOnPortalAt: Date | null): Promise<CommentEvents> {
   const message = `o."createdBy" as by, o.status, o."createdAt" from "CommunicationOutbox" o where o."tenantId" = $1`;
   const [received, macroMessages, approvals, leadEmails] = await Promise.all([
-    query<{ commentId: string }>('select "commentId" from "CaseInboundMessage" where "tenantId" = $1 and "caseId" = $2 and "commentId" is not null', [tenantId, row.id]),
+    query<{ commentId: string }>(`select "commentId" from "CaseInboundMessage" where "tenantId" = $1 and "caseId" = $2 and "commentId" is not null union all select "caseMessageId" from "PortalMessage" where "tenantId" = $1 and "caseId" = $2 and "from" = 'PERSON' and "caseMessageId" is not null`, [tenantId, row.id]),
     query<any>(`select ${message} and o."entityType" = 'CASE' and o."entityId" = $2 and o."sourceType" = 'CASE_MACRO' and o."sourceId" is not null order by o."createdAt"`, [tenantId, row.id]),
     query<any>(`select "requestedBy" as by, status, "createdAt" from "PrivilegedActionRequest" where "tenantId" = $1 and "targetType" = 'CASE' and "targetId" = $2 and "actionType" = 'CASE_MACRO_EXTERNAL_REPLY' order by "createdAt"`, [tenantId, row.id]),
     row.relatedLeadId
       ? query<any>(`select ${message} and o."entityType" = 'LEAD' and o."entityId" = $2 and o.channel = 'EMAIL' and o."createdBy" in (select "authorId" from "CaseComment" where "tenantId" = $1 and "caseId" = $3 and not "isInternal") order by o."createdAt"`, [tenantId, row.relatedLeadId, row.id])
       : [],
   ]);
-  return { received: received.map((item) => item.commentId), macroMessages, approvals, leadEmails };
+  return { received: received.map((item) => item.commentId), macroMessages, approvals, leadEmails, askedOnPortalAt };
 }
 
 // Null for a missing case and for one this person can't open. `viewerAccess` says why they can
@@ -392,16 +395,17 @@ export async function getCaseForTenant(user: TenantUser, id: string) {
   const row = await queryOne<any>(`select ${CASE_COLUMNS} from "Case" where ${clauses.join(" and ")} limit 1`, values);
   if (!row) return null;
 
-  const [viewerAccess, openLead, comments, assignmentLog] = await Promise.all([
+  const [viewerAccess, openLead, portal, comments, assignmentLog] = await Promise.all([
     caseAccessReasons(user as CaseAccessUser, row),
     openableLinkedLead(user as CaseAccessUser, row.relatedLeadId),
+    casePortal(tenantId, id),
     query<any>('select id, "tenantId", "caseId", "authorId", body, "isInternal", "createdAt" from "CaseComment" where "tenantId" = $1 and "caseId" = $2 order by "createdAt" asc', [tenantId, id]),
     query<any>('select id, "tenantId", "caseId", "assignedToId", "assignedById", "queueId", reason, "assignedAt" from "CaseAssignmentLog" where "tenantId" = $1 and "caseId" = $2 order by "assignedAt" desc', [tenantId, id]),
   ]);
 
-  const deliveries = comments.some((comment) => !comment.isInternal) ? commentDeliveries(comments as any[], await commentEvents(tenantId, row)) : null;
+  const deliveries = comments.some((comment) => !comment.isInternal) ? commentDeliveries(comments as any[], await commentEvents(tenantId, row, portal?.askedAt ?? null)) : null;
   const told = comments.map((comment) => ({ ...comment, delivery: deliveries?.get(comment.id) ?? null }));
-  return maskCaseForUser(user as any, { ...row, comments: told, assignmentLog, viewerAccess, openLeadId: openLead?.id ?? null });
+  return maskCaseForUser(user as any, { ...row, comments: told, assignmentLog, viewerAccess, openLeadId: openLead?.id ?? null, portalName: portal?.name ?? null });
 }
 
 export type CreateCaseInput = {
@@ -618,7 +622,8 @@ export async function addCommentToCase(user: TenantUser, caseId: string, input: 
     `insert into "CaseComment" (id, "tenantId", "caseId", "authorId", body, "isInternal", "createdAt")
      values ($1,$2,$3,$4,$5,$6,$7)
      returning id, "tenantId", "caseId", "authorId", body, "isInternal", "createdAt"`,
-    [randomUUID(), tenantId, caseId, actorUserId(user), body, isInternal, now],
+    // What the requester wrote on a portal isn't any colleague's.
+    [randomUUID(), tenantId, caseId, (user as { changeSource?: ChangeSource | null }).changeSource?.kind === "PORTAL" ? null : actorUserId(user), body, isInternal, now],
   );
   if (!comment) throw new Error("CASE_COMMENT_INSERT_FAILED");
 

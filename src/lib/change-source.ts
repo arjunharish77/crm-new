@@ -9,7 +9,9 @@ export type ChangeSourceKind =
   | "MESSAGE_PROVIDER" | "VOICE_BOT" | "API_KEY" | "APP" | "INBOUND_WEBHOOK" | "SCIM"
   | "ASSIGNMENT_RULE" | "WEBSITE_TRACKING" | "RETENTION" | "DEMO_DATA" | "SYSTEM"
   // MCP (26 Dec 2026). AI_APP: a person, through Claude or ChatGPT. AI_AGENT: an automated agent.
-  | "AI_APP" | "AI_AGENT";
+  | "AI_APP" | "AI_AGENT"
+  // A person or partner on one of the workspace's portals (30 Dec 2026).
+  | "PORTAL";
 
 export type ChangeSource = {
   kind: ChangeSourceKind;
@@ -27,7 +29,7 @@ export type ChangeActor = { text: string; href: string | null; kind: ChangeSourc
 const KINDS = new Set<ChangeSourceKind>([
   "USER", "AUTOMATION", "JOURNEY", "CAMPAIGN", "WEB_FORM", "IMPORT", "TELEPHONY", "MESSAGE_PROVIDER",
   "VOICE_BOT", "API_KEY", "APP", "INBOUND_WEBHOOK", "SCIM", "ASSIGNMENT_RULE", "WEBSITE_TRACKING",
-  "RETENTION", "DEMO_DATA", "SYSTEM", "AI_APP", "AI_AGENT",
+  "RETENTION", "DEMO_DATA", "SYSTEM", "AI_APP", "AI_AGENT", "PORTAL",
 ]);
 
 // Ids the code uses for writes with no signed-in person: never a "User" row.
@@ -118,6 +120,7 @@ function hrefFor(source: ChangeSource): string | null {
     case "JOURNEY": return "/dashboard/marketing?tab=journeys";
     case "CAMPAIGN": return id ? `/dashboard/marketing/campaigns/${id}` : null;
     case "WEB_FORM": return id ? `/dashboard/forms/${id}` : null;
+    case "PORTAL": return id ? `/dashboard/portals/${id}` : null;
     case "VOICE_BOT": return source.botId ?? source.id ? `/dashboard/voice-bots/${encodeURIComponent(String(source.botId ?? source.id))}` : null;
     case "IMPORT":
     case "INBOUND_WEBHOOK": return "/dashboard/settings/integrations";
@@ -136,6 +139,7 @@ function sourceText(source: ChangeSource): string {
     case "JOURNEY": return named("Journey", source.label);
     case "CAMPAIGN": return named("Campaign", source.label);
     case "WEB_FORM": return source.label ? `Web form: ${source.label}` : "Web form";
+    case "PORTAL": return source.label ? `Portal: ${source.label}` : "Portal";
     case "IMPORT": return source.label ? `Import: ${source.label}` : "Import";
     case "VOICE_BOT": return named("Voice bot", source.label);
     case "API_KEY": return source.label ? `API key: ${source.label}` : "API key";

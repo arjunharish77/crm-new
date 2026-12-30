@@ -64,7 +64,7 @@ describe("the close guard of an editor", () => {
 });
 
 describe("the root layout", () => {
-  const layout = readFileSync("src/app/layout.tsx", "utf8");
+  const layout = readFileSync("src/providers/app-providers.tsx", "utf8");
 
   it("puts DialogsProvider above every provider that opens a window", () => {
     const dialogs = layout.indexOf("<DialogsProvider>");

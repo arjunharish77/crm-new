@@ -5,7 +5,7 @@ for: Admins
 order: 120
 screens: /dashboard/settings/access/roles
 keywords: role, permission, rights, access level, admin rights, view only, read only, allow, block
-related: settings/record-access, settings/permission-templates, settings/access-check, settings/users
+related: settings/record-access, service/portals, settings/permission-templates, settings/access-check, settings/users
 ---
 A role is a set of rights with a name, such as "Counsellor". Each person has one role. When you change the role, the change counts for everyone who has it.
 
@@ -31,6 +31,9 @@ A role answers two questions:
 | **Create and edit** | They can add and change, not delete |
 | **Full** | Everything, also delete |
 | **Not limited** | This role sets no limit here |
+| **Not set (no access)** | Only at **Portals**: closed until you choose a level |
+
+Some parts have levels with names of their own. **Portals** has **Work on submissions**, **Build** and **Manage**. See [What portals are](service/portals).
 
 > Important: **Admin & Settings** on **Full** makes every person with this role an admin. They can change all settings and all users.
 

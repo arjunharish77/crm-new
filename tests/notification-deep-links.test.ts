@@ -18,6 +18,10 @@ describe("resolveNotificationLink", () => {
     expect(resolveNotificationLink({ type: "INTERNAL_TICKET_MESSAGE", link: "https://example.com" })).toBeNull();
     expect(resolveNotificationLink({ type: "INTERNAL_TICKET_MESSAGE", ticketId: "../a" })).toBe("/dashboard/internal-tickets/..%2Fa");
   });
+  it("opens what was sent in on a portal, or the list when there isn't one", () => {
+    expect(resolveNotificationLink({ entityType: "PORTAL_SUBMISSION", entityId: "s/1", submissionId: "s/1" })).toBe("/dashboard/portals?tab=submissions&submission=s%2F1");
+    expect(resolveNotificationLink({ entityType: "PORTAL_SUBMISSION", entityId: null })).toBe("/dashboard/portals?tab=submissions");
+  });
   it("opens My day for a morning brief", () => expect(resolveNotificationLink({ event: "MCP_BRIEF", briefId: "b1" })).toBe("/dashboard"));
   it("opens Approvals for points that wait, and My points once they are decided", () => {
     expect(resolveNotificationLink({ event: "POINTS_REVIEW", reviewId: "r1" })).toBe("/dashboard/approvals");

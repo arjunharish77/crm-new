@@ -5,6 +5,7 @@
  * Temporary workspaces, removed afterwards. Run: tsx scripts/mcp-applications-cases-smoke.ts
  */
 import { randomUUID } from "crypto";
+import { createCustomFieldForTenant } from "../src/lib/server/admin-modules";
 import assert from "node:assert/strict";
 import { dispatchCaseSurveys } from "../src/lib/repositories/case-survey-postgres";
 import { createAgent } from "../src/lib/server/mcp/agents";
@@ -75,6 +76,27 @@ async function main() {
     await refused("get_application", { applicationId: app }, NOT_THERE, "a colleague can't open it", theirs);
     await refused("move_application_stage", { applicationId: app, stageId: mba.review, reason: "Mine now" }, NOT_THERE, "nor move it", theirs);
 
+    // The workspace's own fields.
+    const field = async (key: string, label: string, type: string, more: Record<string, unknown> = {}) => (await createCustomFieldForTenant({ ...admin, isTenantAdmin: true } as never, { objectType: "APPLICATION", key, label, type, ...more } as never) as any).id as string;
+    const [score] = [await field("test_score", "Test score", "NUMBER"), await field("parent_phone", "Parent phone", "PHONE"), await field("aadhaar_number", "Aadhaar number", "TEXT")];
+    const described = await ask("describe_fields", { recordType: "APPLICATION", typeId: mba.program });
+    check(described.ok && described.data.customFields.find((entry: any) => entry.key === "test_score")?.canChange === true && described.data.fields.every((entry: any) => !entry.canFilter), `the fields are described: ${described.text}`);
+    await refused("describe_fields", { recordType: "APPLICATION", typeId: foreign.program }, /./, "not those of another workspace's program");
+    const scored = await ask("update_application_fields", { applicationId: app, customFields: { test_score: 61, parent_phone: PHONE } });
+    check(scored.ok && scored.data.application.customFields["Test score"] === 61 && !PRIVATE.test(scored.raw), `filled in, without the number: ${scored.text}`);
+    await refused("update_application_fields", { applicationId: app, customFields: { nothing: 1 } }, /no custom field/, "an unknown field");
+    await refused("update_application_fields", { applicationId: app, customFields: { test_score: "many" } }, /./, "a value of the wrong kind");
+    await refused("update_application_fields", { applicationId: app, customFields: { test_score: 1 } }, NOT_THERE, "nor by a colleague", theirs);
+    const byField = (name: string, value: unknown) => ask("list_applications", { filters: [{ field: name, operator: "equals", value }] });
+    check((await byField("customFields.test_score", 61)).data.total === 1 && (await byField("customFields.test_score", 5)).data.total === 0, "found by a field");
+    await refused("list_applications", { filters: [{ field: "customFields.parent_phone", operator: "equals", value: PHONE }] }, /./, "a hidden number can't be asked for");
+    await refused("list_applications", { filters: [{ field: "customFields.aadhaar_number", operator: "starts_with", value: "1" }] }, /./, "nor an identity number");
+    await refused("list_applications", { filters: [{ field: "customFields.none", operator: "equals", value: "x" }] }, /./, "nor a field that isn't there");
+    await refused("list_applications", { filters: [{ field: "applicantName", operator: "equals", value: "x" }] }, /customFields/, "nor another column");
+    await q(`update "ApplicationStage" set "requiredFieldIds" = $2::jsonb where id = $1`, [mba.review, JSON.stringify([score])]);
+    await ask("update_application_fields", { applicationId: app, customFields: { test_score: null } });
+    check(/Test score/.test((await ask("get_application", { applicationId: app })).data.otherStages.find((stage: any) => stage.id === mba.review).cannotMoveYet), "a stage says which field it waits for");
+
     // Many applications: the filter by documents looks at all of them, not at one page.
     const upload = async (application: string, status: string, rejected: string | null = null) =>
       q(`insert into "ApplicationDocument" (id, "tenantId", "applicationId", "checklistItemId", name, "uploadStatus", "fileStoragePath", "verificationStatus", "rejectionReason", "reviewerId", "verifiedAt", "updatedAt") values ($1, $2, $3, $4, 'Transcript', 'UPLOADED', 'smoke/secret-path', $5, $6, $7, now(), now())`, [randomUUID(), tenantId, application, transcript, status, rejected, admin.id]);
@@ -97,8 +119,8 @@ async function main() {
     const paper = opened.data.documents.find((item: any) => item.name === "Transcript");
     check(paper.state === "rejected" && /Unreadable/.test(paper.whyRejected) && !PRIVATE.test(opened.raw) && !/secret-path|fileStorage/.test(opened.raw), `a rejected document, without the number in its reason and without the file: ${opened.text}`);
     await q(`update "ApplicationDocument" set "verificationStatus" = 'VERIFIED' where "applicationId" = $1`, [app]);
-    const moved = await ask("move_application_stage", { applicationId: app, stageId: mba.review, reason: "Transcript is in" });
-    check(moved.ok && moved.data.application.stage.name === "Review" && moved.data.application.history[0].reason === "Transcript is in" && moved.data.application.history[0].by === "Smoke rep", `moved, with its history: ${moved.text}`);
+    const moved = await ask("move_application_stage", { applicationId: app, stageId: mba.review, reason: "Transcript is in", customFields: { test_score: 70 } });
+    check(moved.ok && moved.data.application.customFields["Test score"] === 70 && moved.data.application.stage.name === "Review" && moved.data.application.history[0].reason === "Transcript is in" && moved.data.application.history[0].by === "Smoke rep", `moved, with its history: ${moved.text}`);
     await refused("move_application_stage", { applicationId: app, stageId: mba.review, reason: "Once more" }, /already/, "twice");
     const lines = (await q(`select "userId", metadata from "AuditLog" where "tenantId" = $1 and "entityId" = $2`, [tenantId, app])).rows;
     check(lines.length >= 2 && lines.every((line: any) => line.userId === rep.id && line.metadata?.source?.kind === "AI_APP"), `the CRM's own history says an AI app did it: ${JSON.stringify(lines)}`);

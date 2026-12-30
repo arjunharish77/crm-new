@@ -19,7 +19,7 @@ const CATEGORY_BY_TYPE: Record<string, NodeCategory> = {
     trigger: "trigger",
     condition: "logic", if_else: "logic", multi_if_else: "logic", compare: "logic", split_test: "logic", branch: "logic",
     wait: "timing", delay: "timing", wait_until_activity: "timing", pause_case_sla: "timing", resume_case_sla: "timing",
-    update_field: "record", update_lead: "record", update_opportunity: "record", update_activity: "record", change_stage: "record", change_application_stage: "record",
+    update_field: "record", update_lead: "record", update_opportunity: "record", update_activity: "record", change_stage: "record", change_application_stage: "record", update_application: "record",
     clear_field: "record", tag_lead: "record", remove_tag: "record", add_to_list: "record", remove_from_list: "record", star_lead: "record",
     increment_score: "record", update_case: "record", close_case: "record", reopen_case: "record", apply_case_macro: "record", add_case_comment: "record",
     create_activity: "activity", add_activity: "activity", add_opportunity: "activity", create_task: "activity", apply_task_playbook: "activity",

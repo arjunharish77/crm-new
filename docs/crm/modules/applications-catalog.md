@@ -16,6 +16,8 @@ Sales › Applications: searchable, paginated application list; create from a le
 - **Phase 6 (28 Sep 2026):** stages can require eligibility "Met" before entry (migration 0115); guarded stages excluded from initial creation; retries don't duplicate history.
 - Enrollment schema tables (offers, fees, decisions, enrolment; 0101) exist but are unused (G1).
 
+- **Portals** ([portals](portals.md), 30 Dec 2026, local): an application from a portal is made when the student starts it, and its page links to what they sent. A file sent on the portal joins the checklist paper of the same name, also one that was added to the checklist later. Accepting or sending back a file works from both sides.
+
 ## Owner decisions
 
 - Sep 2026 (audit Q3, 8 Sep): the full admissions pipeline (inquiry → programme/intake → application → documents → payment → approval → enrolment) and partner payouts were then "launch-ready" requirements — **superseded 3 Dec 2026 by decision 4**: aggregators/ed-tech first; the admissions suite (phase E) after launch. WP13 admissions foundation "deliberately deferred by user choice".
@@ -37,9 +39,10 @@ Sales › Applications: searchable, paginated application list; create from a le
 | Contextual Start application / Create case; application back-links and contact actions; application mobile cards | deployed | `c606f5e` |
 | Applications page click-to-call (Yes/No, "Hidden", no tel:/WhatsApp; plain text when telephony is off) | production accepted (`05c5c97`, 22 Dec) | owner browser checks passed 22 Dec |
 | **Applications through AI apps (27 Dec 2026):** list, open, create, move a stage; [mcp.md, version 2](mcp.md#version-2-27-dec-2026) | locally tested | not released |
+- **Own fields for applications (30 Dec 2026, implemented locally, migration 0223)** — [plan](../APPLICATION_FIELDS_PLAN.md). Set up in Settings › Objects & fields › Applications, or in a program's tab "Fields" for that program only. Shown in the card "Details", the create, stage, bulk and import windows, columns, filters and export; permission templates have the entry "Application (every program)"; a stage can ask for fields ("Fields that must be filled in before entry"). Code: `src/lib/server/application-fields.ts`, `src/lib/application-access.ts`, `src/components/applications/application-field-inputs.tsx`; check: `scripts/application-fields-smoke.ts`. "Required" holds only in the CRM's own windows.
 
 ## Pending
-
+- **Student portals: planned (29 Dec 2026), not started.** Requirements, research and proposed order in [PORTALS_PLAN](../PORTALS_PLAN.md); it covers MH-4, MH-5 and G5 below. Fees are no longer parked, offer letters are.
 - **Admissions suite (phase E, after launch):** MH-4 applicant portal (OTP sign-in, programme/campus/intake choice, save-and-resume, document upload, status, fees, offer letters, parent co-access); MH-5 fee payments and milestones (Razorpay first, payment links, signed webhooks, receipts, fee triggers, collection report); MH-7 lifecycle wiring (convert lead to application, application triggers/actions in automations, admissions funnel reports by intake/programme/source/counsellor, document pendency, fee collection, yield); MH-14 offer letters with e-sign; MH-12 counselling workspace basics (audit §7.1–§7.2).
 - G5 applicant uploads via secure per-item links; reminders to applicants (round-2 §7.7).
 - Stage prerequisites: activity/task prerequisites, fee/payment gates, approval gates, operational SLA processing, next-stage suggestions (phase 2 remaining work).

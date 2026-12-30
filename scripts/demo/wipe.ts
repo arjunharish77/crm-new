@@ -20,6 +20,9 @@ export const APPEND_ONLY_LEDGERS: ReadonlyArray<{ table: string; trigger: string
     { table: "GamificationPointsLedger", trigger: "gamification_points_ledger_no_update" },
 ];
 
+// Their rows can't be deleted one by one at all (migration 0222); they go with the workspace itself.
+export const GOES_WITH_WORKSPACE = /^Portal([A-Z]|$)/;
+
 const FK_SQL = `select kcu.table_name as "table", kcu.column_name as "column", (c.is_nullable = 'YES') as nullable, ccu.table_name as "refTable"
   from information_schema.table_constraints tc
   join information_schema.key_column_usage kcu on kcu.constraint_name = tc.constraint_name and kcu.table_schema = tc.table_schema
@@ -94,7 +97,7 @@ export async function wipeDemoWorkspace(directUrl: string, workspace: DemoWorksp
                 rows += deletedThisPass;
                 if (!deletedThisPass) break;
             }
-            const left = await remaining();
+            const left = (await remaining()).filter(([table]) => !GOES_WITH_WORKSPACE.test(table));
             if (left.length) throw new Error(`Demo wipe stopped; the workspace's rows were kept (only its commission and points ledger rows were removed). Rows still referenced in: ${left.map(([table, count]) => `${table} (${count})`).join(", ")}`);
             await client.query(`delete from "Tenant" where id = $1`, [workspace.id]);
             await client.query("commit");

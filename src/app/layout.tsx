@@ -1,15 +1,8 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import { AuthProvider } from "../providers/auth-provider";
-import { NotificationProvider } from "../providers/notification-provider";
-import { ActiveCallProvider } from "../providers/active-call-provider";
-import { InboundCallPopupGate } from "../providers/inbound-call-popup-gate";
-import { GeneralSettingsProvider } from "../providers/general-settings-provider";
-import { ColorThemeProvider } from "../providers/color-theme-provider";
+import { appUrl } from "@/lib/app-url";
 import { COLOR_THEME_STORAGE_KEY, DEFAULT_COLOR_THEME } from "@/lib/color-themes";
-import { Toaster } from "@/components/ui/sonner";
-import { DialogsProvider } from "@/components/common/dialogs-provider";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { AppProviders } from "../providers/app-providers";
 
 export const metadata: Metadata = {
   // Absolute URLs for the share image (opengraph-image.png) and icons.
@@ -17,9 +10,6 @@ export const metadata: Metadata = {
   title: "Unnatify",
   description: "Secure, multi-tenant CRM SaaS",
 };
-
-import ThemeRegistry from "@/components/providers/ThemeRegistry";
-import { appUrl } from "@/lib/app-url";
 
 // Applied before hydration so the chosen color theme never flashes to the
 // "forest" default on load, mirroring how next-themes avoids a dark-mode flash.
@@ -42,28 +32,7 @@ export default function RootLayout({
         {/* Reduced-motion support now wraps only the areas that animate (MotionPreferences in
             the dashboard, login and reset-password layouts), so public pages don't load the
             animation library (round-2 plan P4). */}
-          <ThemeRegistry>
-            <TooltipProvider>
-            <ColorThemeProvider>
-              <AuthProvider>
-                <GeneralSettingsProvider>
-                  <NotificationProvider>
-                    {/* Above everything that opens a window, the call providers included: a window asks
-                        "Discard your unsaved changes?" through it (use-editor-dismiss-guard). */}
-                    <DialogsProvider>
-                      <ActiveCallProvider>
-                        <InboundCallPopupGate>
-                          {children}
-                          <Toaster />
-                        </InboundCallPopupGate>
-                      </ActiveCallProvider>
-                    </DialogsProvider>
-                  </NotificationProvider>
-                </GeneralSettingsProvider>
-              </AuthProvider>
-            </ColorThemeProvider>
-            </TooltipProvider>
-          </ThemeRegistry>
+        <AppProviders>{children}</AppProviders>
       </body>
     </html>
   );

@@ -46,7 +46,7 @@ The G5 secret keyring and sealed values, database roles and RLS, hardening, secu
 | B2-6 restricted DB login release incl. step 7 restore test | deployed + production accepted | 15 Dec 2026 |
 | Old env copies with secrets removed from the VPS (`.env.bak-*`, `.env.before-*`, `.env.pre-hardening`, `.env.before-p1-dark`, `.env.before-p2`) | done | 15 and 21 Dec 2026 |
 | External push URL sealing + post-release rewrap (52 rows, 0 unreadable) | deployed | `sha-1a09c6a` (16 Dec) |
-| **No personal data in error reports (B3-3 / OPS-8, 29 Dec 2026):** see "How it works". `src/lib/log-redaction.ts`, `tests/error-reporting-scrub.test.ts`. The alert rules are written down in [MONITORING.md](../../runbooks/MONITORING.md) section 5 for the owner to set in Sentry | locally tested | next release |
+| **No personal data in error reports (B3-3 / OPS-8, 29 Dec 2026):** see "How it works". `src/lib/log-redaction.ts`, `tests/error-reporting-scrub.test.ts`. The alert rules are written down in [MONITORING.md](../../runbooks/MONITORING.md) section 5 for the owner to set in Sentry | deployed 30 Dec 2026, `sha-3a1b4fa` | `sha-3a1b4fa` |
 | **Fewer requests per page (28 Dec 2026):** `src/lib/shared-list-store.ts` keeps nine lists of the workspace's setup in the browser for a minute, per person, workspace and permissions; dropped on sign-in, sign-out, impersonation and any change. The activity types are asked for once per page, not twice | deployed 28 Dec 2026 (`sha-5f881b7`) | — |
 
 ## Pending

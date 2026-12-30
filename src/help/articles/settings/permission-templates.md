@@ -23,6 +23,8 @@ Your callers should call from the CRM, but not write numbers down.
 
 The callers can still call. The number is not in lists, search, history, exports or reports. In notes it is replaced by "[number hidden]". This also counts for opportunities: they show the student's name, phone and email, and follow what you choose here for **Lead**.
 
+For [your own fields of applications](sales/application-fields), choose **Application** in **Module or type**.
+
 ## Block an action
 
 Under **Actions allowed** you find **View**, **Create**, **Edit**, **Delete**, **Import** and **Export**.

@@ -47,10 +47,14 @@ describe("role cards", () => {
 
   it("sums a role up in one line for the roles table", () => {
     expect(summarizeRoleAccess(null)).toBe("Nothing limited");
-    expect(summarizeRoleAccess({ modules: { leads: "full", opportunities: "write", tasks: "read", reports: "none", applications: { read: true } } })).toBe(`1 full · 1 edit · 1 view only · 1 custom · 1 no access · ${PERMISSION_MODULES.length - 4} not limited`);
+    expect(summarizeRoleAccess({ modules: { leads: "full", opportunities: "write", tasks: "read", reports: "none", applications: { read: true } } })).toBe(`1 full · 1 edit · 1 view only · 1 custom · 1 no access · ${PERMISSION_MODULES.filter((module) => !module.whenUnset).length - 4} not limited`);
     const everything = (level: string) => ({ modules: Object.fromEntries(PERMISSION_MODULES.map((module) => [module.key, level])) });
     expect(summarizeRoleAccess(everything("full"))).toBe("Full access to everything");
     expect(summarizeRoleAccess(everything("none"))).toBe("No access to any module");
+    // Portals is shut until a role names it, so a role that is Full on all the others doesn't have everything.
+    const { portals: _portals, ...others } = everything("full").modules as Record<string, string>;
+    expect(summarizeRoleAccess({ modules: others })).toBe(`${PERMISSION_MODULES.length - 1} full`);
+    expect(describeRoleModules({ modules: others }).closed).toEqual(["Portals"]);
   });
 
   it("marks the role that makes its people admins", () => {

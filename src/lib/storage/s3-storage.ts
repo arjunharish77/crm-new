@@ -2,6 +2,7 @@ import { createReadStream } from "fs";
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  GetObjectTaggingCommand,
   HeadBucketCommand,
   HeadObjectCommand,
   PutObjectCommand,
@@ -122,6 +123,18 @@ export async function getS3Object(storageKey: string): Promise<Buffer<ArrayBuffe
   } catch (error) {
     // Callers treat a missing private file like a missing local file.
     if (isMissing(error)) throw Object.assign(new Error("PRIVATE_FILE_NOT_FOUND"), { code: "ENOENT" });
+    throw error;
+  }
+}
+
+/** The tags on an object (the malware scanner writes its result there). Null when the object doesn't exist. */
+export async function getS3ObjectTags(storageKey: string): Promise<Record<string, string> | null> {
+  const config = s3StorageConfig();
+  try {
+    const result = await clientFor(config).send(new GetObjectTaggingCommand({ Bucket: config.bucket, Key: s3ObjectKey(config, storageKey) }));
+    return Object.fromEntries((result.TagSet ?? []).map((tag) => [tag.Key ?? "", tag.Value ?? ""]));
+  } catch (error) {
+    if (isMissing(error)) return null;
     throw error;
   }
 }

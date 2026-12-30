@@ -11,7 +11,7 @@ import { recordAccessLevel } from "@/lib/server/record-scope";
 import { assertTaskLinksAllowed } from "@/lib/server/task-links";
 import { createTaskForTenant, getTaskForTenant, updateTaskForTenant } from "@/lib/server/tasks";
 import { assertLeadAction, assertOpportunityRecordsAction, assertTypedAction } from "@/lib/server/template-access";
-import { compact, personId, plainId, recordId } from "@/mcp/inputs";
+import { compact, customFieldsInput, personId, plainId, recordId } from "@/mcp/inputs";
 import { recordLink } from "@/mcp/links";
 import { withOpenLinks, withOpenTaskLinks } from "@/lib/server/mcp/open-links";
 import { leadShape, opportunityShape, taskShape } from "@/mcp/shapes";
@@ -28,8 +28,7 @@ const emptied = (max: number, what: string) => z.string().trim().max(max).nullab
 const when = z.string().regex(/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/)
   .describe("A date and time such as 2026-12-27T15:00. Without a time zone it is the workspace's own time; without a time, 09:00.");
 const day = z.iso.date().describe("A date such as 2026-12-27");
-const customFields = z.record(z.string().max(120), z.union([z.string().max(10_000), z.number(), z.boolean(), z.null(), z.array(z.string().max(500)).max(100)]))
-  .refine((value) => Object.keys(value).length <= 50).optional().describe("Custom fields by their key from describe_fields. null empties one.");
+const customFields = customFieldsInput;
 const priority = z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]);
 
 const given = (input: Record<string, unknown>, leaveOut: readonly string[]) => Object.fromEntries(Object.entries(input).filter(([key, value]) => value !== undefined && !leaveOut.includes(key)));

@@ -429,6 +429,14 @@ const RECORD_FIELDS: Record<MetricQueryDefinition["root"], Array<MetricFieldRef 
     { object: "activityCreator", field: "name", label: "Logged by" },
     { object: "activity", field: "createdAt", label: "Logged" },
   ],
+  application: [
+    { object: "application", field: "applicationNumber", label: "Application" },
+    { object: "application", field: "applicantName", label: "Applicant" },
+    { object: "application", field: "programName", label: "Programme" },
+    { object: "application", field: "stageName", label: "Stage" },
+    { object: "applicationOwner", field: "name", label: "Owner" },
+    { object: "application", field: "createdAt", label: "Created" },
+  ],
 };
 export const METRIC_RECORDS_LIMIT = 200;
 

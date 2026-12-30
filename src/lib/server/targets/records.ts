@@ -1,9 +1,7 @@
 import { query } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
-import { canUseApplications } from "@/lib/application-access";
 import { formatReportValue } from "@/lib/report-format";
 import { hideContactsInText, isFieldHidden, HIDDEN_NAME } from "@/lib/server/record-privacy";
-import { applyTaskScopeClause } from "@/lib/server/record-scope";
 import { contactLeadNames, openRecordIds } from "@/lib/server/open-links";
 import { NO_REPORT_FILTERS, scopedRecordsSql, type ReportRecordKind } from "@/lib/server/report-scope";
 import { getTenantTimeZone } from "@/lib/server/date-format";
@@ -21,13 +19,14 @@ export type TargetRecord = { type: string; id: string; name: string; detail: str
 export type TargetRecords = { records: TargetRecord[]; total: number; value: number; unit: TargetUnit; notShown: number; cut: boolean };
 const LISTED = 200;
 
-const KINDS: Record<string, ReportRecordKind> = { LEAD: "lead", OPPORTUNITY: "opportunity", ACTIVITY: "activity", TASK: "task", CASE: "case" };
+const KINDS: Record<string, ReportRecordKind> = { LEAD: "lead", OPPORTUNITY: "opportunity", ACTIVITY: "activity", TASK: "task", CASE: "case", APPLICATION: "application" };
 const COLUMNS: Record<ReportRecordKind, string> = {
   lead: `id::text as id, name, status as detail`,
   opportunity: `id::text as id, title as name, "opportunityTypeId" as type_id, (select l.name from "Lead" l where l.id = "Opportunity"."leadId" and l."tenantId" = "Opportunity"."tenantId") as detail, "leadId" as lead_id`,
   activity: `id::text as id, coalesce((select t.name from "ActivityType" t where t.id = "Activity"."typeId"), 'Activity') as name, "leadId" as lead_id, "opportunityId" as opportunity_id`,
   task: `id::text as id, title as name, "leadId" as lead_id, "opportunityId" as opportunity_id`,
   case: `id::text as id, '#' || "caseNumber" || ' ' || subject as name`,
+  application: `a.id, a."applicationNumber" as name, (select p.name from "Program" p where p.id = a."programId" and p."tenantId" = a."tenantId") as detail`,
 };
 
 /** The ones this person can open, by "TYPE:id". */
@@ -44,11 +43,11 @@ async function openRecords(user: Viewer, rows: CountedRow[]): Promise<Map<string
     const list = await query<any>(`select * from (${scoped.sql}) r where r.id = any($${scoped.values.length + 1}::text[])`, [...scoped.values, ids]);
     for (const row of list) {
       const titleHidden = kind === "opportunity" && isFieldHidden(user as any, "opportunities", "title", row.type_id);
-      const href = kind === "lead" ? `/dashboard/leads/${row.id}` : kind === "opportunity" ? `/dashboard/opportunities/${row.id}` : kind === "case" ? `/dashboard/cases/${row.id}` : kind === "task" ? `/dashboard/tasks?taskId=${row.id}` : null;
+      const href = kind === "lead" ? `/dashboard/leads/${row.id}` : kind === "opportunity" ? `/dashboard/opportunities/${row.id}` : kind === "case" ? `/dashboard/cases/${row.id}` : kind === "task" ? `/dashboard/tasks?taskId=${row.id}` : kind === "application" ? `/dashboard/applications/${row.id}` : null;
       found.set(`${type}:${row.id}`, {
         type, id: row.id, href,
         name: kind === "lead" ? leadName(row.name) : titleHidden ? HIDDEN_NAME : hideContactsInText(user as any, row.name ?? "No title"),
-        detail: kind === "opportunity" && row.lead_id ? leadName(row.detail) : null,
+        detail: kind === "opportunity" && row.lead_id ? leadName(row.detail) : kind === "application" ? row.detail ?? null : null,
         hidesAmount: kind === "opportunity" && isFieldHidden(user as any, "opportunities", "amount", row.type_id),
       });
     }
@@ -69,15 +68,6 @@ async function openRecords(user: Viewer, rows: CountedRow[]): Promise<Map<string
         detail: type === "CALL" ? (String(row.detail ?? "").toUpperCase() === "INBOUND" ? "Incoming call" : "Outgoing call") : row.detail ?? null,
       });
     }
-  }
-
-  const applications = idsOf("APPLICATION");
-  if (applications.length && (user.isTenantAdmin || user.isPlatformAdmin || canUseApplications({ tenantId: user.tenantId, role: user.role } as any, "read"))) {
-    const values: unknown[] = [user.tenantId, applications];
-    const clauses = ['a."tenantId" = $1', "a.id = any($2::text[])"];
-    if (!user.isTenantAdmin && !user.isPlatformAdmin) applyTaskScopeClause(clauses, values, user as any, 1, "a");
-    const list = await query<any>(`select a.id, a."applicationNumber" as number, p.name as program from "Application" a left join "Program" p on p.id = a."programId" and p."tenantId" = a."tenantId" where ${clauses.join(" and ")}`, values);
-    for (const row of list) found.set(`APPLICATION:${row.id}`, { type: "APPLICATION", id: row.id, name: row.number, detail: row.program ?? null, href: `/dashboard/applications/${row.id}` });
   }
   return found;
 }

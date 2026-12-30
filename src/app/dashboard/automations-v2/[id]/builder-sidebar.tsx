@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { ExecutionLogViewer } from "@/components/automation/execution-log-viewer";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { MultiValueDropdown } from "./builder-shared";
+import { TriggerChoices, TriggerSettings } from "./trigger-settings";
 import type { AutomationBuilder } from "./use-automation-builder";
 
 // The builder's side panel (Designer, History and Steps tabs), moved here from page.tsx unchanged.
@@ -73,13 +74,12 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                                 <SelectValue />
                                             </SelectTrigger>
                                             <SelectContent>
-                                                {getAvailableTriggerTypes(triggerType).map((trigger) => (
-                                                    <SelectItem key={trigger.value} value={trigger.value}>{trigger.label}</SelectItem>
-                                                ))}
+                                                <TriggerChoices triggers={getAvailableTriggerTypes(triggerType)} />
                                             </SelectContent>
                                         </Select>
                                         {TRIGGERS_NOTHING_STARTS.has(triggerType) ? <p className="text-xs text-destructive">Nothing in the CRM starts this yet. Choose another trigger.</p> : null}
                                     </div>
+                                    <TriggerSettings s={s} />
                                     {isOpportunityScopedTrigger && (
                                         <div className="space-y-1.5">
                                             <Label>Opportunity type</Label>
@@ -125,8 +125,8 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                             )}
                                         </div>
                                     )}
-                                    {/* An application's automations always use them. */}
-                                    {currentValuesOffered && triggerScope !== "application" && (
+                                    {/* An application's and a portal's automations always use them. */}
+                                    {currentValuesOffered && triggerScope !== "application" && triggerScope !== "portal" && (
                                         <div className="space-y-1.5 rounded-lg border p-3">
                                             <div className="flex items-center justify-between gap-3">
                                                 <Label htmlFor="automation-current-values">Use up-to-date details</Label>

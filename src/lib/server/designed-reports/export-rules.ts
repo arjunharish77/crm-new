@@ -5,8 +5,8 @@ import { fieldCatalog, type FieldCatalog } from "@/lib/server/designed-reports/f
 // one module; a column of the report may say that field in another way (the lead's name on a task, the
 // likely value of an opportunity), so what a column gives away is read from the field list itself.
 
-const MODULE_OF = { leads: "LEADS", opportunities: "OPPORTUNITIES", activities: "ACTIVITIES" } as Record<string, string>;
-const EXPORT_MODULE: Record<DesignRecords, string> = { lead: "LEADS", opportunity: "OPPORTUNITIES", activity: "ACTIVITIES", task: "TASKS", case: "CASES" };
+const MODULE_OF = { leads: "LEADS", opportunities: "OPPORTUNITIES", activities: "ACTIVITIES", applications: "APPLICATIONS" } as Record<string, string>;
+const EXPORT_MODULE: Record<DesignRecords, string> = { lead: "LEADS", opportunity: "OPPORTUNITIES", activity: "ACTIVITIES", task: "TASKS", case: "CASES", application: "APPLICATIONS" };
 // A task field that says another one: what is due next on a lead, or whether a task is open or late.
 const OF_TASKS: Record<string, string[]> = { nextTaskAt: ["dueAt"], openTaskCount: ["status"], isOpen: ["status"], isOverdue: ["status", "dueAt"] };
 const LINK_KEY: Record<string, string> = { lead: "leadId", opportunity: "opportunityId" };

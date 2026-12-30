@@ -27,6 +27,9 @@ import { CHANNELS, FieldInput, FieldTextarea, isDesignedTemplate, type Communica
 import { RevealedSecretValue, useHideSecretOnLeave } from "./revealed-secret";
 import { PlainTemplateList } from "./template-approval-card";
 import { ProviderConfigFields } from "./provider-config-fields";
+import { SmsConnectorFields, smsProviderProblem } from "./sms-provider-fields";
+import { SmsTemplateFields } from "./sms-template-fields";
+import { isSmsConnector, SMS_CONNECTORS, SMS_PROVIDERS } from "@/lib/sms/providers";
 import { differs, UnsavedGuard } from "../components/unsaved-guard";
 
 // The providers a workspace connects itself to send email (its own mail server), WhatsApp campaigns and
@@ -39,7 +42,10 @@ import { differs, UnsavedGuard } from "../components/unsaved-guard";
 // UI audit 2026-12-16. IN-01 (21 Dec 2026): structured provider fields (provider-config-fields.tsx), JSON
 // under Advanced. IN-04 provider types and outbox statuses in words (StatusBadge). IN-13 inline error and
 // skeleton.
-const PROVIDER_TYPE_LABEL: Record<string, string> = { SMTP: "Mail server (SMTP)", GENERIC_HTTP: "Provider's web API" };
+const PROVIDER_TYPE_LABEL: Record<string, string> = {
+    SMTP: "Mail server (SMTP)", GENERIC_HTTP: "Provider's web API",
+    ...Object.fromEntries(SMS_CONNECTORS.map((type) => [type, SMS_PROVIDERS[type].label])),
+};
 const channelLabel = (channel: string) => CHANNELS.find((item) => item.value === channel)?.label ?? channel;
 const OUTBOX_TONE: Record<string, "success" | "danger" | "info" | "neutral"> = { SENT: "success", DELIVERED: "success", FAILED: "danger", QUEUED: "info", SENDING: "info", PROCESSING: "info" };
 
@@ -49,16 +55,26 @@ function newProvider(channel: CommunicationChannel): CommunicationProvider {
     return {
         name: channel === 'EMAIL' ? 'Primary Email' : channel === 'WHATSAPP' ? 'Primary WhatsApp' : 'Primary SMS',
         channel,
-        providerType: channel === 'EMAIL' ? 'SMTP' : 'GENERIC_HTTP',
+        providerType: channel === 'EMAIL' ? 'SMTP' : channel === 'SMS' ? 'MSG91' : 'GENERIC_HTTP',
         isActive: true,
         defaultFromName: '',
         defaultFromAddress: '',
         publicConfig: channel === 'EMAIL'
             ? { host: '', port: 587, secure: false }
-            : { endpointUrl: '', method: 'POST', headers: {}, bodyTemplate: { to: '{{recipient}}', message: '{{body}}' } },
-        secretConfig: channel === 'EMAIL' ? { username: '', password: '' } : { token: '' },
+            : channel === 'SMS' ? {} : newWebApiConfig(),
+        secretConfig: channel === 'EMAIL' ? { username: '', password: '' } : channel === 'SMS' ? {} : { token: '' },
         rateLimitPerMinute: channel === 'EMAIL' ? 60 : 30,
     };
+}
+
+function newWebApiConfig() {
+    return { endpointUrl: '', method: 'POST', headers: {}, bodyTemplate: { to: '{{recipient}}', message: '{{body}}' } };
+}
+
+/** Another SMS company starts empty: its fields and keys are its own. Back to the saved one brings its fields back. */
+function changeSmsProvider(draft: CommunicationProvider, opened: CommunicationProvider | null, providerType: string): CommunicationProvider {
+    const same = opened?.id && opened.providerType === providerType;
+    return { ...draft, providerType, publicConfig: same ? opened.publicConfig : providerType === 'GENERIC_HTTP' ? newWebApiConfig() : {}, secretConfig: {} };
 }
 
 function newTemplate(channel: CommunicationChannel): CommunicationTemplate {
@@ -130,8 +146,14 @@ export function ChannelProviders({ channel, m, title = "Provider", description }
         }
     };
 
+    const connector = isSmsConnector(draft?.providerType) ? draft.providerType : null;
+    // Saved keys belong to the company they were saved for.
+    const keysSaved = !!draft?.id && draft.providerType === opened?.providerType;
+
     const save = async () => {
         if (!draft) return;
+        const problem = smsProviderProblem(draft, keysSaved);
+        if (problem) { toast.error(problem); return; }
         setSaving(true);
         try {
             const { webhookUrl: createdWebhookUrl, ...saved } = await apiFetch('/communications/providers', {
@@ -148,8 +170,8 @@ export function ChannelProviders({ channel, m, title = "Provider", description }
             ]);
             setDraft(null);
             toast.success('Provider saved');
-        } catch {
-            toast.error('The provider couldn\'t be saved');
+        } catch (error: any) {
+            toast.error(error?.body?.code === 'USER_MESSAGE' ? error.message : 'The provider couldn\'t be saved');
         } finally {
             setSaving(false);
         }
@@ -177,7 +199,7 @@ export function ChannelProviders({ channel, m, title = "Provider", description }
                         <TableBody>
                             {providers.flatMap((provider) => {
                                 const key = provider.id ?? `${provider.channel}-${provider.name}`;
-                                const from = [provider.defaultFromName, provider.defaultFromAddress].filter(Boolean).join(' · ');
+                                const from = [provider.defaultFromName, provider.defaultFromAddress || (channel === 'SMS' ? provider.publicConfig?.senderId : '')].filter(Boolean).join(' · ');
                                 return [
                                     <TableRow key={key}>
                                         <TableCell className="whitespace-normal break-words font-medium">{provider.name}</TableCell>
@@ -210,26 +232,33 @@ export function ChannelProviders({ channel, m, title = "Provider", description }
                         <div className="grid gap-3 sm:grid-cols-2">
                             <FieldInput label="Name" value={draft.name} onChange={(value) => setDraft({ ...draft, name: value })} />
                             <div className="space-y-1.5">
-                                <Label htmlFor="provider-type">How it connects</Label>
-                                <Select value={draft.providerType} onValueChange={(value) => setDraft({ ...draft, providerType: value })}>
+                                <Label htmlFor="provider-type">{channel === 'SMS' ? 'SMS provider' : 'How it connects'}</Label>
+                                <Select value={draft.providerType} onValueChange={(value) => setDraft(channel === 'SMS' ? changeSmsProvider(draft, opened, value) : { ...draft, providerType: value })}>
                                     <SelectTrigger id="provider-type" className="w-full"><SelectValue /></SelectTrigger>
                                     <SelectContent>
                                         {channel === 'EMAIL' && <SelectItem value="SMTP">{PROVIDER_TYPE_LABEL.SMTP}</SelectItem>}
-                                        <SelectItem value="GENERIC_HTTP">{PROVIDER_TYPE_LABEL.GENERIC_HTTP}</SelectItem>
+                                        {channel === 'SMS' && SMS_CONNECTORS.map((type) => <SelectItem key={type} value={type}>{PROVIDER_TYPE_LABEL[type]}</SelectItem>)}
+                                        <SelectItem value="GENERIC_HTTP">{channel === 'SMS' ? 'Another provider (its web API)' : PROVIDER_TYPE_LABEL.GENERIC_HTTP}</SelectItem>
                                     </SelectContent>
                                 </Select>
                             </div>
-                            <FieldInput label="From name" value={draft.defaultFromName ?? ''} onChange={(value) => setDraft({ ...draft, defaultFromName: value })} />
-                            <FieldInput label={channel === 'EMAIL' ? 'From email' : 'Sender or number'} value={draft.defaultFromAddress ?? ''} onChange={(value) => setDraft({ ...draft, defaultFromAddress: value })} />
-                            <FieldInput label="Most messages per minute" type="number" className="w-44" value={String(draft.rateLimitPerMinute ?? '')} onChange={(value) => setDraft({ ...draft, rateLimitPerMinute: Number(value || 0) })} />
-                            <div className="flex min-w-0 items-center gap-2 sm:pt-6">
+                            {channel === 'SMS' ? (connector ? null : <>
+                                <FieldInput label="Sender ID or number" value={String(draft.publicConfig?.senderId ?? '')} onChange={(value) => setDraft({ ...draft, publicConfig: { ...draft.publicConfig, senderId: value } })} hint="Fills {{sender}} in the request." />
+                                <FieldInput label="DLT entity ID (optional)" value={String(draft.publicConfig?.dltEntityId ?? '')} onChange={(value) => setDraft({ ...draft, publicConfig: { ...draft.publicConfig, dltEntityId: value.trim() } })} hint="For SMS to India. Put {{dltEntityId}} and {{dltTemplateId}} in the request under Advanced." />
+                            </>) : <>
+                                <FieldInput label="From name" value={draft.defaultFromName ?? ''} onChange={(value) => setDraft({ ...draft, defaultFromName: value })} />
+                                <FieldInput label={channel === 'EMAIL' ? 'From email' : 'Sender or number'} value={draft.defaultFromAddress ?? ''} onChange={(value) => setDraft({ ...draft, defaultFromAddress: value })} />
+                                <FieldInput label="Most messages per minute" type="number" className="w-44" value={String(draft.rateLimitPerMinute ?? '')} onChange={(value) => setDraft({ ...draft, rateLimitPerMinute: Number(value || 0) })} />
+                            </>}
+                            <div className={channel === 'SMS' ? "flex min-w-0 items-center gap-2" : "flex min-w-0 items-center gap-2 sm:pt-6"}>
                                 <Switch id="provider-enabled" checked={draft.isActive} onCheckedChange={(checked) => setDraft({ ...draft, isActive: checked })} />
                                 <Label htmlFor="provider-enabled">Turned on</Label>
                             </div>
                         </div>
-                        {channel !== 'EMAIL' && <PhoneFormatSelect value={String(draft.publicConfig?.phoneFormat ?? 'E164')} onChange={phoneFormat => setDraft({ ...draft, publicConfig: { ...draft.publicConfig, phoneFormat } })} />}
-                        {channel !== 'EMAIL' && <PhoneTokenHelp context="messaging" />}
-                        <ProviderConfigFields
+                        {connector ? <SmsConnectorFields type={connector} provider={draft} keysSaved={keysSaved} onChange={setDraft} /> : null}
+                        {channel !== 'EMAIL' && !connector && <PhoneFormatSelect value={String(draft.publicConfig?.phoneFormat ?? 'E164')} onChange={phoneFormat => setDraft({ ...draft, publicConfig: { ...draft.publicConfig, phoneFormat } })} />}
+                        {channel !== 'EMAIL' && !connector && <PhoneTokenHelp context="messaging" />}
+                        {connector ? null : <ProviderConfigFields
                             provider={draft}
                             onChange={setDraft}
                             advanced={
@@ -241,7 +270,7 @@ export function ChannelProviders({ channel, m, title = "Provider", description }
                                     </div>
                                 </div>
                             }
-                        />
+                        />}
                     </div>
                 ) : null}
             </StandardDialog>
@@ -293,8 +322,8 @@ export function ChannelTemplates({ channel, m, title = "Plain-text templates", d
             ]);
             setDraft(null);
             toast.success('Template saved');
-        } catch {
-            toast.error('The template couldn\'t be saved');
+        } catch (error: any) {
+            toast.error(error?.body?.code === 'USER_MESSAGE' ? error.message : 'The template couldn\'t be saved');
         } finally {
             setSaving(false);
         }
@@ -338,6 +367,7 @@ export function ChannelTemplates({ channel, m, title = "Plain-text templates", d
                         {channel === 'EMAIL' && <FieldInput label="Subject" value={draft.subject ?? ''} onChange={(value) => setDraft({ ...draft, subject: value })} />}
                         <FieldTextarea label="Message" rows={7} value={draft.body} onChange={(value) => setDraft({ ...draft, body: value })} />
                         <PhoneTokenHelp context="messageTemplate" onInsert={(token) => setDraft({ ...draft, body: `${draft.body ?? ''}${token}` })} />
+                        {channel === 'SMS' && <SmsTemplateFields template={draft} providers={m.providers} onChange={setDraft} />}
                         {(draft.tokens ?? []).length ? <div className="flex flex-wrap gap-1">{(draft.tokens ?? []).map((token) => <Badge key={token} variant="outline">{token}</Badge>)}</div> : null}
                     </div>
                 ) : null}
@@ -371,6 +401,8 @@ export function ProviderDeliveryWebhook({ provider, shown: shownWebhook, onShown
     const [busy, setBusy] = useState(false);
     const block = useRef<HTMLDivElement>(null);
     const shown = shownWebhook && shownWebhook.providerId === provider.id ? shownWebhook : null;
+    // Where this address goes, for an SMS company known by name.
+    const where = isSmsConnector(provider.providerType) ? SMS_PROVIDERS[provider.providerType].reports : null;
     const hide = useCallback(() => onShown((current) => (current && current.providerId === provider.id ? null : current)), [provider.id, onShown]);
     useHideSecretOnLeave(!!shown, hide, block);
     const copy = (value: string) => navigator.clipboard.writeText(value).then(() => toast.success("Webhook URL copied"), () => toast.error("Couldn't copy"));
@@ -406,18 +438,19 @@ export function ProviderDeliveryWebhook({ provider, shown: shownWebhook, onShown
         <div ref={block} className="min-w-0 space-y-2 px-2 py-1.5 text-xs text-muted-foreground">
             {shown ? (
                 <>
-                    <span className="block">Delivery webhook: paste it into your provider so delivery, read and reply updates reach the right messages.</span>
+                    <span className="block">{where ? `Delivery webhook: ${where}` : "Delivery webhook: paste it into your provider so delivery, read and reply updates reach the right messages."}</span>
                     <RevealedSecretValue id={`provider-webhook-${provider.id}`} label="Delivery webhook URL" shown={shown} onCopy={copy} onHide={hide}
                         onceNote="Copy this URL now and paste it into your provider's dashboard. You won't see it again here; later an admin can Reveal it, and each reveal is recorded in the audit log." />
                 </>
             ) : (
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="shrink-0" title="Paste it into your provider so delivery, read and reply updates reach the right messages.">Delivery webhook</span>
+                    <span className="shrink-0" title={where ?? "Paste it into your provider so delivery, read and reply updates reach the right messages."}>Delivery webhook</span>
                     <code className="min-w-0 flex-1 truncate" title={provider.webhookUrlMasked ?? undefined}>{provider.webhookUrlMasked}</code>
                     <Button type="button" size="xs" variant="ghost" disabled={busy} aria-busy={busy || undefined} onClick={reveal}>
                         <Eye className="size-3.5" aria-hidden />Reveal
                     </Button>
                     <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={replace}>New URL</Button>
+                    {where ? <span className="basis-full">{where}</span> : null}
                 </div>
             )}
         </div>

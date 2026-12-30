@@ -28,9 +28,10 @@ import { automationWebhookRequest, callAutomationWebhook } from "@/lib/server/au
 import { getTenantPhoneCountry, tenantPhoneColumns } from "@/lib/server/phone";
 import { execute, query, queryOne, jsonbParam, queryAsSystem, queryOneAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
 import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
+import { logEvent } from "@/lib/server/logger";
 import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
 import { bestEffort } from "@/lib/db/transaction-safety";
-import { conditionTimeZone, getTenantTimeZone, isBeforeOrAfter, isOnDay, isValidTimeZone, isWallClockText, normalizeTenantTimeZone, parseInWorkspaceZone } from "@/lib/server/date-format";
+import { conditionTimeZone, formatTenantDate, formatTenantDateTime, getTenantTimeZone, isBeforeOrAfter, isOnDay, isValidTimeZone, isWallClockText, normalizeTenantTimeZone, parseInWorkspaceZone } from "@/lib/server/date-format";
 import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/entitlements";
 import { checkRateLimit, checkRateLimitWithAlert } from "@/lib/server/rate-limit";
 import { resolveLeadStatusForWrite } from "@/lib/repositories/lead-statuses-postgres";
@@ -38,7 +39,11 @@ import { assertWorkflowLeadStatusesKnown } from "@/lib/server/automation-status-
 import { loadCustomFieldValues, saveCustomFieldValues, type CustomFieldObject } from "@/lib/repositories/custom-field-values-postgres";
 import { writeAuditRow } from "@/lib/server/audit-write";
 import { normalizePhoneConditionValues } from "@/lib/phone-filters";
-import { automationOwnerId, currentValuesOf, messageRecordOf, usesCurrentValues, withCurrentValues } from "@/lib/server/automation-current-values";
+import { isPortalTrigger, PORTAL_FIELDS, portalEventFits } from "@/lib/automation-portal-triggers";
+import { fieldPermissionMap } from "@/lib/field-permission-map";
+import { endOfLink } from "@/lib/portals/news";
+import { formatMoney } from "@/lib/portals/payments";
+import { automationOwnerId, currentValuesOf, isPortalRecord, messageRecordOf, usesCurrentValues, withCurrentValues } from "@/lib/server/automation-current-values";
 import { refreshLeadRuleScore } from "@/lib/server/lead-rule-score";
 import { cleanSource, type ChangeSource } from "@/lib/change-source";
 import { automationChangeSource } from "@/lib/server/change-source-lookup";
@@ -172,6 +177,8 @@ function valueAtPath(record: Record<string, unknown>, field: string): unknown {
       // fields: its own field of the same name (an application's "stageName") doesn't stand in for it.
       return now.own === parts[0] ? valueAtPath(record, rest) : valueAtParts(record, parts);
     }
+    // A portal's event is about the lead: without an application, the lead's own fields don't stand in for it.
+    if (isPortalRecord(record) && (parts[0] === "application" || parts[0] === "portal")) return valueAtParts(record, parts);
     const scoped = parts[0].toUpperCase();
     if (!record[parts[0]] && ["LEAD", "OPPORTUNITY", "ACTIVITY", "TASK", "COMMUNICATION", "APPLICATION"].includes(scoped)) {
       return valueAtPath(record, parts.slice(1).join("."));
@@ -418,6 +425,12 @@ function triggerMatches(trigger: Record<string, unknown>, eventType: string, rec
     if (trigger.appId && String(record.appId ?? "") !== String(trigger.appId)) return false;
     if (trigger.eventName && String(record.eventName ?? "") !== String(trigger.eventName)) return false;
   }
+  // "Application changed", kept to some fields: at least one of them has to be among what changed.
+  if (eventType === "APPLICATION_UPDATED" && Array.isArray(trigger.changedFields) && trigger.changedFields.length) {
+    const changed = new Set(Array.isArray(record.changedFields) ? record.changedFields.map(String) : []);
+    if (!trigger.changedFields.some((field) => changed.has(String(field)))) return false;
+  }
+  if (isPortalTrigger(eventType) && !portalEventFits(trigger, record.portal)) return false;
   const conditions = Array.isArray(trigger.conditions) ? trigger.conditions : [];
   return conditions.every((condition) => automationConditionMatches(record, condition as Record<string, unknown>, timeZone));
 }
@@ -454,6 +467,20 @@ async function updateTable(table: AutomationWritableTable, tenantId: string | nu
 const CUSTOM_FIELD_OBJECT: Record<AutomationRecordTable, CustomFieldObject> = { Lead: "LEAD", Opportunity: "OPPORTUNITY", Activity: "ACTIVITY" };
 const RECORD_TYPE_COLUMN: Record<AutomationRecordTable, string | null> = { Lead: null, Opportunity: '"opportunityTypeId"', Activity: '"typeId"' };
 
+/** A portal fee that has to be paid before this stage; when nothing holds it, the fees that begin there are made. */
+async function stageHeld(user: TenantUser, opportunityId: string, stageId: string, client?: Queryable): Promise<string | null> {
+  const { tenantId } = user;
+  if (!tenantId) return null;
+  const check = async (tx: Queryable) => {
+    const now = await queryOne<{ stageId: string }>(`select "stageId" from "Opportunity" where id = $1 and "tenantId" = $2`, [opportunityId, tenantId], tx);
+    if (!now || now.stageId === stageId) return null;
+    const { portalStageMove } = await import("@/lib/server/portals/payments/stage-move");
+    return portalStageMove(tx, tenantId, { opportunityId }, stageId);
+  };
+  const held = client ? await check(client) : await withTransaction({ id: "", tenantId } as never, check);
+  return held && held.replace(/\.$/, "").replace(/^./, (letter) => letter.toLowerCase());
+}
+
 // An update step's field changes: allow-listed standard fields go into the record's row, anything
 // else must be a custom field of that record (CustomFieldValue, validated by type), and the change
 // is audited -- all on the run's own transaction client.
@@ -487,6 +514,11 @@ async function applyAutomationFieldUpdates(
     );
     if (!row) return; // the record is gone (deleted or merged): nothing to update
     typeId = row.typeId;
+  }
+  if (table === "Opportunity" && standard.stageId) {
+    // Held by a fee: the step's other fields are still written.
+    const held = await stageHeld(user, targetId, String(standard.stageId), client);
+    if (held) { delete standard.stageId; logEvent("info", "AUTOMATION_STAGE_HELD", { tenantId: user.tenantId, automationId, opportunityId: targetId, why: held }); }
   }
   const saved = await auditedRecordUpdate({ user, automationId, client }, table, targetId, standard, customKeys.length ? { values: custom, typeId } : null);
   const notWritable = customKeys.find((key) => !saved.includes(key));
@@ -644,15 +676,37 @@ export type SendStepMessage = {
  * the step has nothing to send (no recipient, no text). Also used to rebuild a delayed fallback from the
  * automation version when it fires (automation-engagement.ts), so no message text is stored for it.
  */
-// {{application.…}} in the messages of an automation that an application started.
-function applicationTokens(record: Record<string, unknown>) {
+// {{application.…}} in the messages of an automation that an application started, or something about one on a portal.
+function applicationTokens(record: Record<string, unknown>, timeZone: string) {
   const of = (key: string) => String(record[key] ?? "");
+  const own = record.customFields && typeof record.customFields === "object" ? record.customFields as Record<string, unknown> : {};
   return {
+    ...Object.fromEntries(Object.entries(own).map(([key, value]) => [`application.customFields.${key}`, fieldText(value, timeZone)])),
     "application.number": of("applicationNumber"), "application.stage": of("stageName"), "application.program": of("programName"),
     "application.university": of("universityName"), "application.course": of("courseName"), "application.intake": of("intakeName"),
     "application.document": of("documentName"), "application.rejectionReason": of("rejectionReason"),
   };
 }
+
+/** A field's value as a person reads it in a message. */
+function fieldText(value: unknown, timeZone: string): string {
+  if (value === null || value === undefined) return "";
+  if (Array.isArray(value)) return value.map((item) => fieldText(item, timeZone)).filter(Boolean).join(", ");
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(value)) return new Date(value).getTime() % 86_400_000 === 0 ? formatTenantDate(value, "UTC") : formatTenantDateTime(value, timeZone);
+  return typeof value === "object" ? "" : String(value);
+}
+// {{portal.…}}: what happened on the portal. An empty one is left out of the text.
+function portalTokens(portal: Record<string, unknown>) {
+  const currency = String(portal.currency ?? "INR");
+  return Object.fromEntries<string>(PORTAL_FIELDS.filter((field) => field.token).map(({ key, type }) => {
+    const value = portal[key.slice("portal.".length)];
+    return [key, value === null || value === undefined ? "" : type === "NUMBER" ? formatMoney(Math.round(Number(value) * 100), currency) : type === "DATE" ? formatTenantDate(value, "UTC") : String(value)];
+  }));
+}
+
+/** The same for the blanks of a WhatsApp template, whose button takes only the end of a link. */
+const portalWords = (portal: Record<string, unknown>) => ({ ...portalTokens(portal), "portal.linkEnd": endOfLink(String(portal.link ?? "")) });
 
 export async function buildSendStepMessage(user: TenantUser, entityType: string, record: Record<string, unknown>, nodeData: Record<string, unknown>, client?: Queryable): Promise<SendStepMessage | null> {
   const type = String(nodeData.type ?? "send_email");
@@ -685,13 +739,14 @@ export async function buildSendStepMessage(user: TenantUser, entityType: string,
   const mergeTokens: Record<string, unknown> = {
     ...(user.tenantId ? await recordPhoneTokens(user.tenantId, { lead, opportunity, ownerId }, { client }) : {}),
     "lead.name": lead?.name ?? "", "lead.email": lead?.email ?? "", "lead.company": lead?.company ?? "", "owner.name": ownerName,
-    ...(entityType === "APPLICATION" ? applicationTokens(record) : {}),
+    ...(entityType === "APPLICATION" || isPortalRecord(record) ? applicationTokens((entityType === "APPLICATION" ? record : record.application ?? {}) as Record<string, unknown>, await getTenantTimeZone(user.tenantId, client)) : {}),
+    ...(isPortalRecord(record) ? portalTokens(record.portal as Record<string, unknown>) : {}),
   };
-  // Tokens outside the known set stay as typed rather than vanishing.
+  // Tokens outside the known set stay as typed rather than vanishing. An application's field without a value is empty.
   const mergeText = (text: string, escape: "html" | "header" | "none") => {
     const tokens = { ...mergeTokens };
     for (const match of text.matchAll(/\{\{\s*([A-Za-z0-9_.-]+)\s*(?:\|[^{}]*)?\}\}/g)) {
-      if (!Object.prototype.hasOwnProperty.call(tokens, match[1])) tokens[match[1]] = match[0];
+      if (!Object.prototype.hasOwnProperty.call(tokens, match[1])) tokens[match[1]] = match[1].startsWith("application.customFields.") && Object.hasOwn(mergeTokens, "application.number") ? "" : match[0];
     }
     return renderTokens(text, tokens, { escape });
   };
@@ -783,6 +838,10 @@ async function executeAutomationAction(
   run?: AutomationRunRef & { nodeId?: string },
 ): Promise<unknown> {
   const type = String(nodeData.type ?? "");
+  // The application the run is about: its own record, or the one of the form on the portal.
+  const applicationId = entityType === "APPLICATION" ? entityId : isPortalRecord(record) ? String(record.applicationId ?? "") : "";
+  const noApplication = isPortalRecord(record) ? "the record has no application" : "this step only works on an application";
+  const keepApplication = (now: Record<string, unknown> | null) => { if (entityType === "APPLICATION") Object.assign(record, now); else record.application = now; };
   // A node without a type is a plain step (older workflows have them): nothing to do.
   if (!type || ["trigger", "branch", "delay", "wait", "wait_until_activity", "split_test", WAIT_FOR_ENGAGEMENT_NODE].includes(type)) return;
 
@@ -864,6 +923,21 @@ async function executeAutomationAction(
     return;
   }
 
+  if (type === "update_application" || (type === "clear_field" && String(nodeData.field ?? "").startsWith("application."))) {
+    if (!applicationId || !user.tenantId) return didNothing(noApplication);
+    const updates = applicationStepUpdates(nodeData);
+    const keys = Object.keys(updates);
+    if (!keys.length) return didNothing("no field is chosen in the step");
+    const { applicationForAutomation, saveApplicationFieldsForAutomation } = await import("@/lib/repositories/applications-postgres");
+    const actor = await resolveAutomationActor(user, automationId, client);
+    const saved = await saveApplicationFieldsForAutomation({ id: actor.id, tenantId: user.tenantId, changeSource: user.changeSource }, applicationId, updates, client as Queryable);
+    if ("refused" in saved) return didNothing(saved.refused);
+    // A field of another programme isn't a mistake in the step: one automation covers every programme.
+    if (saved.unknown.length === keys.length) return didNothing("its program doesn't have this field");
+    keepApplication(await applicationForAutomation(user.tenantId, applicationId, client));
+    return saved.changed.length ? undefined : "Already had these values";
+  }
+
   if (type === "clear_field") {
     const field = String(nodeData.field ?? "");
     if (!field) return didNothing("no field is chosen in the step");
@@ -924,21 +998,24 @@ async function executeAutomationAction(
     const targetId = entityType === "OPPORTUNITY" ? entityId : String(record.opportunityId ?? "");
     if (!stageId) return didNothing("no stage is chosen in the step");
     if (!targetId) return didNothing(NO_OPPORTUNITY);
+    const held = await stageHeld(user, targetId, stageId, client);
+    if (held) return didNothing(held);
     await auditedRecordUpdate({ user, automationId, client }, "Opportunity", targetId, { stageId });
     return;
   }
 
   if (type === "change_application_stage") {
     const stageName = String(nodeData.stageName ?? "").trim();
-    if (entityType !== "APPLICATION" || !user.tenantId) return didNothing("this step only works on an application");
+    if (!applicationId || !user.tenantId) return didNothing(noApplication);
     if (!stageName) return didNothing("no stage is chosen in the step");
     const { applicationForAutomation, moveApplicationForAutomation } = await import("@/lib/repositories/applications-postgres");
     const actor = await resolveAutomationActor(user, automationId, client);
-    const moved = await moveApplicationForAutomation({ id: actor.id, tenantId: user.tenantId, changeSource: user.changeSource }, entityId, stageName, client as Queryable);
+    const moved = await moveApplicationForAutomation({ id: actor.id, tenantId: user.tenantId, changeSource: user.changeSource }, applicationId, stageName, client as Queryable);
     if ("refused" in moved) return didNothing(moved.refused);
     // Later steps of this run see the new stage.
-    Object.assign(record, await applicationForAutomation(user.tenantId, entityId, client));
-    return `Moved to ${String(record.stageName)}`;
+    const now = await applicationForAutomation(user.tenantId, applicationId, client);
+    keepApplication(now);
+    return `Moved to ${String(now?.stageName ?? stageName)}`;
   }
 
   if (type === "share_opportunity" || type === "stop_share_opportunity") {
@@ -1281,7 +1358,7 @@ async function executeAutomationAction(
     const leadId = entityType === "LEAD" ? entityId : String(record.leadId ?? "") || null;
     const idempotencyKey = routedSendIdempotencyKey({ tenantId, automationId, nodeId: String(run?.nodeId ?? nodeData.id ?? type), idempotencyBase: run?.idempotencyBase ?? randomUUID(), entityType, entityId });
     // On an opportunity, the template's opportunity blanks read that opportunity (W13).
-    const send = (tx: Queryable) => sendTemplateStep(tx, { tenantId, leadId, opportunityId: entityType === "OPPORTUNITY" ? entityId : null, data: nodeData, idempotencyKey });
+    const send = (tx: Queryable) => sendTemplateStep(tx, { tenantId, leadId, opportunityId: entityType === "OPPORTUNITY" ? entityId : isPortalRecord(record) && record.opportunityId ? String(record.opportunityId) : null, portal: isPortalRecord(record) ? portalWords(record.portal as Record<string, unknown>) : null, data: nodeData, idempotencyKey });
     const result = client ? await send(client) : await withTransaction(user, send);
     if ("until" in result) return { [STEP_DEFERRAL]: true, until: result.until.toISOString(), reason: "QUIET_HOURS" } satisfies StepDeferral;
     return result.sent ? `Template queued: ${result.template}` : `Not sent: ${result.reason}`;
@@ -1635,7 +1712,7 @@ export async function executeAutomationWorkflow(
   user = { ...user, changeSource: (await automationChangeSource(user.tenantId, automation, options.client)) ?? user.changeSource ?? null };
   const run: AutomationRunRef = options.run ?? { executionId: null, idempotencyBase: randomUUID() };
   // Started by another automation, the record may carry that one's values: this one's own setting decides.
-  record = user.tenantId && usesCurrentValues(entityType, automation.workflow)
+  record = user.tenantId && usesCurrentValues(entityType, automation.workflow, record)
     ? await withCurrentValues(user.tenantId, entityType, entityId, record, options.client)
     : { ...record };
   record = await attachLatestLeadActivity(user, entityType, entityId, record, options.client);
@@ -1864,7 +1941,7 @@ export const AUTOMATION_RETIRED_STEP_TYPES: ReadonlySet<string> = new Set(["incr
 export const AUTOMATION_NODE_TYPES: ReadonlySet<string> = new Set([
   "trigger", "condition", "if_else", "multi_if_else", "compare", "branch", "split_test", "wait", "delay", "wait_until_activity", WAIT_FOR_ENGAGEMENT_NODE, "stop",
   "update_lead", "update_opportunity", "update_activity", "update_field", "clear_field", "add_activity", "create_activity", "add_opportunity",
-  "distribute_lead", "distribute_opportunity", "assign_owner", "change_stage", "change_application_stage", "share_opportunity", "stop_share_opportunity",
+  "distribute_lead", "distribute_opportunity", "assign_owner", "change_stage", "change_application_stage", "update_application", "share_opportunity", "stop_share_opportunity",
   "calculate_commission", "award_points", "evaluate_badges", "tag_lead", "remove_tag", "add_to_list", "remove_from_list", "star_lead",
   "create_task", "apply_task_playbook", "update_task", "assign_task", "reschedule_task", "complete_task",
   "notify_user", "send_email", WHATSAPP_STEP, "webhook", "run_automation", "call_app_action", "call_with_voice_bot",
@@ -1898,6 +1975,36 @@ export function assertCanPublishAutomations(user: TenantUser) {
 // workflow goes live (create without asDraft, update of the workflow, publish); draft autosave
 // stays unchecked because a draft is work in progress. A literal owner id (not a {{token}}) in
 // an owner change must be an active, non-partner user of the workspace.
+/** The fields an "Update application" step sets, by key. "Clear a field" of an application is the same with an empty value. */
+function applicationStepUpdates(data: Record<string, unknown>): Record<string, unknown> {
+  const list = String(data.type) === "clear_field" ? [{ field: data.field, value: null }] : Array.isArray(data.updates) ? data.updates as Array<Record<string, unknown>> : data.field ? [{ field: data.field, value: data.value }] : [];
+  return Object.fromEntries(list.map((update) => [String(update.field ?? "").trim().replace(/^application\./, "").replace(/^customFields\./, ""), update.value ?? null] as const).filter(([key]) => key));
+}
+
+const setsApplicationFields = (data: Record<string, unknown>) => data.type === "update_application" || (data.type === "clear_field" && String(data.field ?? "").startsWith("application."));
+
+/** An application field that is hidden from the person putting the automation live, or read-only for them. */
+export class AutomationFieldClosedError extends Error {
+  constructor(readonly label: string) {
+    super(`AUTOMATION_FIELD_CLOSED:${label}`);
+    this.name = "AutomationFieldClosedError";
+  }
+}
+/**
+ * Whoever puts an automation live can't have it change an application's field that they may not change themselves
+ * (owner, 30 Dec 2026). A permission template counts for an admin who has it too; an admin without one may publish it.
+ */
+export async function assertApplicationFieldsOpen(user: TenantUser, workflow: unknown, client?: Queryable) {
+  const nodes = workflow && typeof workflow === "object" && Array.isArray((workflow as any).nodes) ? (workflow as any).nodes : [];
+  const keys = new Set<string>(nodes.flatMap((node: any) => (node?.data && setsApplicationFields(node.data) ? Object.keys(applicationStepUpdates(node.data)) : [])));
+  if (!keys.size) return;
+  const access = fieldPermissionMap(user as never, "applications"), closed = [...keys].find((key) => access[key] === "hidden" || access[key] === "readonly");
+  if (!closed) return;
+  const field = await queryOne<{ label: string | null }>(
+    `select fd.label from "FieldDefinition" fd join "ObjectDefinition" od on od.id = fd."objectId" and od."tenantId" = fd."tenantId" and od.name = 'application' where fd."tenantId" = $1 and fd.key = $2 and fd."deletedAt" is null limit 1`, [user.tenantId, closed], client);
+  throw new AutomationFieldClosedError(field?.label?.trim() || closed);
+}
+
 const UPDATE_STEP_TABLES: Record<string, AutomationRecordTable[]> = {
   update_lead: ["Lead"],
   update_opportunity: ["Opportunity"],
@@ -1910,6 +2017,7 @@ export async function assertWorkflowFieldsWritable(tenantId: string | null, work
   const nodes = workflow && typeof workflow === "object" && Array.isArray((workflow as any).nodes) ? (workflow as any).nodes : [];
   const checks: Array<{ tables: AutomationRecordTable[]; field: string }> = [];
   const literalOwners = new Map<string, AutomationRecordTable>();
+  const ofApplications = new Set<string>();
   const noteOwner = (value: unknown, table: AutomationRecordTable) => {
     if (typeof value === "string" && value.trim() && !value.includes("{{")) literalOwners.set(value.trim(), table);
   };
@@ -1924,6 +2032,8 @@ export async function assertWorkflowFieldsWritable(tenantId: string | null, work
         checks.push({ tables: UPDATE_STEP_TABLES[type], field });
         if (field === "ownerId") noteOwner(update.value, UPDATE_STEP_TABLES[type][0]);
       }
+    } else if (setsApplicationFields(data)) {
+      Object.keys(applicationStepUpdates(data)).forEach((key) => ofApplications.add(key));
     } else if (type === "clear_field" && data.field) {
       const raw = String(data.field);
       const table: AutomationRecordTable = raw.startsWith("opportunity.") ? "Opportunity" : raw.startsWith("activity.") ? "Activity" : "Lead";
@@ -1933,7 +2043,8 @@ export async function assertWorkflowFieldsWritable(tenantId: string | null, work
     }
   }
   const needsCustom = checks.filter((check) => !check.tables.some((table) => isStepWritableStandardField(table, check.field)));
-  if (needsCustom.length) {
+  if (needsCustom.length || ofApplications.size) {
+    const applicationKeys = new Set<string>();
     const customKeys = new Map<AutomationRecordTable, Set<string>>([["Lead", new Set()], ["Opportunity", new Set()], ["Activity", new Set()]]);
     if (tenantId) {
       const rows = await query<{ object: string; key: string }>(
@@ -1945,11 +2056,13 @@ export async function assertWorkflowFieldsWritable(tenantId: string | null, work
         client,
       );
       const tableFor: Record<string, AutomationRecordTable> = { lead: "Lead", opportunity: "Opportunity", activity: "Activity" };
+      for (const row of rows ?? []) if (row.object === "application") applicationKeys.add(row.key);
       for (const row of rows ?? []) if (tableFor[row.object]) customKeys.get(tableFor[row.object])!.add(row.key);
     }
     for (const check of needsCustom) {
       if (!check.tables.some((table) => customKeys.get(table)!.has(check.field))) throw new AutomationFieldNotWritableError(check.tables[0], check.field);
     }
+    for (const key of ofApplications) if (!applicationKeys.has(key)) throw new AutomationFieldNotWritableError("Application", key);
   }
   if (literalOwners.size && tenantId) {
     const ids = [...literalOwners.keys()];
@@ -2058,11 +2171,11 @@ export async function assertWebhookStepsValid(workflow: unknown) {
 // purpose is the step's category. Checked when a workflow goes live (like the webhook check; drafts stay
 // unchecked) and again at run time. Going live binds the version: markTemplateVersionUsed (WP-3B) makes it
 // undeletable, like a campaign version that names it.
-export async function assertTemplateStepsValid(tenantId: string | null, workflow: unknown, client: Queryable | undefined) {
+export async function assertTemplateStepsValid(tenantId: string | null, workflow: unknown, client: Queryable | undefined, trigger?: unknown) {
   const nodes = workflow && typeof workflow === "object" && Array.isArray((workflow as any).nodes) ? (workflow as any).nodes : [];
   if (client && nodes.some((node: any) => node?.data?.type === WHATSAPP_STEP)) {
     const { assertWhatsAppStepsValid } = await import("@/lib/server/whatsapp/automation");
-    await assertWhatsAppStepsValid(tenantId, workflow, client);
+    await assertWhatsAppStepsValid(tenantId, workflow, client, (trigger as { type?: unknown } | null | undefined)?.type);
   }
   const bound = new Set<string>();
   for (const node of nodes) {
@@ -2101,9 +2214,10 @@ export async function createAutomationForTenant(user: TenantUser, payload: Recor
     if (!asDraft) {
       assertTriggerStarts(definition.trigger);
       await assertWorkflowFieldsWritable(user.tenantId, definition.workflow, client);
+      await assertApplicationFieldsOpen(user, definition.workflow, client);
       await assertWorkflowLeadStatusesKnown(user.tenantId, definition.trigger, definition.workflow, client);
       await assertWebhookStepsValid(definition.workflow);
-      await assertTemplateStepsValid(user.tenantId, definition.workflow, client);
+      await assertTemplateStepsValid(user.tenantId, definition.workflow, client, definition.trigger);
     }
     const row = await queryOne<any>(
       `insert into "AutomationV2" (id, "tenantId", name, description, trigger, steps, workflow, "isActive", "createdAt", "updatedAt", draft, "draftUpdatedAt", "draftUpdatedBy", "publishedVersion", "publishedAt", "createdBy")
@@ -2200,9 +2314,10 @@ export async function publishAutomationForTenant(user: TenantUser, id: string, n
     if (!Array.isArray((definition.workflow as any).nodes)) throw new Error("AUTOMATION_WORKFLOW_INVALID");
     assertWorkflowStepsSupported(definition.workflow);
     await assertWorkflowFieldsWritable(user.tenantId, definition.workflow, client);
+    await assertApplicationFieldsOpen(user, definition.workflow, client);
     await assertWorkflowLeadStatusesKnown(user.tenantId, definition.trigger, definition.workflow, client);
     await assertWebhookStepsValid(definition.workflow);
-    await assertTemplateStepsValid(user.tenantId, definition.workflow, client);
+    await assertTemplateStepsValid(user.tenantId, definition.workflow, client, definition.trigger);
     const version = Number(existing.publishedVersion ?? 0) + 1;
     // Publishing is the only way to this mark. The same trigger keeps the time it was first published with.
     const before = existing.trigger?.[PUBLISHED_FOR_OPPORTUNITY];
@@ -2268,7 +2383,11 @@ export async function updateAutomationForTenant(user: TenantUser, id: string, pa
     if ((switchesOn || changesWhatRuns) && !options.publishChecked) assertCanPublishAutomations(user);
     if (payload.isActive === true && Number(existing.publishedVersion ?? 0) === 0) throw new Error("AUTOMATION_NOT_PUBLISHED");
     // Renaming and switching off stay possible for one that was saved with such a trigger.
-    if (switchesOn || changesWhatRuns) assertTriggerStarts(newTrigger ?? existing.trigger);
+    if (switchesOn || changesWhatRuns) {
+      assertTriggerStarts(newTrigger ?? existing.trigger);
+      // Also when only the switch or the trigger is sent, without the steps.
+      await assertApplicationFieldsOpen(user, payload.workflow ?? existing.workflow, client);
+    }
     if (payload.workflow !== undefined) {
       assertWorkflowStepsSupported(payload.workflow);
       await assertWorkflowFieldsWritable(user.tenantId, payload.workflow, client);
@@ -2276,7 +2395,7 @@ export async function updateAutomationForTenant(user: TenantUser, id: string, pa
       // automation that still names a retired status stays possible.
       if (changesWhatRuns || switchesOn) await assertWorkflowLeadStatusesKnown(user.tenantId, payload.trigger ?? existing.trigger, payload.workflow, client);
       await assertWebhookStepsValid(payload.workflow);
-      if (changesWhatRuns || switchesOn) await assertTemplateStepsValid(user.tenantId, payload.workflow, client);
+      if (changesWhatRuns || switchesOn) await assertTemplateStepsValid(user.tenantId, payload.workflow, client, payload.trigger ?? existing.trigger);
     }
     const patch = {
       name: payload.name,
@@ -2407,7 +2526,10 @@ export async function testAutomationForTenant(user: TenantUser, automationId: st
   if (automation.deletedAt) throw new Error("AUTOMATION_ARCHIVED");
   // A test run tries what's in the builder: the draft if there is one (decision 29).
   const tested = automation.draft ? { ...automation, ...definitionOf(automation.draft) } : automation;
-  const record = await loadAutomationTestRecord(user, input.entityType, input.entityId);
+  let record = await loadAutomationTestRecord(user, input.entityType, input.entityId);
+  // What a portal trigger brings along: from this lead's latest form there.
+  const testedType = (tested.trigger as { type?: unknown } | null)?.type;
+  if (isPortalTrigger(testedType) && user.tenantId && input.entityType.toUpperCase() === "LEAD") record = { ...record, ...(await (await import("@/lib/server/portals/automation-events")).portalTestRecord(user.tenantId, input.entityId, testedType)) };
   const log = await executeAutomationWorkflow(user, tested, input.entityType, input.entityId, record, "TEST");
   const now = new Date().toISOString();
   await execute(

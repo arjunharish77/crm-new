@@ -20,6 +20,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { moveRadio } from "@/components/common/page-tabs";
 import { cn } from "@/lib/utils";
+import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { useConfirmDelete } from "@/components/common/used-by-note";
 import { humanizeEnum } from "@/lib/display/status";
 import { TEMPLATE_BASE_FIELDS, TEMPLATE_FIELD_RULES_HELP } from "@/lib/template-fields";
@@ -58,6 +59,9 @@ const ACTIONS: { key: ActionKey; label: string }[] = [
     { key: "export", label: "Export" },
 ];
 
+// Applications are never deleted by a person, and only admins import them.
+const actionsOf = (scope: string) => (scope === "application" ? ACTIONS.filter((action) => action.key !== "delete" && action.key !== "import") : ACTIONS);
+
 // The built-in fields, shared with the access check (lib/template-fields.ts).
 const BASE_FIELDS: Record<string, FieldDef[]> = TEMPLATE_BASE_FIELDS;
 
@@ -87,6 +91,7 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
     const [activityTypes, setActivityTypes] = useState<any[]>([]);
     // Custom fields can be hidden or made read-only per scope, like the built-in ones.
     const [customFields, setCustomFields] = useState<any[]>([]);
+    const applicationsOn = useModuleEnabled("PRODUCT_CATALOG");
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [dialogOpen, setDialogOpen] = useState(false);
@@ -128,7 +133,7 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
 
     const scopes = useMemo(() => {
         const customFor = (objectType: string, typeId?: string): FieldDef[] => customFields
-            .filter((field) => field.objectType === objectType && (!field.entityTypeId || field.entityTypeId === typeId))
+            .filter((field) => field.objectType === objectType && (!field.entityTypeId || field.entityTypeId === typeId || objectType === "APPLICATION"))
             .map((field) => ({ key: field.key, label: field.label, type: `Custom (${String(field.fieldType ?? field.type ?? "text").toLowerCase()})` }));
         return [
             { key: "lead", label: "Lead", subtitle: "Lead fields", fields: [...BASE_FIELDS.lead, ...customFor("LEAD")] },
@@ -144,8 +149,10 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
                 subtitle: "Activity type",
                 fields: [...BASE_FIELDS.activity, ...customFor("ACTIVITY", type.id)],
             })),
+            // One entry for the applications of every program, with the fields of all of them.
+            ...(applicationsOn ? [{ key: "application", label: "Application", subtitle: "Every program", fields: [...BASE_FIELDS.application, ...customFor("APPLICATION")] }] : []),
         ];
-    }, [activityTypes, opportunityTypes, customFields]);
+    }, [activityTypes, opportunityTypes, customFields, applicationsOn]);
 
     const activeScope = scopes.find((scope) => scope.key === selectedScope) ?? scopes[0];
     const fieldQuery = fieldSearch.trim().toLowerCase();
@@ -335,7 +342,7 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
                                 <div role="group" aria-labelledby="pt-actions-heading" className="min-w-0 space-y-1.5">
                                     <p id="pt-actions-heading" className="text-sm font-medium">Actions allowed</p>
                                     <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-2">
-                                        {ACTIONS.map((action) => (
+                                        {actionsOf(activeScope.key).map((action) => (
                                             <label key={action.key} className="flex items-center gap-1.5 text-sm">
                                                 <Switch
                                                     size="sm"
@@ -370,7 +377,7 @@ export function PermissionTemplatesPanel({ embedded }: { embedded?: boolean }) {
                                 </div>
                                 <p id="pt-fields-help" className="text-xs text-muted-foreground">{TEMPLATE_FIELD_RULES_HELP}</p>
                                 {visibleFields.length === 0 ? (
-                                    <p className="py-2 text-sm text-muted-foreground">No fields match that search.</p>
+                                    <p className="py-2 text-sm text-muted-foreground">{fieldQuery ? "No fields match that search." : "There are no fields of your own for applications yet. Add them in Settings › Objects & fields."}</p>
                                 ) : (
                                     <div role="group" aria-labelledby="pt-fields-heading" aria-describedby="pt-fields-help" className="grid gap-x-6 md:grid-cols-2">
                                         {visibleFields.map((field) => {

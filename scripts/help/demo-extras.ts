@@ -23,6 +23,7 @@ import { createTaskPlaybookForTenant } from "../../src/lib/repositories/task-pla
 import { createSavedViewForTenant } from "../../src/lib/repositories/views-postgres";
 import { sql } from "../demo/db";
 import type { DemoPeople } from "../demo/people";
+import { addPortals } from "./demo-portals";
 import { addTickets } from "./demo-tickets";
 import { HELP_WORKSPACE, VOICE_BOT_NUMBER, WHATSAPP_NUMBER } from "./demo-names";
 
@@ -36,7 +37,7 @@ export async function addHelpExtras(people: DemoPeople) {
         ["voice bot", () => voiceBot(people)], ["AI apps", () => aiApps(people)], ["reports", () => reports(people)],
         ["work and records", () => workAndRecords(people)], ["points", () => pointsWaiting(people)],
         ["targets", () => addTargets(people)], ["adverts", adverts], ["blocked numbers", blockedNumbers],
-        ["internal tickets", () => addTickets(people)],
+        ["internal tickets", () => addTickets(people)], ["portals", () => addPortals(people)],
     ];
     for (const [name, run] of steps) {
         try { await run(); } catch (error) { throw new Error(`Extra "${name}" failed: ${error instanceof Error ? error.stack : error}`); }
@@ -47,7 +48,7 @@ const students = (limit: number, offset = 0) => sql<Student>(
     `select id, name, phone, "ownerId" from "Lead" where "tenantId" = $1 and "deletedAt" is null order by "createdAt" desc limit $2 offset $3`, [tenantId, limit, offset]);
 
 async function modules() {
-    for (const key of ["VOICE_BOT", "MCP", "COMMUNICATIONS_WHATSAPP", "INTERNAL_TICKETS"]) {
+    for (const key of ["VOICE_BOT", "MCP", "COMMUNICATIONS_WHATSAPP", "INTERNAL_TICKETS", "PORTALS"]) {
         await sql(`delete from "TenantModuleEntitlement" where "tenantId" = $1 and "moduleKey" = $2`, [tenantId, key]);
         await sql(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status, "updatedAt") values ($1, $2, $3, 'ENABLED', now())`, [randomUUID(), tenantId, key]);
     }

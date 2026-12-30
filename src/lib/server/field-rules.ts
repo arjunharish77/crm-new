@@ -133,13 +133,13 @@ export async function syncFieldRuleSettings(
 ) {
   const field = await queryOne<FieldRow>(`select ${FIELD_COLUMNS} from "FieldDefinition" where "tenantId" = $1 and id = $2`, [tenantId, after.id], client);
   if (!field) return;
-  // Leads and opportunities only. An activity is not created in one transaction and most are
+  // Not for activities: an activity is not created in one transaction and most are
   // written by the CRM itself (calls, messages), so a refused value could leave half an activity.
   const wantsRules = !!input.rules && typeof input.rules === "object" && Object.values(input.rules as Record<string, unknown>).some((value) => value !== null && value !== undefined && value !== "");
   const wantsParent = !!input.dependsOn && typeof input.dependsOn === "object" && !!(input.dependsOn as { parentId?: unknown }).parentId;
   if (wantsRules || wantsParent) {
     const object = await queryOne<{ name: string }>(`select name from "ObjectDefinition" where "tenantId" = $1 and id = $2`, [tenantId, field.objectId], client);
-    if (object?.name !== "lead" && object?.name !== "opportunity") throw new FieldRuleSettingsError("Rules and dependent choices can be set for lead and opportunity fields only.");
+    if (!["lead", "opportunity", "application"].includes(object?.name ?? "")) throw new FieldRuleSettingsError("Rules and dependent choices can be set for lead, opportunity and application fields only.");
   }
   const options = optionNames(field.options);
   const dropdown = isDropdownType(field.type);

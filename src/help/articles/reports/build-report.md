@@ -28,6 +28,8 @@ After the first **Save draft**, the CRM saves your changes to the draft while yo
 
 A report on opportunities can also show the student: add **Lead's name**, **Phone** and **Email** from the opportunity's own columns. Everybody who may open the opportunity sees them, unless the field is hidden from them.
 
+For a report on students' applications, choose **Applications** under **Records**. Your own fields of applications are there too. You need access to applications. A report on leads or opportunities can't have columns of applications.
+
 To list results of [targets](rewards/targets), choose **Results of targets** under **Records**. They can't be combined with other records.
 
 ## Change, copy or remove it

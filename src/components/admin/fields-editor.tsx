@@ -32,13 +32,13 @@ import { fieldValuesLine, type FieldUsage } from "@/lib/custom-field-usage";
 import { carryOptionRenames, cleanFieldRules, cleanOptionParents, fieldRuleKind, isDropdownType, renameInOptionParents, type FieldDependency, type FieldRules } from "@/lib/field-rules";
 
 // The one custom-field editor (UI/UX plan §11.7): Settings › Objects & fields for fields on every
-// lead, opportunity or activity, and the opportunity-type and activity-type pages for fields on
-// one type. Both are rows in FieldDefinition (a type's fields carry its id), so both use
+// lead, opportunity, activity or application, and the opportunity-type, activity-type and program pages
+// for fields on one type. Both are rows in FieldDefinition (a type's fields carry its id), so both use
 // /api/custom-fields. It replaced three editors with different payloads and contradicting
 // delete warnings; what is stored is unchanged.
 
-export type ObjectType = "LEAD" | "OPPORTUNITY" | "ACTIVITY";
-export type FieldScope = { entityType: "OPPORTUNITY_TYPE" | "ACTIVITY_TYPE"; typeId: string; typeName: string };
+export type ObjectType = "LEAD" | "OPPORTUNITY" | "ACTIVITY" | "APPLICATION";
+export type FieldScope = { entityType: "OPPORTUNITY_TYPE" | "ACTIVITY_TYPE" | "PROGRAM"; typeId: string; typeName: string };
 
 type Field = {
     id: string;
@@ -79,7 +79,8 @@ function keyFromLabel(label: string) {
     return label.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
 }
 
-const NOUN: Record<ObjectType, string> = { LEAD: "lead", OPPORTUNITY: "opportunity", ACTIVITY: "activity" };
+const NOUN: Record<ObjectType, string> = { LEAD: "lead", OPPORTUNITY: "opportunity", ACTIVITY: "activity", APPLICATION: "application" };
+const TYPES_AT: Partial<Record<ObjectType, string>> = { OPPORTUNITY: "/opportunity-types", ACTIVITY: "/activity-types", APPLICATION: "/catalog/programs" };
 
 export function FieldsEditor({ objectType, scope }: { objectType: ObjectType; scope?: FieldScope }) {
     const confirm = useConfirm();
@@ -110,8 +111,9 @@ export function FieldsEditor({ objectType, scope }: { objectType: ObjectType; sc
 
     // Names for "Only for <type>" on the workspace list.
     useEffect(() => {
-        if (scope || objectType === "LEAD") return;
-        apiFetch<any[]>(objectType === "OPPORTUNITY" ? "/opportunity-types" : "/activity-types")
+        const from = TYPES_AT[objectType];
+        if (scope || !from) return;
+        apiFetch<any[]>(from)
             .then((rows) => setTypeNames(Object.fromEntries((Array.isArray(rows) ? rows : []).map((row) => [row.id, row.name]))))
             .catch(() => setTypeNames({}));
     }, [objectType, scope]);
@@ -171,7 +173,7 @@ export function FieldsEditor({ objectType, scope }: { objectType: ObjectType; sc
                                     <TableHead className="w-8 pr-0"><span className="sr-only">Order</span></TableHead>
                                     <TableHead>Field</TableHead>
                                     <TableHead>Type</TableHead>
-                                    <TableHead>Key</TableHead>
+                                    <TableHead className="max-sm:hidden">Key</TableHead>
                                     <TableHead><span className="sr-only">Actions</span></TableHead>
                                 </TableRow>
                             </TableHeader>
@@ -181,7 +183,7 @@ export function FieldsEditor({ objectType, scope }: { objectType: ObjectType; sc
                                         <FieldRow
                                             key={field.id}
                                             field={field}
-                                            appliesTo={field.entityTypeId && !scope ? `Only for ${typeNames[field.entityTypeId] ?? "one type"}` : null}
+                                            appliesTo={field.entityTypeId && !scope ? `Only for ${typeNames[field.entityTypeId] ?? (objectType === "APPLICATION" ? "one program" : "one type")}` : null}
                                             onEdit={() => setEditing(field)}
                                             onDelete={() => remove(field)}
                                         />
@@ -217,17 +219,17 @@ function FieldRow({ field, appliesTo, onEdit, onDelete }: { field: Field; applie
                     <GripVertical className="size-4" aria-hidden />
                 </button>
             </TableCell>
-            <TableCell className="w-full max-w-0">
-                <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="min-w-0 truncate font-medium">{field.label}</span>
+            <TableCell className="w-full whitespace-normal sm:max-w-0">
+                <div className="flex min-w-0 items-center gap-x-1.5 gap-y-0.5 max-sm:flex-wrap">
+                    <span className="min-w-0 font-medium sm:truncate">{field.label}</span>
                     {field.required ? <Badge tone="neutral">Required</Badge> : null}
                     {field.rules ? <Badge tone="neutral">Rules</Badge> : null}
                     {field.dependsOn ? <Badge tone="neutral">Depends on {field.dependsOn.parentLabel}</Badge> : null}
                     {appliesTo ? <Badge tone="info">{appliesTo}</Badge> : null}
                 </div>
             </TableCell>
-            <TableCell className="text-muted-foreground">{typeLabel(field)}{field.options?.length ? ` · ${field.options.length} options` : ""}</TableCell>
-            <TableCell className="text-muted-foreground"><code className="font-mono text-xs">{field.key}</code></TableCell>
+            <TableCell className="text-muted-foreground max-sm:whitespace-normal">{typeLabel(field)}{field.options?.length ? ` · ${field.options.length} options` : ""}</TableCell>
+            <TableCell className="text-muted-foreground max-sm:hidden"><code className="font-mono text-xs">{field.key}</code></TableCell>
             <TableCell className="py-0.5">
                 <div className="flex items-center justify-end gap-0.5">
                     <IconButton label={`Edit ${field.label}`} onClick={onEdit}><Pencil className="size-4" /></IconButton>
@@ -277,7 +279,7 @@ function FieldDialog({ field, objectType, scope, existingKeys, allFields, onClos
     const [options, setOptions] = useState((field?.options ?? []).join("\n"));
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [saving, setSaving] = useState(false);
-    // Rules and dependent choices are for lead and opportunity fields.
+    // Rules and dependent choices are for the fields of leads, opportunities and applications.
     const extras = objectType !== "ACTIVITY";
     const [tab, setTab] = useState("field");
     const [rules, setRules] = useState<RulesDraft>(() => rulesDraftOf(field?.rules));

@@ -11,6 +11,8 @@ Each workspace can show its own logo and compact icon in the workspace menu/mobi
 - **Platform side:** migration **0198** (`TenantBranding`, one row per tenant, unique public key and hostname, composite tenant/file FKs, RLS); Caddy custom-host listener with `on_demand_tls` `ask` endpoint `/api/internal/tenant-domains/allow?domain=<host>` (public `/api/internal/*` stays 404); flag `TENANT_CUSTOM_DOMAINS_ENABLED`; `APP_URL` stays the canonical `https://app.unnatify.com`. Every protected request re-checks the saved host mapping; cookies are host-scoped (no shared-domain SSO); proof cache 500 entries, 60 s positive / 5 s negative TTL; HTTPS probe through the pinned SSRF guard, no redirects, 20 s, 2 KB.
 - System emails, reset/invitation links, APIs, SCIM, provider callbacks and signed links keep canonical URLs; no integration URL is rewritten by branding.
 
+- **Portals have their own addresses** ([portals](portals.md), 30 Dec 2026, local), several per workspace and apart from the one for the CRM itself. Same proof by DNS; the check for certificates answers for both.
+
 ## Owner decisions
 
 - Audit decision 8 (3 Dec 2026): **full white-label** — per workspace subdomain or custom domain, branded login, logo and colours, system emails from the customer's own verified domain, no Unnatify mention; base domain, TLS and cross-domain session details to decide when it starts.

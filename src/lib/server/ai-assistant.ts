@@ -987,7 +987,7 @@ export async function executeAiDraftSend(
 const aiReportField = z.object({ object: z.string(), field: z.string(), label: z.string().optional() }).strict();
 const aiReportOrder = z.object({ object: z.string(), field: z.string(), direction: z.enum(["asc", "desc"]).optional() }).strict();
 const aiReportSchema = z.object({
-  root: z.enum(["lead", "opportunity", "activity", "target"]),
+  root: z.enum(["lead", "opportunity", "activity", "application", "target"]),
   fields: z.array(aiReportField).min(1),
   filters: z.array(z.object({
     object: z.string(), field: z.string(),

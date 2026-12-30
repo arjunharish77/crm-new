@@ -75,6 +75,10 @@ const TEXT: Record<string, string> = {
   // Postal address
   POSTAL_ADDRESS_REQUIRED: "Postal address",
   POSTAL_ADDRESS_FIELD_PENDING: "The postal address setting isn't available yet",
+  // SMS providers (src/lib/server/sms/index.ts; the reason follows)
+  SMS_REFUSED: "The SMS provider refused it",
+  SMS_TEMPORARY: "The SMS provider had a problem",
+  SMS_NOT_SET_UP: "The SMS provider isn't set up",
   // Credits
   CREDIT_ACCOUNT_MISSING: "Email credits",
   PRICE_NOT_CONFIGURED: "An email price",

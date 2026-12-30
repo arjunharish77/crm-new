@@ -13,6 +13,7 @@ import { createAgent } from "../src/lib/server/mcp/agents";
 import { updateMcpWorkspaceSettings } from "../src/lib/server/mcp/settings";
 import { getActingUserById } from "../src/lib/server/acting-user";
 import { createSavedViewForTenant } from "../src/lib/server/crm";
+import { createPortal } from "../src/lib/server/portals/store";
 import { MCP_TOOLS } from "../src/mcp/registry";
 import { as, connect, localPool, mcpFixtures, tool, type Person } from "./lib/mcp-smoke";
 
@@ -22,7 +23,7 @@ const EMAIL = "gita.leaks@smoke.invalid";
 const HIDDEN = "ZORBHIDDEN", COLLEAGUE = "ZORBCOLLEAGUE", ELSEWHERE = "ZORBELSEWHERE", SECRET = "ZORBPROVIDER";
 const NEVER = [HIDDEN, COLLEAGUE, ELSEWHERE, SECRET, "22233344", "822233344", "gita.leaks", "stack", "select ", "constraint", "postgres"];
 
-type Target = { lead: string; deal: string; activity: string; task: string; call: string; message: string; chat: string; view: string; user: string; team: string; case: string; application: string };
+type Target = { lead: string; deal: string; activity: string; task: string; call: string; message: string; chat: string; view: string; user: string; team: string; case: string; application: string; portal: string };
 type Lists = { opportunityType: string; stage: string; activityType: string; outcome: string; program: string; applicationStage: string; nextApplicationStage: string; caseType: string; casePriority: string; caseQueue: string; openCaseStatus: string; closedCaseStatus: string };
 
 /** What each tool is asked, for one set of records. Several lines: several ways in. */
@@ -109,6 +110,7 @@ const ARGS: Record<string, (t: Target, l: Lists) => Array<Record<string, unknown
   list_application_stages: (_, l) => [{}, { programId: l.program }],
   create_application: (t, l) => [{ leadId: t.lead, programId: l.program, stageId: l.applicationStage }],
   move_application_stage: (t, l) => [{ applicationId: t.application, stageId: l.nextApplicationStage, reason: "Leaks" }],
+  update_application_fields: (t) => [{ applicationId: t.application, customFields: { score: 7 } }],
   list_cases: (t) => [{ state: "ANY" }, { state: "ANY", owner: t.user }, { state: "ANY", leadId: t.lead }, { state: "ANY", opportunityId: t.deal }, { late: true }, { search: "Leaks" }],
   get_case: (t) => [{ caseId: t.case }],
   list_case_choices: () => [{}],
@@ -135,11 +137,30 @@ const ARGS: Record<string, (t: Target, l: Lists) => Array<Record<string, unknown
   save_journey_draft: (t) => [{ name: "Leaks", audienceView: t.view, steps: [{ step: "add_tag", tag: "Leaks" }] }],
   leave_brief: () => [{ text: "Two tasks are overdue. Start with those today." }],
   why_owner: (t) => [{ recordType: "lead", recordId: t.lead }, { recordType: "opportunity", recordId: t.deal }],
+  list_portals: () => [{}],
+  get_portal: (t) => [{ portalId: t.portal }],
+  get_portal_content: (t) => ["LOOK", "SITE", "MENUS", "CSS"].map((what) => ({ portalId: t.portal, what })),
+  check_portal: (t) => [{ portalId: t.portal }],
+  get_portal_kit: () => ["overview", "advice", "edits", "layout", "content", "crm", "signed_in", "site", "style", "theme", "forms", "links", "icons", "choices"].map((part) => ({ part })),
+  list_portal_files: (t) => [{ portalId: t.portal }],
+  list_portal_versions: (t) => [{ portalId: t.portal }],
+  get_portal_results: (t) => [{ portalId: t.portal }],
+  compare_portal_versions: (t) => [{ portalId: t.portal, from: 1 }],
+  create_portal: () => [{ name: "Leaks portal", kind: "education" }],
+  edit_portal: (t) => [{ portalId: t.portal, revision: 1, edits: [{ do: "site", description: "Leaks" }] }],
+  change_portal_texts: (t) => [{ portalId: t.portal, closed: "Leaks" }],
+  add_portal_picture: (t) => [{ portalId: t.portal, url: "https://127.0.0.1/leaks.png" }],
+  change_portal_file: (t) => [{ portalId: t.portal, fileId: randomUUID(), alt: "Leaks" }],
+  make_portal_upload_link: (t) => [{ portalId: t.portal }],
+  make_portal_preview_link: (t) => [{ portalId: t.portal }],
+  publish_portal: (t) => [{ portalId: t.portal }, { portalId: t.portal, to: "LIVE" }],
+  restore_portal_version: (t) => [{ portalId: t.portal, version: 1, revision: 1 }],
 };
 // These name one record: someone else's must be refused in the very words used for one that doesn't exist.
 const BY_RECORD = ["fetch", "get_lead", "get_opportunity", "get_task", "list_notes", "list_messages", "get_message", "read_chat", "get_timeline", "list_calls", "get_call", "open_view_tab", "update_view", "update_lead", "create_opportunity", "update_opportunity",
   "move_opportunity_stage", "log_activity", "add_note", "create_task", "update_task", "complete_task", "log_call_outcome", "update_records", "send_email", "list_whatsapp_templates", "send_whatsapp_message", "start_call", "why_access", "why_owner",
-  "get_application", "create_application", "move_application_stage", "get_case", "create_case", "update_case", "add_case_comment", "reply_to_case", "assign_case", "close_case"];
+  "get_application", "create_application", "move_application_stage", "update_application_fields", "get_case", "create_case", "update_case", "add_case_comment", "reply_to_case", "assign_case", "close_case",
+  "get_portal", "get_portal_content", "check_portal", "list_portal_files", "list_portal_versions", "get_portal_results", "compare_portal_versions", "edit_portal", "change_portal_texts", "add_portal_picture", "change_portal_file", "make_portal_upload_link", "make_portal_preview_link", "publish_portal", "restore_portal_version"];
 
 async function main() {
   const pool = localPool();
@@ -151,11 +172,11 @@ async function main() {
   try {
     check(MCP_TOOLS.every((entry) => ARGS[entry.name]) && Object.keys(ARGS).length === MCP_TOOLS.length, `every tool has a line here: ${MCP_TOOLS.filter((entry) => !ARGS[entry.name]).map((entry) => entry.name)}`);
     const [tenantId, other] = [await make.workspace("MCP smoke leaks"), await make.workspace("MCP smoke leaks other")];
-    for (const tenant of [tenantId, other]) for (const key of ["TELEPHONY", "COMMUNICATIONS_WHATSAPP", "PRODUCT_CATALOG", "REPORTS", "OPPORTUNITIES", "COMMUNICATIONS_EMAIL"]) {
+    for (const tenant of [tenantId, other]) for (const key of ["TELEPHONY", "COMMUNICATIONS_WHATSAPP", "PRODUCT_CATALOG", "REPORTS", "OPPORTUNITIES", "COMMUNICATIONS_EMAIL", "PORTALS"]) {
       await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status) select $1, $2, key, 'ENABLED' from "PlatformModule" where key = $3 on conflict ("tenantId", "moduleKey") do update set status = excluded.status`, [randomUUID(), tenant, key]);
     }
     const [admin, stranger] = [await make.admin(tenantId), await make.admin(other)];
-    const rep = await make.person(tenantId, "rep", { recordAccess: "OWN", modules: { applications: { read: true, create: true, update: true } } });
+    const rep = await make.person(tenantId, "rep", { recordAccess: "OWN", modules: { applications: { read: true, create: true, update: true }, portals: "full" } });
     await q(`update "User" set name = $2 where id = $1`, [stranger.id, `${ELSEWHERE} admin`]);
     const template = randomUUID();
     await q(`insert into "PermissionTemplate" (id, "tenantId", name, permissions, "updatedAt") values ($1, $2, 'Leaks', $3, now())`, [template, tenantId, JSON.stringify({ fieldPermissions: { lead: { budget: "hidden" } } })]);
@@ -215,7 +236,16 @@ async function main() {
       await q(`insert into "CaseComment" (id, "tenantId", "caseId", "authorId", body) values ($1, $2, $3, $4, $5)`, [randomUUID(), by.tenantId, service, by.id, said]);
       await q(`insert into "CaseAssignmentLog" (id, "tenantId", "caseId", "assignedToId", "assignedById", reason) values ($1, $2, $3, $4, $4, $5)`, [randomUUID(), by.tenantId, service, by.id, said]);
       await q(`insert into "CaseSurveyResponse" (id, "tenantId", "caseId", channel, "respondedAt", score, comment) values ($1, $2, $3, 'EMAIL', now(), 4, $4)`, [randomUUID(), by.tenantId, service, said]);
-      return { lead, deal, activity, task, call, message, chat, view: view.id, user: by.id, team, case: service, application };
+      // A portal belongs to the whole workspace, so a colleague has none of their own. Somebody applied on it: none of that may come back.
+      let portal: string = randomUUID();
+      if (by.id !== admin.id) {
+        portal = (await as(by, () => createPortal(user, { name: `Leaks portal ${word}`, packKey: "education" }))).id;
+        const account = randomUUID(), applied = `${COLLEAGUE} ${said}`;
+        await q(`insert into "PortalDomain" (id, "tenantId", "portalId", environment, hostname, token, status, "lastError") values ($1, $2, $3, 'STAGING', $4, $5, 'WAITING', $5)`, [randomUUID(), by.tenantId, portal, `${portal}.example.com`, SECRET]);
+        await q(`insert into "PortalAccount" (id, "tenantId", "portalId", name, email, phone) values ($1, $2, $3, $4, $5, $6)`, [account, by.tenantId, portal, applied, email, phone]);
+        await q(`insert into "PortalSubmission" (id, "tenantId", "portalId", "accountId", number, "packKey", "formId", form, title, answers) values ($1, $2, $3, $4, 1, 'education', 'form', '{}', $5, $6)`, [randomUUID(), by.tenantId, portal, account, applied, JSON.stringify({ about: applied })]);
+      }
+      return { lead, deal, activity, task, call, message, chat, view: view.id, user: by.id, team, case: service, application, portal };
     };
     const mine = await records(rep, "Gita", PHONE, EMAIL);
     const theirs = await records(admin, COLLEAGUE, "+919822200001", "colleague.leaks@smoke.invalid");
@@ -226,8 +256,8 @@ async function main() {
     // What must not move: every row of the colleague and of the other workspace.
     const picture = async () => {
       const parts: string[] = [];
-      for (const [table, key] of [["Lead", "lead"], ["Opportunity", "deal"], ["Activity", "activity"], ["Task", "task"], ["TelephonyCallLog", "call"], ["Case", "case"], ["Application", "application"]] as const) parts.push(...(await q(`select row_to_json(r)::text as line from "${table}" r where id = any($1) order by id`, [[theirs[key], outside[key]]])).rows.map((row: any) => row.line));
-      for (const table of ["Lead", "Opportunity", "Activity", "Task", "Note", "CallDisposition", "CommunicationOutbox", "McpActionRequest", "AuditLog", "Case", "CaseComment", "Application", "ApplicationStageHistory"]) parts.push(`${table} ${(await q(`select count(*)::int as n from "${table}" where "tenantId" = $1`, [other])).rows[0].n}`);
+      for (const [table, key] of [["Lead", "lead"], ["Opportunity", "deal"], ["Activity", "activity"], ["Task", "task"], ["TelephonyCallLog", "call"], ["Case", "case"], ["Application", "application"], ["Portal", "portal"]] as const) parts.push(...(await q(`select row_to_json(r)::text as line from "${table}" r where id = any($1) order by id`, [[theirs[key], outside[key]]])).rows.map((row: any) => row.line));
+      for (const table of ["Lead", "Opportunity", "Activity", "Task", "Note", "CallDisposition", "CommunicationOutbox", "McpActionRequest", "AuditLog", "Case", "CaseComment", "Application", "ApplicationStageHistory", "Portal", "PortalVersion", "PortalLink", "PortalLog", "PortalAsset", "PortalAccount", "PortalSubmission"]) parts.push(`${table} ${(await q(`select count(*)::int as n from "${table}" where "tenantId" = $1`, [other])).rows[0].n}`);
       for (const [table, column] of [["Note", "entityId"], ["Activity", "leadId"], ["Task", "leadId"], ["Opportunity", "leadId"], ["CallDisposition", "leadId"], ["Case", "relatedLeadId"], ["CaseComment", "caseId"], ["Application", "leadId"], ["ApplicationStageHistory", "applicationId"]]) parts.push(`${table} ${(await q(`select count(*)::int as n from "${table}" where "${column}" = any($1)`, [[...Object.values(theirs), ...Object.values(outside)]])).rows[0].n}`);
       return parts.join("\n");
     };
@@ -245,7 +275,7 @@ async function main() {
       }
     };
     const clearMinute = async () => {
-      const keys = await redis!.keys(`ratelimit:mcp:${tenantId}:*`);
+      const keys = [...await redis!.keys(`ratelimit:mcp:${tenantId}:*`), ...await redis!.keys("ratelimit:mcp-door:*")];
       if (keys.length) await redis!.del(...keys);
     };
 
@@ -254,7 +284,8 @@ async function main() {
       let answered = 0;
       const clean = (answer: { raw: string }, label: string) => {
         // The ids and words the caller typed themselves aren't a leak; an answer doesn't repeat them anyway.
-        const found = NEVER.filter((word) => answer.raw.toLowerCase().includes(word.toLowerCase()));
+        // Two words of portals aren't a leak: the setting "stackOn" of columns, and the question type "select" (SQL has a "from").
+        const said = (label.includes("portal") ? answer.raw.replace(/\bstackOn\b/g, "").replace(/\bselect (?!.{0,300}\bfrom\b)/gi, "") : answer.raw).toLowerCase(), found = NEVER.filter((word) => said.includes(word.toLowerCase()));
         check(!found.length, `${who}, ${label}: ${found} in ${answer.raw.slice(0, 700)}`);
       };
       // Others first: their answers must not depend on what the caller did to their own.
@@ -291,7 +322,7 @@ async function main() {
     throw error;
   } finally {
     const all = [make.tenants];
-    for (const table of ["CaseSurveyResponse", "CaseAssignmentLog", "CaseComment", "Case", "CaseQueue", "CaseSlaPolicy", "CaseType", "CasePriority", "CaseStatus", "ApplicationDocument", "ApplicationStageHistory", "Application", "ApplicationChecklist", "ApplicationStage", "ApplicationNumberCounter", "ApplicationNumberRule", "Program", "University", "ProductCatalog",
+    for (const table of ["Portal", "CaseSurveyResponse", "CaseAssignmentLog", "CaseComment", "Case", "CaseQueue", "CaseSlaPolicy", "CaseType", "CasePriority", "CaseStatus", "ApplicationDocument", "ApplicationStageHistory", "Application", "ApplicationChecklist", "ApplicationStage", "ApplicationNumberCounter", "ApplicationNumberRule", "Program", "University", "ProductCatalog",
       "MarketingAttributionTouch","CallDisposition", "TelephonyCallLog", "DispositionOutcome", "DispositionGroup", "WhatsAppMessage", "WhatsAppConversationRead", "WhatsAppConversation", "WhatsAppNumber", "WhatsAppConnection", "CommunicationDeliveryEvent", "CommunicationOutbox", "Note", "CustomFieldValue", "FieldDefinition", "AssignmentLog", "UserSession", "CustomReportVersion", "CustomReport", "Team"]) await q(`delete from public."${table}" where "tenantId" = any($1)`, all).catch((error) => console.error(table, error.message));
     await make.cleanUp();
   }

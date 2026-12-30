@@ -362,6 +362,8 @@ const REPOINT_TARGETS: Record<EntityType, Array<{ table: string; column: string;
     // could never be kept and the reports would call it missed for ever.
     { table: "CallDisposition", column: "leadId" },
     { table: "WhatsAppConversation", column: "leadId" },
+    { table: "PortalAccount", column: "leadId" },
+    { table: "PortalSubmission", column: "leadId" },
   ],
   OPPORTUNITY: [
     { table: "Activity", column: "opportunityId" },
@@ -372,6 +374,7 @@ const REPOINT_TARGETS: Record<EntityType, Array<{ table: string; column: string;
     { table: "CommunicationOutbox", column: "entityId", entityTypeColumn: "entityType", entityTypeValue: "OPPORTUNITY" },
     { table: "TelephonyCallLog", column: "opportunityId", cast: "uuid" },
     { table: "CallDisposition", column: "opportunityId" },
+    { table: "PortalSubmission", column: "opportunityId" },
   ],
 };
 
@@ -524,7 +527,7 @@ const MERGE_NAME_TABLES: Record<string, { table: string; name: string }> = {
 };
 const LINKED_LABELS: Record<string, [one: string, many: string]> = {
   Opportunity: ["opportunity", "opportunities"], Activity: ["activity", "activities"], Task: ["task", "tasks"], FormSubmission: ["form submission", "form submissions"], Note: ["note", "notes"], FileObject: ["file", "files"],
-  EmailLog: ["email", "emails"], TelephonyCallLog: ["call", "calls"], WhatsAppConversation: ["WhatsApp chat", "WhatsApp chats"], CaseComment: ["comment", "comments"], CaseAttachment: ["attachment", "attachments"],
+  EmailLog: ["email", "emails"], TelephonyCallLog: ["call", "calls"], WhatsAppConversation: ["WhatsApp chat", "WhatsApp chats"], PortalSubmission: ["portal submission", "portal submissions"], CaseComment: ["comment", "comments"], CaseAttachment: ["attachment", "attachments"],
 };
 
 export type MergeComparison = {

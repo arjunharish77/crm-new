@@ -29,6 +29,8 @@ Your CRM provider gets the request and answers with a notification. Until then, 
 
 Open **Usage and limits** on the same page. It shows active users, partner logins, file storage and the messages of this month.
 
+When the limit of messages is reached, no more go out until next month or until your provider raises it. Sign-in codes of [portals](service/portal-sign-in) are counted too, but they always go out.
+
 ## Common questions
 
 ### Can I turn a module on or off myself?

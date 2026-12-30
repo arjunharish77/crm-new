@@ -10120,5 +10120,279 @@
     "name": "Letters"
    }
   ]
+ },
+ "portal-results": {
+  "reportKey": "portal_results",
+  "portal": {
+   "id": "00000000-0000-4000-8000-000000000900",
+   "name": "Admissions"
+  },
+  "words": {
+   "one": "application",
+   "many": "applications"
+  },
+  "portals": [
+   {
+    "id": "00000000-0000-4000-8000-000000000900",
+    "name": "Admissions"
+   }
+  ],
+  "forms": [
+   {
+    "id": "00000000-0000-4000-8000-000000000901",
+    "name": "Application form"
+   }
+  ],
+  "programmes": [
+   {
+    "id": "00000000-0000-4000-8000-000000000902",
+    "name": "BBA"
+   }
+  ],
+  "ways": [
+   {
+    "value": "own",
+    "label": "On their own"
+   },
+   {
+    "value": "partner:00000000-0000-4000-8000-000000000903",
+    "label": "Partner: Demo Partners"
+   }
+  ],
+  "chosen": {
+   "form": null,
+   "programme": null,
+   "came": null
+  },
+  "totals": {
+   "visits": 640,
+   "signedUp": 118,
+   "signedUpStarted": 80,
+   "started": 80,
+   "sent": 43,
+   "paid": 31,
+   "unfinished": 37
+  },
+  "bars": [
+   {
+    "key": "STARTED",
+    "title": null,
+    "count": 80
+   },
+   {
+    "key": "STEP",
+    "title": "Personal details",
+    "count": 71
+   },
+   {
+    "key": "STEP",
+    "title": "Education",
+    "count": 57
+   },
+   {
+    "key": "STEP",
+    "title": "Documents",
+    "count": 46
+   },
+   {
+    "key": "SENT",
+    "title": null,
+    "count": 43
+   },
+   {
+    "key": "PAID",
+    "title": null,
+    "count": 31
+   }
+  ],
+  "points": [
+   {
+    "key": "00000000-0000-4000-8000-000000000901:s1",
+    "kind": "STEP",
+    "title": "Personal details",
+    "formName": null,
+    "came": 80,
+    "passed": 71,
+    "lost": 0.1125,
+    "waiting": 9,
+    "idleDays": 6
+   },
+   {
+    "key": "00000000-0000-4000-8000-000000000901:s2",
+    "kind": "STEP",
+    "title": "Education",
+    "formName": null,
+    "came": 71,
+    "passed": 57,
+    "lost": 0.19718309859154928,
+    "waiting": 14,
+    "idleDays": 9.5
+   },
+   {
+    "key": "00000000-0000-4000-8000-000000000901:s3",
+    "kind": "STEP",
+    "title": "Documents",
+    "formName": null,
+    "came": 57,
+    "passed": 46,
+    "lost": 0.19298245614035087,
+    "waiting": 11,
+    "idleDays": 6
+   },
+   {
+    "key": "SEND",
+    "kind": "SEND",
+    "title": null,
+    "formName": null,
+    "came": 46,
+    "passed": 43,
+    "lost": 0.06521739130434782,
+    "waiting": 3,
+    "idleDays": 2
+   },
+   {
+    "key": "PAY_AFTER",
+    "kind": "PAY_AFTER",
+    "title": null,
+    "formName": null,
+    "came": 43,
+    "passed": 31,
+    "lost": 0.27906976744186046,
+    "waiting": 12,
+    "idleDays": 9.5
+   }
+  ],
+  "dayBy": "day",
+  "days": [
+   {
+    "day": "2026-12-13",
+    "started": 9,
+    "sent": 3,
+    "paid": 2,
+    "open": 12
+   },
+   {
+    "day": "2026-12-14",
+    "started": 7,
+    "sent": 4,
+    "paid": 3,
+    "open": 15
+   },
+   {
+    "day": "2026-12-15",
+    "started": 11,
+    "sent": 5,
+    "paid": 4,
+    "open": 21
+   },
+   {
+    "day": "2026-12-16",
+    "started": 4,
+    "sent": 2,
+    "paid": 1,
+    "open": 23
+   },
+   {
+    "day": "2026-12-17",
+    "started": 6,
+    "sent": 4,
+    "paid": 3,
+    "open": 25
+   },
+   {
+    "day": "2026-12-18",
+    "started": 10,
+    "sent": 6,
+    "paid": 4,
+    "open": 29
+   },
+   {
+    "day": "2026-12-19",
+    "started": 8,
+    "sent": 4,
+    "paid": 3,
+    "open": 33
+   },
+   {
+    "day": "2026-12-20",
+    "started": 12,
+    "sent": 7,
+    "paid": 5,
+    "open": 38
+   },
+   {
+    "day": "2026-12-21",
+    "started": 7,
+    "sent": 5,
+    "paid": 4,
+    "open": 40
+   },
+   {
+    "day": "2026-12-22",
+    "started": 6,
+    "sent": 3,
+    "paid": 2,
+    "open": 43
+   }
+  ],
+  "unfinished": {
+   "rows": [
+    {
+     "id": "00000000-0000-4000-8000-000000000910",
+     "number": 1040,
+     "person": "Asha Rao",
+     "about": "BBA",
+     "place": {
+      "kind": "STEP",
+      "title": "Personal details"
+     },
+     "idle": 1.4,
+     "ownerName": "Demo Counsellor",
+     "partnerName": null
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000911",
+     "number": 1039,
+     "person": "Vikram Shah",
+     "about": "BBA",
+     "place": {
+      "kind": "STEP",
+      "title": "Education"
+     },
+     "idle": 3.4,
+     "ownerName": "Demo Counsellor",
+     "partnerName": "Demo Partners"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000912",
+     "number": 1038,
+     "person": "Meera Iyer",
+     "about": "BBA",
+     "place": {
+      "kind": "STEP",
+      "title": "Documents"
+     },
+     "idle": 5.4,
+     "ownerName": "Demo Counsellor",
+     "partnerName": null
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000913",
+     "number": 1037,
+     "person": "Rohan Das",
+     "about": "BBA",
+     "place": {
+      "kind": "STEP",
+      "title": "Personal details"
+     },
+     "idle": 7.4,
+     "ownerName": "Demo Counsellor",
+     "partnerName": null
+    }
+   ],
+   "total": 37,
+   "most": 100
+  },
+  "generatedAt": "2026-12-22T19:36:53.334Z"
  }
 }

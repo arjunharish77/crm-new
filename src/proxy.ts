@@ -91,25 +91,28 @@ function platformProxy(request: NextRequest) {
   return continueWithRequestId(request, requestId);
 }
 
+// What the CRM's own address had before portals came: the rest of its paths go straight through.
+const CRM_PATHS = ["/api", "/dashboard", "/platform-admin", "/register", "/f", "/public-form"];
+const CRM_PAGES = new Set(["/", "/login", "/forgot-password", "/reset-password"]);
+const isCrmPath = (pathname: string) => CRM_PAGES.has(pathname) || CRM_PATHS.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+
 export function proxy(request: NextRequest) {
-  if (process.env.TENANT_CUSTOM_DOMAINS_ENABLED !== "true" && isPlatformHostname(requestHostname(request))) return platformProxy(request);
+  const hostname = requestHostname(request), isOurs = isPlatformHostname(hostname);
+  if (process.env.TENANT_CUSTOM_DOMAINS_ENABLED !== "true" && isOurs) return isCrmPath(request.nextUrl.pathname) ? platformProxy(request) : NextResponse.next();
   return import("@/lib/server/tenant-domain-host").then(async ({ guardTenantHostname }) => {
-    try { return await guardTenantHostname(request) ?? platformProxy(request); }
-    catch { return NextResponse.json({ message: "The workspace address could not be verified. Try again shortly." }, { status: 503, headers: { "Cache-Control": "no-store" } }); }
+    try {
+      if (!isOurs) {
+        const [{ portalForHostname }, { portalProxy }] = await Promise.all([import("@/lib/server/portals/hosts"), import("@/lib/server/portals/proxy")]);
+        const portal = await portalForHostname(hostname);
+        if (portal) return portalProxy(request, portal, requestIdFor(request));
+      }
+      if (!isCrmPath(request.nextUrl.pathname)) return NextResponse.next();
+      return await guardTenantHostname(request) ?? platformProxy(request);
+    } catch { return NextResponse.json({ message: "The workspace address could not be verified. Try again shortly." }, { status: 503, headers: { "Cache-Control": "no-store" } }); }
   });
 }
 
 export const config = {
-  matcher: [
-    "/api/:path*",
-    "/dashboard/:path*",
-    "/platform-admin/:path*",
-    "/register/:path*",
-    "/login",
-    "/forgot-password",
-    "/reset-password",
-    "/",
-    "/f/:path*",
-    "/public-form/:path*",
-  ],
+  // Everything but the app's own built files: on a portal's address any path may be a page of it.
+  matcher: ["/((?!_next/static|_next/image).*)"],
 };

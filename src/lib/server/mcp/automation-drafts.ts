@@ -1,4 +1,5 @@
 import { needsPublishingAgain, PUBLISHED_FOR_OPPORTUNITY, TRIGGER_TYPES, triggerLabel } from "@/components/automations/trigger-types";
+import { ABANDONED_DEFAULT, ABANDONED_MOST, changedFieldsOf, isPortalTrigger, portalSettingKeys, portalSettingsOf } from "@/lib/automation-portal-triggers";
 import { aiMarkOf } from "@/lib/automation-ai-mark";
 import { appBaseUrlString } from "@/lib/app-url";
 import { query, queryOne } from "@/lib/db/query";
@@ -9,7 +10,7 @@ import { assertWorkflowLeadStatusesKnown } from "@/lib/server/automation-status-
 import { getAutomationForTenant, listAutomationsForTenant } from "@/lib/server/crm";
 import { assertJourneyPermission, createJourneyForTenant, getJourneyForTenant, listJourneysForTenant, updateJourneyForTenant } from "@/lib/server/marketing-journeys";
 import type { McpCaller } from "@/lib/server/mcp/access";
-import { describeCatalogue, loadCatalogue, readReach, type Reach, type TriggerChoice } from "@/lib/server/mcp/automation-catalogue";
+import { describeCatalogue, loadCatalogue, readReach, readSettingChoices, type Reach, type SettingChoices, type TriggerChoice } from "@/lib/server/mcp/automation-catalogue";
 import { buildWorkflow, LIMITS, NEW_CONFIG, nothingSaved, readSteps, readWorkflow, stepHelp, versionOf, type Catalogue, type ReadWorkflow, type Workflow } from "@/lib/server/mcp/automation-steps";
 import { openViews, viewUrl } from "@/lib/server/mcp/views";
 import { assertWhatsAppStepsValid } from "@/lib/server/whatsapp/automation";
@@ -80,9 +81,17 @@ const definitionOf = (row: Row, live = false): Definition => {
   const source = (!live && row.draft) || row;
   return { name: String(source.name ?? ""), description: source.description ?? null, trigger: source.trigger ?? { type: "MANUAL" }, workflow: source.workflow ?? {} };
 };
-const triggerOf = (trigger: Row): TriggerChoice => ({ type: String(trigger.type ?? "MANUAL"), ...(trigger.opportunityTypeId ? { opportunityTypeId: String(trigger.opportunityTypeId) } : {}), ...(trigger.activityTypeId ? { activityTypeId: String(trigger.activityTypeId) } : {}) });
+const triggerOf = (trigger: Row): TriggerChoice => ({ type: String(trigger.type ?? "MANUAL"), ...(trigger.opportunityTypeId ? { opportunityTypeId: String(trigger.opportunityTypeId) } : {}), ...(trigger.activityTypeId ? { activityTypeId: String(trigger.activityTypeId) } : {}), ...settingsOf(String(trigger.type), trigger) });
+/** The trigger's own settings, and only those that belong to it. */
+function settingsOf(type: string, source: Record<string, unknown>): Partial<TriggerChoice> {
+  if (type !== "APPLICATION_UPDATED") return portalSettingsOf(type, source);
+  const changedFields = changedFieldsOf(source);
+  return changedFields.length ? { changedFields } : {};
+}
+const settingKeys = (type: string): string[] => (type === "APPLICATION_UPDATED" ? ["changedFields"] : portalSettingKeys(type));
+const isGiven = (value: unknown) => value !== undefined && value !== null && value !== "" && value !== false && !(Array.isArray(value) && !value.length);
 
-type Opened = { row: Row; journey: Row | null; definition: Definition; reach: Reach; catalogue: Catalogue; read: ReadWorkflow; version: string; fixed: string | null };
+type Opened = { row: Row; journey: Row | null; definition: Definition; reach: Reach; catalogue: Catalogue; choices: SettingChoices; read: ReadWorkflow; version: string; fixed: string | null };
 
 /** An automation with everything a change needs to know. `fixed`: why an AI app can't change it here, or null. */
 async function open({ caller, reader }: Reading, at: { automationId: string } | { journeyId: string }, live = false): Promise<Opened> {
@@ -101,12 +110,13 @@ async function open({ caller, reader }: Reading, at: { automationId: string } | 
   const definition = definitionOf(row, live);
   const trigger = triggerOf(definition.trigger);
   const catalogue = await loadCatalogue({ caller, reader }, reach, trigger, journey ? journey.targetModule : null);
+  const choices = await readSettingChoices(reader, reach, trigger.type, catalogue);
   const read = readWorkflow(definition.workflow, catalogue);
   const version = versionOf([row.draft ?? definitionOf(row, true), journey ? [journey.name, journey.description, journey.status, journey.audienceType, journey.audienceConfig] : null]);
-  return { row, journey, definition, reach, catalogue, read, version, fixed: journeyId ? "it holds the steps of a journey. Open the journey with its journeyId." : await whyFixed(reader, { row, journey, definition, reach, read, trigger }) };
+  return { row, journey, definition, reach, catalogue, choices, read, version, fixed: journeyId ? "it holds the steps of a journey. Open the journey with its journeyId." : await whyFixed(reader, { row, journey, definition, reach, choices, read, trigger }) };
 }
 
-async function whyFixed(user: User, { row, journey, definition, reach, read, trigger }: Pick<Opened, "row" | "journey" | "definition" | "reach" | "read"> & { trigger: TriggerChoice }): Promise<string | null> {
+async function whyFixed(user: User, { row, journey, definition, reach, choices, read, trigger }: Pick<Opened, "row" | "journey" | "definition" | "reach" | "choices" | "read"> & { trigger: TriggerChoice }): Promise<string | null> {
   if (!mayWriteAutomations(user) || (journey && !mayUseJourneys(user, "edit"))) return "this account may read it, not change it.";
   if (journey && journey.status !== "DRAFT") return "the journey isn't a draft any more. A person changes it in the CRM.";
   if (row.draft) {
@@ -114,8 +124,8 @@ async function whyFixed(user: User, { row, journey, definition, reach, read, tri
     if (by?.by !== user.id) return "it has changes by somebody else that aren't published yet. They finish them in the CRM first.";
   }
   const choice = reach.triggers.find((entry) => entry.type === trigger.type);
-  const more = Object.entries(definition.trigger).some(([key, value]) => !["type", "opportunityTypeId", "activityTypeId", PUBLISHED_FOR_OPPORTUNITY].includes(key) && !!value && !(Array.isArray(value) && !value.length));
-  if (!journey && (!choice || more || (choice.needs && !isKnownType(reach, choice.needs, trigger)))) return "it starts in a way that only a person can set in the CRM.";
+  const more = Object.entries(definition.trigger).some(([key, value]) => !["type", "opportunityTypeId", "activityTypeId", PUBLISHED_FOR_OPPORTUNITY, ...settingKeys(trigger.type)].includes(key) && isGiven(value));
+  if (!journey && (!choice || more || (choice.needs && !isKnownType(reach, choice.needs, trigger)) || !!wrongSetting(trigger, choices))) return "it starts in a way that only a person can set in the CRM.";
   if ((definition.workflow.nodes ?? []).length && definition.workflow.config?.currentValues !== true) return "it was made with an older setting (\"Use up-to-date details\" is off). A person changes it in the CRM.";
   // One reason for all of them: it must not say which step holds something hidden.
   if (!read.writable) return "it has a step or a setting that only a person can change in the CRM.";
@@ -125,14 +135,50 @@ async function whyFixed(user: User, { row, journey, definition, reach, read, tri
 const isKnownType = (reach: Reach, needs: "opportunityTypeId" | "activityTypeId", trigger: TriggerChoice) =>
   (needs === "opportunityTypeId" ? reach.opportunityTypes : reach.activityTypes).some((type) => type.id === trigger[needs]);
 
-function shownTrigger({ definition, reach }: Pick<Opened, "definition" | "reach">) {
-  const { type, opportunityTypeId, activityTypeId } = triggerOf(definition.trigger);
+/** A setting that names something this account can't choose, in words; null when all of them are fine. */
+function wrongSetting(trigger: TriggerChoice, { changedFields, portals, fees, programs }: SettingChoices): string | null {
+  const isIn = (list: ReadonlyArray<{ id: string }>, id: string | undefined) => !id || list.some((entry) => entry.id === id);
+  if (!(trigger.changedFields ?? []).every((key) => isIn(changedFields, key))) return "changedFields has a field that isn't among the trigger's settings";
+  if (!isIn(portals, trigger.portalId)) return "portalId isn't one of the portals listed for this trigger";
+  if (!isIn(portals.filter((portal) => !trigger.portalId || portal.id === trigger.portalId).flatMap((portal) => portal.forms), trigger.formId)) return "formId isn't a form of that portal";
+  if (!isIn(fees.filter((fee) => !trigger.portalId || !fee.portalId || fee.portalId === trigger.portalId), trigger.feeId)) return "feeId isn't a fee of that portal";
+  return isIn(programs, trigger.programId) ? null : "programId isn't one of the programs listed for this trigger";
+}
+
+/** The settings of a saved trigger, with their names. What this account can't open is only said to be there. */
+function shownSettings(trigger: TriggerChoice, { changedFields, portals, fees, programs }: SettingChoices): { shown: Partial<TriggerChoice>; means: string[] } {
+  const { type, opportunityTypeId: _opportunity, activityTypeId: _activity, ...settings } = trigger;
+  const shown: Record<string, unknown> = {}, means: string[] = [];
+  const show = (key: string, list: ReadonlyArray<{ id: string; name: string }>, words: string) => {
+    const id = (settings as Record<string, unknown>)[key], found = list.find((entry) => entry.id === id);
+    if (!id) return;
+    if (found) shown[key] = id;
+    means.push(found ? `${words} ${found.name}` : `${words} one that isn't available here`);
+  };
+  if (settings.changedFields) {
+    const known = settings.changedFields.flatMap((key) => changedFields.find((field) => field.id === key) ?? []);
+    if (known.length) shown.changedFields = known.map((field) => field.id);
+    means.push(`only when one of these changes: ${[...known.map((field) => field.name), ...(known.length < settings.changedFields.length ? ["a field that isn't available here"] : [])].join(", ")}`);
+  }
+  show("portalId", portals, "portal");
+  show("formId", portals.flatMap((portal) => portal.forms), "form");
+  show("feeId", fees, "fee");
+  show("programId", programs, "program");
+  if (settings.sentIn) { shown.sentIn = settings.sentIn; means.push(settings.sentIn === "FIRST" ? "only the first time" : "only when it is sent in again"); }
+  if (settings.includePart) { shown.includePart = true; means.push("also when a part is paid"); }
+  if (type === "PORTAL_FORM_ABANDONED") { Object.assign(shown, { after: settings.after, afterUnit: settings.afterUnit }); means.push(`not touched for ${settings.after} ${settings.afterUnit}`); }
+  return { shown, means };
+}
+
+function shownTrigger({ definition, reach, choices }: Pick<Opened, "definition" | "reach" | "choices">) {
+  const trigger = triggerOf(definition.trigger), { type, opportunityTypeId, activityTypeId } = trigger, settings = shownSettings(trigger, choices);
   const of = (list: ReadonlyArray<{ id: string; name: string }>, id: string | undefined) => (id ? list.find((entry) => entry.id === id)?.name ?? "a type that isn't available here" : null);
   const isKnown = TRIGGER_TYPES.some((entry) => entry.value === type);
-  const names = [of(reach.opportunityTypes, opportunityTypeId), of(reach.activityTypes, activityTypeId)].filter(Boolean);
+  const names = [of(reach.opportunityTypes, opportunityTypeId), of(reach.activityTypes, activityTypeId), settings.means.join(", ")].filter(Boolean);
   return {
     ...(isKnown ? { type } : {}), means: [isKnown ? triggerLabel(type) : "Another trigger", ...names].join(": "),
     ...(opportunityTypeId && reach.opportunityTypes.some((entry) => entry.id === opportunityTypeId) ? { opportunityTypeId } : {}), ...(activityTypeId && reach.activityTypes.some((entry) => entry.id === activityTypeId) ? { activityTypeId } : {}),
+    ...settings.shown,
   };
 }
 
@@ -185,18 +231,33 @@ export async function describeOptions({ caller, reader }: Reading, input: { trig
   if (!input.trigger && !input.journeyOf) {
     return {
       triggers: reach.triggers, opportunityTypes: reach.opportunityTypes.map(({ id, name }) => ({ id, name })), activityTypes: reach.activityTypes.map(({ id, name }) => ({ id, name })), rules,
-      next: "Call this again with the trigger (and its opportunityTypeId or activityTypeId), or with journeyOf for a journey: then it gives the steps, fields and templates to use.",
+      next: "Call this again with the trigger (and its opportunityTypeId or activityTypeId), or with journeyOf for a journey: then it gives the steps, fields and templates to use, and the trigger's own settings.",
     };
   }
   if (input.journeyOf && !journeysOpen(reader, reach)) throw new ToolError("Journeys aren't open to this account in this workspace.");
   if (input.journeyOf === "OPPORTUNITIES" && !reach.opportunityTypes.length) throw new ToolError("Opportunities aren't open to this account.");
   const trigger = input.journeyOf ? { type: "MANUAL" } : chosenTrigger(reach, { type: input.trigger!, opportunityTypeId: input.opportunityTypeId, activityTypeId: input.activityTypeId });
   const catalogue = await loadCatalogue({ caller, reader }, reach, trigger, input.journeyOf ? (input.journeyOf === "OPPORTUNITIES" ? "OPPORTUNITY" : "LEAD") : null);
+  const triggerSettings = input.journeyOf ? null : describeSettings(trigger.type, await readSettingChoices(reader, reach, trigger.type, catalogue));
   const views = input.journeyOf ? (await openViews(reader)).filter((view) => audienceTab(view, input.journeyOf === "OPPORTUNITIES" ? "OPPORTUNITY" : "LEAD")) : [];
   return {
     // A list, not an object by name: the last step of every answer empties a text under a name such as "send_email".
-    steps: [...catalogue.steps].map((step) => ({ step, write: stepHelp(step, catalogue) })), ...describeCatalogue(catalogue), people: "userId: from list_users",
+    steps: [...catalogue.steps].map((step) => ({ step, write: stepHelp(step, catalogue) })), ...describeCatalogue(catalogue), triggerSettings, people: "userId: from list_users",
     audienceViews: views.slice(0, 100).map((view) => ({ id: view.id, name: view.name })), moreViews: views.length > 100 ? views.length - 100 : null, rules,
+  };
+}
+
+/** How to write a trigger's own settings, with what they can be set to. Null for a trigger that has none. */
+function describeSettings(type: string, { changedFields, portals, fees, programs }: SettingChoices) {
+  if (type === "APPLICATION_UPDATED") return { write: '"changedFields":["stageId"]: starts only when one of these changes. Left out: at any change', changedFields };
+  if (!isPortalTrigger(type)) return null;
+  const has = new Set<string>(portalSettingKeys(type));
+  return {
+    write: [`All are optional, and left out they mean any: "portalId", "formId", "programId"${has.has("feeId") ? ', "feeId"' : ""}`,
+      ...(has.has("sentIn") ? ['"sentIn":"FIRST" is only the first time a form is sent in, "AGAIN" only after it was opened again'] : []), ...(has.has("includePart") ? ['"includePart":true starts it also when only a part of the fee is paid'] : []),
+      ...(has.has("after") ? [`"after":${ABANDONED_DEFAULT.after},"afterUnit":"${ABANDONED_DEFAULT.afterUnit}" is how long nobody touched the form (at most ${ABANDONED_MOST.days} days); it starts once for a form`] : [])].join(". "),
+    portals, ...(has.has("feeId") ? { fees } : {}), programs,
+    about: "It runs for the lead. Conditions and steps about an application or an opportunity work when the form made one; otherwise the step is skipped.",
   };
 }
 
@@ -206,7 +267,17 @@ function chosenTrigger(reach: Reach, wanted: TriggerChoice): TriggerChoice {
   if (!choice) throw nothingSaved("an AI app can't choose that trigger here. describe_automation_options lists the ones it can.");
   // The builder fills in the first type when none is saved, so without one a person would see something else than was asked for.
   if (choice.needs && !isKnownType(reach, choice.needs, wanted)) throw nothingSaved(`that trigger needs ${choice.needs}. describe_automation_options lists them.`);
-  return { type: choice.type, ...(choice.needs ? { [choice.needs]: wanted[choice.needs] } : {}) };
+  const { type, opportunityTypeId: _opportunity, activityTypeId: _activity, ...settings } = wanted;
+  const extra = Object.entries(settings).filter(([key, value]) => isGiven(value) && !settingKeys(type).includes(key)).map(([key]) => key);
+  if (extra.length) throw nothingSaved(`that trigger has no setting ${extra.join(", ")}.`);
+  return { type: choice.type, ...(choice.needs ? { [choice.needs]: wanted[choice.needs] } : {}), ...settingsOf(type, settings) };
+}
+
+/** The catalogue of a trigger somebody chose, once its settings are ones this account can choose. */
+async function catalogueFor(reading: Reading, reach: Reach, trigger: TriggerChoice): Promise<Catalogue> {
+  const catalogue = await loadCatalogue(reading, reach, trigger), wrong = wrongSetting(trigger, await readSettingChoices(reading.reader, reach, trigger.type, catalogue));
+  if (wrong) throw nothingSaved(`${wrong}. describe_automation_options lists what can be chosen.`);
+  return catalogue;
 }
 
 // --- Writing drafts ---
@@ -219,7 +290,7 @@ async function assertRunnable(user: User, trigger: TriggerChoice, workflow: Work
     await assertWorkflowLeadStatusesKnown(user.tenantId, trigger, workflow);
     // Without a client it only checks: with one it would mark the template as used.
     await assertTemplateStepsValid(user.tenantId, workflow, undefined);
-    await withTransaction(user as never, (client) => assertWhatsAppStepsValid(user.tenantId, workflow, client));
+    await withTransaction(user as never, (client) => assertWhatsAppStepsValid(user.tenantId, workflow, client, trigger.type));
   } catch (error) {
     const code = error instanceof Error ? error.message : "";
     if (code.startsWith("AUTOMATION_FIELD_NOT_WRITABLE")) throw nothingSaved("a step sets a field or an owner that automations can't set.");
@@ -280,7 +351,7 @@ export async function saveAutomationDraft(people: People, input: AutomationInput
     if (!change.name || !change.trigger || !change.steps?.length) throw nothingSaved("a new automation needs a name, a trigger and at least one step.");
     const reach = await readReach(reader);
     const trigger = chosenTrigger(reach, change.trigger);
-    const workflow = buildWorkflow(readSteps(change.steps), await loadCatalogue({ caller, reader }, reach, trigger), trigger.type);
+    const workflow = buildWorkflow(readSteps(change.steps), await catalogueFor({ caller, reader }, reach, trigger), trigger.type);
     await assertRunnable(writer, trigger, workflow);
     await assertRoomForDraft(writer);
     const row = await createAutomationForTenant(writer as never, { name: change.name, description: change.description ?? "", trigger, workflow, asDraft: true });
@@ -295,7 +366,7 @@ export async function saveAutomationDraft(people: People, input: AutomationInput
   const trigger = chosenTrigger(reach, change.trigger ?? triggerOf(definition.trigger));
   // Also when only the trigger changes: another trigger allows other fields and steps.
   const steps = change.steps ? readSteps(change.steps) : opened.read.writable!;
-  const catalogue = change.trigger ? await loadCatalogue({ caller, reader }, reach, trigger) : opened.catalogue;
+  const catalogue = change.trigger ? await catalogueFor({ caller, reader }, reach, trigger) : opened.catalogue;
   const workflow = change.steps || change.trigger ? buildWorkflow(steps, catalogue, trigger.type, definition.workflow, definition.workflow.config ?? NEW_CONFIG) : definition.workflow as Workflow;
   await assertRunnable(writer, trigger, workflow);
   await inWords(() => saveAutomationDraftForTenant(writer as never, automationId, {

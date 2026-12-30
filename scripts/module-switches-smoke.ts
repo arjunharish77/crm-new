@@ -18,6 +18,7 @@ import { enqueueWebhookEvent, processWebhookOutbox } from "../src/lib/server/web
 import { recordTelephonyCallEvent } from "../src/lib/server/telephony-webhook";
 import { captureInboundLead } from "../src/lib/server/inbound-webhooks";
 import { listCasesForTenant } from "../src/lib/repositories/cases-postgres";
+import { assertPortals } from "../src/lib/server/portals/access";
 import { assertTicketsOpen } from "../src/lib/server/internal-tickets/access";
 import { enqueueAppEvent } from "../src/lib/server/marketplace-events";
 import { listPayoutCyclesForTenant, canCurrentUserAccessPayoutModule } from "../src/lib/server/payouts";
@@ -78,7 +79,7 @@ async function main() {
     check(new ModuleDependencyError("x") instanceof Error, "dependency error type");
 
     // 4. Impact scan runs against the real schema (every query valid, nothing fabricated).
-    for (const moduleKey of ["DATA_PLATFORM", "TELEPHONY", "AUTOMATIONS", "MARKETING", "PAYOUTS", "SERVICE_DESK", "PRODUCT_CATALOG", "INTERNAL_TICKETS"]) {
+    for (const moduleKey of ["DATA_PLATFORM", "TELEPHONY", "AUTOMATIONS", "MARKETING", "PAYOUTS", "SERVICE_DESK", "PRODUCT_CATALOG", "INTERNAL_TICKETS", "PORTALS"]) {
       const items = await getModuleDisableImpact(tenant, moduleKey);
       assert.ok(items.length > 0 && items.every((item) => item.count === 0), `${moduleKey} impact`);
     }
@@ -142,6 +143,17 @@ async function main() {
     await setTenantModuleStatus(actor, tenant, "INTERNAL_TICKETS", "DISABLED", "smoke");
     await rejectsWith(assertTicketsOpen(member), /MODULE_DISABLED:INTERNAL_TICKETS/, "refused again once it is off");
     check((await q(`select count(*)::int as n from "InternalTicket" where "tenantId" = $1`, [tenant])).rows[0].n === 4, "and its tickets are still there");
+
+    // 9. Portals: off until the Super Admin switches it on, its web addresses too.
+    check((await getEffectiveModuleStates(tenant)).states.PORTALS === false, "a workspace without a switch of its own has no portals");
+    await rejectsWith(assertPortals(member as never), /MODULE_DISABLED:PORTALS/, "portals refused while never switched on");
+    await setTenantModuleStatus(actor, tenant, "PORTALS", "ENABLED", "smoke");
+    check((await getEffectiveModuleStates(tenant)).states.PORTALS === true, "on once it is switched on");
+    const portal = randomUUID();
+    await q(`insert into "Portal" (id, "tenantId", name, "packKey", draft, settings) values ($1, $2, 'Smoke', 'request', '{}', '{}')`, [portal, tenant]);
+    await setTenantModuleStatus(actor, tenant, "PORTALS", "DISABLED", "smoke");
+    await rejectsWith(assertPortals(member as never), /MODULE_DISABLED:PORTALS/, "refused again once it is off");
+    check((await q(`select count(*)::int as n from "Portal" where "tenantId" = $1`, [tenant])).rows[0].n === 1, "and the portal is still there");
 
     console.log(JSON.stringify({ status: "passed", checks, concurrencyRounds: 8 }));
   } finally {

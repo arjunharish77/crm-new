@@ -40,6 +40,8 @@ export function resolveNotificationLink(data: any): string | null {
     if (data.viewId) return `/dashboard/views?viewId=${data.viewId}`;
     if (data.entityType === 'APPLICATION' && data.entityId) return `/dashboard/applications/${encodeURIComponent(data.entityId)}`;
     if (data.entityType === 'CASE' && data.entityId) return `/dashboard/cases/${encodeURIComponent(data.entityId)}`;
+    if (data.entityType === 'PORTAL_INTERVIEW') return `/dashboard/portals?tab=interviews`;
+    if (data.entityType === 'PORTAL_SUBMISSION') return `/dashboard/portals?tab=submissions${data.entityId ? `&submission=${encodeURIComponent(data.entityId)}` : ''}`;
     if (data.entityType === 'OPPORTUNITY' && data.entityId) return `/dashboard/opportunities/${data.entityId}`;
     if (data.entityType === 'LEAD' && data.entityId) return `/dashboard/leads/${data.entityId}`;
     if (data.opportunityId) return `/dashboard/opportunities/${data.opportunityId}`;

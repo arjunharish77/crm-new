@@ -73,6 +73,8 @@ type ToolParts<Input extends z.ZodObject> = {
   permission: { module: string; need: ModuleNeed } | { applications: "read" | "create" | "update" } | { allowed: (user: McpCaller["user"]) => boolean } | { none: string };
   /** Always a strict object: an unknown input is refused, never ignored. */
   input: Input;
+  /** It reaches an address outside the CRM. */
+  openWorld?: true;
   /** Inputs whose values are choices from the CRM's own lists. Only these are written to the log. */
   choices?: readonly string[];
 };

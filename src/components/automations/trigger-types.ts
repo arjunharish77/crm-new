@@ -1,3 +1,5 @@
+import { PORTAL_TRIGGERS } from "@/lib/automation-portal-triggers";
+
 // What starts an automation, shared by the builder and the Automations list. `scope` decides
 // which record fields the builder offers for conditions and actions.
 export const TRIGGER_TYPES = [
@@ -62,9 +64,12 @@ export const TRIGGER_TYPES = [
     { value: "CASE_SATISFACTION_SUBMITTED", label: "Case satisfaction submitted", scope: "case" },
     { value: "CASE_MERGED", label: "Case merged", scope: "case" },
     { value: "APPLICATION_CREATED", label: "New application", scope: "application" },
+    { value: "APPLICATION_UPDATED", label: "Application changed", scope: "application" },
     { value: "APPLICATION_STAGE_CHANGED", label: "Application stage changed", scope: "application" },
     { value: "APPLICATION_DOCUMENT_UPLOADED", label: "Application document uploaded", scope: "application" },
     { value: "APPLICATION_DOCUMENT_REVIEWED", label: "Application document reviewed", scope: "application" },
+    // What people do on a portal. The run is about the lead, and has the application or opportunity with it.
+    ...PORTAL_TRIGGERS.map(({ value, label }) => ({ value: value as string, label: label as string, scope: "portal" })),
     // Gap checklist Module 16's app event bus, "triggers" half -- an installed app calling
     // POST /api/v1/apps/automation-events fires this, optionally narrowed to one specific app
     // and/or event name via the App/Event Name fields below (triggerMatches' APP_EVENT branch
@@ -106,4 +111,18 @@ export function stepName(data: Record<string, any> | null | undefined, triggerTy
     const code = /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(label);
     if (data?.type === "trigger" && (!label || label === "Trigger" || code)) return triggerType ? triggerLabel(triggerType) : code ? triggerLabel(label) : "Trigger";
     return (code ? triggerLabel(label) : label) || String(data?.type ?? "step").replaceAll("_", " ");
+}
+
+const GROUP_BY_SCOPE: Record<string, string> = {
+    lead: "Leads", opportunity: "Opportunities", activity_lead: "Activities", activity_opportunity: "Activities", activity_activity: "Activities", task_lead: "Tasks", task_opportunity: "Tasks",
+    communication: "Messages", case: "Cases", application: "Applications", portal: "Portal", app_event: "Other",
+};
+const groupOf = (trigger: { value: string; scope: string }) =>
+    /^(CALL_|RECORDING_|DISPOSITION_)/.test(trigger.value) ? "Calls" : ["REGULAR_INTERVAL", "MANUAL"].includes(trigger.value) ? "Other" : GROUP_BY_SCOPE[trigger.scope] ?? "Other";
+
+/** The triggers under short headings, in their own order; "Other" comes last. */
+export function triggerGroups<T extends { value: string; scope: string }>(triggers: readonly T[]): Array<{ title: string; triggers: T[] }> {
+    const groups = new Map<string, T[]>();
+    for (const trigger of triggers) groups.set(groupOf(trigger), [...(groups.get(groupOf(trigger)) ?? []), trigger]);
+    return [...groups].map(([title, list]) => ({ title, triggers: list })).sort((a, b) => Number(a.title === "Other") - Number(b.title === "Other"));
 }

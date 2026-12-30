@@ -11,6 +11,7 @@ import { mcpAddress, mcpIssuer, mcpResourceMetadataAddress } from "@/lib/server/
 import { countMcpRequest } from "@/lib/server/mcp/limits";
 import { McpRefusedError } from "@/lib/server/mcp/refused";
 import { isAgentKey } from "@/lib/server/mcp/secrets";
+export { readAtMost } from "@/lib/server/read-at-most";
 
 export const NO_STORE = { "Cache-Control": "no-store", Pragma: "no-cache" } as const;
 
@@ -30,25 +31,6 @@ export function isDirectRequest(request: Request) {
 export async function withinAddressLimit(request: Request, area: string, limit: number) {
   const ip = clientIpFromHeaders(request.headers) ?? "unknown";
   return checkRateLimit({ key: `mcp-${area}:ip:${ip}`, limit, windowSeconds: 60 });
-}
-
-/** The body as text, or null as soon as it is longer than allowed: a length that isn't stated is found out by reading. */
-export async function readAtMost(request: Request, maxBytes: number) {
-  if (Number(request.headers.get("content-length") ?? 0) > maxBytes) return null;
-  const reader = request.body?.getReader();
-  if (!reader) return "";
-  const parts: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return Buffer.concat(parts).toString("utf8");
-    size += value.byteLength;
-    if (size > maxBytes) {
-      await reader.cancel().catch(() => undefined);
-      return null;
-    }
-    parts.push(value);
-  }
 }
 
 /** MCP's own error shape, so AI apps show the words. No id: the request may not have been read. */

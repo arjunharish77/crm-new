@@ -8,7 +8,7 @@ export const HELP_SECTIONS = [
   { slug: "sales", title: "Sales", summary: "Leads, opportunities, applications, lists, views and imports.", groups: [{ title: "Leads", from: 0 }, { title: "Opportunities", from: 100 }, { title: "Applications", from: 130 }, { title: "Lists, views and exports", from: 170 }] },
   { slug: "calls", title: "Calls", summary: "The call center, call outcomes, scripts, call campaigns and voice bots." },
   { slug: "messages", title: "Messages", summary: "Email, WhatsApp and SMS: one by one, with templates, or as a campaign.", groups: [{ title: "Email", from: 0 }, { title: "WhatsApp", from: 60 }, { title: "SMS and stopping messages", from: 100 }] },
-  { slug: "service", title: "Service", summary: "Cases, queues, deadlines and help articles for your team." },
+  { slug: "service", title: "Service and portals", summary: "Cases, internal tickets, and portals where people apply, send requests and pay.", groups: [{ title: "Cases", from: 0 }, { title: "Internal tickets", from: 50 }, { title: "Portals", from: 100 }] },
   { slug: "marketing", title: "Marketing and automation", summary: "Forms, marketing campaigns and work the CRM does by itself." },
   { slug: "reports", title: "Reports", summary: "Ready-made reports, your own reports, scheduled emails and exports.", groups: [{ title: "The basics", from: 0 }, { title: "Ready-made reports", from: 30 }, { title: "Your own reports and files", from: 200 }] },
   { slug: "rewards", title: "Rewards", summary: "Points, badges, the leaderboard, commission and payouts." },

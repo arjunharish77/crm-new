@@ -1,8 +1,11 @@
 // Applications from a CSV file: what the window and the server share. No server code here.
 
 export type ApplicationImportCells = { phone: string; email: string; program: string; university: string; stage: string; course: string; intake: string; owner: string; number: string; created: string };
+/** `fields`: what the file has for the workspace's own application fields, by the field's key. */
+export type ApplicationImportLine = ApplicationImportCells & { fields: Record<string, string> };
+export type ApplicationImportField = { key: string; label: string };
 export type ApplicationImportRow = {
-    row: number; contact: string; applicant: string | null; program: string; stage: string; intake: string; owner: string; number: string | null; created: string | null; opportunity: string | null; problem: string | null;
+    row: number; contact: string; applicant: string | null; program: string; stage: string; intake: string; owner: string; number: string | null; created: string | null; opportunity: string | null; fields: number; problem: string | null;
 };
 export type ApplicationImportCheck = { rows: ApplicationImportRow[]; ready: number; problems: number };
 export type RecentApplicationImport = { id: string; fileName: string | null; by: string | null; at: string; created: number; canUndo: number };
@@ -25,16 +28,25 @@ const COLUMNS: Record<keyof ApplicationImportCells, string[]> = {
 };
 const plain = (text: string) => text.trim().toLowerCase().replace(/[\s_]+/g, " ");
 
-/** The rows of the file, or what is wrong with its columns. */
-export function applicationRowsOfFile(headers: string[], rows: Record<string, string>[]): { rows: ApplicationImportCells[]; ignored: string[] } | string {
+/** The rows of the file, or what is wrong with its columns. A column named like one of the `fields` (its name or its key) fills that field. */
+export function applicationRowsOfFile(headers: string[], rows: Record<string, string>[], fields: ApplicationImportField[] = []): { rows: ApplicationImportLine[]; ignored: string[]; filled: string[] } | string {
     const found = Object.fromEntries((Object.keys(COLUMNS) as Array<keyof ApplicationImportCells>).map((key) => [key, COLUMNS[key].map((name) => headers.find((header) => plain(header) === name)).find(Boolean) ?? null])) as Record<keyof ApplicationImportCells, string | null>;
     if (!found.phone && !found.email) return 'The file needs a "phone" or an "email" column, to find each lead.';
     if (!found.program) return 'The file has no "program" column.';
     if (rows.length > APPLICATION_IMPORT_ROWS) return `A file can have up to ${APPLICATION_IMPORT_ROWS.toLocaleString("en-IN")} rows. Split it into smaller ones.`;
-    const used = new Set(Object.values(found));
+    const used = new Set<string | null>(Object.values(found));
+    // The fixed columns come first: a field called "Stage" is filled through a column with its key.
+    const own: Array<[string, string]> = [];
+    for (const name of [(field: ApplicationImportField) => field.label, (field: ApplicationImportField) => field.key]) {
+        for (const field of fields) {
+            const header = own.some(([key]) => key === field.key) ? undefined : headers.find((entry) => !used.has(entry) && plain(entry) === plain(name(field)));
+            if (header) { own.push([field.key, header]); used.add(header); }
+        }
+    }
     return {
-        rows: rows.map((row) => Object.fromEntries(Object.entries(found).map(([key, header]) => [key, header ? row[header] ?? "" : ""])) as ApplicationImportCells),
+        rows: rows.map((row) => ({ ...Object.fromEntries(Object.entries(found).map(([key, header]) => [key, header ? row[header] ?? "" : ""])) as ApplicationImportCells, fields: Object.fromEntries(own.map(([key, header]) => [key, row[header] ?? ""]).filter(([, value]) => value.trim())) })),
         ignored: headers.filter((header) => !used.has(header)),
+        filled: own.map(([key]) => fields.find((field) => field.key === key)!.label),
     };
 }
 
@@ -46,4 +58,31 @@ export function readImportDay(text: string): string | null {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
     const date = new Date(`${day}T00:00:00Z`);
     return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === day && day >= "1990-01-01" ? day : null;
+}
+
+const choicesOf = (options: unknown) => (Array.isArray(options) ? options : []).map((option) => (option && typeof option === "object" ? option.value ?? option.label : option)).filter((option) => option !== null && option !== undefined).map(String);
+/** What a cell of the file means for a field of this type, or what is wrong with it. Several choices are parted by commas or semicolons. */
+export function readImportField(field: { label: string; type: string; options?: unknown }, cell: string): { value: unknown } | { problem: string } {
+    const text = cell.trim(), type = field.type.toUpperCase();
+    const no = (problem: string) => ({ problem: `${field.label}: ${problem}` });
+    if (!text) return { value: null };
+    if (["NUMBER", "CURRENCY", "PERCENT", "DECIMAL"].includes(type)) {
+        const digits = text.replace(/,(?=\d)/g, "").replace(/\s*%$/, "");
+        return /^-?\d+(\.\d+)?$/.test(digits) ? { value: Number(digits) } : no("this isn't a number");
+    }
+    if (type === "BOOLEAN" || type === "CHECKBOX") return /^(yes|y|true|1)$/i.test(text) ? { value: true } : /^(no|n|false|0)$/i.test(text) ? { value: false } : no('write "yes" or "no"');
+    if (type === "DATE") { const day = readImportDay(text); return day ? { value: day } : no('write the date like "2026-06-30" or "30/06/2026"'); }
+    if (type === "DATETIME") {
+        const [, date, time] = /^(\S+?)(?:[T ](\d{1,2}:\d{2})(?::\d{2})?)?$/.exec(text) ?? [], day = date ? readImportDay(date) : null;
+        return day && (!time || /^([01]?\d|2[0-3]):[0-5]\d$/.test(time)) ? { value: `${day}T${(time ?? "00:00").padStart(5, "0")}` } : no('write the date and time like "2026-06-30 15:30"');
+    }
+    if (["SELECT", "DROPDOWN", "PICKLIST", "MULTI_SELECT", "MULTISELECT"].includes(type)) {
+        const choices = choicesOf(field.options), find = (name: string) => choices.find((choice) => plain(choice) === plain(name));
+        const whole = find(text);
+        if (!type.startsWith("MULTI")) return whole === undefined ? no(`"${text.slice(0, 60)}" isn't one of the choices`) : { value: whole };
+        const parts = whole !== undefined ? [whole] : text.split(/[;,]/).map((part) => part.trim()).filter(Boolean);
+        const wrong = parts.find((part) => find(part) === undefined);
+        return wrong !== undefined ? no(`"${wrong.slice(0, 60)}" isn't one of the choices`) : { value: [...new Set(parts.map((part) => find(part)!))] };
+    }
+    return { value: text };
 }

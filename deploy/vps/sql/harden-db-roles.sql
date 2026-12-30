@@ -289,7 +289,7 @@ begin
   execute format('grant select, insert, update, delete on all tables in schema public to %I', app);
   -- Append-only tables: insert and read only (their triggers refuse changes anyway). Keep this list in
   -- step with APPEND_ONLY_TABLES in scripts/db-migrate-local.js (tests/append-only-lists.test.ts checks).
-  foreach t in array array['PlatformAuditLog', 'SecretAccess', 'CommunicationCreditEntry', 'MarketingCampaignVersion', 'MarketingCampaignVariant', 'CommunicationConsentEvent', 'CommunicationPurposeBasisChange', 'MarketingCampaignAudienceDefinition', 'MarketingCampaignAudienceSnapshotMember', 'MarketingCampaignAudienceExclusion', 'CommunicationSendingStateEvent', 'MarketingCampaignRunEvent', 'LeadContactFlagChange', 'CommunicationLinkCatalogue', 'CommunicationRoutingRuleVersion', 'CommunicationDomainCheck', 'CommissionLedger', 'GamificationPointsLedger'] loop
+  foreach t in array array['PlatformAuditLog', 'SecretAccess', 'CommunicationCreditEntry', 'MarketingCampaignVersion', 'MarketingCampaignVariant', 'CommunicationConsentEvent', 'CommunicationPurposeBasisChange', 'MarketingCampaignAudienceDefinition', 'MarketingCampaignAudienceSnapshotMember', 'MarketingCampaignAudienceExclusion', 'CommunicationSendingStateEvent', 'MarketingCampaignRunEvent', 'LeadContactFlagChange', 'CommunicationLinkCatalogue', 'CommunicationRoutingRuleVersion', 'CommunicationDomainCheck', 'CommissionLedger', 'GamificationPointsLedger', 'PortalPaymentLedger', 'PortalReceipt'] loop
     if to_regclass(format('public.%I', t)) is not null then
       -- P3E-F1: the owner keeps its full rights (FK checks run as the owner with FOR KEY SHARE, which
       -- needs UPDATE); a bootstrap that once revoked them from the owning app login is repaired here.

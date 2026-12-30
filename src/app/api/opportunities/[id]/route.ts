@@ -6,6 +6,7 @@ import {
   updateOpportunityForTenant,
 } from "@/lib/server/crm";
 import { requireCurrentUser } from "@/lib/server/auth";
+import { portalLinkOf } from "@/lib/server/portals/record-link";
 import { badRequest, serverError, unauthorized } from "@/lib/server/http";
 import { assertOpportunityRecordsAction, assertTypedAction } from "@/lib/server/template-access";
 
@@ -23,7 +24,7 @@ export async function GET(
       return NextResponse.json(null, { status: 404 });
     }
 
-    return NextResponse.json(opportunity);
+    return NextResponse.json({ ...opportunity, portalSubmission: await portalLinkOf(user, { opportunityId: id }) });
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") {
       return unauthorized();

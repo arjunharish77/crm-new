@@ -76,7 +76,7 @@ select exists (select 1 from pg_roles where rolname = :'app_role') as check_app_
 \if :check_owner_exists
 with app as (select * from pg_roles where rolname = :'app_role'),
      own as (select * from pg_roles where rolname = :'owner_role'),
-     append_only(name) as (values ('PlatformAuditLog'), ('SecretAccess'), ('CommunicationCreditEntry'), ('MarketingCampaignVersion'), ('MarketingCampaignVariant'), ('CommunicationConsentEvent'), ('CommunicationPurposeBasisChange'), ('MarketingCampaignAudienceDefinition'), ('MarketingCampaignAudienceSnapshotMember'), ('MarketingCampaignAudienceExclusion'), ('CommunicationSendingStateEvent'), ('MarketingCampaignRunEvent'), ('LeadContactFlagChange'), ('CommunicationLinkCatalogue'), ('CommunicationRoutingRuleVersion'), ('CommunicationDomainCheck'), ('CommissionLedger'), ('GamificationPointsLedger')),
+     append_only(name) as (values ('PlatformAuditLog'), ('SecretAccess'), ('CommunicationCreditEntry'), ('MarketingCampaignVersion'), ('MarketingCampaignVariant'), ('CommunicationConsentEvent'), ('CommunicationPurposeBasisChange'), ('MarketingCampaignAudienceDefinition'), ('MarketingCampaignAudienceSnapshotMember'), ('MarketingCampaignAudienceExclusion'), ('CommunicationSendingStateEvent'), ('MarketingCampaignRunEvent'), ('LeadContactFlagChange'), ('CommunicationLinkCatalogue'), ('CommunicationRoutingRuleVersion'), ('CommunicationDomainCheck'), ('CommissionLedger'), ('GamificationPointsLedger'), ('PortalPaymentLedger'), ('PortalReceipt')),
      public_tables as (
        select c.oid, c.relname, c.relname in (select name from append_only) as append_only, c.relname = 'SchemaMigration' as read_only
        from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')

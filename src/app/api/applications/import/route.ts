@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
-import { applyApplicationImport, checkApplicationImport, recentApplicationImports } from "@/lib/server/application-import";
+import { applicationImportFields, applyApplicationImport, checkApplicationImport, recentApplicationImports } from "@/lib/server/application-import";
 import { applicationHttpError } from "@/lib/server/application-http";
 import { requireTenantAdmin } from "@/lib/server/auth";
 
-/** The imports of the last weeks, which can still be undone. */
+/** The imports of the last weeks, which can still be undone, and the workspace's own fields a column can fill. */
 export async function GET(request: Request) {
     try {
-        return NextResponse.json({ imports: await recentApplicationImports(await requireTenantAdmin(request)) });
+        const user = await requireTenantAdmin(request);
+        return NextResponse.json({ imports: await recentApplicationImports(user), fields: await applicationImportFields(user) });
     } catch (error) { return applicationHttpError(error); }
 }
 

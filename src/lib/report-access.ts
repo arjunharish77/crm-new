@@ -23,6 +23,7 @@ export const REPORT_AUDIENCE: Record<string, ReportAudience> = {
   task_sla_performance: "EVERYONE",
   case_analytics: "EVERYONE",
   internal_tickets: "EVERYONE",
+  portal_results: "EVERYONE",
   // A counsellor sees only their own numbers in these, a manager their people's
   // (server/reports/calls), so everyone may open them.
   ...Object.fromEntries(CALL_REPORT_KEYS.map((key) => [key, "EVERYONE" as const])),
@@ -70,7 +71,8 @@ export function canSeeReport(viewer: Viewer | null | undefined, reportKey: strin
   const levels = effectiveModuleLevels(viewer);
   if (!canUseModule(viewer, "reports", "read", levels)) return false;
   // Applications have a permission of their own; a report can't show more than their page does.
-  if (reportKey === "admissions_funnel" && !canUseApplications({ tenantId: viewer.tenantId, role: viewer.role }, "read")) return false;
+  if (reportKey === "admissions_funnel" && !canUseApplications({ tenantId: viewer.tenantId, role: viewer.role, permissionTemplates: viewer.permissionTemplates }, "read")) return false;
+  if (reportKey === "portal_results" && !canUseModule(viewer, "portals", "read", levels)) return false;
   if (reportKey === "internal_tickets" && !canUseModule(viewer, "internalTickets", "read", levels)) return false;
   switch (reportAudience(reportKey)) {
     case "EVERYONE":

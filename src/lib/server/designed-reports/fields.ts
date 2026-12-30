@@ -4,6 +4,7 @@ import type { FieldPermissionModule } from "@/lib/field-permission-map";
 import { canFilterByOwnerTeam } from "@/lib/owner-team-filter";
 import { customFieldFilterColumns } from "@/lib/repositories/custom-field-values-postgres";
 import { STAGE_OVERDUE_SQL, STAGE_SINCE_SQL } from "@/lib/repositories/opportunities-postgres";
+import { APPLICATION_CAME_IN, APPLICATION_ELIGIBILITY, APPLICATION_STAGE_KINDS, CAME_IN_SQL, COURSE_NAME_SQL, ELIGIBILITY_SQL, INTAKE_NAME_SQL, STAGE_KIND_SQL, STAGE_NAME_SQL, STAGE_SINCE_SQL as APPLICATION_STAGE_SINCE_SQL } from "@/lib/server/application-report-sql";
 import { datasetName, datasetStatus } from "@/lib/report-datasets";
 import type { ReportValueType } from "@/lib/report-format";
 import { isFieldHidden } from "@/lib/server/record-privacy";
@@ -13,7 +14,7 @@ import { isFieldHidden } from "@/lib/server/record-privacy";
 // that only says another field in a different way (won or lost says the stage) names that field's rule.
 
 export type FieldType = "text" | "choice" | "number" | "money" | "days" | "minutes" | "date" | "yesno" | "person" | "team" | "lead" | "opportunity";
-export type Names = "leadStatus" | "stage" | "opportunityType" | "activityType" | "caseStatus" | "casePriority" | "caseQueue" | "caseType" | "person" | "team";
+export type Names = "leadStatus" | "stage" | "opportunityType" | "activityType" | "caseStatus" | "casePriority" | "caseQueue" | "caseType" | "program" | "intake" | "course" | "applicationStage" | "person" | "team";
 export type Join = "lead" | "opportunity" | "activity" | "task";
 type Use = "filter" | "group" | "measure" | "column";
 
@@ -37,12 +38,14 @@ export type Field = {
   help?: string;
 };
 
-export const RECORD: Record<DesignRecords, { table: string; module?: FieldPermissionModule; lead?: string; opportunity?: string; custom?: "LEAD" | "OPPORTUNITY"; one: string; dates: string }> = {
+export const RECORD: Record<DesignRecords, { table: string; module?: FieldPermissionModule; lead?: string; opportunity?: string; custom?: "LEAD" | "OPPORTUNITY" | "APPLICATION"; one: string; dates: string }> = {
   lead: { table: '"Lead"', module: "leads", custom: "LEAD", one: "lead", dates: "createdAt" },
   opportunity: { table: '"Opportunity"', module: "opportunities", lead: '"leadId"', custom: "OPPORTUNITY", one: "opportunity", dates: "createdAt" },
   activity: { table: '"Activity"', module: "activities", lead: '"leadId"', opportunity: '"opportunityId"', one: "activity", dates: "createdAt" },
   task: { table: '"Task"', lead: '"leadId"', opportunity: '"opportunityId"', one: "task", dates: "createdAt" },
   case: { table: '"Case"', lead: '"relatedLeadId"', opportunity: '"relatedOpportunityId"', one: "case", dates: "createdAt" },
+  // Read as `a`, as their own list reads them.
+  application: { table: "a", module: "applications", lead: '"leadId"', opportunity: '"opportunityId"', custom: "APPLICATION", one: "application", dates: "createdAt" },
 };
 
 const PICK = ["filter", "group", "column"] as const;
@@ -167,6 +170,25 @@ const STANDARD: Record<DesignRecords, Field[]> = {
     { key: "reopenedCount", label: "Times reopened", type: "number", sql: '"reopenedCount"', uses: NUMBER, rules: [] },
     ...ofLead, ...ofOpportunity,
   ],
+  application: [
+    { key: "number", label: "Application", type: "text", sql: 'a."applicationNumber"', uses: SHOW, rules: [] },
+    { key: "programId", label: "Programme", type: "choice", sql: 'a."programId"', names: "program", uses: PICK, rules: [], none: "No programme" },
+    { key: "intake", label: "Intake", type: "choice", sql: INTAKE_NAME_SQL, names: "intake", uses: PICK, rules: [], none: "No intake chosen", help: "By name: programmes have intakes with the same name" },
+    { key: "course", label: "Course", type: "choice", sql: COURSE_NAME_SQL, names: "course", uses: PICK, rules: [], none: "No course chosen" },
+    { key: "stage", label: "Stage", type: "choice", sql: STAGE_NAME_SQL, names: "applicationStage", uses: PICK, rules: [], none: "No stage", help: "By name: every programme has stages of its own, and stages with the same name count together. Group by programme as well to keep them apart" },
+    { key: "stageKind", label: "Open, enrolled or closed", type: "choice", sql: STAGE_KIND_SQL, codes: APPLICATION_STAGE_KINDS, uses: PICK, rules: [] },
+    { key: "stageSince", label: "In this stage since", type: "date", sql: APPLICATION_STAGE_SINCE_SQL, uses: WHEN, rules: [] },
+    { key: "stageDays", label: "Days in this stage", type: "days", sql: daysBetween(APPLICATION_STAGE_SINCE_SQL, "now()"), uses: NUMBER, rules: [] },
+    { key: "eligibility", label: "Eligibility", type: "choice", sql: ELIGIBILITY_SQL, codes: APPLICATION_ELIGIBILITY, uses: PICK, rules: [], help: "From the answers on the application and the programme's rules of today. NOT_CONFIGURED: the programme has no rules" },
+    { key: "cameIn", label: "How it came in", type: "choice", sql: CAME_IN_SQL, codes: APPLICATION_CAME_IN, uses: PICK, rules: [] },
+    ...owner("a", null),
+    { key: "createdAt", label: "Created", type: "date", sql: 'a."createdAt"', uses: WHEN, rules: [] },
+    { key: "submittedAt", label: "Sent in", type: "date", sql: 'a."submittedAt"', uses: WHEN, rules: [], none: "Not sent in on a portal", help: "When it was sent in on a portal; empty for one that staff added" },
+    { key: "updatedAt", label: "Last changed", type: "date", sql: 'a."updatedAt"', uses: WHEN, rules: [] },
+    { key: "ageDays", label: "Days since created", type: "days", sql: daysBetween('a."createdAt"', "now()"), uses: NUMBER, rules: [] },
+    { key: "changedDays", label: "Days since last changed", type: "days", sql: daysBetween('a."updatedAt"', "now()"), uses: NUMBER, rules: [] },
+    ...ofLead, ...ofOpportunity,
+  ],
 };
 
 const JOIN_DATASET: Record<Join, string> = { lead: "lead", opportunity: "opportunity", activity: "activity", task: "task" };
@@ -185,7 +207,7 @@ export async function fieldCatalog(tenantId: string, records: DesignRecords): Pr
       `select fd.key, fd.label, upper(fd.type) as type, fd.options from "FieldDefinition" fd join "ObjectDefinition" od on od.id = fd."objectId" and od."tenantId" = fd."tenantId"
         where fd."tenantId" = $1 and od.name = $2 and fd."isCustom" = true and fd."isActive" = true and fd."deletedAt" is null order by fd."order", fd.label`,
       [tenantId, records]);
-    const columns = await customFieldFilterColumns(tenantId, object, table as '"Lead"' | '"Opportunity"', rows.map((row) => ({ field: `${CUSTOM}${row.key}` })));
+    const columns = await customFieldFilterColumns(tenantId, object, table as '"Lead"' | '"Opportunity"' | "a", rows.map((row) => ({ field: `${CUSTOM}${row.key}` })));
     for (const row of rows) {
       const key = `${CUSTOM}${row.key}`;
       const column = columns.get(key);
@@ -207,7 +229,7 @@ export async function fieldCatalog(tenantId: string, records: DesignRecords): Pr
 }
 
 /** The field that says whose record it is, which the page's owner and team filters work on. */
-export const OWNER_FIELD: Record<DesignRecords, string> = { lead: "ownerId", opportunity: "ownerId", activity: "createdBy", task: "ownerId", case: "ownerId" };
+export const OWNER_FIELD: Record<DesignRecords, string> = { lead: "ownerId", opportunity: "ownerId", activity: "createdBy", task: "ownerId", case: "ownerId", application: "ownerId" };
 
 /** Why this person can't be shown anything that uses the field, or null when they can. */
 export function closedReason(user: any, field: Field): string | null {

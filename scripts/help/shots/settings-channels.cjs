@@ -57,6 +57,16 @@ module.exports = [
       const box = page.getByRole('dialog');
       await box.getByLabel('Template name').fill('Campus visit reminder');
       await box.getByLabel('Message').fill('Hello {{leadName}}, your campus visit is tomorrow at 11 am. Please bring your marksheet.');
+      await box.getByLabel('DLT template ID').fill('DEMO-1001');
+    }, clip: dialog,
+  },
+  {
+    id: 'settings-sms-provider', path: `${messaging}/sms`, size: [1280, 1000],
+    steps: async (page, { pick }) => {
+      await page.getByRole('button', { name: 'Add a provider' }).first().click();
+      const box = page.getByRole('dialog');
+      await box.getByLabel('Name', { exact: true }).fill('SMS for admissions');
+      await pick(page, box.getByRole('combobox', { name: 'SMS provider' }), 'MSG91');
     }, clip: dialog,
   },
   { id: 'settings-sending-limits', path: `${messaging}/sending-limits`, size: [1280, 900], ready: (page) => page.getByText('Daily limit per channel'), clip: main },

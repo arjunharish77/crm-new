@@ -5,8 +5,8 @@ import { NextResponse } from "next/server";
 // secretConfig follows the kept-value protocol: "********" or an absent key keeps the stored value,
 // null removes a key, anything else replaces it (src/lib/server/secret-bag-merge.ts).
 import { requireTenantAdmin } from "@/lib/server/auth";
-import { listCommunicationProvidersForTenant, upsertCommunicationProviderForTenant } from "@/lib/server/communications";
-import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { MessagingSettingError, listCommunicationProvidersForTenant, upsertCommunicationProviderForTenant } from "@/lib/server/communications";
+import { badRequest, forbidden, serverError, unauthorized, userMessage } from "@/lib/server/http";
 import { SecretBagKeptError } from "@/lib/server/secret-bag-merge";
 
 export async function GET(request: Request) {
@@ -29,6 +29,7 @@ export async function PUT(request: Request) {
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
+    if (error instanceof MessagingSettingError) return userMessage(error.message);
     // Kept-value protocol (G5 §3.6): refused, nothing written, never a value in the message.
     if (error instanceof SecretBagKeptError) {
       return badRequest(error.message === "SECRET_KEPT_MISSING"

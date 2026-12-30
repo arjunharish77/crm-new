@@ -4,7 +4,7 @@ summary: Pipeline, sources, stuck deals, admissions, partners and period compari
 for: Everyone with access to Reports
 order: 30
 screens: /dashboard/reports/standard/[key]
-keywords: lost reasons, why lost, reason won, pipeline by stage, funnel, win rate, source report, campaign report, stuck deals, admissions funnel, partner performance, cohort, last month
+keywords: portal results, portal funnel, lost reasons, why lost, reason won, pipeline by stage, funnel, win rate, source report, campaign report, stuck deals, admissions funnel, partner performance, cohort, last month
 related: reports/read-report, reports/compare, sales/opportunities, reports/report-marketing
 ---
 These reports show how enquiries become opportunities, and how many you win. "Won" and "lost" come from the stages your admin set up.
@@ -64,6 +64,16 @@ Change **Compare by** to Source, Owner, Opportunity type or Partner.
 - **Usual time to enrol** is the middle one, so one very slow student doesn't change it.
 - **Waiting for documents** and the document table show what is **Not uploaded**, **To check**, **Rejected** or **Expired**.
 - **Over the stage's time limit** are the ones to look at first.
+
+### Portal results
+
+**Where do people stop on your portal, and who hasn't finished?** For everyone with access to Portals.
+
+- **Visits**, **Signed up**, **Started**, **Sent in** and **Sent in and paid** follow the way to a paid fee.
+- **Where people stop** shows how many went on from each point.
+- **Not finished** names the people to call.
+
+It has the same numbers as the tab **Results** of a portal. Here you can also see all portals together. See [See where people stop on a portal](service/portal-results).
 
 ### Partner performance
 

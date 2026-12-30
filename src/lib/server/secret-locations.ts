@@ -26,6 +26,7 @@ export const SECRET_PURPOSES = [
   "platform_message.payload",
   "comm_snapshot.content",
   "whatsapp.connection",
+  "portal_payment.keys",
   "key_check",
 ] as const;
 
@@ -131,6 +132,8 @@ export const SECRET_LOCATIONS: readonly SecretLocation[] = [
   // WhatsApp (22 Dec 2026): one bag per connection: access token, app secret, webhook verify token. The
   // verify token is the CRM's own and is shown once when made; the others are write-only.
   { location: "whatsapp_connection", purpose: "whatsapp.connection", table: "WhatsAppConnection", columns: ["secrets"], shape: { kind: "json-envelope" }, idColumn: "id", tenantColumn: "tenantId", reveal: "once" },
+  // Portal payments (30 Dec 2026): the keys of a client's own payment gateway account. Write-only.
+  { location: "portal_payment_connection", purpose: "portal_payment.keys", table: "PortalPaymentConnection", columns: ["secrets"], shape: { kind: "json-envelope" }, idColumn: "id", tenantColumn: "tenantId", reveal: "never" },
   { location: "user_mfa", purpose: "user.mfa_secret", table: "User", columns: ["mfaSecret"], shape: { kind: "scalar" }, idColumn: "id", tenantColumn: "tenantId", platformWhenNull: true, reveal: "never" },
   // Communications P1 WP-5: the rendered auth/system email of a platform intent, sealed until the
   // provider accepts it (then cleared). Platform scope only; never revealed; short-lived (at most the

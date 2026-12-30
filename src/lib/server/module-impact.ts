@@ -20,6 +20,10 @@ const IMPACT_QUERIES: Record<string, { label: string; sql: string }[]> = {
   GAMIFICATION: [{ label: "Active gamification rules", sql: `select count(*)::int as count from "GamificationRule" where "tenantId" = $1 and "isActive" and "deletedAt" is null` }],
   PRODUCT_CATALOG: [{ label: "Applications (kept, but inaccessible)", sql: `select count(*)::int as count from "Application" where "tenantId" = $1` }],
   SERVICE_DESK: [{ label: "Open cases", sql: `select count(*)::int as count from "Case" where "tenantId" = $1 and "closedAt" is null` }],
+  PORTALS: [
+    { label: "Portals on live (they close until it is switched on again)", sql: `select count(*)::int as count from "Portal" where "tenantId" = $1 and status = 'ACTIVE' and "liveVersionId" is not null` },
+    { label: "Submissions that aren't finished (kept)", sql: `select count(*)::int as count from "PortalSubmission" where "tenantId" = $1 and not "isTest" and status in ('IN_PROGRESS', 'WAITING_CONFIRM', 'WAITING_PAYMENT', 'SUBMITTED', 'REOPENED')` },
+  ],
   INTERNAL_TICKETS: [{ label: "Open internal tickets (kept, and back when it is switched on again)", sql: `select count(*)::int as count from "InternalTicket" where "tenantId" = $1 and status in ('WAITING_APPROVAL', 'OPEN', 'IN_PROGRESS', 'WAITING_RAISER', 'RESOLVED')` }],
   TELEPHONY: [
     { label: "Active call campaigns", sql: `select count(*)::int as count from "CallCampaign" where "tenantId" = $1 and status = 'ACTIVE'` },

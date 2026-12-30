@@ -24,6 +24,8 @@ import { WHATSAPP_STEP } from "@/lib/whatsapp/automation-step";
 import { WhatsAppStepSettings } from "@/components/whatsapp/settings/automation-step";
 import { stepName } from "@/components/automations/trigger-types";
 import { NODE_TYPES, MultiValueDropdown, STEP_EXPLANATIONS, messageTokens } from "./builder-shared";
+import { TriggerChoices } from "./trigger-settings";
+import { FieldValueInput } from "./field-value-input";
 import type { AutomationBuilder } from "./use-automation-builder";
 import { OPEN_ESTIMATE_CAVEAT, SUSPECTED_AUTOMATED_NOTE } from "@/lib/automation-engagement-copy";
 import { pickableTypes } from "@/lib/type-choices";
@@ -60,7 +62,7 @@ function WebhookStepSample({ url, method, phoneFormat }: { url: string; method: 
 
 // The dialog that configures a step, moved here from page.tsx unchanged.
 export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
-    const { automationId, selectedNode, configDialogOpen, setConfigDialogOpen, description, triggerType, fieldMetaForValue, getAvailableTriggerTypes, activityTypes, opportunityTypes, users, teams, otherAutomations, taskPlaybooks, leadLists, availableAppActions, voiceBots, emailTemplates, nodes, nodeConfig, setNodeConfig, updateNodeConfig, closeStepDialog, updateMultiBranch, addMultiBranch, removeMultiBranch, updateCondition, addCondition, removeCondition, updateFieldUpdate, addFieldUpdate, removeFieldUpdate, updateSplitVariant, addSplitVariant, removeSplitVariant, stageOptions, allConditionFields, defaultConditionField, fieldOptionsForValue, fieldOptionsForNode, applicationStageNames, currentValues, triggerScope } = s;
+    const { automationId, selectedNode, configDialogOpen, setConfigDialogOpen, description, triggerType, fieldMetaForValue, getAvailableTriggerTypes, activityTypes, opportunityTypes, users, teams, otherAutomations, taskPlaybooks, leadLists, availableAppActions, voiceBots, emailTemplates, nodes, nodeConfig, setNodeConfig, updateNodeConfig, closeStepDialog, updateMultiBranch, addMultiBranch, removeMultiBranch, updateCondition, addCondition, removeCondition, updateFieldUpdate, addFieldUpdate, removeFieldUpdate, updateSplitVariant, addSplitVariant, removeSplitVariant, stageOptions, allConditionFields, defaultConditionField, fieldOptionsForValue, fieldOptionsForNode, applicationStageNames, applicationOwnFields, currentValues, triggerScope } = s;
     // P3 WP-3N: a send step that sends an approved template version (email only), and a wait step's events.
     const templateMode = selectedNode?.data?.type === 'send_email' && (nodeConfig.channel || 'EMAIL') === 'EMAIL' && (nodeConfig.contentMode === 'TEMPLATE' || (!nodeConfig.contentMode && !!nodeConfig.templateId));
     const waitEvents: string[] = Array.isArray(nodeConfig.events) && nodeConfig.events.length ? nodeConfig.events.map((value: unknown) => String(value)) : ['CLICKED'];
@@ -112,9 +114,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                 <Select value={nodeConfig.triggerType || triggerType} onValueChange={(value) => setNodeConfig({ ...nodeConfig, triggerType: value })}>
                                     <SelectTrigger aria-label="Trigger event" className="w-full"><SelectValue /></SelectTrigger>
                                     <SelectContent>
-                                        {getAvailableTriggerTypes(nodeConfig.triggerType || triggerType).map((trigger) => (
-                                            <SelectItem key={trigger.value} value={trigger.value}>{trigger.label}</SelectItem>
-                                        ))}
+                                        <TriggerChoices triggers={getAvailableTriggerTypes(nodeConfig.triggerType || triggerType)} />
                                     </SelectContent>
                                 </Select>
                             </div>
@@ -319,7 +319,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                             </div>
                         )}
 
-                        {['update_field', 'update_lead', 'update_opportunity', 'update_activity'].includes(selectedNode.data?.type) && (
+                        {['update_field', 'update_lead', 'update_opportunity', 'update_activity', 'update_application'].includes(selectedNode.data?.type) && (
                             <div className="space-y-3 rounded-xl border bg-card p-4">
                                 <div className="flex items-center justify-between">
                                     <p className="text-sm font-semibold">Field updates</p>
@@ -340,7 +340,9 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                                     ))}
                                                 </SelectContent>
                                             </Select>
-                                            {valueOptions.length > 0 ? (
+                                            {selectedNode.data?.type === 'update_application' ? (
+                                                <FieldValueInput type={fieldMetaForValue(update.field, fieldOptionsForNode)?.type} options={valueOptions} value={update.value} onChange={(value) => updateFieldUpdate(index, { value })} />
+                                            ) : valueOptions.length > 0 ? (
                                                 <Select value={update.value || ''} onValueChange={(value) => updateFieldUpdate(index, { value })}>
                                                     <SelectTrigger aria-label="New value"><SelectValue placeholder="New value" /></SelectTrigger>
                                                     <SelectContent>
@@ -358,6 +360,11 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                         </div>
                                     );
                                 })}
+                                {selectedNode.data?.type === 'update_application' ? (
+                                    <p className="text-xs text-muted-foreground">
+                                        {applicationOwnFields.length ? "A field that the application's own program doesn't have is left out. The stage has a step of its own: Change application stage." : "Your applications have no fields of their own yet. Add them in Settings › Product catalog, under a program's Fields."}
+                                    </p>
+                                ) : null}
                             </div>
                         )}
 
@@ -578,10 +585,10 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                             <div className="grid gap-4 rounded-xl border bg-card p-4 md:grid-cols-2">
                                 <div className="space-y-2">
                                     <Label>Record</Label>
-                                    <Select value={triggerScope === 'application' && (nodeConfig.target || 'current') === 'current' ? 'lead' : nodeConfig.target || 'current'} onValueChange={(value) => setNodeConfig({ ...nodeConfig, target: value })}>
+                                    <Select value={['application', 'portal'].includes(triggerScope) && (nodeConfig.target || 'current') === 'current' ? 'lead' : nodeConfig.target || 'current'} onValueChange={(value) => setNodeConfig({ ...nodeConfig, target: value })}>
                                         <SelectTrigger aria-label="Record"><SelectValue /></SelectTrigger>
                                         <SelectContent>
-                                            {triggerScope !== 'application' ? <SelectItem value="current">Current record</SelectItem> : null}
+                                            {!['application', 'portal'].includes(triggerScope) ? <SelectItem value="current">Current record</SelectItem> : null}
                                             <SelectItem value="lead">Lead</SelectItem>
                                             <SelectItem value="opportunity">Opportunity</SelectItem>
                                         </SelectContent>
@@ -970,7 +977,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                     <>
                                         <div className="space-y-2">
                                             <Label>{selectedNode.data?.type === 'send_email' ? 'To' : 'Title'}</Label>
-                                            <Input aria-label={selectedNode.data?.type === 'send_email' ? 'To' : 'Title'} placeholder={selectedNode.data?.type === 'send_email' && (currentValues || triggerScope === 'application') ? 'Leave empty to send to the lead' : undefined} value={selectedNode.data?.type === 'send_email' ? nodeConfig.to || '' : nodeConfig.title || ''} onChange={(e) => setNodeConfig(selectedNode.data?.type === 'send_email' ? { ...nodeConfig, to: e.target.value } : { ...nodeConfig, title: e.target.value })} />
+                                            <Input aria-label={selectedNode.data?.type === 'send_email' ? 'To' : 'Title'} placeholder={selectedNode.data?.type === 'send_email' && (currentValues || triggerScope === 'application' || triggerScope === 'portal') ? 'Leave empty to send to the lead' : undefined} value={selectedNode.data?.type === 'send_email' ? nodeConfig.to || '' : nodeConfig.title || ''} onChange={(e) => setNodeConfig(selectedNode.data?.type === 'send_email' ? { ...nodeConfig, to: e.target.value } : { ...nodeConfig, title: e.target.value })} />
                                         </div>
                                         {!templateMode && (
                                             <div className="space-y-2">
@@ -984,7 +991,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                     <div className="space-y-2 md:col-span-2">
                                         <Label>Message</Label>
                                         <Textarea aria-label="Message" rows={3} value={nodeConfig.message || nodeConfig.body || ''} onChange={(e) => setNodeConfig({ ...nodeConfig, message: e.target.value, body: e.target.value })} />
-                                        <div className="mt-2"><PhoneTokenHelp context="automation" title="Details you can fill in" extraRows={messageTokens(triggerScope)} /></div>
+                                        <div className="mt-2"><PhoneTokenHelp context="automation" title="Details you can fill in" extraRows={messageTokens(triggerScope, applicationOwnFields.map((field) => ({ key: field.key.slice("application.customFields.".length), label: field.label.replace(/^Application: /, "") })), triggerType)} /></div>
                                     </div>
                                 )}
                                 {selectedNode.data?.type === 'send_email' && (
@@ -1088,7 +1095,7 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                             </div>
                         )}
 
-                        {selectedNode.data?.type === WHATSAPP_STEP && <WhatsAppStepSettings config={nodeConfig} onChange={setNodeConfig} />}
+                        {selectedNode.data?.type === WHATSAPP_STEP && <WhatsAppStepSettings config={nodeConfig} onChange={setNodeConfig} triggerType={triggerType} />}
 
                         {selectedNode.data?.type === 'run_automation' && (
                             <div className="space-y-2 rounded-xl border bg-card p-4">

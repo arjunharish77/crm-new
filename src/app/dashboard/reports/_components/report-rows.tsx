@@ -5,15 +5,16 @@ import { useLeadStatuses } from "@/hooks/use-lead-statuses";
 import { formatWorkspaceTime } from "@/lib/date-format";
 import { formatCount } from "@/lib/display/format";
 import { fieldRefLabel } from "@/lib/report-fields";
+import type { ReportValueType } from "@/lib/report-format";
 import type { ReportTable as TableData } from "@/lib/report-presentation";
 import { reportFieldType } from "@/lib/report-value-options";
 import { ReportTable } from "@/components/reports/report-table";
 
 // The rows of a custom report, as POST /reports/query returns them.
 export type ReportRowsResult = {
-    columns: Array<{ key: string; label: string; object: string; field: string }>;
+    columns: Array<{ key: string; label: string; object: string; field: string; type?: ReportValueType }>;
     rows: Array<Record<string, unknown>>;
-    links?: Array<{ type: "lead" | "opportunity" | "target"; id: string } | null>;
+    links?: Array<{ type: "lead" | "opportunity" | "application" | "target"; id: string } | null>;
     meta: { totalRows: number; returnedRows: number; generatedAt?: string; partial?: boolean };
 };
 
@@ -30,14 +31,14 @@ export function reportRowsTable(result: ReportRowsResult, title: string, leadSta
         columns: result.columns.map((column) => ({
             key: column.key,
             label: /^[a-z][A-Za-z]*\.[a-z][A-Za-z]*$/.test(column.label) ? fieldRefLabel(column) : column.label,
-            type: isLeadStatus(column) ? "text" : reportFieldType(column.field),
+            type: isLeadStatus(column) ? "text" : column.type ?? reportFieldType(column.field),
         })),
         rows: result.rows.map((row, index) => {
             const link = result.links?.[index];
             const cells = statusKeys.length ? { ...row, ...Object.fromEntries(statusKeys.map((key) => [key, row[key] ? leadStatus(row[key]) : row[key]])) } : row;
             return {
                 id: String(index), cells,
-                ...(link ? { href: `/dashboard/${link.type === "lead" ? "leads" : link.type === "target" ? "targets" : "opportunities"}/${link.id}`, hrefLabel: `Open the ${link.type}` } : {}),
+                ...(link ? { href: `/dashboard/${link.type === "lead" ? "leads" : link.type === "application" ? "applications" : link.type === "target" ? "targets" : "opportunities"}/${link.id}`, hrefLabel: `Open the ${link.type}` } : {}),
             };
         }),
     };

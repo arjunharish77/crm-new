@@ -19,15 +19,20 @@ type FieldDefinition = { id: string; key: string; label: string; type?: string; 
 
 // Kinds with an input of their own here; anything else is changed in the edit window.
 const EDITABLE = new Set(["TEXT", "TEXTAREA", "LONG_TEXT", "NUMBER", "CURRENCY", "PERCENT", "DECIMAL", "SELECT", "DROPDOWN", "PICKLIST", "MULTI_SELECT", "MULTISELECT", "BOOLEAN", "CHECKBOX", "DATE", "DATETIME", "PHONE", "EMAIL", "URL"]);
+const MODULE = { LEAD: "leads", OPPORTUNITY: "opportunities", APPLICATION: "applications" } as const;
 const isBlank = (value: unknown) => value === null || value === undefined || value === "" || (Array.isArray(value) && !value.length);
 
 // A record's custom fields on its Details tab: every field defined for the record type (and the
 // record's own opportunity type), with "—" where the record has no value.
-export function CustomFieldList({ objectType, typeId, values, className, onSave }: {
-    objectType: "LEAD" | "OPPORTUNITY";
+export function CustomFieldList({ objectType, typeId, values, className, title = "Custom fields", wide, onSave }: {
+    objectType: "LEAD" | "OPPORTUNITY" | "APPLICATION";
     typeId?: string | null;
     values: Record<string, unknown> | null | undefined;
     className?: string;
+    /** Two fields beside each other where the screen is wide enough. */
+    wide?: boolean;
+    /** The heading; null where the place around it has one. */
+    title?: string | null;
     // Given when the person may edit the record: each field then has its own Edit button. `also`
     // holds the dependent choices (field key -> null) to clear in the same save, when the new value
     // of the field they depend on no longer offers them.
@@ -62,11 +67,11 @@ export function CustomFieldList({ objectType, typeId, values, className, onSave 
         .sort((a, b) => (a.order ?? 0) - (b.order ?? 0)), [fields, typeId]);
     // Dependent dropdowns and validation rules (MH-18); inactive when the workspace has set none up.
     const ruleFields = useMemo(() => shown.map((field) => ({ key: field.key, label: field.label, type: formFieldType(field.type ?? field.fieldType), options: field.metadata?.options ?? [], isCustom: true, rules: field.rules, dependsOn: field.dependsOn })), [shown]);
-    const fieldRules = useFieldRules(objectType === "LEAD" ? "lead" : "opportunity", ruleFields, typeId);
+    const fieldRules = useFieldRules(objectType.toLowerCase(), ruleFields, typeId);
     if (!shown.length) return null;
 
     const admin = !!(user as any)?.isTenantAdmin || !!(user as any)?.isPlatformAdmin;
-    const access = user && !admin ? fieldPermissionMap(user as any, objectType === "LEAD" ? "leads" : "opportunities", typeId) : {};
+    const access = user && !admin ? fieldPermissionMap(user as any, MODULE[objectType], typeId) : {};
     const canEdit = (field: FieldDefinition) => !!onSave && EDITABLE.has(String(field.type ?? field.fieldType).toUpperCase()) && access[field.key] !== "readonly" && access[field.key] !== "hidden";
 
     const current = (values ?? {}) as Record<string, unknown>;
@@ -140,8 +145,8 @@ export function CustomFieldList({ objectType, typeId, values, className, onSave 
     };
     return (
         <div ref={listRef} className={className}>
-            <h3 className="mt-4 text-sm font-medium">Custom fields</h3>
-            <DescriptionList items={shown.map((field) => ({ label: field.label, value: row(field) }))} />
+            {title ? <h3 className="mt-4 text-sm font-medium">{title}</h3> : null}
+            <DescriptionList items={shown.map((field) => ({ label: field.label, value: row(field) }))} className={wide ? "xl:grid-cols-2" : undefined} />
         </div>
     );
 }

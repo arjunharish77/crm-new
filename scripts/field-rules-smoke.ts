@@ -148,7 +148,7 @@ async function main() {
     equal(await count(`"FieldDefinition" where "tenantId" = $1 and key = 'broken'`, [tenantId]), 0, "and the field isn't added without them");
     await notSaved(() => updateField(admin, pan, { rules: { format: "PATTERN", pattern: "(a+)+" } }), /repeated group/, "a pattern that could hang the server isn't saved");
     await notSaved(() => updateField(admin, university, { rules: { minLength: 2 } }), /can't have rules/, "a dropdown takes no rules");
-    await notSaved(() => updateField(admin, callNote, { rules: { minLength: 2 } }), /lead and opportunity fields only/, "an activity field takes no rules");
+    await notSaved(() => updateField(admin, callNote, { rules: { minLength: 2 } }), /lead, opportunity and application fields only/, "an activity field takes no rules");
 
     const ties = { MBA: ["Manipal", "Amity"], BCA: ["Manipal"], MCA: ["Jain"], "Not an option": ["Jain"] };
     await updateField(admin, course, { dependsOn: { parentId: university, optionParents: ties } });

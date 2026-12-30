@@ -12,7 +12,8 @@ export type NameList = { label(id: string): string; order(id: string): number; o
 
 const UNKNOWN: Record<Names, string> = {
   leadStatus: "Unknown status", stage: "A stage that was deleted", opportunityType: "A type that was deleted", activityType: "A type that was deleted", caseStatus: "A status that was deleted",
-  casePriority: "A priority that was deleted", caseQueue: "A queue that was deleted", caseType: "A type that was deleted", person: "Someone not in this workspace", team: "A team that was deleted",
+  casePriority: "A priority that was deleted", caseQueue: "A queue that was deleted", caseType: "A type that was deleted",
+  program: "A programme that was deleted", intake: "An intake that was deleted or renamed", course: "A course that was deleted or renamed", applicationStage: "A stage that was deleted or renamed", person: "Someone not in this workspace", team: "A team that was deleted",
 };
 
 const listOf = (kind: Names, rows: Option[], offered: Option[] = rows, unknown?: (id: string) => string): NameList => {
@@ -24,6 +25,12 @@ const listOf = (kind: Names, rows: Option[], offered: Option[] = rows, unknown?:
 const simple = (table: "CaseStatus" | "CasePriority" | "CaseQueue" | "CaseType", order: string) => (tenantId: string) =>
   query<Option>(`select id, name as label from "${table}" where "tenantId" = $1 order by ${order}, lower(name)`, [tenantId]);
 const SIMPLE = { caseStatus: simple("CaseStatus", '"order"'), casePriority: simple("CasePriority", "level"), caseQueue: simple("CaseQueue", "1"), caseType: simple("CaseType", '"order"') };
+
+// Programmes each have stages, intakes and courses of their own, often with the same names: over all programmes one goes by its name.
+const BY_NAME = {
+  applicationStage: ["ApplicationStage", 'min(n."isWon"::int + 2 * (n."isClosed" and not n."isWon")::int), min(n."order")'], intake: ["Intake", 'max(n."startDate") nulls last'], course: ["Course", "1"],
+} as const;
+const byName = (kind: keyof typeof BY_NAME, tenantId: string) => query<Option>(`select btrim(n.name) as id, btrim(n.name) as label from "${BY_NAME[kind][0]}" n where n."tenantId" = $1 group by btrim(n.name) order by ${BY_NAME[kind][1]}, lower(btrim(n.name)), 1`, [tenantId]);
 
 async function load(user: any, kind: Names): Promise<NameList> {
   const tenantId = user.tenantId as string;
@@ -50,6 +57,13 @@ async function load(user: any, kind: Names): Promise<NameList> {
       const named = rows.map((row) => ({ id: row.id, typeId: row.typeId, label: used.get(row.name.toLowerCase())! > 1 ? `${row.name} (${row.type})` : row.name }));
       return listOf(kind, named, named.filter((row) => templateAllows(user, "opportunities", "view", row.typeId)).map(({ id, label }) => ({ id, label })));
     }
+    case "program":
+      // Two universities can both have a "BBA": then the university says which one.
+      return listOf(kind, await query<Option>(
+        `select p.id, p.name || case when count(*) over (partition by lower(p.name)) > 1 then ' (' || coalesce(u.name, '') || ')' else '' end as label
+           from "Program" p left join "University" u on u.id = p."universityId" and u."tenantId" = p."tenantId" where p."tenantId" = $1 order by lower(p.name), lower(u.name), p.id`, [tenantId]));
+    case "applicationStage": case "intake": case "course":
+      return listOf(kind, await byName(kind, tenantId));
     case "person": {
       const rows = await query<Option & { offered: boolean }>(
         `select u.id, coalesce(nullif(btrim(u.name), ''), 'No name') as label,

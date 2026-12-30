@@ -1,8 +1,9 @@
-import type { DesignOperator, DesignRecords } from "@/lib/designed-report";
+import { DESIGN_RECORDS, type DesignOperator, type DesignRecords } from "@/lib/designed-report";
 import { query } from "@/lib/db/query";
 import { humanizeEnum } from "@/lib/display/status";
 import { getTenantTimeZone } from "@/lib/server/date-format";
 import { choicesOf, OPERATORS } from "@/lib/server/designed-reports/check";
+import { datasetStatus } from "@/lib/report-datasets";
 import { closedReason, fieldCatalog, type FieldType } from "@/lib/server/designed-reports/fields";
 import { nameLists } from "@/lib/server/designed-reports/names";
 import { isFeatureEnabledForTenant } from "@/lib/server/entitlements";
@@ -12,7 +13,7 @@ import { workspaceDay } from "@/lib/server/reports/period";
 // the fields of the records it counts.
 
 export type Choice = { id: string; label: string };
-export type TargetChoices = { statuses: Choice[]; stages: Choice[]; opportunityTypes: Choice[]; outcomes: Choice[]; badges: Choice[]; rewards: boolean; today: string };
+export type TargetChoices = { statuses: Choice[]; stages: Choice[]; opportunityTypes: Choice[]; outcomes: Choice[]; badges: Choice[]; /** The kinds of record a custom target can count here. */ records: DesignRecords[]; rewards: boolean; today: string };
 
 export async function targetChoices(user: any): Promise<TargetChoices> {
   const names = nameLists(user);
@@ -23,7 +24,7 @@ export async function targetChoices(user: any): Promise<TargetChoices> {
     query<Choice>(`select id, name as label from "Badge" where "tenantId" = $1 order by lower(name)`, [tenantId]),
     isFeatureEnabledForTenant(tenantId, "gamificationEnabled"), getTenantTimeZone(tenantId),
   ]);
-  return { statuses: statuses.options, stages: stages.options, opportunityTypes: types.options, outcomes, badges, rewards, today: workspaceDay(new Date(), timeZone) };
+  return { statuses: statuses.options, stages: stages.options, opportunityTypes: types.options, outcomes, badges, records: DESIGN_RECORDS.filter((kind) => datasetStatus(user, kind) === "open"), rewards, today: workspaceDay(new Date(), timeZone) };
 }
 
 export type TargetField = { key: string; label: string; type: FieldType; operators: DesignOperator[]; options: Choice[] | null; /** Can decide the week or month. */ date: boolean; /** Can be added up. */ number: boolean };

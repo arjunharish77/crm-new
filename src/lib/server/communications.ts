@@ -22,6 +22,11 @@ import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { safeOutboundFetch } from "@/lib/server/safe-fetch";
 import { assertSafeSmtpDestination } from "@/lib/server/outbound-request-guard";
 import { isPermanentSendError, PermanentSendError, sendSmtpEmail } from "@/lib/server/smtp-sender";
+import { sendConnectorSms, smsAdapter } from "@/lib/server/sms";
+import { dltForSms } from "@/lib/server/sms/dlt";
+import { NO_DLT } from "@/lib/server/sms/types";
+import { SMS_PROVIDERS, cleanSmsConfig, isSmsConnector, smsConfigProblem, type SmsConnectorType } from "@/lib/sms/providers";
+import { smsTemplateProblem, smsTemplateSettings } from "@/lib/sms/template-settings";
 import { appBaseUrlString } from "@/lib/app-url";
 import { getTenantTimeZone, timeZoneFromFeatureFlags, zonedWallClockParts, zonedWallClockToUTC } from "@/lib/server/date-format";
 import { requireTenantId } from "@/lib/server/tenant-guard";
@@ -56,7 +61,7 @@ type Channel = "EMAIL" | "WHATSAPP" | "SMS";
 type ProviderInput = {
   id?: string;
   channel: Channel;
-  providerType: "SMTP" | "GENERIC_HTTP";
+  providerType: "SMTP" | "GENERIC_HTTP" | SmsConnectorType;
   name: string;
   config?: Record<string, unknown>;
   secretConfig?: Record<string, unknown>;
@@ -156,6 +161,8 @@ type OutboxInput = {
   // P2 WP-N: for a workspace routed to SES, the producer's declared email category and consent purpose
   // (the automation send_email node's emailCategory / purposeKey). Ignored on the legacy path.
   emailIntent?: { category?: string | null; purposeKey?: string | null } | null;
+  /** A verified Communications sender the producer chose (portals). Ignored on the legacy path. */
+  commSenderId?: string | null;
   // P2 WP-N: an idempotency key for the routed (SES) intent, when the producer has a natural one.
   idempotencyKey?: string | null;
   // P3 WP-3N: an automation / journey step that sends an approved template version (catalogue, WP-3B) by id
@@ -264,11 +271,18 @@ export async function listCommunicationProvidersForTenant(user: TenantUser) {
   return rows.map(toAdminProvider);
 }
 
+/** A setting that can't be saved, in words for the person who typed it (the route shows the message). */
+export class MessagingSettingError extends Error {
+  readonly code = "MESSAGING_SETTING_INVALID";
+}
+
 export async function upsertCommunicationProviderForTenant(user: TenantUser, input: ProviderInput) {
   if (input.config?.phoneFormat !== undefined && !isPhoneFormat(input.config.phoneFormat)) throw new PhoneValidationError("Select a valid phone output format.");
   const tenantId = requireTenantId(user);
   const channel = normalizeChannel(input.channel);
-  const providerType = input.providerType === "SMTP" ? "SMTP" : "GENERIC_HTTP";
+  const smsConnector = channel === "SMS" && isSmsConnector(input.providerType) ? input.providerType : null;
+  if (!smsConnector && isSmsConnector(input.providerType)) throw new MessagingSettingError("This provider is for SMS only.");
+  const providerType = smsConnector ?? (input.providerType === "SMTP" ? "SMTP" : "GENERIC_HTTP");
   const name = String(input.name ?? "").trim();
   if (!name) throw new Error("PROVIDER_NAME_REQUIRED");
   // Refuse an SMTP host/port the worker must never connect to when it is saved, not only when sending.
@@ -284,15 +298,33 @@ export async function upsertCommunicationProviderForTenant(user: TenantUser, inp
   // G5 §3.6 kept-value protocol: the screen only ever sees saved keys as "********". The input is
   // merged into the stored bag (absent or "********" keeps the stored value, null removes a key, a
   // "********" with nothing stored behind it is refused), so a round trip never writes the marker.
+  if (smsConnector) {
+    // Only this provider's own keys, without the spaces a copied key often brings along.
+    input = { ...input, secretConfig: Object.fromEntries(SMS_PROVIDERS[smsConnector].fields.filter((field) => field.secret && input.secretConfig?.[field.key] != null)
+      .map((field) => [field.key, String(input.secretConfig?.[field.key]).trim()])) };
+  }
   const hasSecretInput = !!input.secretConfig && typeof input.secretConfig === "object" && Object.values(input.secretConfig).some((value) => value !== undefined);
-  const existing = hasSecretInput
-    ? await queryOne<{ id: string; secretConfig: unknown }>(
-      `select id, "secretConfig" from "CommunicationProviderConfig" where "tenantId" = $1 and channel = $2 and name = $3 limit 1`,
+  const existing = hasSecretInput || channel === "SMS"
+    ? await queryOne<{ id: string; secretConfig: unknown; providerType?: string }>(
+      `select id, "secretConfig", "providerType" from "CommunicationProviderConfig" where "tenantId" = $1 and channel = $2 and name = $3 limit 1`,
       [tenantId, channel, name],
     )
     : null;
   const rowId = existing?.id || input.id || randomUUID();
-  const secretMerge = mergeSecretBag(input.secretConfig, () => (existing ? openSecretJson(existing.secretConfig, providerSecretContext(tenantId, existing.id)) : {}));
+  // One provider's keys are never kept for another one.
+  const typeChanged = channel === "SMS" && !!existing?.providerType && existing.providerType !== providerType;
+  const savedSecrets = () => (existing && !typeChanged ? openSecretJson(existing.secretConfig, providerSecretContext(tenantId, existing.id)) : {});
+  const secretMerge = mergeSecretBag(input.secretConfig, savedSecrets);
+  const secretsChanged = secretMerge.changed || typeChanged;
+  let config = input.config ?? {};
+  if (smsConnector) {
+    config = cleanSmsConfig(smsConnector, input.config);
+    let secrets = secretMerge.bag;
+    // Nothing typed: the saved ones have to be there, and readable, or they are asked for again.
+    if (!secretMerge.changed) try { secrets = savedSecrets(); } catch { secrets = {}; }
+    const problem = smsConfigProblem(smsConnector, config, secrets);
+    if (problem) throw new MessagingSettingError(problem);
+  }
   const row = await queryOne<any>(
     `insert into "CommunicationProviderConfig"
       (id, "tenantId", channel, "providerType", name, config, "secretConfig", "isActive", "createdBy", "updatedBy", "createdAt", "updatedAt", "webhookToken")
@@ -311,13 +343,13 @@ export async function upsertCommunicationProviderForTenant(user: TenantUser, inp
       channel,
       providerType,
       name,
-      input.config ?? {},
-      secretMerge.changed ? sealSecretJson(secretMerge.bag, providerSecretContext(tenantId, rowId)) : {},
+      config,
+      secretsChanged ? sealSecretJson(secretMerge.bag, providerSecretContext(tenantId, rowId)) : {},
       input.isActive !== false,
       user.id,
       now,
       newWebhookToken(tenantId, rowId),
-      secretMerge.changed,
+      secretsChanged,
     ],
   );
   if (!row) throw new Error("COMMUNICATION_PROVIDER_UPSERT_FAILED");
@@ -579,6 +611,14 @@ export async function upsertCommunicationTemplateForTenant(user: TenantUser, inp
   const locale = String(input.locale ?? "en").trim() || "en";
   const tokens = input.tokens?.length ? input.tokens : extractTokens(`${input.subject ?? ""}\n${input.body}`);
   const declaredTokens = input.declaredTokens?.length ? input.declaredTokens : tokens;
+  let metadata = input.metadata ?? {};
+  if (channel === "SMS" && metadata.sms !== undefined) {
+    const problem = smsTemplateProblem(metadata, input.body);
+    if (problem) throw new MessagingSettingError(problem);
+    const { sms: _typed, ...others } = metadata;
+    const sms = smsTemplateSettings(metadata);
+    metadata = Object.keys(sms).length ? { ...others, sms } : others;
+  }
 
   // IN-02 (21 Dec 2026): a template designed in Communications › Templates (blocks, rich text or custom
   // HTML) is edited there only. A plain-text save here would add a plain version to its history.
@@ -604,7 +644,7 @@ export async function upsertCommunicationTemplateForTenant(user: TenantUser, inp
       input.subject || null,
       input.body,
       tokens,
-      input.metadata ?? {},
+      metadata,
       nextVersion,
       locale,
       declaredTokens,
@@ -1295,7 +1335,7 @@ async function queueRoutedEmail(
     const content = await legacyMessageContent(tenantId, "EMAIL", input, client, true);
     const { sendLegacyEmailThroughCommunications } = await import("@/lib/server/comm-email-routing-send");
     result = await sendLegacyEmailThroughCommunications({
-      tenantId, user: user as TenantUser & Record<string, unknown>, recipient, subject: content.subject, body: content.body, mergedFields: content.mergedFields, templateId: content.newModelTemplateId,
+      tenantId, user: user as TenantUser & Record<string, unknown>, recipient, subject: content.subject, body: content.body, mergedFields: content.mergedFields, templateId: content.newModelTemplateId, senderId: input.commSenderId ?? null,
       sourceType: input.sourceType, sourceId: input.sourceId, entityType: input.entityType, entityId: input.entityId,
       hint: input.emailIntent ?? null, idempotencyKey: input.idempotencyKey ?? null, automationId: input.automationId ?? null, ...routedTiming(input),
     }, routing, decision);
@@ -1374,7 +1414,7 @@ export async function listCommunicationEventsForTenant(user: TenantUser, input: 
 async function getProviderForMessage(message: any) {
   if (message.providerConfigId) {
     return withOpenProviderSecrets(await queryOne<any>(
-      `select id, channel, "providerType", name, config, "secretConfig", "updatedAt"
+      `select id, "tenantId", channel, "providerType", name, config, "secretConfig", "webhookToken", "updatedAt"
        from "CommunicationProviderConfig"
        where "tenantId" = $1 and id = $2 and "isActive" = true
        limit 1`,
@@ -1382,7 +1422,7 @@ async function getProviderForMessage(message: any) {
     ), message.tenantId);
   }
   return withOpenProviderSecrets(await queryOne<any>(
-    `select id, channel, "providerType", name, config, "secretConfig", "updatedAt"
+    `select id, "tenantId", channel, "providerType", name, config, "secretConfig", "webhookToken", "updatedAt"
      from "CommunicationProviderConfig"
      where "tenantId" = $1 and channel = $2 and "isActive" = true
      order by "updatedAt" desc
@@ -1436,7 +1476,23 @@ export function marketingUnsubscribe(message: { id: string; channel: string; sou
   };
 }
 
-async function sendMessage(message: any) {
+/**
+ * One message without the outbox, for text that must not be stored (a sign-in code, src/lib/server/sms/code.ts).
+ * The caller has done every check the outbox does. An error of a generic web API can quote the provider's
+ * answer, so the caller never logs or shows it.
+ */
+export async function sendUnqueuedMessage(message: { id: string; tenantId: string; channel: "SMS"; recipient: string; body: string; templateId: string | null }): Promise<{ providerMessageId: string | null }> {
+  const { providerMessageId } = await sendMessage({ ...message, unqueued: true });
+  return { providerMessageId: providerMessageId ?? null };
+}
+
+/** Where Plivo and Twilio report back, sent along with each SMS. None from an address they can't reach. */
+function smsReportAddress(provider: { id: string; tenantId: string; webhookToken?: string | null }) {
+  const url = providerWebhookUrl(provider);
+  return url?.startsWith("https://") && !/^https:\/\/(localhost|127\.)/.test(url) ? url : null;
+}
+
+async function sendMessage(message: any): Promise<{ providerMessageId: string | null; providerPayload?: any }> {
   const provider = await getProviderForMessage(message);
   if (!provider) throw new Error("COMMUNICATION_PROVIDER_NOT_CONFIGURED");
   if (provider.channel !== message.channel) throw new Error("COMMUNICATION_PROVIDER_CHANNEL_MISMATCH");
@@ -1460,6 +1516,19 @@ async function sendMessage(message: any) {
     return { providerMessageId: sent.messageId };
   }
 
+  if (isSmsConnector(provider.providerType)) {
+    if (message.channel !== "SMS") throw new PermanentSendError("SMS_PROVIDER_ONLY_SUPPORTS_SMS");
+    return sendConnectorSms({
+      provider,
+      // MSG91 knows a header, never a number, so a sender chosen for another provider can't go there.
+      sender: String((provider.providerType !== "MSG91" && message.senderIdentityId && sender?.address) || provider.config?.senderId || ""),
+      recipient: formatPhone(message.recipient, "E164", await getPhoneInputCountry(message.tenantId, message.recipient)),
+      body: message.body,
+      dlt: provider.providerType === "MSG91" ? await dltForSms(message.tenantId, message, provider.config) : NO_DLT,
+      statusCallback: message.unqueued ? null : smsReportAddress(provider),
+    });
+  }
+
   const result = await sendGenericHttp(provider, sender, outgoing);
   // The shapes providers commonly return: messageId / message_id, Twilio's sid, WhatsApp Cloud API's messages[0].id.
   const providerMessageId = result.providerMessageId ?? result.messageId ?? result.message_id ?? result.sid ?? result.messages?.[0]?.id ?? null;
@@ -1470,6 +1539,7 @@ function replacePayloadTokens(value: unknown, message: any, sender: any, escape:
   if (typeof value === "string") {
     const rendered = renderTemplate(value, {
       ...message.phoneTokens,
+      ...message.dltTokens,
       recipient: message.recipient,
       subject: message.subject ?? "",
       body: message.body,
@@ -1499,6 +1569,13 @@ async function sendGenericHttp(provider: any, sender: any, message: any) {
     const format = isPhoneFormat(provider.config?.phoneFormat) ? provider.config.phoneFormat : "E164";
     const phoneTokens = withAliases(phoneTokenSet("recipient", message.recipient, { country, defaultFormat: format }), PHONE_TOKEN_ALIASES.messaging);
     message = { ...message, phoneTokens, recipient: phoneTokens.recipient };
+  }
+  // India's DLT ids, for a request that asks for them. An SMS without a registered template sends an empty one.
+  if (message.channel === "SMS") {
+    const asked = /\{\{\s*dltTemplateId\b/.test(JSON.stringify([provider.config?.bodyTemplate, provider.config?.headers]));
+    const dlt = asked ? await dltForSms(message.tenantId, message, provider.config) : null;
+    message = { ...message, dltTokens: { dltEntityId: provider.config?.dltEntityId ?? "", dltTemplateId: dlt?.templateId ?? "" } };
+    if (!sender?.address && provider.config?.senderId) sender = { address: String(provider.config.senderId) };
   }
   const endpointUrl = String(provider.config?.endpointUrl ?? "");
   if (!endpointUrl) throw new Error("HTTP_CONNECTOR_ENDPOINT_REQUIRED");
@@ -1780,7 +1857,7 @@ export async function processCommunicationOutbox(limit = 50, now = new Date(), h
         const message = await queryOne<any>(
           `/* communication worker message */
            select o.id, o."tenantId", o.channel, o."providerConfigId", o."senderIdentityId", o.recipient, o.subject, o.body, o.payload,
-                  o.attempts, o."entityType", o."entityId", o."sourceType", o."sourceId"
+                  o.attempts, o."entityType", o."entityId", o."sourceType", o."sourceId", o."templateId"
            from "CommunicationOutbox" o where o.id = $1 and o."tenantId" = $2 and o.dispatcher = 'LEGACY'
              and ((o.status = 'QUEUED' and o."nextAttemptAt" <= $3)
                or (o.status = 'SENDING' and o."leaseExpiresAt" is not null and o."leaseExpiresAt" <= $3))
@@ -2159,13 +2236,15 @@ async function suppressForProviderEvent(tenantId: string, channel: Channel, reas
 }
 
 export type ProviderWebhookResult =
-  | { ok: true; eventId: string | null; duplicate: boolean }
-  | { ok: false; reason: "NOT_FOUND" | "INVALID_TOKEN" | "INACTIVE" };
+  /** `connector`: from MSG91, Plivo or Twilio; one of them reads an answer with text in it as a reply to send. */
+  | { ok: true; eventId: string | null; duplicate: boolean; connector?: true }
+  | { ok: false; reason: "NOT_FOUND" | "INVALID_TOKEN" | "INACTIVE" | "INVALID_SIGNATURE" };
 
-export async function recordProviderWebhookForConfig(input: { providerConfigId: string; token: string; payload: Record<string, unknown> }): Promise<ProviderWebhookResult> {
+/** `signed`: what a provider's signature is checked against. `search` is the request's own, with its "?". */
+export async function recordProviderWebhookForConfig(input: { providerConfigId: string; token: string; payload: Record<string, unknown>; signed?: { form: URLSearchParams; search: string; headers: Headers } }): Promise<ProviderWebhookResult> {
   // Pre-tenant lookup: the connector id is what tells us the workspace.
-  const config = await queryOneAsSystem<{ id: string; tenantId: string; channel: Channel; isActive: boolean; webhookToken: string | null }>(
-    `select id, "tenantId", channel, "isActive", "webhookToken" from "CommunicationProviderConfig" where id = $1 limit 1`,
+  const config = await queryOneAsSystem<{ id: string; tenantId: string; channel: Channel; isActive: boolean; webhookToken: string | null; providerType?: string; secretConfig?: unknown }>(
+    `select id, "tenantId", channel, "isActive", "webhookToken", "providerType", "secretConfig" from "CommunicationProviderConfig" where id = $1 limit 1`,
     [String(input.providerConfigId ?? "")],
   );
   if (!config) return { ok: false, reason: "NOT_FOUND" };
@@ -2178,7 +2257,27 @@ export async function recordProviderWebhookForConfig(input: { providerConfigId: 
   if (!storedToken || !tokensMatch(storedToken, String(input.token ?? ""))) return { ok: false, reason: "INVALID_TOKEN" };
   if (!config.isActive) return { ok: false, reason: "INACTIVE" };
 
-  const body = input.payload ?? {};
+  let body = input.payload ?? {};
+  const adapter = smsAdapter(config.providerType);
+  if (adapter?.verify) {
+    let genuine = false;
+    try {
+      const secrets = withOpenProviderSecrets(config, config.tenantId)?.secretConfig ?? {};
+      // Our own address as we gave it to the provider, not the one a proxy passed on.
+      const url = `${providerWebhookBase(config.id)}${storedToken}${input.signed?.search ?? ""}`;
+      genuine = !!input.signed && (await adapter.verify({ url, form: input.signed.form, headers: input.signed.headers, secrets }));
+    } catch {
+      genuine = false;
+    }
+    if (!genuine) return { ok: false, reason: "INVALID_SIGNATURE" };
+  }
+  if (adapter) {
+    const report = adapter.report(body);
+    if (!report) return { ok: true, eventId: null, duplicate: false, connector: true };
+    // Only what we use: the rest of the report repeats the number and prices.
+    body = { ...report.detail, ...(report.from ? { From: report.from } : {}), providerMessageId: report.providerMessageId, eventType: report.eventType };
+  }
+  const connector = adapter ? { connector: true as const } : {};
   const rawMessageId = body.providerMessageId ?? body.messageId ?? body.message_id ?? body.MessageSid ?? null;
   const providerMessageId = rawMessageId == null || rawMessageId === "" ? null : String(rawMessageId).slice(0, 200);
   const eventType = normalizeWebhookEventType(body.eventType ?? body.status ?? body.event ?? body.MessageStatus);
@@ -2189,7 +2288,7 @@ export async function recordProviderWebhookForConfig(input: { providerConfigId: 
         `select id from "CommunicationDeliveryEvent" where "tenantId" = $1 and "providerMessageId" = $2 and "eventType" = $3 limit 1`,
         [config.tenantId, providerMessageId, eventType],
       );
-      if (seen) return { ok: true as const, eventId: seen.id, duplicate: true };
+      if (seen) return { ok: true as const, eventId: seen.id, duplicate: true, ...connector };
     }
     const outbox = providerMessageId
       ? await queryOneAsSystem<{ id: string; entityType: string | null; entityId: string | null; recipient: string | null }>(
@@ -2209,7 +2308,7 @@ export async function recordProviderWebhookForConfig(input: { providerConfigId: 
       outbox?.entityType ?? null,
       outbox?.entityId ?? null,
     );
-    return { ok: true as const, eventId: event?.id ?? null, duplicate: false };
+    return { ok: true as const, eventId: event?.id ?? null, duplicate: false, ...connector };
   });
 }
 

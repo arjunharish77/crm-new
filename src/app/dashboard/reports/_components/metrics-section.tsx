@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Gauge, MoreVertical, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { loadReportCatalog } from "@/lib/load-report-catalog";
 import { fieldRefLabel } from "@/lib/report-fields";
 import { formatReportValue, type ReportValueType } from "@/lib/report-format";
 import type { ReportChart as ChartData, ReportTable as TableData } from "@/lib/report-presentation";
@@ -34,7 +35,7 @@ import { ReportTable } from "@/components/reports/report-table";
 import { SelectField } from "@/components/voice-bots/builder/select-field";
 import { PlainSelect, ReportFilterRows, fieldOptions, objectOptions, type ReportFilterRow } from "./report-filter-rows";
 import { PARTIAL_NOTE, ReportRows, type ReportRowsResult } from "./report-rows";
-import { OBJECTS_BY_ROOT, METRIC_ROOT_OPTIONS, ROOT_OPTIONS, type ReportRoot } from "./report-shared";
+import { OBJECTS_BY_ROOT, METRIC_ROOT_OPTIONS, openRoots, ROOT_OPTIONS, type ReportRoot } from "./report-shared";
 import { useReportLists } from "./use-report-lists";
 
 const CALCULATIONS: Record<string, string> = { COUNT: "Number of records", SUM: "Total", AVG: "Average", MIN: "Smallest", MAX: "Largest" };
@@ -88,7 +89,12 @@ export function MetricsSection() {
     const { display } = useLeadStatuses();
 
     const load = () => apiFetch<Metric[]>("/metrics")
-        .then((data) => { setMetrics(Array.isArray(data) ? data : []); setState("ready"); })
+        .then(async (data) => {
+            const list = Array.isArray(data) ? data : [];
+            // A field the workspace made itself is kept by its id: its name comes with the catalogue.
+            if (list.some((metric) => [metric.aggregateField, metric.groupBy, ...(metric.filters ?? [])].some((ref) => ref?.object === "customField"))) await loadReportCatalog().catch(() => undefined);
+            setMetrics(list); setState("ready");
+        })
         .catch(() => setState("error"));
     useEffect(() => {
         void load();
@@ -332,7 +338,7 @@ function MetricDialog({ metric, teams, onClose, onSaved }: { metric: Metric | nu
     const lists = useMemo(() => ({ ...baseLists, leadStatuses }), [baseLists, leadStatuses]);
     const patch = (next: Partial<typeof form>) => setForm((current) => ({ ...current, ...next }));
 
-    const loadCatalog = () => { setCatalogError(false); apiFetch<{ objects?: Record<string, string[]> }>("/reports/query").then((data) => setCatalog(data.objects ?? {})).catch(() => setCatalogError(true)); };
+    const loadCatalog = () => { setCatalogError(false); loadReportCatalog().then(setCatalog).catch(() => setCatalogError(true)); };
     useEffect(loadCatalog, []);
 
     const objects = OBJECTS_BY_ROOT[form.root].filter((object) => catalog?.[object]?.length);
@@ -341,7 +347,7 @@ function MetricDialog({ metric, teams, onClose, onSaved }: { metric: Metric | nu
     const numbersFor = (object: string) => fieldsFor(object).filter((field) => ["money", "decimal", "seconds"].includes(reportFieldType(field)));
     const numberObjects = objects.filter((object) => numbersFor(object).length);
     const groupsFor = (object: string) => fieldsFor(object).filter((field) => !["date", "money"].includes(reportFieldType(field)));
-    const defaultField = (object: string) => { const fields = fieldsFor(object); return ["name", "status", "title", "createdAt"].find((field) => fields.includes(field)) ?? fields[0] ?? "createdAt"; };
+    const defaultField = (object: string) => { const fields = fieldsFor(object); return ["name", "status", "title", "programName", "createdAt"].find((field) => fields.includes(field)) ?? fields[0] ?? "createdAt"; };
     const chooseNumber = (object: string | undefined) => ({ object: object ?? "", field: object ? numbersFor(object)[0] ?? "" : "" });
     const needsField = form.aggregation !== "COUNT";
     const incomplete = !form.name.trim() ? "Give the metric a name."
@@ -391,7 +397,7 @@ function MetricDialog({ metric, teams, onClose, onSaved }: { metric: Metric | nu
                         <div className="min-w-0 space-y-1.5"><Label htmlFor="metric-name">Name<span aria-hidden className="text-destructive"> *</span></Label><Input id="metric-name" value={form.name} onChange={(event) => patch({ name: event.target.value })} placeholder="Value of open opportunities" aria-required /></div>
                         <div className="min-w-0 space-y-1.5"><Label htmlFor="metric-description">Description (optional)</Label><Input id="metric-description" value={form.description} onChange={(event) => patch({ description: event.target.value })} /></div>
                         <SelectField id="metric-root" label="Records" value={form.root} onValueChange={(root) => { patch({ root: root as ReportRoot, groupObject: NONE, groupField: "", aggregation: "COUNT", object: "", field: "" }); setFilters([]); }}>
-                            {METRIC_ROOT_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+                            {openRoots(METRIC_ROOT_OPTIONS, catalog, form.root).map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
                         </SelectField>
                         <SelectField id="metric-calculation" label="Work out" value={form.aggregation} onValueChange={(aggregation) => patch({ aggregation, ...(aggregation !== "COUNT" && !form.field ? chooseNumber(numberObjects.includes(form.root) ? form.root : numberObjects[0]) : {}) })}>
                             {Object.entries(CALCULATIONS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
@@ -410,7 +416,7 @@ function MetricDialog({ metric, teams, onClose, onSaved }: { metric: Metric | nu
                     <fieldset className="min-w-0 space-y-1.5">
                         <legend className="text-sm font-medium">Split by (optional)</legend>
                         <div className="grid gap-2 sm:grid-cols-2">
-                            <PlainSelect label="Split by record" value={form.groupObject} options={[{ value: NONE, label: "One figure, not split" }, ...objectOptions(objects)]} onChange={(object) => patch({ groupObject: object, groupField: object === NONE ? "" : ["name", "status"].find((field) => groupsFor(object).includes(field)) ?? groupsFor(object)[0] ?? "", grain: object === NONE ? form.grain : "NONE" })} />
+                            <PlainSelect label="Split by record" value={form.groupObject} options={[{ value: NONE, label: "One figure, not split" }, ...objectOptions(objects)]} onChange={(object) => patch({ groupObject: object, groupField: object === NONE ? "" : ["name", "status", "stageName"].find((field) => groupsFor(object).includes(field)) ?? groupsFor(object)[0] ?? "", grain: object === NONE ? form.grain : "NONE" })} />
                             {form.groupObject !== NONE ? <PlainSelect label="Split by field" value={form.groupField} options={fieldOptions(groupsFor(form.groupObject), form.groupField || undefined)} onChange={(groupField) => patch({ groupField })} /> : null}
                         </div>
                     </fieldset>

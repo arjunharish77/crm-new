@@ -6,7 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { templateTitle } from "@/components/whatsapp/chat-composer";
 import { apiFetch } from "@/lib/api";
-import { stepVariables, type StepVariable } from "@/lib/whatsapp/automation-step";
+import { portalBlanksOf, stepVariables, type StepVariable } from "@/lib/whatsapp/automation-step";
 import { templateOnNumber, type BlankSetting } from "@/lib/whatsapp/blanks";
 import type { TemplateComponent, TemplateField } from "@/lib/whatsapp/templates";
 import { TemplateBlanks } from "./template-blanks";
@@ -19,8 +19,8 @@ type StepTemplate = {
 type StepNumber = { id: string; connectionId: string; displayPhone: string; verifiedName: string | null };
 const AUTO = "auto";
 
-/** Settings of the automation step "Send WhatsApp Template". */
-export function WhatsAppStepSettings({ config, onChange }: { config: Record<string, unknown>; onChange: (config: Record<string, unknown>) => void }) {
+/** Settings of the automation step "Send WhatsApp Template". `triggerType`: what starts it; a portal's trigger brings its own details. */
+export function WhatsAppStepSettings({ config, onChange, triggerType }: { config: Record<string, unknown>; onChange: (config: Record<string, unknown>) => void; triggerType?: string }) {
     const [data, setData] = useState<{ templates: StepTemplate[]; numbers: StepNumber[] } | null>(null);
     const [failed, setFailed] = useState<string | null>(null);
     useEffect(() => {
@@ -68,7 +68,7 @@ export function WhatsAppStepSettings({ config, onChange }: { config: Record<stri
             ) : null}
             {chosen?.notSetUp?.length ? <p role="alert" className="text-sm text-status-warning-foreground">{chosen.notSetUp.join(", ")}: not set on this template yet. Set it in Settings › WhatsApp › Templates; until then this automation can&apos;t go live.</p> : null}
             {chosen?.note ? <p className="text-xs text-muted-foreground">{chosen.note}</p> : null}
-            {chosen ? <TemplateBlanks template={chosen} variables={stepVariables(config)} onChange={(variables) => onChange({ ...config, variables })} own={chosen.variables} templateId={chosen.id} /> : null}
+            {chosen ? <TemplateBlanks template={chosen} variables={stepVariables(config)} onChange={(variables) => onChange({ ...config, variables })} extra={portalBlanksOf(triggerType)} own={chosen.variables} templateId={chosen.id} /> : null}
             {chosen?.fields.length ? <p className="text-xs text-muted-foreground">An automation always uses what is chosen here; nobody is asked. If a field is empty for the lead and has no text for that case, the message isn&apos;t sent and the next steps carry on.</p> : null}
             {chosen?.loginCode ? <p className="text-xs text-muted-foreground">A login code is sent at any hour, as soon as the automation reaches this step.</p> : (
             <div className="flex items-start justify-between gap-3">

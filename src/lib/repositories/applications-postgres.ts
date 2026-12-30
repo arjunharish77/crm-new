@@ -1,3 +1,4 @@
+import { withUserManagementContext } from "@/lib/server/user-management-context";
 import { errorDetail, logEvent } from '@/lib/server/logger';
 import { createHash, randomUUID } from 'crypto';
 import { z } from 'zod';
@@ -12,24 +13,30 @@ import { canUseApplications, type ApplicationActor } from '@/lib/application-acc
 import { pickApplicationOwner, type ApplicationImplied } from '@/lib/application-defaults';
 import { applicationRuleSchema, defaultApplicationRule, formatApplicationNumber, type ApplicationNumberRule } from '@/lib/application-numbering';
 import { escapeLike } from '@/lib/query-filters';
-import { searchableName } from '@/lib/server/list-filters';
+import { customFilterColumns, filterTimeZone, searchableName } from '@/lib/server/list-filters';
 import { closeLinkedColumns, contactLeadSql } from '@/lib/server/open-links';
 import { isFieldHidden, maskLinkedColumns, maskLinkedLead } from '@/lib/server/record-privacy';
 import { auditMetadataFor, userIdForWrite, type ChangeSource } from '@/lib/change-source';
 import { redactForLog } from '@/lib/log-redaction';
 import { NO_OWNER } from '@/lib/application-list';
+import { assertFilterGroupsSupported, buildGroupedFilterClause } from '@/lib/query-filters';
+import { FieldRuleError } from '@/lib/field-rules';
+import { PhoneValidationError } from '@/lib/phone';
+import { customFieldFilterColumns, loadCustomFieldValues } from '@/lib/repositories/custom-field-values-postgres';
+import { applicationFieldsFor, auditApplicationChange, missingStageFields, withApplicationValues, writeApplicationValues, type ApplicationValueChange, type ApplicationValues } from '@/lib/server/application-fields';
 
 export class ApplicationError extends Error {
     constructor(public status: number, message: string) { super(message); }
 }
 const id = z.string().trim().min(1).max(100);
-export const createApplicationSchema = z.object({ leadId: id, programId: id, stageId: id, courseId: id.nullable().default(null), intakeId: id.nullable().default(null), opportunityId: id.nullable().default(null), requestKey: z.string().uuid() });
+const valuesSchema = z.record(z.string().max(200), z.unknown()).refine(values => Object.keys(values).length <= 500 && JSON.stringify(values).length <= 500_000, 'Too much was sent at once.');
+export const createApplicationSchema = z.object({ leadId: id, programId: id, stageId: id, courseId: id.nullable().default(null), intakeId: id.nullable().default(null), opportunityId: id.nullable().default(null), requestKey: z.string().uuid(), customFields: valuesSchema.optional() });
 const applicationOwnerSchema = z.object({ ownerId: id, expectedOwnerId: id.nullable().optional(), reason: z.string().trim().max(2000).optional() });
 export async function assertApplicationAccess(user: ApplicationActor, action: 'read' | 'create' | 'update' | 'manage') {
     if (!canUseApplications(user, action)) throw new ApplicationError(403, 'You do not have permission to access this application action.');
     await assertModuleEnabled(user.tenantId, 'PRODUCT_CATALOG');
 }
-function appScope(user: ApplicationActor, values: unknown[], clauses: string[]) {
+export function appScope(user: ApplicationActor, values: unknown[], clauses: string[]) {
     if (user.isTenantAdmin || user.isPlatformAdmin || recordAccessLevel(user) === 'ALL') return;
     values.push(user.id);
     const actor = values.length;
@@ -52,7 +59,7 @@ const selectApplication = `select a.id, a."applicationNumber", a."leadId", a."op
 export async function getApplication(user: ApplicationActor, applicationId: string, tx?: Queryable) {
     await assertApplicationAccess(user, 'read');
     const record = await findApplication(user, applicationId, tx);
-    return record && (await visibleApplications(user, [record]))[0];
+    return record && (await withApplicationValues(user, await visibleApplications(user, [record]), tx))[0];
 }
 /**
  * The applicant's name and the opportunity's title follow the field rules of those records (23 Dec 2026). A lead or
@@ -87,26 +94,30 @@ export type ApplicationListOptions = {
     leadId?: string | null; opportunityId?: string | null; limit?: number;
     /** `stageName`: every programme has its own stages, so a list over all of them is filtered by the name. `ownerId` "none": nobody. */
     stageId?: string | null; stageName?: string | null; programId?: string | null; ownerId?: string | null; state?: 'OPEN' | 'CLOSED' | null; documents?: keyof typeof documentFilters | null;
+    /** Conditions on the workspace's own fields: `customFields.<key>`. */
+    fields?: unknown;
+    /** Refuse a condition that can't be applied instead of leaving it out. */
+    strictFields?: boolean;
 };
 /** An applicant is found and named only where this person can open the lead. `leadId` / `opportunityId`: that record's applications, with those of records merged into it. */
 export async function listApplications(user: ApplicationActor, search: string, page: number, options: ApplicationListOptions = {}) {
     await assertApplicationAccess(user, 'read');
-    const { where, values } = listWhere(user, search, options);
+    const { where, values } = await listWhere(user, search, options);
     const limit = Math.min(200, Math.max(1, Math.floor(options.limit || 25)));
     const count = await queryOne<{ total: string }>(`select count(*)::text as total from (${selectApplication} where ${where}) x`, values);
     values.push(limit, (Math.max(1, page) - 1) * limit);
     const data = await query<any>(`${selectApplication} where ${where} order by a."createdAt" desc,a.id desc limit $${values.length - 1} offset $${values.length}`, values);
-    return { data: await visibleApplications(user, data), total: Number(count?.total ?? 0), page, limit };
+    return { data: await withApplicationValues(user, await visibleApplications(user, data)), total: Number(count?.total ?? 0), page, limit };
 }
 const MOST_IDS = 2000;
 /** The ids of everything the list's filters match, for "Select all". */
 export async function applicationIds(user: ApplicationActor, search: string, options: ApplicationListOptions = {}): Promise<{ ids: string[]; truncated: boolean; cap: number }> {
     await assertApplicationAccess(user, 'read');
-    const { where, values } = listWhere(user, search, options);
+    const { where, values } = await listWhere(user, search, options);
     const rows = await query<{ id: string }>(`${selectApplication} where ${where} order by a."createdAt" desc,a.id desc limit ${MOST_IDS + 1}`, values);
     return { ids: rows.slice(0, MOST_IDS).map(row => row.id), truncated: rows.length > MOST_IDS, cap: MOST_IDS };
 }
-function listWhere(user: ApplicationActor, search: string, options: ApplicationListOptions) {
+async function listWhere(user: ApplicationActor, search: string, options: ApplicationListOptions) {
     const values: unknown[] = [user.tenantId, `%${escapeLike(search.slice(0, 150))}%`];
     const nameHidden = isFieldHidden(user as any, 'leads', 'name');
     const mayHaveName = nameHidden ? null : contactLeadSql(user as any, values, 'l');
@@ -121,6 +132,11 @@ function listWhere(user: ApplicationActor, search: string, options: ApplicationL
     if (options.stageName) { values.push(options.stageName); clauses.push(`s.name=$${values.length}`); }
     if (options.state) clauses.push(`${options.state === 'OPEN' ? 'not ' : ''}(s."isClosed" or s."isWon")`);
     if (options.documents) clauses.push(documentFilters[options.documents]);
+    if (options.fields) {
+        const columns = customFilterColumns(user as any, 'applications', await customFieldFilterColumns(user.tenantId, 'APPLICATION', 'a', options.fields));
+        if (options.strictFields) assertFilterGroupsSupported(options.fields, columns);
+        buildGroupedFilterClause(clauses, values, options.fields as any, columns, await filterTimeZone(user.tenantId, options.fields, columns), user.tenantId);
+    }
     return { where: clauses.join(' and '), values };
 }
 /** An application as automations see it: names beside the ids, the kind of stage, and how many required documents aren't verified. */
@@ -129,10 +145,23 @@ export async function applicationForAutomation(tenantId: string, applicationId: 
     if (!row) return null;
     const more = await queryOne<{ documentsLeft: number }>(`select (select count(*)::int from "ApplicationChecklist" c ${checklistDocument('a.id')} where c."tenantId"=a."tenantId" and c."programId"=a."programId" and c."isActive" and c."isRequired" and (${documentStatus}) <> 'VERIFIED') as "documentsLeft"
         from "Application" a where a."tenantId"=$1 and a.id=$2`, [tenantId, applicationId], tx);
-    return { ...row, ...more };
+    const customFields = (await loadCustomFieldValues(tenantId, 'APPLICATION', [applicationId], tx)).get(applicationId) ?? {};
+    return { ...row, ...more, customFields };
 }
-export type ApplicationEvent = 'APPLICATION_CREATED' | 'APPLICATION_STAGE_CHANGED' | 'APPLICATION_DOCUMENT_UPLOADED' | 'APPLICATION_DOCUMENT_REVIEWED';
+export type ApplicationEvent = 'APPLICATION_CREATED' | 'APPLICATION_UPDATED' | 'APPLICATION_STAGE_CHANGED' | 'APPLICATION_DOCUMENT_UPLOADED' | 'APPLICATION_DOCUMENT_REVIEWED';
 // Starts the automations that wait for this. Called once the change is saved; nothing here can undo or fail it.
+/** What changed, as the trigger "Application changed" names it: stageId, ownerId, eligibility, customFields.<key>. */
+const startChanged = (user: ApplicationActor, applicationId: string, changedFields: string[], about: Record<string, unknown> = {}) => changedFields.length ? startAutomations(user, 'APPLICATION_UPDATED', applicationId, { ...about, changedFields }) : Promise.resolve();
+const valueNames = (change: ApplicationValueChange) => change.changed.map(key => `customFields.${key}`);
+/** Saving values can be refused by the workspace's own rules for a field; that is an answer for the person, not an error. */
+async function refusingBadValues<T>(work: () => Promise<T>): Promise<T> {
+    try { return await work(); }
+    catch (error) {
+        if (error instanceof FieldRuleError || error instanceof PhoneValidationError) throw new ApplicationError(400, error.message);
+        if (error instanceof Error && error.message === 'CUSTOM_FIELD_VALUE_INVALID') throw new ApplicationError(400, 'One of the values doesn’t fit its field. Check the numbers and dates.');
+        throw error;
+    }
+}
 async function startAutomations(user: ApplicationActor, event: ApplicationEvent, applicationId: string, about: Record<string, unknown> = {}) {
     if (!user.tenantId) return;
     try {
@@ -154,6 +183,7 @@ export async function changeApplicationOwner(user: ApplicationActor, application
     const input = applicationOwnerSchema.parse(raw);
     await assertCanOwnApplications(user, input.ownerId);
     const given = await giveApplication(user, applicationId, input);
+    if (given.changed) await startChanged(user, applicationId, ['ownerId']);
     if (given.changed) await tellNewOwner(user, input.ownerId, 'An application is yours now', given.about, { entityType: 'APPLICATION', entityId: applicationId, applicationId });
     return { ownerId: input.ownerId };
 }
@@ -182,7 +212,7 @@ async function tellNewOwner(user: ApplicationActor, ownerId: string, title: stri
         select $1,$2,u.id,$4,$5,$6,'APPLICATIONS',false,now() from "User" u where u.id=$3 and u."tenantId"=$2 and not coalesce(u.preferences#>'{notifications,mutedCategories}' @> '["APPLICATIONS"]'::jsonb,false)`,
         [randomUUID(), user.tenantId, ownerId, title, message, JSON.stringify({ ...about, type: 'APPLICATION_OWNER' })]);
 }
-const bulkSchema = z.object({ ids: z.array(id).min(1).max(100), ownerId: id.optional(), stageName: z.string().trim().min(1).max(200).optional(), reason: z.string().trim().max(2000).optional() })
+const bulkSchema = z.object({ ids: z.array(id).min(1).max(100), ownerId: id.optional(), stageName: z.string().trim().min(1).max(200).optional(), reason: z.string().trim().max(2000).optional(), customFields: valuesSchema.optional() })
     .refine(value => Boolean(value.ownerId) !== Boolean(value.stageName), 'Choose a new owner or a new stage.')
     .refine(value => !value.stageName || (value.reason ?? '').length >= 3, 'Explain why this stage is changing (at least 3 characters).');
 export type BulkApplicationResult = { changed: number; same: number; refused: Array<{ id: string; number: string | null; reason: string }> };
@@ -205,12 +235,16 @@ export async function changeApplications(user: ApplicationActor, raw: unknown): 
             if (input.ownerId) {
                 const given = await giveApplication(user, applicationId, { ownerId: input.ownerId, reason: input.reason });
                 result[given.changed ? 'changed' : 'same']++;
+                if (given.changed) await startChanged(user, applicationId, ['ownerId']);
                 continue;
             }
             const stage = await stageByName(user.tenantId!, application.programId, input.stageName!);
             if (!stage) throw new ApplicationError(400, `${application.programName} has no stage called “${input.stageName}”.`);
             if (stage === application.stageId) { result.same++; continue; }
-            await transitionApplication(user, applicationId, { expectedStageId: application.stageId, stageId: stage, reason: input.reason ?? '' });
+            // What the stage asks for is filled in where it is empty; a value that is there stays.
+            const asked = input.customFields && Object.keys(input.customFields).length ? await missingForStage(user.tenantId!, application, stage) : [];
+            const customFields = Object.fromEntries(asked.filter(({ key }) => key in input.customFields!).map(({ key }) => [key, input.customFields![key]]));
+            await transitionApplication(user, applicationId, { expectedStageId: application.stageId, stageId: stage, reason: input.reason ?? '', customFields });
             result.changed++;
         } catch (error) {
             // The ones before it are saved, so whatever happens to one is answered for that one.
@@ -221,11 +255,60 @@ export async function changeApplications(user: ApplicationActor, raw: unknown): 
     if (input.ownerId && result.changed) await tellNewOwner(user, input.ownerId, result.changed === 1 ? 'An application is yours now' : `${result.changed} applications are yours now`, 'Open Applications and choose “Mine” to see them.', { event: 'APPLICATIONS_GIVEN' });
     return result;
 }
+const missingForStage = async (tenantId: string, application: { id: string; programId: string }, stageId: string) =>
+    missingStageFields(tenantId, application, (await queryOne<{ ids: unknown }>(`select "requiredFieldIds" as ids from "ApplicationStage" where "tenantId"=$1 and id=$2`, [tenantId, stageId]))?.ids);
 const stageByName = async (tenantId: string, programId: string, name: string, tx?: Queryable) => (await queryOne<{ id: string }>(`select id from "ApplicationStage" where "tenantId"=$1 and "programId"=$2 and lower(trim(name))=lower(trim($3)) order by (name=$3) desc limit 1`, [tenantId, programId, name], tx))?.id;
 /** The required documents that aren't verified, for applications this person was just shown by listApplications. */
 export async function outstandingApplicationDocuments(user: ApplicationActor, applicationIds: string[]) {
     if (!applicationIds.length) return [];
     return query<{ applicationId: string; name: string; status: string }>(`select "applicationId",name,status from (select a.id as "applicationId",c.name,c."order",${documentStatus} as status from "Application" a join "ApplicationChecklist" c on c."tenantId"=a."tenantId" and c."programId"=a."programId" and c."isActive" and c."isRequired" ${checklistDocument('a.id')} where a."tenantId"=$1 and a.id=any($2::text[])) found where status<>'VERIFIED' order by "applicationId","order",name`, [user.tenantId, applicationIds]);
+}
+/** Changes the workspace's own fields of one application. Only the fields that are sent are written. */
+export async function saveApplicationFields(user: ApplicationActor, applicationId: string, raw: unknown) {
+    await assertApplicationAccess(user, 'read'); await assertApplicationAccess(user, 'update');
+    const { customFields } = z.object({ customFields: valuesSchema }).parse(raw);
+    const change = await refusingBadValues(() => withTransaction({ id: user.id, tenantId: user.tenantId }, async tx => {
+        const application = await findApplication(user, applicationId, tx, true);
+        if (!application) throw new ApplicationError(404, 'Application not found.');
+        return storeValues(user, application, customFields, tx);
+    }));
+    await startChanged(user, applicationId, valueNames(change));
+    return getApplication(user, applicationId);
+}
+/** The values, their place in the history and the time of the change, under the lock the caller holds. */
+async function storeValues(user: ApplicationActor, application: { id: string; programId: string }, values: ApplicationValues, tx: Queryable, options: Parameters<typeof writeApplicationValues>[4] = {}) {
+    const change = await writeApplicationValues(user, application, values, tx, options);
+    if (change.changed.length) {
+        await execute(`update "Application" set "updatedAt"=now() where id=$1 and "tenantId"=$2`, [application.id, user.tenantId], tx);
+        await auditApplicationChange(user, application.id, { customFields: change.before }, { customFields: change.after }, tx);
+    }
+    return change;
+}
+/** A portal's answers, once the person sent them in: own fields, and what eligibility is checked by. An answer a field can't hold is left out. */
+export async function saveApplicationAnswers(user: ApplicationActor, applicationId: string, values: { custom: ApplicationValues; facts: Record<string, unknown> }) {
+    const { eligibilityFactsSchema } = await import('@/lib/application-eligibility');
+    const changed = await withTransaction({ id: user.id, tenantId: user.tenantId }, async tx => {
+        const now = await queryOne<{ id: string; programId: string; eligibilityFacts: unknown }>(`select id,"programId","eligibilityFacts" from "Application" where id=$1 and "tenantId"=$2 for update`, [applicationId, user.tenantId], tx);
+        if (!now) return [];
+        const names = valueNames(await storeValues(user, now, values.custom, tx, { free: true, skipInvalid: true }));
+        const before = eligibilityFactsSchema.parse(now.eligibilityFacts), facts = eligibilityFactsSchema.parse({ ...before, ...values.facts });
+        if (JSON.stringify(before) === JSON.stringify(facts)) return names;
+        await execute(`update "Application" set "eligibilityFacts"=$3,"eligibilityVersion"="eligibilityVersion"+1,"updatedAt"=now() where id=$1 and "tenantId"=$2`, [applicationId, user.tenantId, JSON.stringify(facts)], tx);
+        await auditApplicationChange(user, applicationId, { eligibilityFacts: before }, { eligibilityFacts: facts }, tx);
+        return [...names, 'eligibility'];
+    });
+    await startChanged(user, applicationId, changed);
+}
+/** An automation's "Update application" step, in its run's transaction. It starts no other automation. */
+export async function saveApplicationFieldsForAutomation(actor: { id: string; tenantId: string; changeSource?: ChangeSource | null }, applicationId: string, values: ApplicationValues, tx: Queryable): Promise<{ refused: string } | { changed: string[]; unknown: string[] }> {
+    const { isModuleEnabledForTenant } = await import('@/lib/server/module-entitlements');
+    if (!await isModuleEnabledForTenant(actor.tenantId, 'PRODUCT_CATALOG', tx)) return { refused: 'applications are switched off for this workspace' };
+    const now = await queryOne<{ id: string; programId: string }>(`select id,"programId" from "Application" where id=$1 and "tenantId"=$2 for update`, [applicationId, actor.tenantId], tx);
+    if (!now) return { refused: 'the application no longer exists' };
+    const user = { ...actor, isTenantAdmin: true } as ApplicationActor;
+    const known = new Set((await applicationFieldsFor(user, now.programId, tx)).map(field => field.key));
+    const change = await storeValues(user, now, values, tx, { free: true });
+    return { changed: change.changed, unknown: Object.keys(values).filter(key => !known.has(key)) };
 }
 export async function applicationOptions(user: ApplicationActor, search: string, programId: string | null, leadId: string | null, opportunityId: string | null = null) {
     await assertApplicationAccess(user, 'read');
@@ -238,7 +321,7 @@ export async function applicationOptions(user: ApplicationActor, search: string,
     const leadRows = await query<any>(`select l.id,l.name from "Lead" l where ${clauses.join(' and ')} order by (l.id=$3) desc nulls last,${shownName},l.id limit 50`, values);
     const leads = leadRows.map((row) => maskLinkedLead(user as any, row));
     const programs = await query(`select p.id,p.name,u.id as "universityId",u.name as "universityName" from "Program" p join "University" u on u.id=p."universityId" and u."tenantId"=p."tenantId" where p."tenantId"=$1 and p."isActive" and u."isActive" order by u.name,p.name`, [user.tenantId]);
-    const stages = programId ? await query(`select id,name from "ApplicationStage" where "tenantId"=$1 and "programId"=$2 and not "isClosed" and not "isWon" and not "requiresVerifiedDocuments" and not "requiresEligibility" order by "order",name`, [user.tenantId, programId]) : [];
+    const stages = programId ? await query(`select id,name,"requiredFieldIds" from "ApplicationStage" where "tenantId"=$1 and "programId"=$2 and not "isClosed" and not "isWon" and not "requiresVerifiedDocuments" and not "requiresEligibility" order by "order",name`, [user.tenantId, programId]) : [];
     const courses = programId ? await query(`select id,name from "Course" where "tenantId"=$1 and "programId"=$2 and "isActive" order by name`, [user.tenantId, programId]) : [];
     const intakes = programId ? await query(`select id,name from "Intake" where "tenantId"=$1 and "programId"=$2 and "isActive" order by "startDate" desc nulls last,name`, [user.tenantId, programId]) : [];
     const ov: unknown[] = [user.tenantId, leadId, programId];
@@ -256,7 +339,8 @@ export async function applicationOptions(user: ApplicationActor, search: string,
         if (rows.length === 1) implied = { leadId, opportunityId: rows[0].id, programId: rows[0].programId };
         else implied = { leadId, opportunityId: null, programId: null };
     }
-    return { leads, programs, stages, courses, intakes, opportunities: maskLinkedColumns(user as any, opportunities, { opportunity: { name: 'title' }, opportunityType: 'opportunityTypeId' }), implied };
+    const fields = programId ? await applicationFieldsFor(user, programId) : [];
+    return { leads, programs, stages, courses, intakes, fields, opportunities: maskLinkedColumns(user as any, opportunities, { opportunity: { name: 'title' }, opportunityType: 'opportunityTypeId' }), implied };
 }
 // What the change was made with, when it wasn't the person alone: their AI app, an AI agent, an API key.
 const madeWith = (user: ApplicationActor) => auditMetadataFor(user as { changeSource?: ChangeSource | null });
@@ -276,7 +360,7 @@ export async function createApplication(user: ApplicationActor, raw: unknown) {
     await assertApplicationAccess(user, 'create'); await assertApplicationAccess(user, 'read');
     const input = createApplicationSchema.parse(raw);
     const hash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
-    const saved = await withTransaction({ id: user.id, tenantId: user.tenantId }, async tx => {
+    const saved = await refusingBadValues(() => withTransaction({ id: user.id, tenantId: user.tenantId }, async tx => {
         await query('select pg_advisory_xact_lock(hashtextextended($1,0))', [`application:${user.tenantId}:${user.id}:${input.requestKey}`], tx);
         const prior = await queryOne<{ id: string; requestHash: string }>(`select id,"requestHash" from "Application" where "tenantId"=$1 and "createdBy"=$2 and "requestKey"=$3`, [user.tenantId,user.id,input.requestKey],tx);
         if (prior) {
@@ -321,11 +405,12 @@ export async function createApplication(user: ApplicationActor, raw: unknown) {
         const applicationId=randomUUID();
         await execute(`insert into "Application" (id,"tenantId","applicationNumber","leadId","opportunityId","programId","courseId","intakeId","stageId","ownerId","createdBy","requestKey","requestHash") values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,[applicationId,user.tenantId,applicationNumber,input.leadId,input.opportunityId,input.programId,input.courseId,input.intakeId,input.stageId,ownerId,user.id,input.requestKey,hash],tx);
         await execute(`insert into "ApplicationStageHistory" (id,"tenantId","applicationId","toStageId","changedById",notes) values ($1,$2,$3,$4,$5,'Application created')`,[randomUUID(),user.tenantId,applicationId,input.stageId,userIdForWrite(user)],tx);
-        await audit(user,'APPLICATION',applicationId,{applicationNumber,programId:input.programId,ownerId},tx);
+        const values = await writeApplicationValues(user, { id: applicationId, programId: input.programId }, input.customFields, tx);
+        await audit(user,'APPLICATION',applicationId,{applicationNumber,programId:input.programId,ownerId,...(values.changed.length ? { customFields: values.after } : {})},tx);
         return { record: await findApplication(user,applicationId,tx), replayed: false };
-    });
+    }));
     if (!saved.replayed) await startAutomations(user, 'APPLICATION_CREATED', saved.record.id);
-    return { ...saved, record: (await visibleApplications(user, [saved.record]))[0] };
+    return { ...saved, record: (await withApplicationValues(user, await visibleApplications(user, [saved.record])))[0] };
 }
 export async function numberingSettings(user: ApplicationActor) {
     await assertApplicationAccess(user,'manage');
@@ -356,6 +441,8 @@ export const applicationTransitionSchema = z.object({
     expectedStageId: id,
     stageId: id,
     reason: z.string().trim().min(3, 'Explain why this stage is changing (at least 3 characters).').max(2000),
+    /** The fields the stage asks for, filled in in the same window. */
+    customFields: valuesSchema.optional(),
 });
 
 async function applicationChecklist(user: ApplicationActor, application: any, tx?: Queryable) {
@@ -370,17 +457,22 @@ export async function getApplicationWorkflow(user: ApplicationActor, application
     const application = await getApplication(user, applicationId);
     if (!application) throw new ApplicationError(404, 'Application not found.');
     const checklist = await applicationChecklist(user, application);
-    const stages = await query(`select id,name,"isClosed","isWon","requiresVerifiedDocuments","requiresEligibility" from "ApplicationStage" where "tenantId"=$1 and "programId"=$2 order by "order",name,id`, [user.tenantId,application.programId]);
+    const found = await query<any>(`select id,name,"isClosed","isWon","requiresVerifiedDocuments","requiresEligibility","requiredFieldIds" from "ApplicationStage" where "tenantId"=$1 and "programId"=$2 order by "order",name,id`, [user.tenantId,application.programId]);
+    const fields = await applicationFieldsFor(user, application.programId);
+    // What each stage still asks for. A field hidden from this person is named, never shown.
+    const stages = await Promise.all(found.map(async ({ requiredFieldIds, ...stage }) => ({ ...stage, asksFor: stage.id === application.stageId ? [] : await missingStageFields(user.tenantId!, application, requiredFieldIds) })));
     const reminder=await queryOne<any>(`select enabled,"nextRunAt","lastSentAt" from "ApplicationDocumentReminder" where "applicationId"=$1 and "tenantId"=$2 and "userId"=$3`,[application.id,user.tenantId,user.id]);
-    return { checklist, stages, reminder:reminder??{enabled:false}, canManageReminder:application.ownerId===user.id };
+    return { checklist, stages, fields, reminder:reminder??{enabled:false}, canManageReminder:application.ownerId===user.id };
 }
 
 export async function transitionApplication(user: ApplicationActor, applicationId: string, raw: unknown) {
     await assertApplicationAccess(user, 'read');
     await assertApplicationAccess(user, 'update');
     const input = applicationTransitionSchema.parse(raw);
-    const { application, from } = await withTransaction({ id:user.id, tenantId:user.tenantId }, tx => moveApplication(user, applicationId, input, tx));
-    if (from) await startAutomations(user, 'APPLICATION_STAGE_CHANGED', applicationId, { fromStageId: from.id, fromStageName: from.name });
+    const { application, from, values } = await refusingBadValues(() => withTransaction({ id:user.id, tenantId:user.tenantId }, tx => moveApplication(user, applicationId, input, tx)));
+    const about = from ? { fromStageId: from.id, fromStageName: from.name } : {};
+    if (from) await startAutomations(user, 'APPLICATION_STAGE_CHANGED', applicationId, about);
+    await startChanged(user, applicationId, [...(from ? ['stageId'] : []), ...values], about);
     return application;
 }
 /**
@@ -405,17 +497,20 @@ export async function moveApplicationForAutomation(actor: { id: string; tenantId
         return { refused: error.message.replace(/\.$/, '').replace(/^./, letter => letter.toLowerCase()) };
     }
 }
-async function moveApplication(user: ApplicationActor, applicationId: string, input: z.infer<typeof applicationTransitionSchema>, tx: Queryable): Promise<{ application: any; from: { id: string; name: string } | null }> {
+async function moveApplication(user: ApplicationActor, applicationId: string, input: z.infer<typeof applicationTransitionSchema>, tx: Queryable): Promise<{ application: any; from: { id: string; name: string } | null; values: string[] }> {
         const application = await findApplication(user, applicationId, tx, true);
         if (!application) throw new ApplicationError(404, 'Application not found.');
         // A retry after a committed response must not add another history/audit event.
-        if (application.stageId === input.stageId) return { application, from: null };
+        if (application.stageId === input.stageId) return { application, from: null, values: [] };
         if (application.stageId !== input.expectedStageId) throw new ApplicationError(409, 'The stage changed since you opened this application. Refresh before trying again.');
-        const stages = await query<any>(`select id,"isClosed","isWon","requiresVerifiedDocuments","requiresEligibility" from "ApplicationStage" where "tenantId"=$1 and "programId"=$2 and id in ($3,$4) for share`, [user.tenantId,application.programId,application.stageId,input.stageId],tx);
+        const stages = await query<any>(`select id,"isClosed","isWon","requiresVerifiedDocuments","requiresEligibility","requiredFieldIds" from "ApplicationStage" where "tenantId"=$1 and "programId"=$2 and id in ($3,$4) for share`, [user.tenantId,application.programId,application.stageId,input.stageId],tx);
         const target = stages.find(stage=>stage.id===input.stageId);
         const source = stages.find(stage=>stage.id===application.stageId);
         if (!target || !source) throw new ApplicationError(400, 'Select a stage belonging to this application’s program.');
         if ((source.isClosed || source.isWon || target.isClosed || target.isWon) && !canUseApplications(user,'manage')) throw new ApplicationError(403, 'Applications manage permission is required to close, mark won or reopen an application.');
+        const written = await storeValues(user, application, input.customFields ?? {}, tx);
+        const empty = await missingStageFields(user.tenantId!, application, target.requiredFieldIds, tx);
+        if (empty.length) throw new ApplicationError(409, `Fill in ${empty.map(field => field.label).join(', ')} before entering this stage.`);
         if (target.requiresEligibility) {
             const eligibility=await evaluateSavedApplicationEligibility(user,application,tx);
             if(eligibility.evaluation.status!=='MET')throw new ApplicationError(409,'Eligibility requirements are not fully met. Open Eligibility to resolve missing information, failed checks or rules requiring manual review before entering this stage.');
@@ -424,14 +519,17 @@ async function moveApplication(user: ApplicationActor, applicationId: string, in
             const missing = (await applicationChecklist(user, application, tx)).filter(item=>item.isRequired && item.status!=='VERIFIED');
             if (missing.length) throw new ApplicationError(409, `${missing.length} required document(s) need valid verification before entering this stage: ${missing.map(item=>item.name).join(', ')}.`);
         }
+        const { portalStageMove } = await import('@/lib/server/portals/payments/stage-move');
+        const held = await portalStageMove(tx, user.tenantId!, { applicationId }, input.stageId);
+        if (held) throw new ApplicationError(409, held);
         await execute(`update "Application" set "stageId"=$3,"updatedAt"=now() where id=$1 and "tenantId"=$2`, [applicationId,user.tenantId,input.stageId],tx);
         await execute(`insert into "ApplicationStageHistory" (id,"tenantId","applicationId","fromStageId","toStageId","changedById",notes) values ($1,$2,$3,$4,$5,$6,$7)`, [randomUUID(),user.tenantId,applicationId,application.stageId,input.stageId,userIdForWrite(user),input.reason],tx);
         await execute(`insert into "AuditLog" (id,"tenantId","userId",action,"entityType","entityId",before,after,metadata,"createdAt") values ($1,$2,$3,'UPDATE','APPLICATION',$4,$5,$6,$7,now())`, [randomUUID(),user.tenantId,user.id,applicationId,JSON.stringify({stageId:application.stageId}),JSON.stringify({stageId:input.stageId}),JSON.stringify({reason:input.reason,...madeWith(user)})],tx);
-        return { application: { ...application, stageId:input.stageId }, from: { id: application.stageId, name: application.stageName } };
+        return { application: { ...application, stageId:input.stageId }, from: { id: application.stageId, name: application.stageName }, values: valueNames(written) };
 }
 
 export async function uploadApplicationDocument(user:ApplicationActor, applicationId:string, raw:unknown, data:Buffer) {
-    if(user.tenantId) await assertStorageAvailable(user.tenantId,data.length); // storage limit: refuse before writing
+    const tenantId=user.tenantId; if(tenantId) await withUserManagementContext(tenantId,user,()=>assertStorageAvailable(tenantId,data.length)); // storage limit: refuse before writing
     await assertApplicationAccess(user,'read'); await assertApplicationAccess(user,'update');
     const { applicationUploadSchema, applicationDocumentMime } = await import('@/lib/application-document-input');
     const input=applicationUploadSchema.parse(raw);
@@ -497,7 +595,6 @@ export async function downloadApplicationDocument(user:ApplicationActor, applica
     if(!active)throw new ApplicationError(403,'Your account cannot download documents.');
     const file=await queryOne<any>(`select f."storageKey",f."storageDriver",f."originalFilename" from "ApplicationDocument" d join "FileObject" f on f.id=d."fileObjectId" and f."tenantId"=d."tenantId" and f."entityType"='APPLICATION_DOCUMENT' and f."entityId"=d.id where d.id=$1 and d."tenantId"=$2 and d."applicationId"=$3`,[documentId,user.tenantId,applicationId]);
     if(!file)throw new ApplicationError(404,'Document file not found.');
-    if(file.storageDriver!=='local')throw new ApplicationError(503,'This storage driver is not configured.');
     const {readPrivateFile}=await import('@/lib/storage/file-storage');
     try{return {data:await readPrivateFile(file.storageKey),filename:file.originalFilename};}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')throw new ApplicationError(404,'Document file is unavailable.');throw e;}
 }
@@ -573,12 +670,14 @@ export async function saveApplicationEligibility(user:ApplicationActor,applicati
     await assertApplicationAccess(user,'read');await assertApplicationAccess(user,'update');
     const {eligibilityFactsSchema}=await import('@/lib/application-eligibility');
     const input=z.object({version:z.number().int().min(0),facts:eligibilityFactsSchema}).parse(raw);
-    return withTransaction({id:user.id,tenantId:user.tenantId},async tx=>{
+    const saved=await withTransaction({id:user.id,tenantId:user.tenantId},async tx=>{
         if(!await findApplication(user,applicationId,tx,true))throw new ApplicationError(404,'Application not found.');
         const previous=await queryOne<any>(`select "eligibilityFacts","eligibilityVersion" from "Application" where id=$1 and "tenantId"=$2`,[applicationId,user.tenantId],tx);
         if(previous.eligibilityVersion!==input.version)throw new ApplicationError(409,'Eligibility information changed since you opened it. Discard and reload before editing again.');
         await execute(`update "Application" set "eligibilityFacts"=$3,"eligibilityVersion"="eligibilityVersion"+1,"updatedAt"=now() where id=$1 and "tenantId"=$2`,[applicationId,user.tenantId,JSON.stringify(input.facts)],tx);
         await execute(`insert into "AuditLog" (id,"tenantId","userId",action,"entityType","entityId",before,after,"createdAt") values ($1,$2,$3,'UPDATE','APPLICATION',$4,$5,$6,now())`,[randomUUID(),user.tenantId,user.id,applicationId,JSON.stringify({eligibilityFacts:previous.eligibilityFacts}),JSON.stringify({eligibilityFacts:input.facts})],tx);
-        return {version:input.version+1};
+        return {version:input.version+1,changed:JSON.stringify(previous.eligibilityFacts)!==JSON.stringify(input.facts)};
     });
+    if(saved.changed)await startChanged(user,applicationId,['eligibility']);
+    return {version:saved.version};
 }

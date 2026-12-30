@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { APPEND_ONLY_LEDGERS, nullifyStatements, quoteIdent } from "../scripts/demo/wipe";
+import { APPEND_ONLY_LEDGERS, GOES_WITH_WORKSPACE, nullifyStatements, quoteIdent } from "../scripts/demo/wipe";
 
 describe("demo wipe planning", () => {
   it("quotes only plain identifiers", () => {
@@ -19,6 +19,9 @@ describe("demo wipe planning", () => {
       'update "Lead" set "ownerId" = null where "tenantId"::text = $1 and "ownerId" is not null',
       'update "Lead" set "mergedIntoId" = null where "tenantId"::text = $1 and "mergedIntoId" is not null',
     ]);
+  });
+  it("lets only the portals' own rows go with the workspace", () => {
+    expect(["PortalReceipt", "PortalPaymentLedger", "Lead", "Portal", "PortableThing"].filter((table) => GOES_WITH_WORKSPACE.test(table))).toEqual(["PortalReceipt", "PortalPaymentLedger", "Portal"]);
   });
   it("knows both append-only ledgers", () => {
     expect(APPEND_ONLY_LEDGERS).toEqual([

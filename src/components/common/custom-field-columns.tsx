@@ -11,7 +11,7 @@ import { PhoneText } from "@/components/common/phone-text";
 export type CustomFieldDefinition = { id: string; key: string; label: string; type?: string; fieldType?: string; entityTypeId?: string | null; isActive?: boolean; order?: number; options?: string[] };
 
 // The workspace's active custom fields for leads or opportunities (cached for the session).
-export function useCustomFieldDefinitions(objectType: "LEAD" | "OPPORTUNITY") {
+export function useCustomFieldDefinitions(objectType: "LEAD" | "OPPORTUNITY" | "APPLICATION") {
     const [fields, setFields] = useState<CustomFieldDefinition[]>([]);
     useEffect(() => {
         let active = true;

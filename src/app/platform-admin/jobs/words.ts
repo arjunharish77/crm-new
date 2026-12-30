@@ -66,6 +66,8 @@ const AREA_WORDS: Record<string, string> = {
     transfers: "recovery of stuck imports and exports",
     cases: "case deadlines, surveys and alerts",
     internalTickets: "deadlines and closing of internal tickets",
+    portals: "portals (records, file checks, reminders, web addresses)",
+    portalPayments: "portal payments (checks with the gateways, refunds, late fees, news)",
     modules: "module trials and health checks",
     metrics: "metric snapshots",
     reports: "scheduled reports",

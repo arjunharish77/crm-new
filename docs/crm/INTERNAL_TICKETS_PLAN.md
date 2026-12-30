@@ -1,6 +1,6 @@
 # Internal Tickets: plan and owner decisions
 
-Status: **Release 1 built, locally tested and reviewed; not committed** ([module doc](modules/internal-tickets.md)). Plan approved (owner, 29 Dec 2026, night: "build this completely"). Also approved then: migration 0219 on disposable databases only, one release together with the WhatsApp blue ticks, up to 3 helpers in parallel. Migration 0219 approved for production with the next deploy (owner, 29 Dec 2026, morning). Commit and deploy stay with the owner. It comes before the [support inbox](SUPPORT_INBOX_PLAN.md).
+Status: **Release 1 deployed 30 Dec 2026, `sha-3a1b4fa`; production accepted by the owner 30 Dec 2026; off in a workspace until Super Admin switches it on** ([module doc](modules/internal-tickets.md)). Plan approved (owner, 29 Dec 2026, night: "build this completely"). Also approved then: migration 0219 on disposable databases only, one release together with the WhatsApp blue ticks, up to 3 helpers in parallel. Migration 0219 approved for production with the next deploy (owner, 29 Dec 2026, morning). Commit and deploy stay with the owner. It comes before the [support inbox](SUPPORT_INBOX_PLAN.md).
 
 ## What the owner asked for (29 Dec 2026)
 

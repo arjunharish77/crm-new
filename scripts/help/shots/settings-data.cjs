@@ -4,6 +4,7 @@ const content = (page) => page.locator('[data-slot="settings-content"]');
 
 module.exports = [
   { id: 'settings-fields', path: `${data}/fields`, ready: (page) => page.getByText('Course of interest').first(), clip: content },
+  { id: 'settings-application-fields', path: `${data}/fields?object=APPLICATION`, ready: (page) => page.getByText('Scholarship note').first(), clip: content },
   {
     id: 'settings-field-new', path: `${data}/fields`, ready: (page) => page.getByText('Course of interest').first(), size: [1280, 1000],
     steps: async (page, { pick }) => {
@@ -51,6 +52,14 @@ module.exports = [
   },
   { id: 'settings-activity-types', path: `${data}/activity-types`, size: [1280, 1000], ready: (page) => page.getByText('Logged').first(), clip: content },
   { id: 'settings-catalog', path: `${data}/catalog`, ready: (page) => page.getByRole('button', { name: 'Add university' }), clip: content },
+  {
+    id: 'settings-catalog-stage', path: `${data}/catalog`, size: [1280, 1000],
+    steps: async (page) => {
+      await page.getByText('University 1', { exact: true }).click(); await page.getByText('MBA', { exact: true }).first().click();
+      await page.getByRole('tab', { name: /Stages/ }).click(); await page.getByRole('button', { name: /Edit.*Under review/ }).click();
+      await dialog(page).getByText('Fields that must be filled in before entry').waitFor();
+    }, clip: dialog,
+  },
   {
     id: 'settings-duplicate-rule', path: `${data}/duplicates`,
     steps: async (page) => {

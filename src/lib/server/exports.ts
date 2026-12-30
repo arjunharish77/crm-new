@@ -60,6 +60,8 @@ const EXPORT_FIELD_ALIASES: Record<FieldPermissionModule, Record<string, string>
   // Phone and Email follow the Leads setting (maskExportRows).
   opportunities: { Opportunity: "title", Amount: "amount", Priority: "priority", "Expected Close Date": "expectedCloseDate", Stage: "stageId", Owner: "ownerId" },
   activities: { Outcome: "outcome", Notes: "notes", "Due At": "dueAt", "Completed At": "completedAt", "Created By": "createdBy" },
+  // The applications file masks its own rows (table-exports.ts).
+  applications: {},
 };
 
 /**
@@ -1012,8 +1014,20 @@ async function contactColumnsOf(tenantId: string, filters: Record<string, unknow
     const { design, drill } = designToExport(report.config, filters);
     return designExportColumns(tenantId, design, drill);
   }
-  if (filters.reportKind === "TABLE") return isTableExport(filters.table) ? ofLeads(TABLE_EXPORT_CONTACTS[filters.table]) : [];
+  if (filters.reportKind === "TABLE") return isTableExport(filters.table) ? [...ofLeads(TABLE_EXPORT_CONTACTS[filters.table]), ...(filters.table === "PORTAL_SUBMISSIONS" ? await portalAnswerColumns(tenantId) : [])] : [];
   return listsLeads(filters) ? ofLeads(["name", "phone"]) : [];
+}
+
+/** The lead and opportunity fields that the questions of the workspace's portals ask for: the file of submissions has every answer. */
+async function portalAnswerColumns(tenantId: string): Promise<ExportField[]> {
+  const rows = await query<{ record: string; key: string; label: string | null }>(
+    `select t.record, t.key, fd.label from (
+        select distinct split_part(m.target, '.', 1) as record, regexp_replace(m.target, '^[a-z]+\\.(custom\\.)?', '') as key
+          from (select draft as document from "Portal" where "tenantId" = $1 union all select document from "PortalVersion" where "tenantId" = $1) d
+          cross join lateral (select value #>> '{}' as target from jsonb_path_query(d.document, 'strict $.**.mapTo') as value) m where m.target ~ '^(lead|opportunity)\\.') t
+       left join "ObjectDefinition" od on od."tenantId" = $1 and od.name = t.record
+       left join "FieldDefinition" fd on fd."tenantId" = $1 and fd."objectId" = od.id and fd.key = t.key and fd."isCustom" and fd."deletedAt" is null`, [tenantId]);
+  return rows.flatMap(({ record, key, label }) => [key, ...(label ? [label] : [])].map((name) => ({ module: record === "lead" ? "LEADS" : "OPPORTUNITIES", key: name })));
 }
 
 export async function sensitiveColumnsForExport(tenantId: string, moduleName: ExportModuleName, filters: Record<string, unknown> = {}): Promise<string[]> {

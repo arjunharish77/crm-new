@@ -84,6 +84,10 @@ export const LEGACY_EMAIL_ROUTES: Readonly<Record<string, LegacyEntryRoute>> = O
   CASE_SURVEY: TX("CASE_SURVEY"),
   REPORT_SCHEDULE: TX("REPORT_SCHEDULE"),
   REPORT_EMAIL_DELIVERY: TX("REPORT_EMAIL_DELIVERY"),
+  // Portals: sign-in codes, news about somebody's own application or request, and receipts.
+  PORTAL_CODE: TX("OTHER"),
+  PORTAL_MESSAGE: TX("OTHER"),
+  PORTAL_RECEIPT: TX("OTHER"),
   // Legacy campaigns (launch steps and test sends): the campaign engine follows the state, never the canary.
   MARKETING_CAMPAIGN: { canarySource: null, entryPoint: "CAMPAIGN", actor: "SYSTEM", category: "MARKETING", purpose: "MARKETING_DEFAULT" },
   MARKETING_CAMPAIGN_TEST: { canarySource: null, entryPoint: "CAMPAIGN", actor: "SYSTEM", category: "MARKETING", purpose: "MARKETING_DEFAULT" },

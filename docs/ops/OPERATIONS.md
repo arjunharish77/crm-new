@@ -246,11 +246,25 @@ Account **433464105528**, region **ap-south-1**, CLI profile **`unnatify-product
 - Read-only verification: `bash deploy/aws/p1/verify-event-pipeline.sh` (see `deploy/aws/p1/README.md`).
 - Key rotation: AWS access keys every 90 days (G5 Q2). Comm keys due 13 Mar 2027 (send/events) and 15 Mar 2027 (provisioner, tenant sender); reminder 3 Mar 2027. Backup and app-files keys were also created 13 Dec 2026.
 
+### Virus scanner for files from portals (prepared 30 Dec 2026; needs the owner's yes)
+
+Until this is done, live portals take no files; everything else works. The scanner is AWS GuardDuty Malware Protection for S3 (owner, 29 Dec 2026). Price in Mumbai: $0.1125 per GB and $0.271 per 1,000 files, the first 1 GB and 1,000 files a month free.
+
+1. AWS console, account 433464105528, region **ap-south-1**, GuardDuty › **Malware Protection for S3** › **Enable** (under "Protected buckets"). The rest of GuardDuty isn't needed.
+2. Bucket `unnatify-crm-files-433464105528`. Prefix: "Objects beginning with a specific prefix", **`portals-incoming/`**. If `FILE_STORAGE_S3_PREFIX` is set in `deploy/vps/.env`, put that in front: `<prefix>/portals-incoming/`.
+3. **Tag scanned objects: Tag objects.** The CRM reads this tag; without it every file stays "Checking".
+4. Service access: **Create and use a new service role**. Then **Enable**, and wait until the bucket's status is "Active".
+5. IAM user `unnatify-crm-app-files`: add `s3:GetObjectTagging` for that folder. Don't give it `s3:PutObjectTagging`, so the CRM's own key can't mark a file as clean.
+6. VPS, `deploy/vps/.env`: `FILE_SCANNER=guardduty`, then start web and worker again.
+7. Test on staging with a normal PDF (opens after a short "Checking") and the harmless EICAR test file (is refused).
+
+To go back: empty `FILE_SCANNER` and start web and worker again; live portals then take no files.
+
 ## 5. Environment files
 
 | File | Where | Used by | Notes |
 |---|---|---|---|
-| `deploy/vps/.env` | VPS only, from `.env.example` (`cp -n`, never overwrite) | every service in Compose | `APP_DOMAIN`, `API_DOMAIN`, `ACME_EMAIL`, database URLs (restricted `crm_app`), `JWT_SECRET`, `ML_SERVICE_SECRET`, `FILE_DOWNLOAD_SIGNING_SECRET`, `CRM_SECRET_KEYRING_HOST_FILE`, `SECRET_WRITE_FORMAT=v2`, `FILE_STORAGE_DRIVER=s3` + bucket settings, `MODEL_SCORING_ENABLED` (unset/false), comm switches (`COMM_INTERNAL_API_ENABLED`, `COMM_TENANT_DISPATCH_ENABLED`, `COMM_PROVISIONING_API_ENABLED`, `COMM_CLICK_TRACKING`, `PLATFORM_AUTH_EMAIL_ROUTE`, `PLATFORM_INVITATION_EMAIL`), `COMM_*_HOST_FILE` lines, `TENANT_CUSTOM_DOMAINS_ENABLED=true`, `SYSTEM_SMTP_*` (SMTP rollback path), Sentry DSN, voice-bot secret, website settings (`UNNATIVIDYA_*`, `GROQ_API_KEY`/`GROQ_MODEL` for the website). The master key `MARKETPLACE_SECRET_ENCRYPTION_KEY` was **removed** in G5 step 4 (it lives only in the keyring) |
+| `deploy/vps/.env` | VPS only, from `.env.example` (`cp -n`, never overwrite) | every service in Compose | `APP_DOMAIN`, `API_DOMAIN`, `ACME_EMAIL`, database URLs (restricted `crm_app`), `JWT_SECRET`, `ML_SERVICE_SECRET`, `FILE_DOWNLOAD_SIGNING_SECRET`, `CRM_SECRET_KEYRING_HOST_FILE`, `SECRET_WRITE_FORMAT=v2`, `FILE_STORAGE_DRIVER=s3` + bucket settings, `MODEL_SCORING_ENABLED` (unset/false), comm switches (`COMM_INTERNAL_API_ENABLED`, `COMM_TENANT_DISPATCH_ENABLED`, `COMM_PROVISIONING_API_ENABLED`, `COMM_CLICK_TRACKING`, `PLATFORM_AUTH_EMAIL_ROUTE`, `PLATFORM_INVITATION_EMAIL`), `COMM_*_HOST_FILE` lines, `TENANT_CUSTOM_DOMAINS_ENABLED=true` (also switches on the addresses of portals), `FILE_SCANNER` (empty until the virus scanner is set up, section 4), `SYSTEM_SMTP_*` (SMTP rollback path), Sentry DSN, voice-bot secret, website settings (`UNNATIVIDYA_*`, `GROQ_API_KEY`/`GROQ_MODEL` for the website). The master key `MARKETPLACE_SECRET_ENCRYPTION_KEY` was **removed** in G5 step 4 (it lives only in the keyring) |
 | `deploy/vps/.env.communications` | VPS | comm containers | from `communications.env.example`: `COMM_SERVICE_ENABLED`, `COMM_EVENTS_ENABLED`, `COMM_SES_SEND_MODE=live`, `COMM_SES_LIVE_CONFIRM`, `COMM_DISPATCH_WORKLOADS=auth,interactive,transactional,campaign`, `COMM_TENANT_SEND_ENABLED`, `COMM_TENANT_PROVISIONING_ENABLED`, `COMM_TENANT_CONFIGURATION_SETS_ENABLED`, account/topic/queue, Reply-To (empty until `support@unnatify.com` exists) |
 | `deploy/vps/.env.backup` | VPS, root 600 | `backup` service | from `backup.env.example`: bucket, backup IAM key, `age` recipient, heartbeat URLs |
 | `deploy/vps/.env.db-admin` | VPS, root 600 | `migrate`, backups | from `db-admin.env.example`: `crm_admin` / `crm_owner` URLs |

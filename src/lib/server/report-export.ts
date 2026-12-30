@@ -56,6 +56,8 @@ const LOADERS: Record<string, Loader> = {
     return voiceBotPerformanceReport(user, filters);
   },
   case_analytics: (user, filters) => inbuilt.getCaseAnalyticsReportForTenant(user, filters),
+  // Numbers only: the people have a file of their own, with its own rules (Submissions).
+  portal_results: async (user, _filters, params) => (await import("@/lib/server/portals/results")).getPortalResultsReport(user, params, { people: false }),
   internal_tickets: async (user, filters, params) => (await import("@/lib/server/internal-tickets/report")).getInternalTicketsReport(user, filters, params.get("categoryId")?.trim() || null),
   lead_source_roi: (user, filters) => inbuilt.getLeadSourceRoiReportForTenant(user, filters),
   campaign_roi: (user, filters) => inbuilt.getCampaignRoiReportForTenant(user, filters),

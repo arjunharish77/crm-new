@@ -577,9 +577,16 @@ async function fireFallback(client: Queryable, tenantId: string, outboxId: strin
   if (!record && ["LEAD", "OPPORTUNITY", "APPLICATION"].includes(link.entityType)) return skipFallback(client, tenantId, outboxId, "RECORD_NOT_FOUND");
   // The document it was about isn't kept with the link; a message with a gap in its place helps nobody.
   if (link.entityType === "APPLICATION" && /\{\{\s*application\.(document|rejectionReason)\b/.test(`${node.data.fallbackSubject ?? ""} ${node.data.fallbackMessage ?? ""}`)) return skipFallback(client, tenantId, outboxId, "DOCUMENT_NOT_KNOWN");
+  // Something done on a portal: the form, the fee and the application are kept with the message.
+  if (link.entityType === "LEAD" && record && /\{\{\s*(portal|application)\./.test(`${node.data.fallbackSubject ?? ""} ${node.data.fallbackMessage ?? ""}`)) {
+    const kept = await queryOne<{ portal: unknown; applicationId: string | null; opportunityId: string | null }>(
+      `select payload -> 'sourceRecord' -> 'portal' as portal, payload -> 'sourceRecord' ->> 'applicationId' as "applicationId", payload -> 'sourceRecord' ->> 'opportunityId' as "opportunityId" from "CommunicationOutbox" where "tenantId" = $1 and id = $2`, [tenantId, outboxId], client);
+    if (!kept?.portal) return skipFallback(client, tenantId, outboxId, "DOCUMENT_NOT_KNOWN");
+    Object.assign(record, kept);
+  }
   const user = SYSTEM_USER(tenantId);
   // The same view of the record as the step had: its lead's address, for one.
-  const values = usesCurrentValues(link.entityType, version?.workflow) ? await withCurrentValues(tenantId, link.entityType, link.entityId, record ?? {}, client) : record ?? {};
+  const values = usesCurrentValues(link.entityType, version?.workflow, record) ? await withCurrentValues(tenantId, link.entityType, link.entityId, record ?? {}, client) : record ?? {};
   const message = await buildSendStepMessage(user, link.entityType, values, node.data, client);
   if (!message?.fallback) return skipFallback(client, tenantId, outboxId, "NO_FALLBACK");
   const fallback = message.fallback;

@@ -42,6 +42,10 @@ Above each answer you read what happened to it, such as **Email sent to the lead
 
 If your workspace has ready-made replies, choose one under **Apply a macro…** and press **Apply**. Some of these do send a message.
 
+## Answer a question from a portal
+
+Some cases start with a question somebody asked on your [portal](service/portals). Then the box says so. Choose **Answer**, type your text and press **Answer on the portal**. The person reads it there. Your internal notes stay inside the CRM.
+
 ## Add a file
 
 Press the paperclip under the box, or open the **Files** tab on the right and press **Add file**. A file can be up to 25 MB. All files of the case are in that tab.

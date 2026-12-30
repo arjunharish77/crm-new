@@ -11,10 +11,18 @@ import { toast } from "sonner";
 import { useRecordTitle } from "@/components/app-states/page-title";
 import { WHATSAPP_STEP } from "@/lib/whatsapp/automation-step";
 import { TRIGGER_TYPES, TRIGGERS_NOTHING_STARTS, needsPublishingAgain, stepName } from "@/components/automations/trigger-types";
+import { changedFieldsOf, isPortalTrigger, PORTAL_FORM_STATES, portalFieldsOf, portalSettingsOf } from "@/lib/automation-portal-triggers";
+import type { PortalChoices } from "@/lib/server/portals/automation-options";
 import { aiMarkOf, type AiMark } from "@/lib/automation-ai-mark";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
 import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
-import { VOICE_BOT_CALL_FIELDS, ACTIVITY_FIELDS, APPLICATION_FIELDS, APP_EVENT_FIELDS, COMMUNICATION_FIELDS, LEAD_FIELDS, NODE_TYPES, OPPORTUNITY_FIELDS, OPPORTUNITY_TRIGGER_SCOPES, TASK_FIELDS, branchIdForLabel, configForNode, initialEdges, initialNodes, layoutWorkflow, multiIfLabels, nodeAllowedForScope, normalizeMultiIfElseBranches, sameConfig, samePosition, summarizeAutomationChanges } from "./builder-shared";
+import { VOICE_BOT_CALL_FIELDS, ACTIVITY_FIELDS, APPLICATION_FIELDS, APP_EVENT_FIELDS, COMMUNICATION_FIELDS, LEAD_FIELDS, NODE_TYPES, OPPORTUNITY_FIELDS, OPPORTUNITY_TRIGGER_SCOPES, TASK_FIELDS, branchIdForLabel, configForNode, contextForTriggerScope, initialEdges, initialNodes, layoutWorkflow, multiIfLabels, nodeAllowedForScope, normalizeMultiIfElseBranches, sameConfig, samePosition, summarizeAutomationChanges } from "./builder-shared";
+
+// Only the settings that belong to the trigger are kept with it.
+const settingsOfTrigger = (type: unknown, source: Record<string, any>): Record<string, any> =>
+    type === "APPLICATION_UPDATED" ? (Array.isArray(source.changedFields) ? { changedFields: changedFieldsOf(source) } : {}) : portalSettingsOf(type, source);
+// What only an application's own event says: which stage it came from, which document it was about.
+const ABOUT_ONE_EVENT = new Set(["application.fromStageName", "application.documentName", "application.documentStatus"]);
 
 // The automation builder's state and handlers, moved here from page.tsx unchanged so the page
 // and its panels and dialogs can share them.
@@ -78,6 +86,7 @@ export function useAutomationBuilder() {
     const opportunityEnabled = useFeature("opportunityEnabled");
     const serviceDeskEnabled = useModuleEnabled("SERVICE_DESK");
     const applicationsEnabled = useModuleEnabled("PRODUCT_CATALOG");
+    const portalsEnabled = useModuleEnabled("PORTALS");
     // Voice bots (voice bot plan wave F): the "Call with voice bot" step and its outcome.
     const voiceBotModuleOn = useModuleEnabled("VOICE_BOT");
     const modelScoringOn = useModuleEnabled("PREDICTIVE_SCORING");
@@ -97,7 +106,8 @@ export function useAutomationBuilder() {
                 (!TRIGGERS_NOTHING_STARTS.has(trigger.value) || trigger.value === currentValue) &&
                 (opportunityEnabled || !OPPORTUNITY_TRIGGER_SCOPES.includes(trigger.scope) || trigger.value === currentValue) &&
                 (serviceDeskEnabled || trigger.scope !== "case" || trigger.value === currentValue) &&
-                (applicationsEnabled || trigger.scope !== "application" || trigger.value === currentValue)
+                (applicationsEnabled || trigger.scope !== "application" || trigger.value === currentValue) &&
+                (portalsEnabled || trigger.scope !== "portal" || trigger.value === currentValue)
         );
     const [tabValue, setTabValue] = useState(0); // 0: Designer, 1: History
     const [executions, setExecutions] = useState<any[]>([]);
@@ -125,6 +135,10 @@ export function useAutomationBuilder() {
     const [currentValues, setCurrentValues] = useState(true);
     const [currentValuesOffered, setCurrentValuesOffered] = useState(false);
     const [applicationStages, setApplicationStages] = useState<Array<{ name: string }>>([]);
+    // What "Application changed" looks at, or what a portal trigger is kept to (automation-portal-triggers.ts).
+    const [triggerSettings, setTriggerSettings] = useState<Record<string, any>>({});
+    const [portalChoices, setPortalChoices] = useState<PortalChoices>({ portals: [], fees: [] });
+    const [applicationCustomFields, setApplicationCustomFields] = useState<any[]>([]);
     const [programmes, setProgrammes] = useState<Array<{ id: string; name: string }>>([]);
     const [exitConditionLogic, setExitConditionLogic] = useState<"AND" | "OR">("OR");
     const [exitConditions, setExitConditions] = useState<Array<Record<string, any>>>([]);
@@ -183,8 +197,16 @@ export function useAutomationBuilder() {
     useEffect(() => {
         if (!applicationsEnabled) return;
         apiFetch<Array<{ name: string }>>("/catalog/application-stages").then((data) => setApplicationStages(Array.isArray(data) ? data : [])).catch(() => undefined);
+        apiFetch<any[]>("/custom-fields?objectType=APPLICATION").then((data) => setApplicationCustomFields((Array.isArray(data) ? data : []).filter((field) => field.isActive !== false))).catch(() => undefined);
         apiFetch<Array<{ id: string; name: string }>>("/catalog/programs").then((data) => setProgrammes(Array.isArray(data) ? data : [])).catch(() => undefined);
     }, [applicationsEnabled]);
+
+    // Only for a portal trigger. A role without Portals gets no lists; what the trigger is kept to stays as it is.
+    const needsPortals = portalsEnabled && isPortalTrigger(triggerType);
+    useEffect(() => {
+        if (!needsPortals) return;
+        apiFetch<PortalChoices>("/automations/portal-options").then((data) => setPortalChoices({ portals: data?.portals ?? [], fees: data?.fees ?? [] })).catch(() => undefined);
+    }, [needsPortals]);
 
     const fetchExecutions = async () => {
         try {
@@ -206,6 +228,7 @@ export function useAutomationBuilder() {
         setTriggerAppId(definition?.trigger?.appId || "");
         setTriggerIncludeSuspected(definition?.trigger?.includeSuspectedAutomated === true);
         setTriggerEventName(definition?.trigger?.eventName || "");
+        setTriggerSettings(settingsOfTrigger(definition?.trigger?.type, definition?.trigger ?? {}));
         const workflowConfig = definition?.workflow?.config ?? {};
         setMaxExecutionsPerRecord(Number(workflowConfig.maxExecutionsPerRecord ?? 10));
         setMaxStepsPerRun(Number(workflowConfig.maxStepsPerRun ?? 100));
@@ -398,7 +421,7 @@ export function useAutomationBuilder() {
                     value: Array.isArray(nodeConfig.conditions) && nodeConfig.conditions[0]?.value !== undefined ? nodeConfig.conditions[0].value : nodeConfig.value,
                 }
                 : {}),
-            ...(['update_field', 'update_lead', 'update_opportunity', 'update_activity'].includes(selectedNode.data?.type)
+            ...(['update_field', 'update_lead', 'update_opportunity', 'update_activity', 'update_application'].includes(selectedNode.data?.type)
                 ? {
                     field: Array.isArray(nodeConfig.updates) && nodeConfig.updates[0]?.field ? nodeConfig.updates[0].field : nodeConfig.field,
                     value: Array.isArray(nodeConfig.updates) && nodeConfig.updates[0]?.value !== undefined ? nodeConfig.updates[0].value : nodeConfig.value,
@@ -541,6 +564,7 @@ export function useAutomationBuilder() {
             appId: triggerType === "APP_EVENT" ? (triggerAppId || undefined) : undefined,
             eventName: triggerType === "APP_EVENT" ? (triggerEventName || undefined) : undefined,
             includeSuspectedAutomated: (triggerType === "COMMUNICATION_OPENED" || triggerType === "COMMUNICATION_CLICKED") && triggerIncludeSuspected ? true : undefined,
+            ...settingsOfTrigger(triggerType, triggerSettings),
         },
         workflow: {
             config: { maxExecutionsPerRecord, maxStepsPerRun, exitConditionLogic, exitConditions, ...(currentValues ? { currentValues } : {}) },
@@ -1005,12 +1029,12 @@ export function useAutomationBuilder() {
         return type;
     };
 
-    const customFieldToOption = (field: any, prefix: "lead" | "opportunity" | "activity") => {
+    const customFieldToOption = (field: any, prefix: "lead" | "opportunity" | "activity" | "application") => {
         const key = String(field.fieldKey ?? field.key ?? "");
         const label = String(field.fieldLabel ?? field.label ?? key);
-        const moduleLabel = prefix === "lead" ? "Lead" : prefix === "opportunity" ? "Opportunity" : "Activity";
+        const moduleLabel = prefix === "lead" ? "Lead" : prefix === "opportunity" ? "Opportunity" : prefix === "application" ? "Application" : "Activity";
         return {
-            key: `${prefix}.${key}`,
+            key: prefix === "application" ? `application.customFields.${key}` : `${prefix}.${key}`,
             label: `${moduleLabel}: ${label}`,
             type: normalizeCustomFieldType(field),
             options: customFieldOptions(field),
@@ -1090,7 +1114,14 @@ export function useAutomationBuilder() {
     }));
     const appEventConditionFields = APP_EVENT_FIELDS;
     const applicationStageNames = [...new Set(applicationStages.map((stage) => stage.name))].sort((a, b) => a.localeCompare(b));
-    const applicationConditionFields = APPLICATION_FIELDS.map((field) => ({
+    // The workspace's own fields: those of every programme first, then each programme's. Two programmes may both
+    // have a field of the same key; it is one choice, named after the first.
+    const applicationFieldGroups = [null, ...programmes].map((programme) => ({
+        programme: programme?.name ?? null,
+        fields: applicationCustomFields.filter((field) => (field.entityTypeId ?? null) === (programme?.id ?? null)).map((field) => ({ ...field, key: String(field.key), label: String(field.label ?? field.key) })),
+    })).filter((group) => group.fields.length);
+    const applicationOwnFields = mergeFieldOptions(applicationFieldGroups.flatMap((group) => group.fields.map((field) => ({ ...customFieldToOption(field, "application"), label: `Application: ${group.programme ? `${field.label} (${group.programme})` : field.label}` }))));
+    const applicationConditionFields = [...APPLICATION_FIELDS.map((field) => ({
         ...field,
         key: `application.${field.key}`,
         label: `Application: ${field.label}`,
@@ -1098,7 +1129,8 @@ export function useAutomationBuilder() {
             : field.key === "programId" ? programmes.map((programme) => ({ label: programme.name, value: programme.id }))
             : field.key === "ownerId" ? users.map((user) => ({ label: user.name || user.email, value: user.id }))
             : (field as any).options,
-    }));
+    })), ...applicationOwnFields];
+    const portalConditionFields = portalFieldsOf(triggerType).map((field) => ({ key: field.key as string, label: `Portal: ${field.label}`, type: field.type as string, options: field.key === "portal.formState" ? [...PORTAL_FORM_STATES] : undefined }));
 
     const isOpportunityScopedTrigger = triggerScope === "opportunity" || triggerScope === "activity_opportunity" || triggerScope === "task_opportunity";
     const isActivityScopedTrigger = triggerScope === "activity_lead" || triggerScope === "activity_opportunity" || triggerScope === "activity_activity";
@@ -1108,6 +1140,8 @@ export function useAutomationBuilder() {
         ? appEventConditionFields
         : triggerScope === "application"
         ? [...applicationConditionFields, ...leadConditionFields, ...opportunityConditionFields, ...leadActivityConditionFields]
+        : triggerScope === "portal"
+        ? [...portalConditionFields, ...leadConditionFields, ...(applicationsEnabled ? applicationConditionFields.filter((field) => !ABOUT_ONE_EVENT.has(field.key)) : []), ...(opportunityEnabled ? opportunityConditionFields : []), ...leadActivityConditionFields]
         : triggerScope === "opportunity" || triggerScope === "task_opportunity"
         ? [...(triggerScope === "task_opportunity" ? taskConditionFields : []), ...leadConditionFields, ...opportunityConditionFields, ...leadActivityConditionFields]
         : triggerScope === "activity_opportunity"
@@ -1120,7 +1154,7 @@ export function useAutomationBuilder() {
     const allConditionFields = triggerScope === "communication" || triggerScope === "app_event" ? scopeConditionFields : [...scopeConditionFields, ...voiceBotConditionFields];
     const defaultConditionField = allConditionFields[0]?.key ?? "lead.source";
 
-    const fieldMetaForValue = (fieldKey: string, source = allConditionFields) => source.find((field) => field.key === fieldKey || field.key.replace(/^(lead|opportunity|activity|task|communication|application)\./, "") === fieldKey);
+    const fieldMetaForValue = (fieldKey: string, source = allConditionFields) => source.find((field) => field.key === fieldKey || field.key.replace(/^(lead|opportunity|activity|task|communication|application|portal)\./, "") === fieldKey);
     const fieldOptionsForValue = (fieldKey: string, source = allConditionFields) =>
         (fieldMetaForValue(fieldKey, source)?.options ?? []).map((option: any) =>
             typeof option === "string" ? { label: option, value: option } : { label: option.label ?? option.value, value: option.value ?? option.label }
@@ -1135,6 +1169,10 @@ export function useAutomationBuilder() {
             ? writableOnly(activityConditionFields.map((field) => ({ ...field, key: field.key.replace(/^activity\./, "") })))
         : selectedNode?.data?.type === "update_task"
             ? taskConditionFields.map((field) => ({ ...field, key: field.key.replace(/^task\./, "") }))
+        : selectedNode?.data?.type === "update_application"
+            ? applicationOwnFields.map((field) => ({ ...field, key: field.key.replace(/^application\./, ""), label: field.label.replace(/^Application: /, "") }))
+        : selectedNode?.data?.type === "clear_field" && contextForTriggerScope(triggerScope).application
+            ? [...writableOnly(leadConditionFields.map((field) => ({ ...field, key: field.key.replace(/^lead\./, "") }))), ...applicationOwnFields]
         : selectedNode?.data?.type === "condition" || selectedNode?.data?.type === "compare" || selectedNode?.data?.type === "multi_if_else"
             ? allConditionFields
                 : writableOnly(leadConditionFields.map((field) => ({ ...field, key: field.key.replace(/^lead\./, "") })));
@@ -1243,6 +1281,12 @@ export function useAutomationBuilder() {
         setCurrentValues,
         currentValuesOffered,
         applicationStageNames,
+        triggerSettings,
+        setTriggerSettings,
+        portalChoices,
+        programmes,
+        applicationFieldGroups,
+        applicationOwnFields,
         exitConditionLogic,
         setExitConditionLogic,
         exitConditions,

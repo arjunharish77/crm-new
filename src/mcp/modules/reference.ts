@@ -1,12 +1,14 @@
 import { z } from "zod";
 import { BUILT_IN_KEYS, dispositionFormFields, effectiveFieldModes } from "@/lib/call-disposition-fields";
 import { fieldPermissionMap, type FieldPermissionModule } from "@/lib/field-permission-map";
+import { canUseApplications } from "@/lib/application-access";
 import { canUseModule } from "@/lib/module-access";
 import { canFilterByOwnerTeam } from "@/lib/owner-team-filter";
 import { listActivityTypesForTenant, listOpportunityTypesForTenant } from "@/lib/server/crm";
 import { customKeyOf } from "@/lib/stage-rules";
 import { listDispositionFieldsForTenant, listDispositionGroupsForTenant } from "@/lib/server/dispositions";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
+import { assertModuleEnabled } from "@/lib/server/module-entitlements";
 import { hideForCaller, isContactKey } from "@/lib/server/mcp/hide";
 import { readColleagues, readCustomFields, readLeadStatuses, readProgramDetails, readPrograms, readTeams, type Colleague } from "@/lib/server/mcp/reference";
 import { isFieldHidden } from "@/lib/server/record-privacy";
@@ -34,7 +36,7 @@ function onePage<Row>(rows: Row[], { page, limit }: { page: number; limit: numbe
 
 // --- describe_fields ---
 
-type Kind = "LEAD" | "OPPORTUNITY" | "ACTIVITY";
+type Kind = "LEAD" | "OPPORTUNITY" | "ACTIVITY" | "APPLICATION";
 /**
  * `field`: the name filters and answers use. `set`: the account can give it a value (when its role allows).
  * `filter: false`: the lists can't filter by it. `under`: the field whose rule decides it, where it only says
@@ -81,6 +83,16 @@ const STANDARD: Record<Kind, Standard[]> = {
     { field: "tags", label: "Tags", type: "TAGS" },
     ...OWNER, ...DATES, LAST_ACTIVITY, NEXT_TASK,
   ],
+  // Shown as they are; list_applications has its own inputs to filter by them.
+  APPLICATION: [
+    { field: "applicationNumber", label: "Application number", type: "TEXT" },
+    { field: "leadId", label: "Applicant", type: "LEAD", required: true },
+    { field: "opportunityId", label: "Opportunity", type: "OPPORTUNITY" },
+    { field: "programId", label: "Program", type: "PROGRAM", required: true, help: "An id from list_courses" },
+    { field: "courseId", label: "Course", type: "COURSE" }, { field: "intakeId", label: "Intake", type: "INTAKE" },
+    { field: "stageId", label: "Stage", type: "STAGE", required: true, help: "From list_application_stages; moved with move_application_stage" },
+    { field: "ownerId", label: "Owner", type: "PERSON" }, { field: "createdAt", label: "Created", type: "DATETIME" },
+  ],
   ACTIVITY: [
     { field: "typeId", label: "Activity type", type: "ACTIVITY_TYPE", required: true, set: true, help: "An id from list_activity_types" },
     { field: "leadId", label: "Lead", type: "LEAD", set: true },
@@ -93,7 +105,7 @@ const STANDARD: Record<Kind, Standard[]> = {
     { field: "createdBy", label: "Logged by", type: "PERSON" }, ...DATES,
   ],
 };
-const MODULE: Record<Kind, FieldPermissionModule> = { LEAD: "leads", OPPORTUNITY: "opportunities", ACTIVITY: "activities" };
+const MODULE: Record<Kind, FieldPermissionModule> = { LEAD: "leads", OPPORTUNITY: "opportunities", ACTIVITY: "activities", APPLICATION: "applications" };
 
 function choicesOf(options: unknown) {
   const all = (Array.isArray(options) ? options : []).map((option) => (option && typeof option === "object" ? (option as { value?: unknown; label?: unknown }).value ?? (option as { label?: unknown }).label : option))
@@ -105,6 +117,11 @@ function choicesOf(options: unknown) {
 async function viewableType(reader: User, kind: Kind, typeId: string | undefined) {
   if (!typeId) return null;
   if (kind === "LEAD") throw new Error("TYPE_NOT_FOUND");
+  if (kind === "APPLICATION") {
+    const program = (await readPrograms(reader)).find((entry) => entry.id === typeId);
+    if (!program) throw new Error("TYPE_NOT_FOUND");
+    return { id: program.id, name: program.name };
+  }
   const types = kind === "OPPORTUNITY" ? await listOpportunityTypesForTenant(reader) : await listActivityTypesForTenant(reader);
   const type = (types as any[]).find((entry) => entry.id === typeId && entry.isActive !== false);
   if (!type || !templateAllows(reader, MODULE[kind], "view", typeId)) throw new Error("TYPE_NOT_FOUND");
@@ -114,14 +131,15 @@ async function viewableType(reader: User, kind: Kind, typeId: string | undefined
 async function describeFields({ caller, reader }: ToolContext, kind: Kind, typeId?: string) {
   const user = reader as User;
   const permissions = MODULE[kind];
-  if (!canUseModule(user, permissions, "read")) throw new Error("FORBIDDEN");
+  if (kind === "APPLICATION" ? !canUseApplications(user, "read") : !canUseModule(user, permissions, "read")) throw new Error("FORBIDDEN");
+  if (kind === "APPLICATION") await assertModuleEnabled(reader.tenantId, "PRODUCT_CATALOG");
   if (kind === "OPPORTUNITY") await assertFeatureEnabled(reader.tenantId, "opportunityEnabled");
   const type = await viewableType(user, kind, typeId);
   // A field hidden by the account's own role isn't named at all. One that only the workspace's "hide
   // contacts from AI apps" hides is no secret: it is listed, without a value to read or filter by.
   const own = fieldPermissionMap(caller.user, permissions, type?.id ?? null);
   const hiddenByRole = (key: string) => (type || kind === "LEAD" ? own[key] === "hidden" : isFieldHidden(caller.user, permissions, key));
-  const mayWrite = canUseModule(user, permissions, "write")
+  const mayWrite = kind === "APPLICATION" ? canUseApplications(user, "update") : canUseModule(user, permissions, "write")
     && (kind === "ACTIVITY" ? templateAllows(user, permissions, "create", type?.id) : templateAllows(user, permissions, "edit", type?.id));
   const readable = (key: string, label: string) => {
     if (isFieldHidden(user, permissions, key, kind === "LEAD" ? undefined : type?.id ?? undefined)) return false;
@@ -139,7 +157,7 @@ async function describeFields({ caller, reader }: ToolContext, kind: Kind, typeI
     .map((entry) => compact({
       field: entry.field, label: entry.label, type: entry.type, choices: entry.choices, help: entry.help, required: entry.required ?? null,
       canRead: readable(entry.field, entry.label) && !(entry.lead && isFieldHidden(user, "leads", entry.lead)), canChange: !!entry.set && mayWrite && own[entry.field] !== "readonly",
-      canFilter: filterable(entry.field, entry.label, entry.type === "PHONE" || entry.type === "EMAIL") && !(entry.under && isFieldHidden(user, permissions, entry.under)) && !(entry.lead && isFieldHidden(user, "leads", entry.lead)),
+      canFilter: kind !== "APPLICATION" && filterable(entry.field, entry.label, entry.type === "PHONE" || entry.type === "EMAIL") && !(entry.under && isFieldHidden(user, permissions, entry.under)) && !(entry.lead && isFieldHidden(user, "leads", entry.lead)),
     }));
   const custom = (await readCustomFields(reader, kind, type?.id ?? null))
     .filter((field) => !hiddenByRole(field.key))
@@ -153,7 +171,7 @@ async function describeFields({ caller, reader }: ToolContext, kind: Kind, typeI
     });
   return compact({
     recordType: kind, type: type ? { id: type.id, name: type.name } : null, fields: standard, customFields: custom,
-    note: kind !== "LEAD" && !type ? `Only the custom fields every type shares. Give a typeId from ${kind === "OPPORTUNITY" ? "list_opportunity_types" : "list_activity_types"} for that type's own.` : null,
+    note: kind !== "LEAD" && !type ? `Only the custom fields every type shares. Give a typeId from ${kind === "OPPORTUNITY" ? "list_opportunity_types" : kind === "APPLICATION" ? "list_courses (a program's id)" : "list_activity_types"} for that ${kind === "APPLICATION" ? "program" : "type"}'s own.` : null,
   });
 }
 
@@ -320,10 +338,10 @@ export const referenceModule: McpModule = {
     defineTool({
       name: "describe_fields",
       title: "Describe a record's fields",
-      description: "The fields of leads, opportunities or activities, the workspace's own included: label, type, choices, whether it is required, and whether this account may read, change or filter by it. Use `field` in filters and `key` to set a custom field.",
+      description: "The fields of leads, opportunities, activities or applications, the workspace's own included: label, type, choices, whether it is required, and whether this account may read, change or filter by it. Use `field` in filters and `key` to set a custom field.",
       version: 1, level: "read", callers: EVERYONE, choices: ["recordType"],
       permission: { none: "Checked inside: the role needs to read that kind of record." },
-      input: z.strictObject({ recordType: z.enum(["LEAD", "OPPORTUNITY", "ACTIVITY"]), typeId: plainId("An opportunity or activity type's id, for that type's own fields").optional() }),
+      input: z.strictObject({ recordType: z.enum(["LEAD", "OPPORTUNITY", "ACTIVITY", "APPLICATION"]), typeId: plainId("An opportunity or activity type's id, or for applications a program's id, for its own fields").optional() }),
       async run(context, input) {
         return { data: await describeFields(context, input.recordType, input.typeId), count: 0 };
       },

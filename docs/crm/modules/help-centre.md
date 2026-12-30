@@ -80,6 +80,7 @@ Your role decides this. Ask your admin to look at [roles and permissions](settin
 Pictures come from a made-up workspace, "Demo Institute", in the throwaway database `crm_help` on a developer's computer. Nothing in it is real and nothing can be sent from it.
 
 - `npx tsx scripts/help/demo.ts` builds it (`--reset` builds it again). It refuses any other database.
+- `npx tsx scripts/help/demo.ts --portals` only adds the portals' examples (`scripts/help/demo-portals-more.ts`: journey, fees, interviews, messages, results) to a workspace that is already there.
 - `node scripts/help/shots.cjs [file or picture names]` takes the pictures and writes `public/help/<id>.webp` and `src/help/shots.json`. What each picture shows is written in `scripts/help/shots/<file>.cjs`.
 - It refuses a picture in which a real-looking name, a customer's name, a phone number that doesn't start with 123456, or an email outside example.com can be seen, or the product's name typed into a field. The product's own name, logo and web address may be seen where they are part of the CRM.
 - Window 1280 × 800, light mode, taken at double size. Show only the part that matters (`clip`), and mark at most three things.

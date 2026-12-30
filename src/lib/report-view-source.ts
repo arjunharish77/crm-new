@@ -1,7 +1,7 @@
 type ViewCondition = { field?: unknown; operator?: unknown; value?: unknown };
 type ViewTab = { module?: unknown; filters?: { logic?: unknown; conditions?: ViewCondition[] } | null };
 
-const VIEW_MODULE: Record<string, string> = { lead: "LEADS", opportunity: "OPPORTUNITIES" };
+const VIEW_MODULE: Record<string, string> = { lead: "LEADS", opportunity: "OPPORTUNITIES", application: "APPLICATIONS" };
 
 /** What a saved report takes from the view it is about: the conditions of the view's tab for the same records. */
 export function reportViewConditions(root: string, config: unknown): { logic: "AND" | "OR"; conditions: ViewCondition[] } {

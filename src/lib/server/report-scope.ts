@@ -1,6 +1,8 @@
 import { query } from "@/lib/db/query";
+import { canUseApplications } from "@/lib/application-access";
 import { canUseModule } from "@/lib/module-access";
 import { isOwnerFilterHidden } from "@/lib/report-filter-support";
+import { appScope } from "@/lib/repositories/applications-postgres";
 import { buildLeadWhere } from "@/lib/repositories/leads-postgres";
 import { buildWhere as buildOpportunityWhere, listOpportunityTypesForTenant } from "@/lib/repositories/opportunities-postgres";
 import { buildWhere as buildActivityWhere } from "@/lib/repositories/activities-postgres";
@@ -34,16 +36,17 @@ export type ReportFilters = {
 
 export const NO_REPORT_FILTERS: ReportFilters = { from: null, to: null, ownerIds: null, teamId: null };
 
-export type ReportRecordKind = "lead" | "opportunity" | "activity" | "task" | "case";
+export type ReportRecordKind = "lead" | "opportunity" | "activity" | "task" | "case" | "application";
 
-const TABLE: Record<ReportRecordKind, string> = { lead: "Lead", opportunity: "Opportunity", activity: "Activity", task: "Task", case: "Case" };
-const OWNER_COLUMN: Record<ReportRecordKind, string> = { lead: '"ownerId"', opportunity: '"ownerId"', activity: '"createdBy"', task: '"ownerId"', case: '"ownerId"' };
+const TABLE: Record<ReportRecordKind, string> = { lead: "Lead", opportunity: "Opportunity", activity: "Activity", task: "Task", case: "Case", application: "Application" };
+const OWNER_COLUMN: Record<ReportRecordKind, string> = { lead: '"ownerId"', opportunity: '"ownerId"', activity: '"createdBy"', task: '"ownerId"', case: '"ownerId"', application: '"ownerId"' };
 const DATE_EXPRESSION: Record<ReportRecordKind, string> = {
   lead: '"createdAt"',
   opportunity: 'coalesce("closedAt", "createdAt")',
   activity: '"createdAt"',
   task: '"createdAt"',
   case: '"createdAt"',
+  application: '"createdAt"',
 };
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -84,6 +87,16 @@ export function hasReportFilters(filters: ReportFilters) {
 // role with no access to leads still got their names and numbers in the call log (27 Dec 2026). Cases have case-access.ts.
 const ROLE_MODULE: Partial<Record<ReportRecordKind, string>> = { lead: "leads", opportunity: "opportunities", activity: "activities", task: "tasks" };
 
+// Applications have a permission of their own and the rule of their list (applications-postgres.ts); the workspace's own
+// count (a target) asks for nobody's.
+function applicationWhere(user: ReportUser): { sql: string; values: unknown[] } {
+  const system = isSystemReportCaller(user);
+  if (!user.tenantId || (!system && !canUseApplications(user, "read"))) return { sql: "where false", values: [] };
+  const values: unknown[] = [user.tenantId], clauses = ['a."tenantId" = $1'];
+  if (!system) appScope(user, values, clauses);
+  return { sql: `where ${clauses.join(" and ")}`, values };
+}
+
 function baseWhere(user: ReportUser, kind: ReportRecordKind): { sql: string; values: unknown[] } {
   const roleModule = ROLE_MODULE[kind];
   if (roleModule && !canUseModule(user as any, roleModule, "read")) return { sql: "where false", values: [] };
@@ -91,6 +104,7 @@ function baseWhere(user: ReportUser, kind: ReportRecordKind): { sql: string; val
   if (kind === "opportunity") return buildOpportunityWhere(user as any, null, null);
   if (kind === "activity") return buildActivityWhere(user as any, null);
   if (kind === "task") return buildTaskWhere(user as any, {});
+  if (kind === "application") return applicationWhere(user);
   if (!isSystemReportCaller(user)) return buildCaseWhere(user);
   return user.tenantId ? { sql: 'where "tenantId" = $1', values: [user.tenantId] } : { sql: "where false", values: [] };
 }
@@ -157,7 +171,8 @@ export function andWhere(values: unknown[], extra: { sql: string; values: unknow
 }
 
 // `select <columns> from "<Table>" where <scope and filters>`, to use as a CTE. Column names are
-// unqualified in the generated where clause, so callers alias the CTE, not the table inside it.
+// unqualified in the generated where clause, so callers alias the CTE, not the table inside it
+// (applications alone are read as `a`, which is how their list's rules name them).
 // `startIndex` shifts the placeholders when the caller already has bound values ($1..$n).
 export async function scopedRecordsSql(
   user: ReportUser,
@@ -174,7 +189,7 @@ export async function scopedRecordsSql(
     condition += ` and ${extra.sql.replace(/\$(\d+)/g, (_, index) => `$${Number(index) + values.length}`)}`;
     values.push(...extra.values);
   }
-  let sql = `select ${columns} from "${TABLE[kind]}" where ${condition}`;
+  let sql = `select ${columns} from "${TABLE[kind]}"${kind === "application" ? " a" : ""} where ${condition}`;
   const offset = options.startIndex ?? 0;
   if (offset) sql = sql.replace(/\$(\d+)/g, (_, index) => `$${Number(index) + offset}`);
   return { sql, values };

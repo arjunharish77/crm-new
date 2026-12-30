@@ -5,6 +5,7 @@ import {
   type EmailRouting,
   type LegacyEmailRouteDecision,
 } from "@/lib/communication-routing/email-routing";
+import { isSignInCode } from "@/lib/communication-preferences/eligibility";
 import { createSendIntent, SendIntentError, type SendIntentActor, type SendIntentCode, type SendIntentUser } from "@/lib/server/comm-send-intent";
 import { isSystemActor } from "@/lib/server/system-actor";
 
@@ -59,6 +60,8 @@ export type LegacyEmailForIntent = {
   producerStep?: string | null;
   /** The record fields already merged into `subject` and `body` (merged-fields.ts); left out when not known. */
   mergedFields?: string[] | null;
+  /** A portal's own choice of one of the workspace's verified senders. */
+  senderId?: string | null;
   /** Review I-3: the legacy scheduledAt (ISO) when it is in the future: the intent's "not before". */
   notBefore?: string | null;
 };
@@ -144,6 +147,7 @@ export async function sendLegacyEmailThroughCommunications(
     purposeKey,
     recipients: [{ to: input.recipient, ...(record ? { record } : {}) }],
     ...(input.templateId ? { templateId: input.templateId } : { subject, text: input.body }),
+    ...(input.senderId && RECORD_ID.test(input.senderId) ? { senderId: input.senderId } : {}),
     ...(idempotencyKey ? { idempotencyKey } : {}),
     // Review I-3: a delayed producer's send time (WORKFLOW / CAMPAIGN only; WP-J refuses it for a person).
     ...(input.notBefore ? { notBefore: input.notBefore } : {}),
@@ -166,7 +170,7 @@ export async function sendLegacyEmailThroughCommunications(
   // Only for text the producer filled itself: a template's fields are worked out by the intent.
   const create = (intent: typeof body) => (input.templateId || !input.mergedFields
     ? deps.createSendIntent(entryPoint, actor, intent)
-    : deps.createSendIntent(entryPoint, actor, intent, {}, { mergedFields: input.mergedFields }));
+    : deps.createSendIntent(entryPoint, actor, intent, {}, { mergedFields: input.mergedFields, ...(isSignInCode(input.sourceType) ? { signInCode: true } : {}) }));
   try {
     let accepted: Awaited<ReturnType<typeof createSendIntent>>;
     try {

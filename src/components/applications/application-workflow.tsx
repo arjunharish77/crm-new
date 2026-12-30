@@ -1,6 +1,6 @@
 "use client";
 import { DocumentActions } from "./document-actions";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { useAuth } from "@/providers/auth-provider";
 import { useRetainedEditorDraft } from "@/providers/editor-draft-provider";
 import { canUseApplications } from "@/lib/application-access";
@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { ErrorState } from "@/components/common/error-state";
 import { ApplicationSelect, applicationErrorMessage } from "./fields";
+import { ApplicationFieldInputs, filledValues, useApplicationFieldCheck, type ApplicationFormField } from "./application-field-inputs";
 import { useConfirm } from "@/components/common/dialogs-provider";
 
 // The checklist and the stages come from one read, shown as two cards the page places itself
@@ -148,11 +149,16 @@ export function DocumentChecklist({ applicationId, workflow }: { applicationId: 
 export function ChangeStage({
     applicationId,
     stageId,
+    programId,
+    values,
     workflow,
     onChanged,
 }: {
     applicationId: string;
     stageId: string;
+    programId: string;
+    /** The application's own fields as they are now. */
+    values: Record<string, unknown>;
     workflow: ApplicationWorkflowState;
     onChanged: () => void;
 }) {
@@ -161,12 +167,24 @@ export function ChangeStage({
     const { data, error } = workflow;
     const { draft, update, current } = useRetainedEditorDraft(`application:stage:${applicationId}`);
     const form = draft.values?.form ?? { stageId: "", reason: "", expectedStageId: stageId };
-    const change = (patch: Record<string, string>) => update({ values: { form: { ...form, ...patch } }, dirty: true, error: "" });
+    const change = (patch: Record<string, string>) => update({ values: { ...current().values, form: { ...form, ...patch } }, dirty: true, error: "" });
+    const target = data?.stages.find((s: any) => s.id === form.stageId);
+    // What the stage asks for and the application doesn't have yet is filled in here, and saved with the change.
+    const asked: Array<{ key: string; label: string }> = useMemo(() => target?.asksFor ?? [], [target]);
+    const askedFields: ApplicationFormField[] = useMemo(() => asked.flatMap(({ key }) => (data?.fields ?? []).filter((field: ApplicationFormField) => field.key === key && !field.readOnly)), [asked, data]);
+    const outOfReach = asked.filter(({ key }) => !askedFields.some((field) => field.key === key));
+    const must = useMemo(() => new Set(askedFields.map((field) => field.key)), [askedFields]);
+    const { check } = useApplicationFieldCheck(askedFields, must, programId);
+    const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+    const filled: Record<string, unknown> = draft.values?.own ?? {};
     const save = async () => {
         if (current().pending) return;
+        const own = filledValues(askedFields, filled), wrong = check(own, values);
+        setFieldErrors(wrong);
+        if (Object.keys(wrong).length) return;
         update({ pending: true, error: "" });
         try {
-            await apiFetch(`/applications/${applicationId}/stage`, { method: "POST", body: JSON.stringify(form) });
+            await apiFetch(`/applications/${applicationId}/stage`, { method: "POST", body: JSON.stringify({ ...form, ...(Object.keys(own).length ? { customFields: own } : {}) }) });
             update({ values: null, dirty: false, savedValues: { stageChanged: true } });
             onChanged();
         } catch (e) {
@@ -191,7 +209,6 @@ export function ChangeStage({
         onChanged();
     };
     const canUpdate = canUseApplications(user, "update");
-    const target = data?.stages.find((s: any) => s.id === form.stageId);
     return (
         <Card className="min-w-0 gap-3 p-4">
             <div className="space-y-1">
@@ -222,6 +239,13 @@ export function ChangeStage({
                     {target?.requiresVerifiedDocuments && (
                         <p className="text-sm">This stage requires all required documents to be verified and unexpired.</p>
                     )}
+                    {askedFields.length ? (
+                        <div className="space-y-2 rounded-lg border p-3">
+                            <p className="text-sm">This stage needs {askedFields.length === 1 ? "this field" : "these fields"}:</p>
+                            <ApplicationFieldInputs columns={1} fields={askedFields} must={must} values={filled} current={values} errors={fieldErrors} programId={programId} onChange={(next) => update({ values: { ...current().values, form, own: next }, dirty: true, error: "" })} />
+                        </div>
+                    ) : null}
+                    {outOfReach.length ? <p className="text-sm">This stage also needs {outOfReach.map((field) => field.label).join(", ")}, which you can&apos;t change. Ask an admin or a colleague to fill {outOfReach.length === 1 ? "it" : "them"} in.</p> : null}
                     <div className="space-y-1">
                         <Label htmlFor="application-stage-reason">Reason for change</Label>
                         <textarea
@@ -250,7 +274,7 @@ export function ChangeStage({
                     <div className="flex min-w-0 flex-wrap gap-2">
                         <Button
                             className="h-auto min-h-8 max-md:min-h-10 max-w-full whitespace-normal"
-                            disabled={draft.pending || !form.stageId || form.reason.trim().length < 3 || !!error || !data}
+                            disabled={draft.pending || !form.stageId || form.reason.trim().length < 3 || !!error || !data || outOfReach.length > 0}
                             onClick={save}
                         >
                             {draft.pending ? "Saving…" : "Save stage change"}

@@ -16,7 +16,7 @@ import { checkFile, FILE_ERRORS, fileSize, HEADER_FILE_HELP, headerAccept, heade
 import { expiryWords, locationValue, type LocationValue, type TemplateComponent, type TemplateField } from "@/lib/whatsapp/templates";
 import type { AdminTemplate } from "./types";
 
-const GROUPS: MergeGroup[] = ["Lead", "Opportunity", "Lead's owner", "Sender", "Workspace"];
+const GROUPS: MergeGroup[] = ["Portal", "Lead", "Opportunity", "Lead's owner", "Sender", "Workspace"];
 
 /** Every field a blank can read: the built-in ones at once, the workspace's custom fields when they arrive. */
 export function useMergeFields(): { fields: readonly MergeField[]; loaded: boolean } {
@@ -113,17 +113,19 @@ function FileRow({ field, setting, templateId, onSaved }: { field: TemplateField
  * are shown card by card. In the automation step those three kinds are the template's own (`own`) and are
  * only named here.
  */
-export function TemplateBlanks({ template, variables, onChange, lockable, examples, onExamplesChange, hidePreview, templateId, onFileSaved, own }: {
+export function TemplateBlanks({ template, variables, onChange, lockable, examples, onExamplesChange, hidePreview, templateId, onFileSaved, own, extra }: {
     template: { components: TemplateComponent[]; fields: TemplateField[]; category?: string }; variables: Record<string, BlankSetting>; onChange: (variables: Record<string, BlankSetting>) => void; lockable?: boolean;
     /** In the template builder: an example for each blank, which Meta reviews the template with. */
     examples?: Record<string, string>; onExamplesChange?: (examples: Record<string, string>) => void; hidePreview?: boolean;
     templateId?: string; onFileSaved?: (template: AdminTemplate) => void;
     /** The template's own settings, for the blanks the automation step doesn't choose. */
     own?: Record<string, BlankSetting>;
+    /** More fields to choose from: in an automation that a portal starts, that portal's details. */
+    extra?: readonly MergeField[];
 }) {
-    const { fields: merge, loaded } = useMergeFields();
+    const { fields, loaded } = useMergeFields(), merge = extra?.length ? [...extra, ...fields] : fields;
     const labels = new Map(merge.map((item) => [item.source, item.label]));
-    const name = (source: string) => labels.get(source) ?? (loaded ? "Removed field" : source.slice(source.indexOf(".") + 1));
+    const name = (source: string) => labels.get(source) ?? (source.startsWith("portal.") ? "A portal detail this trigger doesn't have" : loaded ? "Removed field" : source.slice(source.indexOf(".") + 1));
     const change = (key: string, patch: Partial<BlankSetting>) => {
         const current = variables[key] ?? (lockable ? UNSET_BLANK : { source: "" });
         const next: BlankSetting = { ...current, ...patch };

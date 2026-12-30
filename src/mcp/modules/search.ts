@@ -91,7 +91,7 @@ export const searchModule: McpModule = {
             return row && { title: row.title, record: taskShape(await withOpenTaskLinks(reader, row as any), true) };
           },
           case: async () => ((await mayOpen("get_case", "SERVICE_DESK")) ? openCase(reader, recordId) : null),
-          application: async () => (canUseApplications(user, "read") && (await mayOpen("get_application", "PRODUCT_CATALOG")) ? openApplication(reader, recordId) : null),
+          application: async () => (canUseApplications(user, "read") && (await mayOpen("get_application", "PRODUCT_CATALOG")) ? openApplication({ caller, reader }, recordId) : null),
         };
         const found = await opened[type]();
         if (!found) throw new Error("RECORD_NOT_FOUND");

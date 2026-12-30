@@ -21,6 +21,9 @@ import { OwnerControl } from "@/components/detail-shell/owner-control";
 import { canUseApplications } from "@/lib/application-access";
 import { useAuth } from "@/providers/auth-provider";
 import { useClickToCall } from "@/hooks/use-click-to-call";
+import { CustomFieldList } from "@/components/common/custom-field-list";
+import { useCustomFieldDefinitions } from "@/components/common/custom-field-columns";
+import { fieldPermissionMap } from "@/lib/field-permission-map";
 import { PhoneText } from "@/components/common/phone-text";
 import { WhatsAppButton } from "@/components/whatsapp/whatsapp-button";
 import { EmailComposerDialog } from "@/components/communications/composer/email-composer-dialog";
@@ -42,6 +45,7 @@ export default function ApplicationDetail({ params }: { params: Promise<{ id: st
     useRecordTitle(record?.applicationNumber);
     const emailComposer = useEmailComposer("LEAD", lead?.id ?? null, lead?.email ?? null);
     const [feedKey, setFeedKey] = useState(0);
+    const [historyKey, setHistoryKey] = useState(0);
     const tickets = useRecordTickets({ type: "APPLICATION", id, label: record?.applicationNumber || "This application" }, !!record);
     // A lead they can't open isn't asked for.
     const leadId: string | null = record?.leadClosed ? null : record?.leadId ?? null;
@@ -133,13 +137,28 @@ export default function ApplicationDetail({ params }: { params: Promise<{ id: st
                             ))}
                         </dl>
                     </Card>
+                    <ApplicationFieldsCard record={record} onSave={async (key, value, also) => { setRecord({ ...record, ...await apiFetch<any>(`/applications/${id}`, { method: "PATCH", body: JSON.stringify({ customFields: { ...also, [key]: value } }) }) }); setHistoryKey((n) => n + 1); }} />
                     <ApplicationBody id={id} record={record} leadId={lead?.id ?? null} feedKey={feedKey} tickets={tickets} onChanged={() => setAttempt((n) => n + 1)} />
-                    <HistoryCard entityType="APPLICATION" entityId={id} refreshKey={attempt} />
+                    <HistoryCard entityType="APPLICATION" entityId={id} refreshKey={attempt + historyKey} />
                     {lead ? <EmailComposerDialog composer={emailComposer} recordLabel={lead.name} onSent={() => setFeedKey((n) => n + 1)} /> : null}
                     {tickets.element}
                 </>
             )}
         </div>
+    );
+}
+
+/** The workspace's own fields for applications to this program; no card when there are none this person may see. */
+function ApplicationFieldsCard({ record, onSave }: { record: any; onSave: (key: string, value: unknown, also?: Record<string, null>) => Promise<void> }) {
+    const { user } = useAuth();
+    const fields = useCustomFieldDefinitions("APPLICATION");
+    const access = user ? fieldPermissionMap(user as any, "applications") : {};
+    if (!fields.some((field) => (!field.entityTypeId || field.entityTypeId === record.programId) && access[field.key] !== "hidden")) return null;
+    return (
+        <Card className="min-w-0 gap-2 p-3">
+            <h2 className="font-semibold">Details</h2>
+            <CustomFieldList objectType="APPLICATION" typeId={record.programId} title={null} wide values={record.customFields} onSave={canUseApplications(user, "update") ? onSave : undefined} />
+        </Card>
     );
 }
 
@@ -174,7 +193,7 @@ function ApplicationBody({ id, record, leadId, feedKey, tickets, onChanged }: { 
                 </div>
             </div>
             <div className="min-w-0 space-y-4">
-                <ChangeStage applicationId={id} stageId={record.stageId} workflow={workflow} onChanged={onChanged} />
+                <ChangeStage applicationId={id} stageId={record.stageId} programId={record.programId} values={record.customFields ?? {}} workflow={workflow} onChanged={onChanged} />
                 <RecordTicketsCard tickets={tickets} />
                 <Card className="min-w-0 gap-2 p-4">
                     <h2 className="font-semibold">Stage history</h2>

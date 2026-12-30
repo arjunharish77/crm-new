@@ -23,6 +23,7 @@ export const REPORT_FILTER_SUPPORT: Record<string, ReportFilterSupport> = {
     reassignment_impact: { dates: true, owner: true },
     activity_call_volume_trends: { dates: true, owner: true },
     case_analytics: { dates: true, owner: true },
+    portal_results: { dates: true, owner: false },
     internal_tickets: { dates: true, owner: true, person: "Handled by" },
     telephony_call_performance: { dates: true, owner: true },
     voice_bot_performance: { dates: true, owner: false },

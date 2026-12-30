@@ -102,7 +102,7 @@ const CATALOG_ENTITY_CONFIGS: Record<CatalogEntityKey, CatalogEntityConfig> = {
   "application-stages": {
     table: "ApplicationStage",
     parentColumn: "programId",
-    fields: ["name", "order", "slaDays", "isClosed", "isWon", "color", "requiresVerifiedDocuments", "requiresEligibility"],
+    fields: ["name", "order", "slaDays", "isClosed", "isWon", "color", "requiresVerifiedDocuments", "requiresEligibility", "requiredFieldIds"],
   },
   "application-checklists": {
     table: "ApplicationChecklist",
@@ -156,6 +156,13 @@ function pickWhitelistedFields(config: CatalogEntityConfig, input: Record<string
   return result;
 }
 
+/** The fields a stage asks for: only fields of its own programme's applications, as JSON text. */
+async function keepStageFields(tenantId: string, fields: Record<string, unknown>, programId: string | null | undefined) {
+  if (!("requiredFieldIds" in fields)) return;
+  const { cleanStageFields } = await import("@/lib/server/application-fields");
+  fields.requiredFieldIds = JSON.stringify(programId ? await cleanStageFields(tenantId, programId, fields.requiredFieldIds) : []);
+}
+
 export async function listCatalogEntitiesForTenant(user: TenantUser, entityKey: CatalogEntityKey, parentId?: string | null) {
   await assertTenantModule(user, "PRODUCT_CATALOG");
   const tenantId = requireTenantId(user);
@@ -188,6 +195,7 @@ export async function createCatalogEntityForTenant(
     const parentTable = PARENT_TABLE_BY_COLUMN[config.parentColumn];
     await assertParentBelongsToTenant(tenantId, parentTable, parentId);
     row[config.parentColumn] = parentId;
+    await keepStageFields(tenantId, row, parentId);
   } else {
     // University -- parent is the tenant's own auto-managed catalog, never client-supplied.
     row.catalogId = await getOrCreateDefaultCatalogId(tenantId);
@@ -219,6 +227,10 @@ export async function updateCatalogEntityForTenant(
   const config = CATALOG_ENTITY_CONFIGS[entityKey];
   const fields = pickWhitelistedFields(config, input);
   if ("name" in fields && String(fields.name ?? "").trim() === "") throw new Error("NAME_REQUIRED");
+  if ("requiredFieldIds" in fields) {
+    const stage = await queryOne<{ programId: string }>('select "programId" from "ApplicationStage" where "tenantId" = $1 and id = $2', [tenantId, id]);
+    await keepStageFields(tenantId, fields, stage?.programId);
+  }
   fields.updatedAt = new Date().toISOString();
 
   const columns = Object.keys(fields);

@@ -277,8 +277,9 @@ export type SendIntentDeps = {
  * caller's `text` as the plain-text part. Without this option `html` is refused (HTML_NOT_SUPPORTED).
  * mergedFields: which record fields a producer already merged into its own subject and text
  * (merged-fields.ts; left out: not known, or typed by a person). A template's are worked out here.
+ * signInCode: a portal's sign-in code, which Do not Email doesn't hold back (comm-rows.ts knows it again by its key).
  */
-export type SendIntentOptions = { composerHtml?: boolean; mergedFields?: string[] | null };
+export type SendIntentOptions = { composerHtml?: boolean; mergedFields?: string[] | null; signInCode?: boolean };
 
 const defaultDeps: SendIntentDeps = {
   writeSnapshot: writeSentSnapshot,
@@ -792,7 +793,7 @@ export async function createSendIntent(
         refused.push({ index, code: "RECIPIENT_RECORD_MISMATCH" });
         continue;
       }
-      const eligibility = await evaluateRecipientEligibility({ scope: "TENANT", tenantId, channel: "EMAIL", address: recipient.to, purposeKey: input.purposeKey, entity: record }, tx);
+      const eligibility = await evaluateRecipientEligibility({ scope: "TENANT", tenantId, channel: "EMAIL", address: recipient.to, purposeKey: input.purposeKey, entity: record, signInCode: options.signInCode }, tx);
       if (!eligibility.allowed) {
         refused.push({ index, code: refusalOfEligibility(eligibility.code) });
         continue;
@@ -918,7 +919,7 @@ export async function createSendIntent(
           lateRefused.push({ index: item.index, code: "RECIPIENT_RECORD_MISMATCH" });
           continue;
         }
-        const eligibility = await evaluateRecipientEligibility({ scope: "TENANT", tenantId, channel: "EMAIL", address: item.to, purposeKey: input.purposeKey, entity: item.record }, tx);
+        const eligibility = await evaluateRecipientEligibility({ scope: "TENANT", tenantId, channel: "EMAIL", address: item.to, purposeKey: input.purposeKey, entity: item.record, signInCode: options.signInCode }, tx);
         if (!eligibility.allowed) lateRefused.push({ index: item.index, code: refusalOfEligibility(eligibility.code) });
         else eligible.push(item);
       }

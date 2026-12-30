@@ -36,6 +36,8 @@ const SOURCES: Source[] = [
   { kind: "whatsappTemplate", sql: `select t.name, null as record, t.variables::text as text from "WhatsAppTemplate" t where t."tenantId"::text = $1 and not coalesce(t."isHidden", false)` },
   { kind: "stage", sql: `select concat_ws(' › ', ot.name, t.name) as name, 'OPPORTUNITY' as record, t.rules::text as text from "StageDefinition" t
       left join "OpportunityType" ot on ot."tenantId" = t."tenantId" and ot.id = t."opportunityTypeId" where t."tenantId" = $1 and t."archivedAt" is null` },
+  { kind: "stage", sql: `select concat_ws(' › ', p.name, t.name) as name, 'APPLICATION' as record, t."requiredFieldIds"::text as text from "ApplicationStage" t
+      left join "Program" p on p."tenantId" = t."tenantId" and p.id = t."programId" where t."tenantId" = $1` },
   { kind: "outcome", sql: `select t.label as name, t."targetEntity" as record, t."targetField" as text from "DispositionField" t where t."tenantId" = $1 and t."isActive"` },
   { kind: "assignmentRule", bare: true, sql: `select t.name, t."entityType" as record, concat_ws(' ', to_json(t."territoryField"), (select string_agg(to_json(c.field)::text, ' ') from "DistributionCondition" c where c."tenantId" = t."tenantId" and c."ruleId" = t.id)) as text
       from "AssignmentRule" t where t."tenantId" = $1 and t."deletedAt" is null` },
@@ -46,6 +48,9 @@ const SOURCES: Source[] = [
   { kind: "exportTemplate", bare: true, sql: `select t.name, t."moduleName" as record, concat_ws(' ', t.filters, t.columns) as text from "ExportTemplate" t where t."tenantId" = $1 and t."deletedAt" is null` },
   { kind: "integration", sql: `select t.name, null as record, concat_ws(' ', t."endpointUrl", t.config) as text from "ExternalIntegration" t where t."tenantId" = $1` },
   { kind: "voiceBot", sql: `select t.name, null as record, t.config::text as text from "VoiceBot" t where t."tenantId" = $1 and t."archivedAt" is null` },
+  // Questions whose answers go to it (the draft and the live and test versions), and the fields people see.
+  { kind: "portal", sql: `select t.name, null as record, concat_ws(' ', t.draft, t.settings, v.documents) as text from "Portal" t
+      left join lateral (select string_agg(v.document::text, ' ') as documents from "PortalVersion" v where v."tenantId" = t."tenantId" and v.id in (t."liveVersionId", t."stagingVersionId")) v on true where t."tenantId" = $1 and t.status <> 'ARCHIVED'` },
   // The details of a lead a ticket shows, and the ones its questions start with.
   { kind: "ticketCategory", bare: true, sql: `select t.name, 'LEAD' as record, concat_ws(' ', jsonb_path_query_array(t.config, '$.leadCardFields'), jsonb_path_query_array(t.config, '$.questions[*].leadField')) as text from "InternalTicketCategory" t where t."tenantId" = $1` },
 ];
@@ -56,7 +61,7 @@ const LAYOUT_PARTS = [
   ["dispositionLead", "Call outcome window", "LEAD"], ["dispositionOpportunity", "Call outcome window", "OPPORTUNITY"],
 ] as const;
 
-const TABLES = { LEAD: "Lead", OPPORTUNITY: "Opportunity", ACTIVITY: "Activity" } as const;
+const TABLES = { LEAD: "Lead", OPPORTUNITY: "Opportunity", ACTIVITY: "Activity", APPLICATION: "Application" } as const;
 
 const patternOf = (field: NamedField) => [field.key, field.id].map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
 
@@ -109,7 +114,7 @@ export async function getCustomFieldUsageForTenant(user: { id: string; tenantId?
       `select count(*)::int as count from "CustomFieldValue" v
         where v."tenantId" = $1 and v."fieldDefinitionId" = $2
           and (nullif(v."valueString", '') is not null or v."valueNumber" is not null or v."valueBoolean" is not null or v."valueDate" is not null or coalesce(jsonb_typeof(v."valueJson"), 'null') <> 'null')
-          and exists (select 1 from "${TABLES[record]}" r where r."tenantId" = $1 and r.id = v."recordId" and r."deletedAt" is null)`, [tenantId, id]),
+          and exists (select 1 from "${TABLES[record]}" r where r."tenantId" = $1 and r.id = v."recordId"${record === "APPLICATION" ? "" : ' and r."deletedAt" is null'})`, [tenantId, id]),
     queryOne(`select 1 from "FieldDefinition" where "tenantId" = $1 and key = $2 and id <> $3 and "isCustom" = true and "deletedAt" is null limit 1`, [tenantId, row.key, id]),
   ]);
 

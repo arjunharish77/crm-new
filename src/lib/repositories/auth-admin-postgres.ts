@@ -770,6 +770,7 @@ async function createCoreObjectDefinitions(tenantId: string, tx: TransactionClie
   await insertReturning("ObjectDefinition", { id: leadObjectId, tenantId, name: "lead", label: "Lead", isCustom: false, createdAt: now, updatedAt: now }, "id", tx);
   await insertReturning("ObjectDefinition", { id: opportunityObjectId, tenantId, name: "opportunity", label: "Opportunity", isCustom: false, createdAt: now, updatedAt: now }, "id", tx);
   await insertReturning("ObjectDefinition", { id: activityObjectId, tenantId, name: "activity", label: "Activity", isCustom: false, createdAt: now, updatedAt: now }, "id", tx);
+  await insertReturning("ObjectDefinition", { id: randomUUID(), tenantId, name: "application", label: "Application", isCustom: false, createdAt: now, updatedAt: now }, "id", tx);
   return { opportunityObjectId };
 }
 

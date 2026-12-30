@@ -6,21 +6,24 @@ export type FieldPermissionUser = {
   permissionTemplates?: any[] | null;
 };
 
-export type FieldPermissionModule = "leads" | "opportunities" | "activities";
+export type FieldPermissionModule = "leads" | "opportunities" | "activities" | "applications";
 export type FieldAccess = "editable" | "readonly" | "hidden";
 
 const MODULE_SCOPE: Record<FieldPermissionModule, string> = {
   leads: "lead",
   opportunities: "opportunity",
   activities: "activity",
+  applications: "application",
 };
+// Set once for the whole module; the others can differ per opportunity or activity type.
+const WITHOUT_TYPES = new Set<FieldPermissionModule>(["leads", "applications"]);
 
 export function fieldPermissionMap(user: FieldPermissionUser, module: FieldPermissionModule, typeId?: string | null): Record<string, FieldAccess> {
   const role = user.role && typeof user.role === "object" ? user.role : null;
   const legacy = role?.permissions?.fieldPermissions?.[module];
   const next: Record<string, FieldAccess> = legacy && typeof legacy === "object" ? { ...(legacy as Record<string, FieldAccess>) } : {};
   const baseScope = MODULE_SCOPE[module];
-  const typeScope = typeId && module !== "leads" ? `${baseScope}:${typeId}` : null;
+  const typeScope = typeId && !WITHOUT_TYPES.has(module) ? `${baseScope}:${typeId}` : null;
   const templates = Array.isArray(user.permissionTemplates) ? user.permissionTemplates : [];
   for (const template of templates) {
     const fieldPermissions = template?.permissions?.fieldPermissions;
@@ -39,7 +42,7 @@ export function fieldPermissionMap(user: FieldPermissionUser, module: FieldPermi
  */
 export function isFieldHidden(user: FieldPermissionUser, module: FieldPermissionModule, field: string, typeId?: string | null): boolean {
   if (fieldPermissionMap(user, module, typeId)[field] === "hidden") return true;
-  if (module === "leads" || typeId !== undefined) return false;
+  if (WITHOUT_TYPES.has(module) || typeId !== undefined) return false;
   const prefix = `${MODULE_SCOPE[module]}:`;
   const types = new Set((Array.isArray(user.permissionTemplates) ? user.permissionTemplates : [])
     .flatMap((template) => Object.keys(template?.permissions?.fieldPermissions ?? {}))

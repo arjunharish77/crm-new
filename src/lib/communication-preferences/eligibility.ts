@@ -22,6 +22,12 @@ import type { ConsentPurpose, PreferenceChannel, PurposeCategory } from "@/lib/c
 // The purpose and consent-decision facts stay in EligibilityFacts (the preference page and history read
 // them) but no longer decide a send.
 
+/**
+ * A portal's sign-in code: the person asked for it themselves a moment ago (owner, 30 Dec 2026). The do-not-contact
+ * switches of a lead and the monthly message limit don't hold it back; blocked and bounced addresses still do.
+ */
+export const isSignInCode = (sourceType: string | null | undefined) => sourceType === "PORTAL_CODE";
+
 export type RefusalCode =
   | "RECIPIENT_INVALID"
   | "SUPPRESSED"

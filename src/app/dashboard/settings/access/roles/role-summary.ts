@@ -57,13 +57,13 @@ function describeModule(key: string, value: unknown): ModuleSummary | null {
     return null;
 }
 
-/** The modules a role sets, in the order the role form lists them, then those it leaves alone. */
-export function describeRoleModules(permissions: any): { set: ModuleSummary[]; notLimited: string[] } {
+/** The modules a role sets, in the order the role form lists them, then those it leaves alone. `closed`: left alone, and shut until they are set. */
+export function describeRoleModules(permissions: any): { set: ModuleSummary[]; notLimited: string[]; closed: string[] } {
     const modules = permissions?.modules && typeof permissions.modules === "object" ? (permissions.modules as Record<string, unknown>) : {};
     const keys = [...PERMISSION_MODULES.map((module) => module.key), ...Object.keys(modules).filter((key) => !PERMISSION_MODULES.some((module) => module.key === key))];
     const set = keys.map((key) => describeModule(key, modules[key])).filter((item): item is ModuleSummary => item !== null);
-    const notLimited = PERMISSION_MODULES.filter((module) => !set.some((item) => item.key === module.key)).map((module) => module.label);
-    return { set, notLimited };
+    const alone = PERMISSION_MODULES.filter((module) => !set.some((item) => item.key === module.key));
+    return { set, notLimited: alone.filter((module) => !module.whenUnset).map((module) => module.label), closed: alone.filter((module) => module.whenUnset).map((module) => module.label) };
 }
 
 export function describeRecordAccess(permissions: any): string {
@@ -82,11 +82,11 @@ const SUMMARY_WORDS: Array<[ModuleSummary["level"], string]> = [["full", "full"]
 
 /** One short line for the roles table: how many modules sit at each level. The role window has the detail. */
 export function summarizeRoleAccess(permissions: any): string {
-    const { set, notLimited } = describeRoleModules(permissions);
+    const { set, notLimited, closed } = describeRoleModules(permissions);
     if (!set.length) return "Nothing limited";
     const parts = SUMMARY_WORDS.map(([level, word]) => [set.filter((item) => item.level === level).length, word] as const).filter(([count]) => count > 0);
     // Every module at the same level reads better as a sentence than as "14 full".
-    if (parts.length === 1 && !notLimited.length) return { full: "Full access to everything", edit: "Can view, create and edit everything", "view only": "View only, everywhere", custom: "Custom access to every module", "no access": "No access to any module" }[parts[0][1]] ?? "";
+    if (parts.length === 1 && !notLimited.length && !closed.length) return { full: "Full access to everything", edit: "Can view, create and edit everything", "view only": "View only, everywhere", custom: "Custom access to every module", "no access": "No access to any module" }[parts[0][1]] ?? "";
     return [...parts.map(([count, word]) => `${count} ${word}`), ...(notLimited.length ? [`${notLimited.length} not limited`] : [])].join(" · ");
 }
 

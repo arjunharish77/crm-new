@@ -18,7 +18,7 @@ describe("POST /api/communications/webhooks/provider/[configId]/[token]", () => 
     const response = await POST(new Request("https://crm.example.com/x", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "delivered", messageId: "m1" }) }), params());
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, duplicate: false });
-    expect(recordProviderWebhookForConfig).toHaveBeenCalledWith({ providerConfigId: "provider-1", token: "t".repeat(64), payload: { status: "delivered", messageId: "m1" } });
+    expect(recordProviderWebhookForConfig).toHaveBeenCalledWith({ providerConfigId: "provider-1", token: "t".repeat(64), payload: { status: "delivered", messageId: "m1" }, signed: { form: new URLSearchParams(), search: "", headers: expect.any(Headers) } });
   });
 
   it("accepts form-encoded callbacks (Twilio-style)", async () => {

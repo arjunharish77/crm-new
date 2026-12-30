@@ -3,7 +3,7 @@
 // 23 Dec 2026). Views are something else: shared sets of tabs.
 // Pure, so the filter window (hooks/use-saved-filters.ts) and the server share it.
 
-export const SAVED_FILTER_LISTS = ["leads", "opportunities", "activities", "lists"] as const;
+export const SAVED_FILTER_LISTS = ["leads", "opportunities", "activities", "lists", "applications"] as const;
 export type SavedFilterList = (typeof SAVED_FILTER_LISTS)[number];
 export type SavedFilterCondition = { id: string; field: string; operator: string; value: unknown };
 export type SavedFilterGroup = { id: string; logic: "AND" | "OR"; conditions: SavedFilterCondition[] };

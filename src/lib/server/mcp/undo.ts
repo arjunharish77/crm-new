@@ -20,6 +20,7 @@ import { reassignRecordOwner } from "@/lib/server/distribution-engine";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { errorDetail, logEvent } from "@/lib/server/logger";
 import { personName } from "@/lib/server/mcp/change-checks";
+import { portalChanges, portalField, putDraftBack, type PortalChange } from "@/lib/server/mcp/portals-undo";
 import { McpSettingsError } from "@/lib/server/mcp/settings";
 import { AccessDeniedError, ModuleAccessError } from "@/lib/server/module-access-error";
 import { contactLeadNames, openRecordIds } from "@/lib/server/open-links";
@@ -147,7 +148,7 @@ async function openRecords(user: Viewer, type: RecordType, ids: string[]): Promi
 }
 
 type Link = { type: "LEAD" | "OPPORTUNITY"; id: string };
-type Records = Record<RecordType, Map<string, OpenRecord>> & { links: Map<string, Link>; /** Closed leads they know from an opportunity of theirs. */ names: Map<string, string> };
+type Records = Record<RecordType, Map<string, OpenRecord>> & { portals: Map<string, PortalChange>; links: Map<string, Link>; /** Closed leads they know from an opportunity of theirs. */ names: Map<string, string> };
 
 /** The lead or opportunity each note and activity belongs to, by history row. A note's own history doesn't say, so it is looked up. */
 async function linksOf(tenantId: string, rows: AuditRowLike[]): Promise<Map<string, Link>> {
@@ -175,7 +176,8 @@ async function recordsOf(user: Viewer, rows: AuditRowLike[]): Promise<Records> {
   }))];
   const [LEAD, OPPORTUNITY, TASK] = await Promise.all([openRecords(user, "LEAD", ids("LEAD")), openRecords(user, "OPPORTUNITY", ids("OPPORTUNITY")), openRecords(user, "TASK", ids("TASK"))]);
   const names = await contactLeadNames(user, ids("LEAD"));
-  return { LEAD, OPPORTUNITY, TASK, links, names };
+  const portals = await portalChanges(user, rows.filter((row): row is Row => row.entityType === "PORTAL"));
+  return { LEAD, OPPORTUNITY, TASK, portals, links, names };
 }
 
 function nameOf(user: Viewer, type: RecordType, record: OpenRecord): string {
@@ -207,6 +209,8 @@ function describe(user: Viewer, row: Row, records: Records, shared: HistoryConte
   const none = (note: string | null) => ({ state: "NONE" as const, note });
   const instead = noUndoReason(row.entityType, row.action);
 
+  const portal = records.portals.get(row.id);
+  if (portal) return { ...base, what: portal.what, record: { name: portal.name, href: portal.href }, changes: [], undo: settled?.fields.has("draft") ? { state: "DONE", note: `Undone by ${settled.by}` } : portal.undo };
   if (!type) {
     const link = records.links.get(row.id);
     const linked = link ? records[link.type].get(link.id) : null;
@@ -275,6 +279,8 @@ async function planOf(user: Viewer, row: Row, client?: TransactionClient): Promi
   const settled = settledRows.get(row.id);
   const change = describe(user, row, records, shared, settled);
   if (!change) return null;
+  const portal = records.portals.get(row.id);
+  if (portal) return { change, type: null, record: null, fields: change.undo.state === "OFFERED" ? [portalField(portal)] : [] };
   if (!type || !record || noUndoReason(row.entityType, row.action)) return { change, type, record, fields: [] };
 
   const object = type === "TASK" ? null : type;
@@ -362,6 +368,7 @@ export async function openAiChange(user: Viewer, id: string): Promise<AiChangeOp
   if (row.entityType === "CASE" || row.entityType === "APPLICATION") {
     change = { ...change, changes: await otherChanges(user, row, row.entityType) };
   } else if (row.entityType === "NOTE" || row.entityType === "ACTIVITY") hints.push("The text is on the record itself.");
+  if (row.entityType === "PORTAL" && plan.fields.length) hints.push("Only the draft goes back. Staging and the live portal stay as they are.");
   const ready = plan.fields.filter((field) => field.state === "READY");
   if (ready.some((field) => field.field === "status" && plan.type === "TASK") && plan.record?.status === "COMPLETED" && plan.record.recurrenceRule) hints.push("This task repeats. The next one that was made when it was completed stays.");
   if (ready.some((field) => field.field === "ownerId")) hints.push("People are told about a new owner as usual.");
@@ -406,6 +413,11 @@ async function undoOne(user: Viewer, row: Row): Promise<AiUndoResult> {
       record = plan.change.record.name;
       if (!lock.rows[0]?.locked) return answer(record, "REFUSED", "This record is being changed by another undo right now. Look again in a moment.");
       if (plan.change.undo.state !== "OFFERED") return answer(record, plan.change.undo.state === "NONE" ? "REFUSED" : "NOTHING", plan.change.undo.note ?? "You can't undo this change.");
+      if (row.entityType === "PORTAL") {
+        if (!(await putDraftBack(user, row, Number(plan.fields[0]?.to)))) return answer(record, "REFUSED", "Nothing was undone: somebody has worked on the draft since.");
+        await writeAuditRow(user, { ...MARK, entityId: row.id, after: { entityType: row.entityType, entityId: row.entityId, fields: ["draft"] } }, tx);
+        return answer(record, "UNDONE", `The draft is version ${plan.fields[0].to} again. What the AI app made is kept as a version too.`);
+      }
       const ready = plan.fields.filter((field) => field.state === "READY");
       const left = plan.fields.filter((field) => field.state !== "READY").map((field) => ({ label: field.label, reason: field.reason ?? "", type: field.type, now: field.now }));
       if (!ready.length) return answer(record, left.every((field) => field.reason.startsWith("Already") || field.reason.startsWith("Holds")) ? "NOTHING" : "REFUSED", undoMessage([], left), left);
@@ -445,7 +457,7 @@ async function putBack(user: Viewer, type: RecordType, id: string, fields: PlanF
   if (Object.keys(custom).length) values.customFields = custom;
   if ("stageId" in values) values.stageChangeNote = "AI change undone";
   // `holdPairs`: a dropdown isn't put back when the choice that depends on it wouldn't belong any more.
-  const saved = type === "LEAD" ? await updateLeadForTenant(user, id, values, { holdPairs: true }) : await updateOpportunityForTenant(user, id, values, { holdPairs: true });
+  const saved = type === "LEAD" ? await updateLeadForTenant(user, id, values, { holdPairs: true }) : await updateOpportunityForTenant(user, id, values, { holdPairs: true, feeHold: false });
   if (!saved) gone();
   return false;
 }

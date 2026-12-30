@@ -1,8 +1,10 @@
 import { z } from "zod";
-import { moveApplication, readApplication, readApplicationPrograms, readApplications, startApplication } from "@/lib/server/mcp/applications";
-import { compact, cut, pageInput, personId, plainId, recordId } from "@/mcp/inputs";
+import { assertOpenFields } from "@/lib/server/mcp/open-fields";
+import { changeApplicationFields, moveApplication, readApplication, readApplicationPrograms, readApplications, startApplication } from "@/lib/server/mcp/applications";
+import { compact, customFieldsInput, cut, filterGroups, filtersInput, pageInput, personId, plainId, recordId } from "@/mcp/inputs";
 import { recordLink } from "@/mcp/links";
-import { defineTool, type McpModule, type ToolContext } from "@/mcp/types";
+import { customFields } from "@/mcp/shapes";
+import { defineTool, ToolError, type McpModule, type ToolContext } from "@/mcp/types";
 
 // Applications (admissions). Reviewing, uploading and opening documents, eligibility answers and number rules
 // stay in the CRM: an AI app sees only which documents are there and what the eligibility check says.
@@ -17,19 +19,21 @@ const person = (id: unknown, name: unknown) => named(id, typeof name === "string
 /** A document's state in words. */
 const DOCUMENT: Record<string, string> = { MISSING: "missing", EXPIRED: "expired", REJECTED: "rejected", PENDING: "uploaded, waiting for review", VERIFIED: "verified" };
 const ELIGIBILITY: Record<string, string> = { MET: "met", NOT_MET: "not met", NEEDS_INFO: "information is missing", MANUAL_REVIEW: "a person has to decide", NOT_CONFIGURED: "no rules set" };
-const stageNeeds = (stage: Row) => compact({ closes: (stage.isClosed || stage.isWon) || null, won: stage.isWon || null, needsVerifiedDocuments: stage.requiresVerifiedDocuments || null, needsEligibility: stage.requiresEligibility || null });
+const stageNeeds = (stage: Row) => compact({ closes: (stage.isClosed || stage.isWon) || null, won: stage.isWon || null, needsVerifiedDocuments: stage.requiresVerifiedDocuments || null, needsEligibility: stage.requiresEligibility || null,
+  // Own fields to fill in first; on one application, those it doesn't have yet.
+  needsFields: stage.asksFor?.map((field: Row) => ({ key: field.key, label: field.label })) });
 // A day from the database arrives as midnight here.
 const day = (value: unknown) => (value instanceof Date ? [value.getFullYear(), value.getMonth() + 1, value.getDate()].map((part) => String(part).padStart(2, "0")).join("-") : value);
 
-function applicationShape(row: Row) {
+function applicationShape(caller: ToolContext["caller"], row: Row) {
   return compact({
     id: row.id, number: row.applicationNumber, applicant: row.leadClosed ? (row.applicantName ? { name: row.applicantName } : null) : named(row.leadId, row.applicantName), opportunity: row.opportunityClosed ? null : named(row.opportunityId, row.opportunityTitle),
     program: named(row.programId, row.programName), university: row.universityName, course: row.courseName, intake: row.intakeName, stage: named(row.stageId, row.stageName),
-    owner: person(row.ownerId, row.ownerName), createdAt: row.createdAt, url: recordLink("application", row.id),
+    owner: person(row.ownerId, row.ownerName), createdAt: row.createdAt, customFields: customFields(caller, row), url: recordLink("application", row.id),
   });
 }
 
-function detailShape({ row, documents, stages, eligibility, history, mayClose }: Awaited<ReturnType<typeof readApplication>>) {
+function detailShape(caller: ToolContext["caller"], { row, documents, stages, eligibility, history, mayClose }: Awaited<ReturnType<typeof readApplication>>) {
   const open = documents.filter((item) => item.isRequired && item.status !== "VERIFIED").length;
   const now = stages.find((stage) => stage.id === row.stageId);
   const isEnd = (stage: Row | undefined) => !!stage && (stage.isClosed || stage.isWon);
@@ -37,9 +41,10 @@ function detailShape({ row, documents, stages, eligibility, history, mayClose }:
     (isEnd(stage) || isEnd(now)) && !mayClose && "this account may not close or reopen applications",
     stage.requiresVerifiedDocuments && open > 0 && `${open} required document(s) aren't verified`,
     stage.requiresEligibility && eligibility.status !== "MET" && "the eligibility rules aren't met",
+    stage.asksFor?.length > 0 && `these fields are empty: ${stage.asksFor.map((field: Row) => field.label).join(", ")} (send them with the move)`,
   ].filter(Boolean).join("; ");
   return {
-    ...applicationShape(row),
+    ...applicationShape(caller, row),
     documents: documents.map((item) => compact({
       name: item.name, required: item.isRequired, state: DOCUMENT[item.status] ?? item.status, expires: day(item.expiryDate),
       whyRejected: item.status === "REJECTED" ? cut(item.rejectionReason, 500) : null, reviewComment: cut(item.comments, 500),
@@ -51,14 +56,14 @@ function detailShape({ row, documents, stages, eligibility, history, mayClose }:
   };
 }
 
-const oneApplication = async ({ reader }: ToolContext, id: string, done?: string) => {
-  const application = detailShape(await readApplication(reader, id));
+const oneApplication = async ({ caller, reader }: ToolContext, id: string, done?: string) => {
+  const application = detailShape(caller, await readApplication(reader, id));
   return { data: done ? { done, application } : application, recordType: "APPLICATION", recordIds: [id] };
 };
 
 /** For "fetch" in search.ts. */
-export async function openApplication(reader: ToolContext["reader"], id: string) {
-  const record = detailShape(await readApplication(reader, id));
+export async function openApplication({ caller, reader }: Pick<ToolContext, "caller" | "reader">, id: string) {
+  const record = detailShape(caller, await readApplication(reader, id));
   return { title: record.number as string, record };
 }
 
@@ -69,21 +74,25 @@ export const applicationsModule: McpModule = {
     defineTool({
       name: "list_applications",
       title: "List applications",
-      description: "Admission applications this account can see, newest first, with their stage and the required documents that aren't verified yet. For the ones stuck on documents use documents: NEEDED (one is missing, rejected or expired) or TO_REVIEW (one waits for a review).",
-      version: 1, level: "read", callers: EVERYONE, workspaceModules: CATALOG, permission: { applications: "read" }, choices: ["documents", "state"],
+      description: "Admission applications this account can see, newest first, with their stage and the required documents that aren't verified yet. For the ones stuck on documents use documents: NEEDED (one is missing, rejected or expired) or TO_REVIEW (one waits for a review). The workspace's own fields are under customFields and can be filtered by (customFields.<key> from describe_fields, recordType APPLICATION).",
+      version: 1, level: "read", callers: EVERYONE, workspaceModules: CATALOG, permission: { applications: "read" }, choices: ["documents", "state", "match"],
       input: z.strictObject({
         search: z.string().trim().min(2).max(150).optional().describe("A part of the application's number, the applicant's name or the program's name"),
         documents: z.enum(["NEEDED", "TO_REVIEW", "COMPLETE"]).optional().describe("By the required documents, over all applications; COMPLETE: all verified"),
         state: z.enum(["OPEN", "CLOSED", "ANY"]).default("OPEN").describe("CLOSED: in a closing or won stage"),
         stageId: plainId("From list_application_stages").optional(), programId: plainId("From list_courses").optional(), owner: personId.optional(),
-        leadId: recordId("lead", "Only this lead's applications").optional(), opportunityId: recordId("opportunity", "Only this opportunity's applications").optional(), ...pageInput,
+        leadId: recordId("lead", "Only this lead's applications").optional(), opportunityId: recordId("opportunity", "Only this opportunity's applications").optional(), ...filtersInput, ...pageInput,
       }),
-      async run({ reader }, { owner, state, ...input }) {
-        const { total, rows } = await readApplications(reader, { ...input, ownerId: owner === "me" ? reader.id : owner, state: state === "ANY" ? null : state });
+      async run({ caller, reader }, { owner, state, filters, match, ...input }) {
+        const wrong = filters?.find((condition) => !condition.field.startsWith("customFields."));
+        if (wrong) throw new ToolError(`Applications can't be filtered by "${wrong.field}" here: use this tool's own inputs, or customFields.<key>.`);
+        const fields = filterGroups({ filters, match });
+        await assertOpenFields(caller, "applications", fields);
+        const { total, rows } = await readApplications(reader, { ...input, fields: fields.length ? fields : null, strictFields: true, ownerId: owner === "me" ? reader.id : owner, state: state === "ANY" ? null : state });
         return {
           data: {
             total, page: input.page, pages: Math.ceil(total / input.limit),
-            applications: rows.map((row) => ({ ...applicationShape(row), documentsOpen: row.documents.map((item: Row) => `${item.name}: ${DOCUMENT[item.status] ?? item.status}`) })),
+            applications: rows.map((row) => ({ ...applicationShape(caller, row), documentsOpen: row.documents.map((item: Row) => `${item.name}: ${DOCUMENT[item.status] ?? item.status}`) })),
           },
           recordType: "APPLICATION", recordIds: rows.map((row) => row.id),
         };
@@ -128,18 +137,30 @@ export const applicationsModule: McpModule = {
       input: z.strictObject({
         leadId: recordId("lead"), programId: plainId("From list_courses"), stageId: plainId("A stage of that program marked canStart in list_application_stages"),
         courseId: plainId("A course of that program").optional(), intakeId: plainId("An intake of that program").optional(),
-        opportunityId: recordId("opportunity", "The lead's opportunity for this program, if there is one").optional(),
+        opportunityId: recordId("opportunity", "The lead's opportunity for this program, if there is one").optional(), customFields: customFieldsInput,
       }),
       run: async (context, input) => oneApplication(context, await startApplication(context.writer, input), "The application was created."),
     }),
     defineTool({
+      name: "update_application_fields",
+      title: "Fill in an application's fields",
+      description: "Changes the workspace's own fields of one application. describe_fields with recordType APPLICATION and the program's id as typeId lists them. Only the fields given change; the application's history keeps what was there.",
+      version: 1, level: "everyday", callers: EVERYONE, workspaceModules: CATALOG, permission: { applications: "update" },
+      input: z.strictObject({ applicationId, customFields: customFieldsInput }),
+      async run(context, input) {
+        if (!Object.keys(input.customFields ?? {}).length) throw new ToolError("Say what to change.");
+        await changeApplicationFields(context.writer, input.applicationId, input.customFields!);
+        return oneApplication(context, input.applicationId, "The application was changed.");
+      },
+    }),
+    defineTool({
       name: "move_application_stage",
       title: "Move an application to another stage",
-      description: "Moves one application to another stage of its program. The CRM checks the stage's own rules (verified documents, eligibility, who may close); get_application shows them beforehand. The reason is kept in its history: ask the person for it.",
+      description: "Moves one application to another stage of its program. The CRM checks the stage's own rules (verified documents, eligibility, fields that must be filled in, who may close); get_application shows them beforehand. The reason is kept in its history: ask the person for it.",
       version: 1, level: "everyday", callers: EVERYONE, workspaceModules: CATALOG, permission: { applications: "update" },
-      input: z.strictObject({ applicationId, stageId: plainId("A stage's id from get_application"), reason: z.string().trim().min(3).max(2_000).describe("Why it moves") }),
+      input: z.strictObject({ applicationId, stageId: plainId("A stage's id from get_application"), reason: z.string().trim().min(3).max(2_000).describe("Why it moves"), customFields: customFieldsInput }),
       async run(context, input) {
-        await moveApplication(context.writer, input.applicationId, input.stageId, input.reason);
+        await moveApplication(context.writer, input.applicationId, input.stageId, input.reason, input.customFields);
         return oneApplication(context, input.applicationId, "The application was moved.");
       },
     }),

@@ -184,7 +184,8 @@ describe("where it is wired", () => {
     expect(source).toMatch(/updateLeadForTenant\(user as never, id, payload, options\)/);
     expect(source).toMatch(/updateOpportunityForTenant\(user as never, id, payload, options\)/);
     // Held to answer 32 (a parent dropdown changed alone) and, for a stage, to its rules; quiet only when the run is.
-    expect(source).toMatch(/const options = \{ holdPairs: true, \.\.\.\(quiet \? \{ quiet: true \} : \{\}\), \.\.\.\(undo \|\| ref\.input !== "STAGE" \? \{\} : \{ stageRules: true \}\) \}/);
+    // An undo of a stage is never held by a portal's fee.
+    expect(source).toMatch(/const options = \{ holdPairs: true, \.\.\.\(quiet \? \{ quiet: true \} : \{\}\), \.\.\.\(ref\.input !== "STAGE" \? \{\} : undo \? \{ feeHold: false \} : \{ stageRules: true \}\) \}/);
     expect(source).not.toMatch(/update "(Lead|Opportunity)"|insert into "CustomFieldValue"|delete from/i);
   });
 });

@@ -68,7 +68,7 @@ describe("the incoming-call popup", () => {
     expect(source).toContain("<CreateTaskDialog");
     expect(source).not.toContain("DialogsProvider>");
     const gate = read("src/providers/inbound-call-popup-gate.tsx");
-    const layout = read("src/app/layout.tsx");
+    const layout = read("src/providers/app-providers.tsx");
     expect(gate).toContain("<InboundCallPopup>");
     expect(layout.indexOf("<DialogsProvider>")).toBeGreaterThan(-1);
     expect(layout.indexOf("<DialogsProvider>")).toBeLessThan(layout.indexOf("<ActiveCallProvider>"));

@@ -51,10 +51,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
     if (!limit.allowed) return tooManyRequests("Too many requests", limit.resetSeconds);
     const raw = await readBodyCapped(request);
     if (raw === null) return NextResponse.json({ message: "Payload too large" }, { status: 413 });
-    const payload = parseBody(raw, request.headers.get("content-type") ?? "");
+    const contentType = request.headers.get("content-type") ?? "";
+    const payload = parseBody(raw, contentType);
     if (!payload) return badRequest("Body must be a JSON object or a form");
-    const result = await recordProviderWebhookForConfig({ providerConfigId: configId, token, payload });
+    const result = await recordProviderWebhookForConfig({ providerConfigId: configId, token, payload,
+      signed: { form: new URLSearchParams(contentType.includes("application/x-www-form-urlencoded") ? raw : ""), search: new URL(request.url).search, headers: request.headers } });
     if (!result.ok) return NextResponse.json({ message: "Not found" }, { status: 404 });
+    if (result.connector) return new NextResponse(null, { status: 204 });
     return NextResponse.json({ ok: true, duplicate: result.duplicate });
   } catch (error) {
     return serverError("Failed to record communication webhook", error);

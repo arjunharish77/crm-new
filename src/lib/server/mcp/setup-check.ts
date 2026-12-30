@@ -41,7 +41,7 @@ const named = (name: unknown) => `"${cut(String(name ?? "").replace(/\s+/g, " ")
 
 const FIELD_AGE_DAYS = 14;
 const FIELDS_CHECKED = 20;
-const FIELD_MODULE = { LEAD: "leads", OPPORTUNITY: "opportunities", ACTIVITY: "activities" } as const;
+const FIELD_MODULE = { LEAD: "leads", OPPORTUNITY: "opportunities", ACTIVITY: "activities", APPLICATION: "applications" } as const;
 
 async function unusedFields(reader: User): Promise<PartAnswer> {
   // First the ones without a value: where a field is used takes many reads, so only these are looked at.

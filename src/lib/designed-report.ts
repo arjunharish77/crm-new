@@ -8,7 +8,7 @@ import type { ReportChart, ReportTable, ReportView } from "@/lib/report-presenta
 // each person who opens it; this file turns the answer into the same view every other report draws. It has
 // no server imports, so the page, the file export and the AI app's answer all read a report alike.
 
-export const DESIGN_RECORDS = ["lead", "opportunity", "activity", "task", "case"] as const;
+export const DESIGN_RECORDS = ["lead", "opportunity", "activity", "task", "case", "application"] as const;
 export type DesignRecords = (typeof DESIGN_RECORDS)[number];
 
 export const DESIGN_OPERATORS = [
@@ -48,7 +48,7 @@ export function designOf(config: unknown): ReportDesign | null {
   return design && design.version === 1 && Array.isArray(design.sets) ? design : null;
 }
 
-export const DESIGN_RECORD_LABEL: Record<DesignRecords, string> = { lead: "Leads", opportunity: "Opportunities", activity: "Activities", task: "Tasks", case: "Cases" };
+export const DESIGN_RECORD_LABEL: Record<DesignRecords, string> = { lead: "Leads", opportunity: "Opportunities", activity: "Activities", task: "Tasks", case: "Cases", application: "Applications" };
 
 /** Which kinds of record a design reads, for the export rules and the saved report's line in the list. */
 export const designRecords = (design: ReportDesign): DesignRecords[] => [...new Set(design.sets.map((set) => set.records))];
@@ -60,6 +60,7 @@ export const DRILL_COLUMNS: Record<DesignRecords, string[]> = {
   activity: ["typeId", "lead", "outcome", "createdBy", "createdAt"],
   task: ["title", "lead", "status", "ownerId", "dueAt"],
   case: ["caseNumber", "subject", "statusId", "priorityId", "ownerId", "createdAt"],
+  application: ["number", "lead", "programId", "stage", "ownerId", "createdAt"],
 };
 
 /**

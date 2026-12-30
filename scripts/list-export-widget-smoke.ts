@@ -44,6 +44,7 @@ async function main() {
     // Off until a workspace has it; a report of a switched-off module can't be written to a file.
     await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status) values ($1, $2, 'COMMUNICATIONS_WHATSAPP', 'ENABLED')`, [randomUUID(), tenantId]);
     await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status) values ($1, $2, 'INTERNAL_TICKETS', 'ENABLED')`, [randomUUID(), tenantId]);
+    await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status) values ($1, $2, 'PORTALS', 'ENABLED')`, [randomUUID(), tenantId]);
     const teams = { a: randomUUID(), b: randomUUID() };
     for (const [name, id] of Object.entries(teams)) await q(`insert into "Team" (id, "tenantId", name) values ($1, $2, $3)`, [id, tenantId, `Team ${name}`]);
     const role = async (permissions: object, tenant = tenantId) => {

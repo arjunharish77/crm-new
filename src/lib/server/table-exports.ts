@@ -23,7 +23,7 @@ export const isTableExport = (value: unknown): value is TableExportKey => TABLE_
 
 /** The lead details each file carries, for the workspace's export approval rules. */
 export const TABLE_EXPORT_CONTACTS: Record<TableExportKey, string[]> = {
-  CASES: ["name", "email", "phone"], APPLICATIONS: ["name"], CALL_LOGS: ["phone"], VOICE_BOT_CALLS: ["name", "phone"], METRIC_RECORDS: ["name"], WHATSAPP_MESSAGES: ["name", "phone"], INTERNAL_TICKETS: ["name"],
+  CASES: ["name", "email", "phone"], APPLICATIONS: ["name"], CALL_LOGS: ["phone"], VOICE_BOT_CALLS: ["name", "phone"], METRIC_RECORDS: ["name"], WHATSAPP_MESSAGES: ["name", "phone"], INTERNAL_TICKETS: ["name"], PORTAL_SUBMISSIONS: ["name", "email", "phone"], PORTAL_CHARGES: ["name"], PORTAL_PAYMENTS: ["name"], PORTAL_COLLECTION: [],
 };
 
 /** The rows a file holds, and the cut when there were more. */
@@ -41,6 +41,19 @@ async function everyPage(read: (page: number) => Promise<any[]>): Promise<any[]>
   return [...rows.values()].slice(0, READ_ROWS);
 }
 
+/** The workspace's own fields as columns after the fixed ones; one with the name of a fixed column says which it is. */
+function withOwnFields(row: Record<string, unknown>, fields: Array<{ key: string; label: string; type: string }>, values: Record<string, unknown> | null | undefined) {
+  const names = new Set<string>(Object.keys(row));
+  for (const { key, label, type } of fields) {
+    let name = names.has(label) ? `${label} (${key})` : label;
+    while (names.has(name)) name += " ";
+    names.add(name);
+    const value = values?.[key] ?? null;
+    row[name] = type.toUpperCase() === "PHONE" && typeof value === "string" && /^\+\d/.test(value) ? `'${value}` : Array.isArray(value) ? value.join(", ") : typeof value === "boolean" ? (value ? "Yes" : "No") : value;
+  }
+  return row;
+}
+
 async function namesOf(tenantId: string, table: "CaseStatus" | "CasePriority" | "CaseType" | "CaseQueue" | "User", ids: unknown[]) {
   const wanted = [...new Set(ids.filter(Boolean).map(String))];
   if (!wanted.length) return new Map<string, string>();
@@ -49,6 +62,7 @@ async function namesOf(tenantId: string, table: "CaseStatus" | "CasePriority" | 
   return new Map(rows.map((row) => [row.id, row.name]));
 }
 
+const mayReadPortals = async (user: ExportUser) => (await import("@/lib/server/portals/access")).mayUsePortals(user as any, "read");
 const TABLES: Record<TableExportKey, Table> = {
   CASES: {
     module: "SERVICE_DESK",
@@ -79,15 +93,16 @@ const TABLES: Record<TableExportKey, Table> = {
   },
   APPLICATIONS: {
     module: "PRODUCT_CATALOG",
-    allowed: async (user) => (await import("@/lib/application-access")).canUseApplications(user as any, "read"),
+    allowed: async (user) => templateAllows(user as any, "applications", "export") && (await import("@/lib/application-access")).canUseApplications(user as any, "read"),
     async rows(user, params, chosen) {
       const { listApplications } = await import("@/lib/repositories/applications-postgres");
       const filters = (await import("@/lib/application-list")).applicationListFilters(params, user.id);
-      const rows = onlyChosen(await everyPage(async (page) => (await listApplications(user, params.get("search") ?? "", page, { ...filters, limit: PAGE })).data), chosen);
-      return rows.map((row) => ({
+      const rows = onlyChosen(await everyPage(async (page) => (await listApplications(user, params.get("search") ?? "", page, { ...filters, strictFields: !chosen, limit: PAGE })).data), chosen);
+      const fields = await (await import("@/lib/server/application-fields")).applicationFieldLabels(user as any);
+      return rows.map((row) => withOwnFields({
         Application: row.applicationNumber, Applicant: row.applicantName ?? null, University: row.universityName, Program: row.programName, Course: row.courseName ?? null, Intake: row.intakeName ?? null,
         Stage: row.stageName, Owner: row.ownerName ?? null, Opportunity: row.opportunityTitle ?? null, Created: row.createdAt,
-      }));
+      }, fields, row.customFields));
     },
   },
   CALL_LOGS: {
@@ -170,6 +185,11 @@ const TABLES: Record<TableExportKey, Table> = {
       }));
     },
   },
+  // Portal money: what is owed, what came in, and the collection report, each as its screen shows it.
+  PORTAL_SUBMISSIONS: { module: "PORTALS", allowed: mayReadPortals, rows: async (user, params, chosen) => (await import("@/lib/server/portals/exports")).submissionRows(user, params, READ_ROWS, chosen) },
+  PORTAL_CHARGES: { module: "PORTALS", allowed: mayReadPortals, rows: async (user, params, chosen) => (await import("@/lib/server/portals/payments/files")).chargeRows(user, params, READ_ROWS, chosen) },
+  PORTAL_PAYMENTS: { module: "PORTALS", allowed: mayReadPortals, rows: async (user, params, chosen) => (await import("@/lib/server/portals/payments/files")).paymentRows(user, params, READ_ROWS, chosen) },
+  PORTAL_COLLECTION: { module: "PORTALS", allowed: mayReadPortals, rows: async (user, params) => (await import("@/lib/server/portals/payments/files")).collectionRows(user, params) },
 };
 
 function paramsOf(filters: Record<string, unknown>): URLSearchParams {

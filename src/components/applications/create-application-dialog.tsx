@@ -12,6 +12,7 @@ import { StandardDialog } from "@/components/common/standard-dialog";
 import { ErrorState } from "@/components/common/error-state";
 import { RecordPicker } from "@/components/common/record-picker";
 import { ApplicationSelect, applicationErrorMessage } from "@/components/applications/fields";
+import { ApplicationFieldInputs, filledValues, useApplicationFieldCheck, type ApplicationFormField } from "@/components/applications/application-field-inputs";
 import { useRetainedEditorDraft } from "@/providers/editor-draft-provider";
 import { useEditorDismissGuard } from "@/hooks/use-editor-dismiss-guard";
 
@@ -50,7 +51,7 @@ export function CreateApplicationDialog({ open, onClose, defaults }: { open: boo
         touched.add(key);
         if (key === "programId") DEPENDENTS.forEach((field) => { next[field] = ""; touched.delete(field); });
         else if (key === "leadId") { next.opportunityId = ""; touched.delete("opportunityId"); }
-        update({ values: { form: next, touched: [...touched] }, dirty: true });
+        update({ values: { ...latest, form: next, touched: [...touched] }, dirty: true });
     };
     const canDismiss = useEditorDismissGuard(open && draft.dirty, open && draft.pending, () => update({ values: null, dirty: false, error: "" }));
     const close = () => {
@@ -61,6 +62,15 @@ export function CreateApplicationDialog({ open, onClose, defaults }: { open: boo
         [optionError, setOptionError] = useState(""),
         [optionsLoading, setOptionsLoading] = useState(false),
         [optionAttempt, setOptionAttempt] = useState(0);
+    // The workspace's own fields. What was typed stays when another program without that field is chosen, and isn't sent.
+    const ownFields: ApplicationFormField[] = useMemo(() => (form.programId ? options.fields ?? [] : []), [options.fields, form.programId]);
+    const own: Record<string, unknown> = draft.values?.own ?? {};
+    const must = useMemo(() => {
+        const asked = new Set<string>(options.stages.find((stage: any) => stage.id === form.stageId)?.requiredFieldIds ?? []);
+        return new Set(ownFields.filter((field) => field.isRequired || asked.has(field.id)).map((field) => field.key));
+    }, [ownFields, options.stages, form.stageId]);
+    const { check } = useApplicationFieldCheck(ownFields, must, form.programId || null);
+    const [ownErrors, setOwnErrors] = useState<Record<string, string>>({});
     const alive = useRef(true);
     useEffect(() => {
         alive.current = true;
@@ -111,6 +121,9 @@ export function CreateApplicationDialog({ open, onClose, defaults }: { open: boo
 
     const create = async () => {
         if (current().pending || !ready) return;
+        const values = filledValues(ownFields, own), wrong = check(values);
+        setOwnErrors(wrong);
+        if (Object.keys(wrong).length) { update({ error: "Some fields still need you. They are marked above." }); return; }
         update({ pending: true, error: "" });
         try {
             const result = await apiFetch<any>("/applications", {
@@ -120,6 +133,7 @@ export function CreateApplicationDialog({ open, onClose, defaults }: { open: boo
                     courseId: form.courseId || null,
                     intakeId: form.intakeId || null,
                     opportunityId: form.opportunityId || null,
+                    ...(Object.keys(values).length ? { customFields: values } : {}),
                 }),
             });
             update({ values: null, dirty: false, error: "" });
@@ -188,6 +202,9 @@ export function CreateApplicationDialog({ open, onClose, defaults }: { open: boo
                     disabled={!form.programId || !form.leadId || optionsLoading}
                 />
                 </div>
+                {ownFields.some((field) => !field.readOnly) ? (
+                    <ApplicationFieldInputs fields={ownFields} must={must} values={own} programId={form.programId || null} errors={ownErrors} onChange={(next) => update({ values: { ...current().values, own: next }, dirty: true })} />
+                ) : null}
                 {form.programId && !optionsLoading && !options.stages.length && (
                     <p role="alert" className="text-sm">
                         No open application stages are configured for this program. Ask a catalog administrator to add one.

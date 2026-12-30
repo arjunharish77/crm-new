@@ -6,7 +6,7 @@ import { writeAuditRow } from "@/lib/server/audit-write";
 import { normalizeRecipientForHash, encodeSuppressionCursor, decodeSuppressionCursor, type NormalizedRecipient } from "@/lib/server/comm-suppression";
 import { maskRecipient } from "@/lib/mask-recipient";
 import {
-  checkRecipientEligibility, legacySendBlockedByPreferences,
+  checkRecipientEligibility, isSignInCode, legacySendBlockedByPreferences,
   type ConsentDecisionFact, type ConsentStatus, type EligibilityDecision, type EligibilityFacts, type RefusalCode, type SuppressionReason,
 } from "@/lib/communication-preferences/eligibility";
 import {
@@ -370,7 +370,7 @@ async function loadTenantSuppressions(tx: Tx, tenantId: string, hash: string) {
 // ---------------------------------------------------------------------------------------------
 
 export type EligibilityInput =
-  | { scope: "TENANT"; tenantId: string; channel?: "EMAIL"; address: unknown; purposeKey: string | null | undefined; entity?: SubjectRef | null }
+  | { scope: "TENANT"; tenantId: string; channel?: "EMAIL"; address: unknown; purposeKey: string | null | undefined; entity?: SubjectRef | null; /** Do not Email doesn't hold back a sign-in code. */ signInCode?: boolean }
   | { scope: "PLATFORM"; address: unknown };
 
 /**
@@ -396,7 +396,7 @@ export async function loadRecipientEligibilityFacts(input: EligibilityInput, tx?
     const subjects = await subjectKeysForRecipient(client, input.tenantId, found?.id ?? null, normalizeEntity(input.entity));
     const decisions = await loadDecisions(client, input.tenantId, input.channel ?? "EMAIL", subjects);
     // Owner decision 14 Dec 2026: the Do not Email fact (record flag / address flag / recipient opt-out).
-    const doNotEmail = await doNotEmailFact(client, input.tenantId, { recipient, entity: normalizeEntity(input.entity) });
+    const doNotEmail = !input.signInCode && await doNotEmailFact(client, input.tenantId, { recipient, entity: normalizeEntity(input.entity) });
     return { recipientValid: true, suppressions, purpose, decisions, now, doNotEmail };
   };
   return tx ? work(tx) : inTenant(input.tenantId, "", work);
@@ -451,16 +451,15 @@ export async function issueRecipientToken(tx: Tx, input: { tenantId: string; add
 /**
  * The legacy queue's extra check (email only), at enqueue and again at claim: an active tenant
  * suppression (SUPPRESSED) or the Do not Email fact (DO_NOT_EMAIL), for every source. Never requires
- * consent. `sourceType` is kept for the callers' signature (every category is treated the same now).
+ * consent. Every source is treated the same but one: Do not Email doesn't hold back a sign-in code.
  */
 export async function legacyPreferenceBlock(tenantId: string, channel: string, address: string, sourceType: string | null | undefined, entity: SubjectRef | null, tx?: Tx): Promise<RefusalCode | null> {
-  void sourceType;
   if (channel !== "EMAIL") return null;
   const recipient = normalizeRecipientForHash(address);
   if (!recipient) return null;
   const run = async (client: Tx) => {
     const suppressions = await loadTenantSuppressions(client, tenantId, recipient.hash);
-    const doNotEmail = await doNotEmailFact(client, tenantId, { recipient, entity: normalizeEntity(entity) });
+    const doNotEmail = !isSignInCode(sourceType) && await doNotEmailFact(client, tenantId, { recipient, entity: normalizeEntity(entity) });
     return legacySendBlockedByPreferences({ recipientValid: true, suppressions, now: new Date(), doNotEmail });
   };
   return tx ? run(tx) : inTenant(tenantId, "", run);

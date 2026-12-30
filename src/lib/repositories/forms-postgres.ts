@@ -106,7 +106,7 @@ function formatFormRecord(record: any, submissionCount = 0) {
   };
 }
 
-async function getObjectId(user: TenantUser, objectName: string, client?: Queryable) {
+export async function getObjectId(user: TenantUser, objectName: string, client?: Queryable) {
   const tenant = tenantWhere(user, 2);
   const existing = await queryOne<{ id: string }>(
     `select id from "ObjectDefinition" where name = $1 and ${tenant.sql} limit 1`,
@@ -158,7 +158,7 @@ async function createFormAuditLog(
   );
 }
 
-async function insertReturning<T>(table: string, row: Record<string, unknown>, returning: string, client?: Queryable) {
+export async function insertReturning<T>(table: string, row: Record<string, unknown>, returning: string, client?: Queryable) {
   const columns = Object.keys(row);
   const values = columns.map((column) => row[column]);
   const inserted = await queryOne<T & Record<string, unknown>>(
@@ -170,7 +170,7 @@ async function insertReturning<T>(table: string, row: Record<string, unknown>, r
   return inserted as T;
 }
 
-async function updateReturning<T>(
+export async function updateReturning<T>(
   table: string,
   patch: Record<string, unknown>,
   whereSql: string,
@@ -754,7 +754,7 @@ type FormDuplicate = { id: string; matchedBy: string; blocking: boolean };
 // there is no email (a phone still waiting for review never matches). A lead the caller may not
 // open (signed-in fills) counts as no match, so it is never updated or revealed. Every query uses
 // the expression indexes of migration 0117.
-async function findFormDuplicateLead(
+export async function findFormDuplicateLead(
   tenantId: string,
   candidate: Record<string, unknown>,
   client: Queryable,

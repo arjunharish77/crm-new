@@ -7,6 +7,7 @@ import { Select } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AudioLines, Play, Zap, GitBranch, GitCompare, Clock, Hourglass, Split, Mail, Database, Webhook, User, MinusCircle, Square, Bell, Coins, Sparkles, Award, Tag, ListPlus, ListMinus, Star, Users, MessageCircle, MessageSquare, Blocks, LifeBuoy, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { portalFieldsOf } from "@/lib/automation-portal-triggers";
 import { stepName, triggerLabel, needsPublishingAgain, PUBLISHED_FOR_OPPORTUNITY } from "@/components/automations/trigger-types";
 
 // Node types palette
@@ -29,6 +30,7 @@ export const NODE_TYPES = [
     { type: 'assign_owner', label: 'Assign owner', icon: User },
     { type: 'change_stage', label: 'Change stage', icon: Database },
     { type: 'change_application_stage', label: 'Change application stage', icon: Database },
+    { type: 'update_application', label: 'Update application', icon: Database },
     { type: 'share_opportunity', label: 'Share opportunity', icon: Users },
     { type: 'stop_share_opportunity', label: 'Stop sharing opportunity', icon: Users },
     { type: 'calculate_commission', label: 'Calculate partner commission', icon: Coins },
@@ -163,11 +165,25 @@ export const APPLICATION_FIELDS = [
 ];
 
 // What a message can fill in besides phone numbers (mergeTokens in automations-postgres.ts).
-export function messageTokens(scope: string) {
+const PORTAL_EXAMPLES: Record<string, string> = {
+    "portal.name": "Admissions", "portal.formName": "Application form", "portal.number": "1042", "portal.link": "https://apply.example.com/my/…", "portal.feeName": "Application fee",
+    "portal.amountDue": "₹1,500", "portal.amount": "₹1,500", "portal.dueDate": "15/07/2027", "portal.documentName": "Degree certificate",
+};
+/** `fields`: the workspace's own fields of an application. `triggerType`: which details a portal's event has. */
+export function messageTokens(scope: string, fields: Array<{ key: string; label: string }> = [], triggerType = "") {
     const lead = [
         { token: "{{lead.name}}", description: "Name of the lead", example: "Asha Verma" },
         { token: "{{lead.email}}", description: "Email address of the lead", example: "asha@example.com" },
         { token: "{{owner.name}}", description: "Name of the owner", example: "Ravi Kumar" },
+    ];
+    const own = fields.map((field) => ({ token: `{{application.customFields.${field.key}}}`, description: `Application: ${field.label}`, example: "" }));
+    if (scope === "portal") return [
+        ...portalFieldsOf(triggerType).filter((field) => field.token).map((field) => ({ token: `{{${field.key}}}`, description: field.label, example: PORTAL_EXAMPLES[field.key] ?? "" })),
+        ...lead,
+        { token: "{{application.number}}", description: "Application number, when there is one", example: "APP-0042" },
+        { token: "{{application.stage}}", description: "The stage the application is in now", example: "Documents received" },
+        { token: "{{application.program}}", description: "Program", example: "MBA" },
+        ...own,
     ];
     if (scope !== "application") return lead;
     return [
@@ -179,6 +195,7 @@ export function messageTokens(scope: string) {
         { token: "{{application.intake}}", description: "Intake", example: "July 2027" },
         { token: "{{application.document}}", description: "The document that was uploaded or reviewed", example: "Degree certificate" },
         { token: "{{application.rejectionReason}}", description: "Why the document was rejected", example: "A page is missing" },
+        ...own,
         ...lead,
     ];
 }
@@ -270,12 +287,13 @@ export const CASE_NODE_TYPES = new Set([
 
 export function contextForTriggerScope(scope: string) {
     return {
-        lead: scope === "lead" || scope === "activity_lead" || scope === "task_lead" || scope === "opportunity" || scope === "activity_opportunity" || scope === "task_opportunity" || scope === "application",
-        opportunity: scope === "opportunity" || scope === "application" || scope === "activity_opportunity" || scope === "task_opportunity",
+        lead: scope === "lead" || scope === "activity_lead" || scope === "task_lead" || scope === "opportunity" || scope === "activity_opportunity" || scope === "task_opportunity" || scope === "application" || scope === "portal",
+        // On a portal: when the form made one. A step without its record does nothing.
+        opportunity: scope === "opportunity" || scope === "application" || scope === "portal" || scope === "activity_opportunity" || scope === "task_opportunity",
         activity: scope === "activity_lead" || scope === "activity_opportunity" || scope === "activity_activity",
         task: scope === "task_lead" || scope === "task_opportunity",
         case: scope === "case",
-        application: scope === "application",
+        application: scope === "application" || scope === "portal",
     };
 }
 
@@ -288,7 +306,7 @@ export function nodeAllowedForScope(nodeType: string, scope: string) {
     if (ACTIVITY_NODE_TYPES.has(nodeType)) return context.activity;
     if (TASK_NODE_TYPES.has(nodeType)) return nodeType === "create_task" || nodeType === "apply_task_playbook" ? context.lead || context.opportunity || context.activity || context.task : context.task;
     if (CASE_NODE_TYPES.has(nodeType)) return context.case;
-    if (nodeType === "change_application_stage") return context.application;
+    if (nodeType === "change_application_stage" || nodeType === "update_application") return context.application;
     return true;
 }
 
@@ -479,7 +497,7 @@ export function configForNode(node: Node, triggerType: string) {
             { label: "Variant B", percentage: 50 },
         ];
     }
-    if (['update_field', 'update_lead', 'update_opportunity', 'update_activity'].includes(node.data?.type) && !Array.isArray(config.updates)) {
+    if (['update_field', 'update_lead', 'update_opportunity', 'update_activity', 'update_application'].includes(node.data?.type) && !Array.isArray(config.updates)) {
         config.updates = config.field ? [{ field: config.field, value: config.value || '' }] : [];
     }
     return config;

@@ -323,6 +323,23 @@ async function serviceChecks(db: Client, mode: "owner" | "restricted") {
   await routing.updateRoutingRule(adminA, r1!.id, { senderId: x.admissions, expectedVersion: swapped!.version });
   assert.equal(await outboxCount(), before + 3, `${label} exactly the accepted sends wrote rows (default, version 2, workflow)`);
 
+  // --- A portal's sign-in code (owner, 30 Dec 2026): Do not Email doesn't hold it back, at the intent or at claim.
+  const rows = await import("../src/lib/server/comm-rows");
+  const workflow = (key: string, options = {}) => intent.createSendIntent("WORKFLOW", { kind: "WORKFLOW", tenantId: A.tenantId, automationId: "wf-1" }, business(null, { recipients: [{ to: "asha@example.org" }], idempotencyKey: key }), deps, options);
+  const atClaim = (ref: string) => withTransaction({ id: "", tenantId: A.tenantId }, async tx => {
+    const row = await rows.lockTenantRow(tx, ref, A.tenantId, { skipLocked: false });
+    const answer = await rows.tenantEligibility(tx, row!, {} as never);
+    return answer.ok ? "OK" : answer.code;
+  });
+  const news = (await workflow(`portal.${tag}-news`)).messages[0].messageRef;
+  assert.equal(await atClaim(news), "OK", `${label} other mail may go before the switch is on`);
+  await db.query(`update "Lead" set "doNotEmail" = true where id = $1`, [x.lead1]);
+  assert.equal(await codeOf(workflow(`portal.${tag}-more`)), "DO_NOT_EMAIL", `${label} other mail is refused`);
+  assert.equal(await atClaim(news), "SUPPRESSED", `${label} and what waited is refused at claim`);
+  const signIn = (await workflow(`portal-code.${tag}`, { signInCode: true })).messages[0].messageRef;
+  assert.equal(await atClaim(signIn), "OK", `${label} the code goes out`);
+  await db.query(`update "Lead" set "doNotEmail" = false where id = $1`, [x.lead1]);
+
   // --- Order, preview, history, isolation.
   const order = await routing.reorderRoutingRules(adminA, { order: [r2!.id, r1!.id] });
   assert.deepEqual(order!.order.map(o => o.id), [r2!.id, r1!.id]);

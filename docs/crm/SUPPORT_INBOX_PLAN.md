@@ -65,7 +65,12 @@ Status: **planned**. The owner approved this plan on 29 Dec 2026 and said: "I ap
 - **Message ids:** SES replaces our own Message-ID, so the id it gives must be stored for matching. Setting In-Reply-To and References looks allowed; confirm with a test.
 - **Forwarding:** Google and Zoho usually ask to confirm the address, so that email must be shown in the setup. Microsoft usually blocks forwarding outside until an admin allows it. Test all three; Zoho first.
 - **Content:** clean the HTML, block remote pictures, fold quoted text, and keep the hidden-field rules.
-- **Scanner (release 2):** measure the memory it needs on the server first; it may need a bigger one.
+- **Scanner (release 2):** a scanner on our own server needs memory measured first; it may need a bigger server. **Decided by the owner (29 Dec 2026): AWS GuardDuty Malware Protection for S3 instead, built together with the support inbox.**
+  - Works alone, without the rest of GuardDuty; scans each new object in the app-files bucket (whole bucket or up to 5 prefixes), inside the same region. Files from before it is switched on need an on-demand scan.
+  - Price in Mumbai (AWS price list of 16 Dec 2026): $0.1125 per GB and $0.271 per 1,000 files; the first 1 GB and 1,000 files each month are free. Small extra S3 and EventBridge charges.
+  - The result is a tag on the object, `GuardDutyMalwareScanStatus`: NO_THREATS_FOUND, THREATS_FOUND, UNSUPPORTED (for example a password-protected file), ACCESS_DENIED, FAILED. It doesn't delete or quarantine by itself.
+  - The scan runs **after** the upload and AWS states no scan time, so the CRM must hold a file as "Checking" and allow opening or sending only after a clean result. `scanFileForThreats` (`src/lib/storage/file-storage.ts`) is a check before storing and can't be used as it is.
+  - To build: the status per file, a worker job that reads the result, the "Checking" and "Blocked" states on every screen with files, an alert, and a rule for files that can't be scanned. Needs the owner's approval for the AWS change and the cost. Test with the harmless EICAR test file.
 
 ## What the code does today (read 28–29 Dec 2026)
 
@@ -82,7 +87,7 @@ Status: **planned**. The owner approved this plan on 29 Dec 2026 and said: "I ap
 ## Needed from the owner, each asked for separately
 
 - The word to start building.
-- Approval for the migration (next number 0219), the AWS receiving setup and each deploy.
+- Approval for the migration (next number 0223), the AWS receiving setup and each deploy.
 - One DNS record for the forwarding address.
 - Forwarding switched on in the mailbox (Zoho first).
 

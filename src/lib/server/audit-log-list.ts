@@ -85,6 +85,11 @@ const RECORD_NAME = `case upper(p."entityType")
     when 'MARKETING_JOURNEY' then ${LOOKUP(`p."entityId"`, "MarketingJourney")}
     when 'CALL_SCRIPT' then ${LOOKUP(`p."entityId"`, "CallScript")}
     when 'CALL_CAMPAIGN' then ${LOOKUP(`p."entityId"`, "CallCampaign")}
+    when 'PORTAL' then ${LOOKUP(`p."entityId"`, "Portal")}
+    when 'PORTAL_FEE' then ${LOOKUP(`p."entityId"`, "PortalFee")}
+    when 'PORTAL_CHARGE' then ${LOOKUP(`p."entityId"`, "PortalCharge")}
+    when 'PORTAL_DISCOUNT' then ${LOOKUP(`p."entityId"`, "PortalDiscount")}
+    when 'PORTAL_PAYMENT_CONNECTION' then ${LOOKUP(`p."entityId"`, "PortalPaymentConnection")}
     when 'VOICE_BOT' then ${LOOKUP(`p."entityId"`, "VoiceBot")}
     when 'TEAM' then (select t.name from "Team" t where t.id::text = p."entityId" and t."tenantId" = p."tenantId")
     when 'PERMISSION_TEMPLATE' then (select t.name from "PermissionTemplate" t where t.id::text = p."entityId" and t."tenantId" = p."tenantId")

@@ -1,0 +1,403 @@
+/* The base look of every portal page.
+
+   How it fits together
+   - Everything sits inside .portal-root and is drawn from the theme's variables (themeVariables() in
+     src/lib/portals/style.ts): --p-primary, --p-on-primary, --p-accent, --p-on-accent, --p-text, --p-muted,
+     --p-background, --p-surface, --p-border, --p-success, --p-warning, --p-danger, --p-font-heading, --p-font-body,
+     --p-size-base, --p-size-small, --p-size-h1 … --p-size-h6, --p-radius, --p-space, --p-content, --p-shadow,
+     --p-button-*, --p-field-radius. Set here: --p-link and --p-ink (a colour for links and outlined buttons that can
+     be read on the part they stand on, dark parts included), --p-gutter.
+   - A block's own settings are written as `.portal-root .pn-<id>` (two classes). So a rule here has ONE class at most:
+     put .portal-root, states and attributes inside :where(). Own CSS of a portal (`.portal-root .p-button`) wins too.
+   - Not in a cascade layer on purpose: the CRM's globals.css is loaded as well and is all in layers, so what is here
+     wins over it whatever the order of the files is.
+   - Screen sizes are container queries on "portal" (tablet to 1023 px, phone to 639 px), so the builder can show them.
+
+   Classes for the blocks that show a person's own data (src/components/portal-site/crm)
+   - Buttons: p-button with data-look="filled|outline|soft|link", data-tone="primary|accent|neutral|danger",
+     data-size="small", data-full; aria-disabled or disabled; aria-busy="true" shows a turning ring.
+     p-icon-button: a square button with an icon only (give it an aria-label).
+   - Cards and rows: p-card (data-tone="plain|surface"), p-stack (blocks under each other; data-gap="small|large"),
+     p-inline (side by side, wraps), p-spread (as p-inline, pushed to both ends), p-rows (rows with lines between,
+     its children are the rows), p-cards (cards in a grid that fits itself).
+   - Words: p-title (h2 to h4 inside a block), p-muted, p-small, p-strong, p-hidden-text (screen readers only).
+   - States: p-badge with data-tone="neutral|info|success|warning|danger"; p-notice (a line or two with a coloured
+     edge) with the same tones; p-empty (nothing here yet); p-skeleton (a grey stand-in while loading);
+     p-progress > span[style="inline-size:40%"]; p-dot (a small round number).
+   - Forms: p-form-grid (holds p-field with data-width="full|half|third"), p-field (label, box, help and error under
+     each other), p-label, p-required, p-help, p-error, p-input (input, select and textarea; aria-invalid="true"),
+     p-check (a label around a checkbox or radio button and its words), p-choices (several p-check), p-code (the
+     boxes for a sign-in code: one input), p-upload (drop files here; data-over), p-file (one file in a row),
+     p-fieldset (a group with a legend), p-form-actions (back and next).
+   - Steps and time: p-steps (ol; li with data-state="done|current|open"; data-place="side|top" on the list),
+     p-timeline (ol; li with data-state), p-messages and p-message (data-from="me|team").
+   - Other: p-table (inside p-table-scroll), p-dialog (a <dialog>; p-dialog-in inside it), p-tablist and p-tab. */
+
+/* ---- Root, and what the CRM's own styles must not change ------------------------------------------------------ */
+:where(.portal-root) {
+  --p-link: var(--p-primary);
+  --p-ink: initial;
+  --p-gutter: 24px;
+  container: portal / inline-size;
+  color-scheme: light;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-block-size: 100%;
+  inline-size: 100%;
+  background-color: var(--p-background);
+  color: var(--p-text);
+  font-family: var(--p-font-body);
+  font-size: var(--p-size-base);
+  font-weight: 400;
+  font-style: normal;
+  line-height: var(--p-line-height);
+  letter-spacing: normal;
+  text-align: start;
+  text-transform: none;
+  -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+  overflow-wrap: break-word;
+}
+:where(.portal-root[data-site]) { min-block-size: 100dvh; }
+:where(html:has(.portal-root[data-site])) { color-scheme: light !important; scroll-padding-block-start: 88px; }
+html:has(.portal-root[data-site]) body { background-color: #fff; color: #111; }
+html:has(.portal-root dialog[open]) { overflow: hidden; }
+
+:where(.portal-root) :where(*, *::before, *::after) { box-sizing: border-box; border-color: var(--p-border); }
+:where(.portal-root) :where(h1, h2, h3, h4, h5, h6, p, figure, blockquote, dl, dd, ul, ol, pre, fieldset, legend) { margin: 0; padding: 0; border: 0; }
+:where(.portal-root) :where(ul, ol) { list-style: none; }
+:where(.portal-root) :where(img, svg, video) { display: block; max-inline-size: 100%; }
+:where(.portal-root) :where(img) { block-size: auto; }
+:where(.portal-root) :where(svg) { flex: none; }
+:where(.portal-root) :where(button, input, select, textarea) { font: inherit; letter-spacing: inherit; color: inherit; margin: 0; }
+:where(.portal-root) :where(button) { background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+:where(.portal-root) :where(a) { color: var(--p-link); text-decoration: underline; text-underline-offset: .18em; text-decoration-thickness: .07em; }
+:where(.portal-root) :where(a:hover) { text-decoration-thickness: .14em; }
+:where(.portal-root) :where(strong, b) { font-weight: 700; }
+:where(.portal-root) :where(small) { font-size: var(--p-size-small); }
+:where(.portal-root) :where([hidden]) { display: none !important; }
+:where(.portal-root) :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 3px solid var(--p-focus, var(--p-link)); outline-offset: 2px; box-shadow: 0 0 0 2px var(--p-background); }
+:where(.portal-root) :where(main):focus { outline: none; box-shadow: none; }
+:where(.portal-root) ::selection { background: color-mix(in srgb, var(--p-primary) 24%, transparent); }
+
+/* A dark part: links and outlined buttons take the light text colour. */
+:where(.portal-root) :where(.p-dark) { --p-link: var(--p-text); --p-ink: var(--p-text); }
+.portal-root .p-dark :where(.p-badge) { background: color-mix(in srgb, var(--t) 28%, var(--p-background)); color: color-mix(in srgb, var(--t) 35%, #fff); }
+.portal-root .p-dark :where(.p-error, .p-required) { color: color-mix(in srgb, var(--p-danger) 45%, #fff); }
+
+/* ---- Frame of the page ----------------------------------------------------------------------------------------- */
+:where(.portal-root) .p-frame { display: contents; }
+:where(.portal-root) .p-main { flex: 1 0 auto; display: flex; flex-direction: column; min-inline-size: 0; }
+:where(.portal-root) .p-main > :where(:not(.p-section, .p-part-band, .p-dialog, .p-popup-sketch, .p-drop-hint)) { inline-size: min(100% - 2 * var(--p-gutter), var(--p-content)); margin-inline: auto; }
+:where(.portal-root) .p-skip { position: absolute; inset-block-start: 8px; inset-inline-start: 8px; z-index: 60; padding: 10px 16px; border-radius: var(--p-button-radius); background: var(--p-primary); color: var(--p-on-primary); transform: translateY(-200%); }
+:where(.portal-root) .p-skip:where(:focus) { transform: none; }
+:where(.portal-root) .p-testbar { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 10px; padding: 5px 16px; background: #fde68a; color: #422006; font: 600 13px/1.4 system-ui, sans-serif; text-align: center; }
+:where(.portal-root) .p-testbar span { font-weight: 400; }
+/* Staff on somebody's part: always in view, in colours no portal has to fit. */
+:where(.portal-root) .p-staffbar { position: sticky; inset-block-start: 0; z-index: 60; display: flex; align-items: center; justify-content: center; gap: 14px; padding: 6px 16px; background: #1e293b; color: #f8fafc; font: 400 13px/1.45 system-ui, sans-serif; }
+:where(.portal-root) .p-staffbar p { margin: 0; }
+:where(.portal-root) .p-staffbar button { flex: none; padding: 3px 12px; border: 1px solid #94a3b8; border-radius: 6px; background: #f8fafc; color: #1e293b; font: 600 13px/1.5 system-ui, sans-serif; cursor: pointer; }
+:where(.portal-root) .p-staffbar button:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+:where(.portal-root) :where(.p-hidden-text) { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---- Layout ---------------------------------------------------------------------------------------------------- */
+:where(.portal-root) .p-node { min-inline-size: 0; }
+:where(.portal-root) .p-section { position: relative; display: flex; flex-direction: column; gap: 24px; inline-size: 100%; background-size: cover; background-position: center; }
+/* The band is as wide as the page; what is in it keeps the portal's width. How its blocks stand is set on the band. */
+:where(.portal-root) .p-section-in { display: flex; flex: 1 1 auto; flex-direction: inherit; flex-wrap: inherit; align-items: inherit; justify-content: inherit; gap: inherit; inline-size: 100%; min-inline-size: 0; max-inline-size: calc(var(--p-width, var(--p-content)) + 2 * var(--p-gutter)); margin-inline: auto; padding-inline: var(--p-gutter); }
+:where(.portal-root) :where(.p-section[data-width="narrow"]) { --p-width: min(var(--p-content), 740px); }
+:where(.portal-root) :where(.p-section[data-width="wide"]) { --p-width: calc(var(--p-content) * 1.25); }
+:where(.portal-root) :where(.p-section[data-width="full"]) > .p-section-in { max-inline-size: none; padding-inline: 0; }
+:where(.portal-root) .p-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; }
+:where(.portal-root) .p-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 24px; }
+:where(.portal-root) .p-row { display: flex; flex-flow: row wrap; align-items: center; gap: 12px; }
+:where(.portal-root) .p-box { position: relative; display: flex; flex-direction: column; gap: 12px; background-size: cover; background-position: center; }
+:where(.portal-root) .p-box-link { position: absolute; inset: 0; z-index: 1; border-radius: inherit; }
+:where(.portal-root) .p-box:where(:has(> .p-box-link)) :where(a:not(.p-box-link), button, input) { position: relative; z-index: 2; }
+:where(.portal-root) .p-divider { block-size: 0; inline-size: 100%; border: 0; border-block-start: 1px solid var(--p-border); }
+:where(.portal-root) .p-spacer { inline-size: 100%; }
+
+/* ---- Words ----------------------------------------------------------------------------------------------------- */
+:where(.portal-root) .p-heading { font-family: var(--p-font-heading); font-weight: var(--p-heading-weight); line-height: 1.18; letter-spacing: -.01em; text-wrap: balance; overflow-wrap: anywhere; white-space: pre-line; }
+:where(.portal-root) :where(.p-heading[data-size="1"]) { font-size: min(var(--p-size-h1), 11cqi + .4rem); }
+:where(.portal-root) :where(.p-heading[data-size="2"]) { font-size: min(var(--p-size-h2), 9cqi + .4rem); }
+:where(.portal-root) :where(.p-heading[data-size="3"]) { font-size: min(var(--p-size-h3), 7cqi + .4rem); }
+:where(.portal-root) :where(.p-heading[data-size="4"]) { font-size: var(--p-size-h4); }
+:where(.portal-root) :where(.p-heading[data-size="5"]) { font-size: var(--p-size-h5); }
+:where(.portal-root) :where(.p-heading[data-size="6"]) { font-size: var(--p-size-h6); }
+:where(.portal-root) .p-text { display: block; }
+:where(.portal-root) :where(.p-text, .p-html) > :where(* + *) { margin-block-start: .75em; }
+:where(.portal-root) :where(.p-text, .p-html) :where(ul, ol) { padding-inline-start: 1.4em; }
+:where(.portal-root) :where(.p-text, .p-html) :where(ul) { list-style: disc; }
+:where(.portal-root) :where(.p-text, .p-html) :where(ol) { list-style: decimal; }
+:where(.portal-root) :where(.p-text, .p-html) :where(li + li) { margin-block-start: .3em; }
+:where(.portal-root) :where(.p-text, .p-html) :where(h1, h2, h3, h4, h5, h6) { font-family: var(--p-font-heading); font-weight: var(--p-heading-weight); line-height: 1.25; }
+:where(.portal-root) :where(.p-text, .p-html) :where(h1, h2) { font-size: var(--p-size-h3); }
+:where(.portal-root) :where(.p-text, .p-html) :where(h3) { font-size: var(--p-size-h4); }
+:where(.portal-root) :where(.p-text, .p-html) :where(h4, h5, h6) { font-size: var(--p-size-h5); }
+:where(.portal-root) :where(.p-text, .p-html) :where(blockquote) { border-inline-start: 3px solid var(--p-primary); padding-inline-start: 1em; }
+:where(.portal-root) :where(.p-html) :where(table) { border-collapse: collapse; }
+:where(.portal-root) :where(.p-html) :where(th, td) { border: 1px solid var(--p-border); padding: 8px 12px; text-align: start; vertical-align: top; }
+/* Own HTML can't draw over the rest of the page, whatever its styles are. */
+:where(.portal-root) .p-html { display: block; contain: layout paint; overflow-x: auto; }
+:where(.portal-root) .p-title { font-family: var(--p-font-heading); font-weight: var(--p-heading-weight); font-size: var(--p-size-h4); line-height: 1.25; }
+:where(.portal-root) .p-muted { color: var(--p-muted); }
+:where(.portal-root) .p-small { font-size: var(--p-size-small); }
+:where(.portal-root) .p-strong { font-weight: 600; }
+
+/* ---- Buttons --------------------------------------------------------------------------------------------------- */
+:where(.portal-root) .p-button { --b: var(--p-primary); --on: var(--p-on-primary); position: relative; display: inline-flex; align-items: center; justify-content: center; gap: .5em; inline-size: fit-content; max-inline-size: 100%; min-block-size: max(var(--p-button-height), 44px); padding: .45em 1.25em; border: 1.5px solid transparent; border-radius: var(--p-button-radius); background: var(--b); color: var(--on); font-weight: var(--p-button-weight); font-size: 1em; line-height: 1.25; text-align: center; text-decoration: none; text-transform: var(--p-button-case); cursor: pointer; transition: background-color .15s, border-color .15s, color .15s, transform .15s, box-shadow .15s; }
+.portal-root :where(.p-button[data-tone="accent"]) { --b: var(--p-accent); --on: var(--p-on-accent); }
+.portal-root :where(.p-button[data-tone="neutral"]) { --b: var(--p-text); --on: var(--p-background); }
+.portal-root :where(.p-button[data-tone="danger"]) { --b: var(--p-danger); --on: #fff; }
+:where(.portal-root) .p-button:where(:hover) { background: color-mix(in srgb, var(--b) 86%, #000); text-decoration: none; }
+:where(.portal-root) .p-button:where([data-look="outline"]) { background: transparent; color: var(--p-ink, var(--b)); border-color: color-mix(in srgb, var(--p-ink, var(--b)) 60%, transparent); }
+:where(.portal-root) .p-button:where([data-look="soft"]) { background: color-mix(in srgb, var(--p-ink, var(--b)) 12%, transparent); color: var(--p-ink, var(--b)); }
+:where(.portal-root) .p-button:where([data-look="outline"], [data-look="soft"]):where(:hover) { background: color-mix(in srgb, var(--p-ink, var(--b)) 18%, transparent); }
+:where(.portal-root) .p-button:where([data-look="link"]) { background: transparent; color: var(--p-ink, var(--b)); padding-inline: 0; text-decoration: underline; text-underline-offset: .2em; }
+:where(.portal-root) .p-button:where([data-look="link"]):where(:hover) { background: transparent; text-decoration-thickness: .14em; }
+:where(.portal-root) .p-button:where([data-size="small"]) { min-block-size: 44px; padding: .3em .9em; font-size: var(--p-size-small); }
+:where(.portal-root) .p-button:where([data-look="link"][data-size]) { padding-inline: 0; }
+:where(.portal-root) .p-button:where([data-full]) { inline-size: 100%; }
+:where(.portal-root) .p-button:where(:disabled, [aria-disabled="true"]) { opacity: .55; cursor: not-allowed; }
+:where(.portal-root) .p-button:where([aria-busy="true"])::before { content: ""; inline-size: 1em; block-size: 1em; border: 2px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; animation: p-turn .8s linear infinite; }
+:where(.portal-root) .p-button > :where(svg) { inline-size: 1.15em; block-size: 1.15em; }
+:where(.portal-root) .p-icon-button { display: inline-flex; align-items: center; justify-content: center; inline-size: 44px; block-size: 44px; border-radius: var(--p-button-radius); color: inherit; background: transparent; }
+:where(.portal-root) .p-icon-button:where(:hover) { background: color-mix(in srgb, currentColor 10%, transparent); }
+:where(.portal-root) .p-icon-button:where(:disabled) { opacity: .4; cursor: default; }
+
+/* ---- Content blocks -------------------------------------------------------------------------------------------- */
+:where(.portal-root) .p-image { object-fit: cover; display: flex; flex-direction: column; inline-size: 100%; max-inline-size: 100%; }
+:where(.portal-root) .p-image > :where(a) { display: flex; flex: 1 1 auto; flex-direction: column; min-block-size: 0; border-radius: inherit; object-fit: inherit; aspect-ratio: inherit; }
+:where(.portal-root) .p-image :where(img) { flex: 1 1 auto; inline-size: 100%; min-block-size: 0; border-radius: inherit; object-fit: inherit; aspect-ratio: inherit; }
+:where(.portal-root) :where(.p-image, .p-gallery, .p-lightbox) :where(figcaption) { padding-block-start: .5em; color: var(--p-muted); font-size: var(--p-size-small); }
+:where(.portal-root) .p-placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; inline-size: 100%; min-block-size: 120px; padding: 20px; border: 1.5px dashed var(--p-border); border-radius: var(--p-radius); background: color-mix(in srgb, var(--p-surface) 70%, transparent); color: var(--p-muted); font-size: var(--p-size-small); text-align: center; }
+:where(.portal-root) .p-video { position: relative; display: flex; align-items: flex-end; inline-size: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--p-radius); background: color-mix(in srgb, var(--p-primary) 30%, #0b0f19); color: #fff; text-decoration: none; }
+:where(.portal-root) .p-video > :where(img) { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; }
+:where(.portal-root) .p-video-play { position: absolute; inset: 0; margin: auto; display: flex; align-items: center; justify-content: center; inline-size: 72px; block-size: 72px; border-radius: 50%; background: rgb(0 0 0 / .62); transition: transform .15s; }
+:where(.portal-root) :where(.p-video:hover) .p-video-play { transform: scale(1.06); }
+:where(.portal-root) .p-video-title { position: relative; inline-size: 100%; padding: 28px 16px 12px; background: linear-gradient(transparent, rgb(0 0 0 / .7)); font-weight: 600; }
+:where(.portal-root) .p-icon { display: inline-flex; inline-size: fit-content; color: var(--p-link); }
+:where(.portal-root) .p-list { display: flex; flex-direction: column; gap: .6em; counter-reset: p-item; }
+:where(.portal-root) .p-list > :where(li) { display: flex; align-items: flex-start; gap: .65em; counter-increment: p-item; }
+:where(.portal-root) .p-list-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; min-inline-size: 1.25em; block-size: calc(1em * var(--p-line-height)); color: var(--p-link); }
+:where(.portal-root) .p-list-mark > :where(svg) { inline-size: 1.1em; block-size: 1.1em; }
+:where(.portal-root) :where([data-look="number"]) > li > .p-list-mark { min-inline-size: 1.7em; block-size: 1.7em; border-radius: 50%; background: color-mix(in srgb, var(--p-link) 14%, transparent); font-size: .92em; font-weight: 700; }
+:where(.portal-root) :where([data-look="number"]) > li > .p-list-mark::before { content: counter(p-item); }
+:where(.portal-root) :where([data-look="dot"]) > li > .p-list-mark::before { content: ""; inline-size: .42em; block-size: .42em; border-radius: 50%; background: currentColor; }
+:where(.portal-root) .p-table-scroll { inline-size: 100%; overflow-x: auto; border-radius: var(--p-radius); }
+:where(.portal-root) .p-table { inline-size: 100%; border-collapse: collapse; font-size: inherit; }
+:where(.portal-root) .p-table :where(caption) { padding-block-end: 8px; color: var(--p-muted); font-size: var(--p-size-small); text-align: start; }
+:where(.portal-root) .p-table :where(th, td) { min-inline-size: 96px; padding: 10px 14px; border-block-end: 1px solid var(--p-border); text-align: start; vertical-align: top; white-space: pre-line; }
+:where(.portal-root) .p-table :where(thead th) { background: var(--p-surface); font-weight: 600; }
+:where(.portal-root) .p-panel { display: flex; flex-direction: column; gap: 12px; }
+
+:where(.portal-root) .p-tabs { display: flex; flex-direction: column; gap: 20px; }
+:where(.portal-root) .p-tablist { display: flex; gap: 4px; overflow-x: auto; border-block-end: 1px solid var(--p-border); scrollbar-width: none; }
+:where(.portal-root) .p-tab { flex: none; min-block-size: 44px; padding: 8px 14px; border-block-end: 3px solid transparent; color: var(--p-muted); font-weight: 600; }
+:where(.portal-root) .p-tab:where([aria-selected="true"]) { color: var(--p-text); border-block-end-color: var(--p-link); }
+:where(.portal-root) .p-tab:where(:focus-visible) { outline-offset: -3px; }
+
+:where(.portal-root) .p-accordion { display: flex; flex-direction: column; border-block-start: 1px solid var(--p-border); }
+:where(.portal-root) .p-accordion > :where(details) { border-block-end: 1px solid var(--p-border); }
+:where(.portal-root) .p-summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-block-size: 52px; padding-block: 12px; font-weight: 600; cursor: pointer; list-style: none; }
+:where(.portal-root) .p-summary::-webkit-details-marker { display: none; }
+:where(.portal-root) .p-summary > :where(svg) { transition: transform .2s; }
+:where(.portal-root) :where(details[open]) > .p-summary > svg { transform: rotate(180deg); }
+:where(.portal-root) .p-accordion-body { padding-block-end: 18px; }
+
+:where(.portal-root) .p-slider { display: flex; flex-direction: column; gap: 12px; }
+:where(.portal-root) .p-slides { --per: 1; --slide-gap: 20px; position: relative; display: flex; gap: var(--slide-gap); overflow-x: auto; scroll-snap-type: inline mandatory; scrollbar-width: none; border-radius: var(--p-radius); }
+:where(.portal-root) .p-slides::-webkit-scrollbar { display: none; }
+:where(.portal-root) .p-slides > :where(*) { flex: 0 0 calc((100% - (var(--per) - 1) * var(--slide-gap)) / var(--per)); min-inline-size: 0; scroll-snap-align: start; }
+:where(.portal-root) .p-slider-bar { display: flex; align-items: center; justify-content: center; gap: 8px; }
+
+:where(.portal-root) .p-gallery { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: 12px; }
+:where(.portal-root) .p-gallery-open { display: block; inline-size: 100%; overflow: hidden; border-radius: var(--p-radius); cursor: zoom-in; }
+:where(.portal-root) .p-gallery-open > :where(img) { inline-size: 100%; aspect-ratio: 4 / 3; object-fit: cover; transition: transform .25s; }
+:where(.portal-root) .p-gallery-open:where(:hover) > img { transform: scale(1.03); }
+
+:where(.portal-root) :where(dialog) { color: var(--p-text); font: inherit; }
+:where(.portal-root) .p-dialog { position: fixed; inset: 0; margin: auto; padding: 0; inline-size: min(100vw - 32px, var(--size, 560px)); max-inline-size: none; max-block-size: calc(100dvh - 32px); overflow: auto; border: 0; border-radius: var(--p-radius); background: var(--p-background); color: var(--p-text); box-shadow: 0 20px 60px rgb(0 0 0 / .3); }
+:where(.portal-root) .p-dialog::backdrop { background: rgb(0 0 0 / .55); }
+:where(.portal-root) .p-dialog:where([data-size="small"]) { --size: 400px; }
+:where(.portal-root) .p-dialog:where([data-size="large"]) { --size: 880px; }
+:where(.portal-root) .p-dialog-in { display: flex; flex-direction: column; gap: 14px; padding: 20px 24px 24px; }
+:where(.portal-root) .p-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+:where(.portal-root) .p-lightbox { inline-size: min(100vw - 24px, 1200px); background: #0b0f19; color: #fff; --p-focus: #fff; }
+:where(.portal-root) .p-lightbox :where(figcaption) { color: #d1d5db; text-align: center; }
+:where(.portal-root) .p-lightbox :where(img) { inline-size: 100%; max-block-size: calc(100dvh - 190px); object-fit: contain; }
+:where(.portal-root) .p-lightbox-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+:where(.portal-root) .p-popup-sketch { display: flex; flex-direction: column; gap: 14px; inline-size: min(100% - 2 * var(--p-gutter), 560px); margin: 16px auto; padding: 20px 24px; border: 2px dashed var(--p-border); border-radius: var(--p-radius); background: var(--p-background); }
+
+:where(.portal-root) .p-countdown { display: flex; flex-wrap: wrap; gap: 12px; font-variant-numeric: tabular-nums; }
+:where(.portal-root) .p-countdown-part { display: flex; flex-direction: column; align-items: center; min-inline-size: 68px; padding: 10px 8px; border-radius: var(--p-radius); background: var(--p-surface); }
+:where(.portal-root) .p-countdown-part > :where(strong) { font-family: var(--p-font-heading); font-size: var(--p-size-h3); line-height: 1.1; }
+:where(.portal-root) .p-countdown-part > :where(span) { color: var(--p-muted); font-size: var(--p-size-small); }
+
+:where(.portal-root) .p-testimonials { display: grid; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); gap: 20px; }
+:where(.portal-root) .p-testimonials > :where(figure) { display: flex; flex-direction: column; gap: 16px; justify-content: space-between; padding: 24px; border: 1px solid var(--p-border); border-radius: var(--p-radius); background: var(--p-background); }
+:where(.portal-root) .p-testimonials :where(blockquote) { white-space: pre-line; }
+:where(.portal-root) .p-testimonials :where(figcaption) { display: flex; align-items: center; gap: 12px; }
+:where(.portal-root) .p-testimonials :where(figcaption img) { inline-size: 44px; block-size: 44px; border-radius: 50%; object-fit: cover; }
+:where(.portal-root) .p-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 24px; }
+:where(.portal-root) .p-stats > :where(div) { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 4px; }
+:where(.portal-root) .p-stats :where(dd) { font-family: var(--p-font-heading); font-weight: var(--p-heading-weight); font-size: var(--p-size-h2); line-height: 1.1; color: var(--p-link); }
+:where(.portal-root) .p-stats :where(dt) { color: var(--p-muted); }
+:where(.portal-root) .p-map { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--p-border); border-radius: var(--p-radius); background: var(--p-surface); color: var(--p-text); text-decoration: none; }
+:where(.portal-root) .p-map > :where(img) { inline-size: 100%; aspect-ratio: 16 / 7; object-fit: cover; }
+:where(.portal-root) .p-map-words { display: flex; align-items: flex-start; gap: 12px; padding: 16px; }
+:where(.portal-root) .p-map-words :where(svg) { color: var(--p-link); }
+
+/* ---- Logo, menu, languages, social ------------------------------------------------------------------------------ */
+:where(.portal-root) .p-logo { display: inline-flex; align-items: center; min-block-size: 44px; inline-size: fit-content; max-inline-size: 100%; color: var(--p-text); font-family: var(--p-font-heading); font-weight: var(--p-heading-weight); font-size: var(--p-size-h5); line-height: 1.15; text-decoration: none; }
+:where(.portal-root) .p-logo > :where(img) { inline-size: auto; max-inline-size: 100%; object-fit: contain; }
+:where(.portal-root) .p-menu :where(ul) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; }
+:where(.portal-root) .p-menu:where([data-look="column"]) :where(ul) { flex-direction: column; align-items: flex-start; }
+:where(.portal-root) .p-menu :where(li) { position: relative; }
+:where(.portal-root) .p-menu-link { display: inline-flex; vertical-align: middle; align-items: center; gap: 4px; min-block-size: 44px; color: var(--p-text); font-weight: 500; text-decoration: none; }
+:where(.portal-root) .p-menu-link:where(:hover, [aria-current="page"]) { text-decoration: underline; text-decoration-color: var(--p-link); text-underline-offset: .4em; text-decoration-thickness: 2px; }
+:where(.portal-root) .p-menu-link > :where(svg) { transition: transform .15s; }
+:where(.portal-root) .p-menu-link:where([aria-expanded="true"]) > svg { transform: rotate(180deg); }
+:where(.portal-root) .p-submenu { position: absolute; inset-block-start: 100%; inset-inline-start: -14px; z-index: 30; min-inline-size: 200px; max-inline-size: 300px; padding: 6px 14px; border: 1px solid var(--p-border); border-radius: var(--p-radius); background: var(--p-background); box-shadow: 0 10px 30px rgb(0 0 0 / .14); }
+:where(.portal-root) .p-submenu > :where(ul) { flex-direction: column; align-items: stretch; gap: 0; }
+:where(.portal-root) :where(.p-menu[data-look="column"]) .p-submenu { position: static; border: 0; box-shadow: none; padding-block: 0; }
+:where(.portal-root) .p-menu-toggle { display: none; }
+:where(.portal-root) .p-language-box { position: relative; }
+:where(.portal-root) .p-language-box > :where(svg) { display: none; }
+:where(.portal-root) .p-language { min-block-size: 44px; padding: 4px 30px 4px 10px; border: 1px solid var(--p-border); border-radius: var(--p-field-radius); background: var(--p-background); }
+:where(.portal-root) .p-social { display: flex; flex-wrap: wrap; gap: 4px; }
+:where(.portal-root) .p-social :where(a) { display: inline-flex; align-items: center; justify-content: center; inline-size: 44px; block-size: 44px; border-radius: 50%; color: inherit; }
+:where(.portal-root) .p-social :where(a:hover) { background: color-mix(in srgb, currentColor 12%, transparent); }
+
+/* ---- Cards, rows, states (for the signed-in blocks) ------------------------------------------------------------- */
+:where(.portal-root) .p-stack { display: flex; flex-direction: column; gap: 16px; min-inline-size: 0; }
+:where(.portal-root) .p-stack:where([data-gap="small"]) { gap: 8px; }
+:where(.portal-root) .p-stack:where([data-gap="large"]) { gap: 28px; }
+:where(.portal-root) .p-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-inline-size: 0; }
+:where(.portal-root) .p-spread { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-inline-size: 0; }
+:where(.portal-root) .p-card { display: flex; flex-direction: column; gap: 14px; min-inline-size: 0; padding: 20px; border: 1px solid var(--p-border); border-radius: var(--p-radius); background: var(--p-background); color: var(--p-text); box-shadow: var(--p-shadow); }
+:where(.portal-root) .p-card:where([data-tone="plain"]) { box-shadow: none; }
+:where(.portal-root) .p-card:where([data-tone="surface"]) { background: var(--p-surface); box-shadow: none; }
+:where(.portal-root) .p-cards { display: grid; grid-template-columns: repeat(var(--cols, auto-fill), minmax(min(100%, 260px), 1fr)); gap: 16px; }
+:where(.portal-root) .p-rows > :where(* + *) { border-block-start: 1px solid var(--p-border); }
+:where(.portal-root) .p-rows > :where(*) { padding-block: 12px; }
+:where(.portal-root) .p-badge { --t: var(--p-muted); display: inline-flex; align-items: center; gap: 5px; inline-size: fit-content; padding: 2px 10px; border-radius: 99px; background: color-mix(in srgb, var(--t) 14%, var(--p-background)); color: color-mix(in srgb, var(--t) 82%, var(--p-text)); font-size: var(--p-size-small); font-weight: 600; line-height: 1.6; }
+:where(.portal-root) .p-notice { --t: var(--p-muted); padding: 12px 16px; border-inline-start: 4px solid var(--t); border-radius: min(var(--p-radius), 8px); background: color-mix(in srgb, var(--t) 9%, var(--p-background)); }
+.portal-root :where(.p-badge, .p-notice):where([data-tone="info"]) { --t: var(--p-primary); }
+.portal-root :where(.p-badge, .p-notice):where([data-tone="success"]) { --t: var(--p-success); }
+.portal-root :where(.p-badge, .p-notice):where([data-tone="warning"]) { --t: var(--p-warning); }
+.portal-root :where(.p-badge, .p-notice):where([data-tone="danger"]) { --t: var(--p-danger); }
+:where(.portal-root) .p-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 32px 20px; border: 1px dashed var(--p-border); border-radius: var(--p-radius); color: var(--p-muted); text-align: center; }
+:where(.portal-root) .p-skeleton { display: block; min-block-size: 1.1em; border-radius: min(var(--p-radius), 8px); background: color-mix(in srgb, var(--p-text) 9%, transparent); animation: p-breathe 1.6s ease-in-out infinite; }
+:where(.portal-root) .p-progress { display: block; block-size: 8px; inline-size: 100%; overflow: hidden; border-radius: 99px; background: color-mix(in srgb, var(--p-text) 12%, transparent); }
+:where(.portal-root) .p-progress > :where(span) { display: block; block-size: 100%; border-radius: inherit; background: var(--p-primary); transition: inline-size .3s; }
+:where(.portal-root) .p-dot { display: inline-flex; align-items: center; justify-content: center; min-inline-size: 20px; block-size: 20px; padding-inline: 6px; border-radius: 99px; background: var(--p-danger); color: #fff; font-size: 12px; font-weight: 700; }
+
+/* ---- Forms ------------------------------------------------------------------------------------------------------ */
+:where(.portal-root) .p-form-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 18px 16px; align-items: start; }
+:where(.portal-root) .p-form-grid > :where(*) { grid-column: 1 / -1; }
+:where(.portal-root) .p-form-grid > :where([data-width="half"]) { grid-column: span 3; }
+:where(.portal-root) .p-form-grid > :where([data-width="third"]) { grid-column: span 2; }
+:where(.portal-root) .p-field { display: flex; flex-direction: column; gap: 6px; min-inline-size: 0; }
+:where(.portal-root) .p-label { font-weight: 600; line-height: 1.35; }
+:where(.portal-root) .p-required { color: var(--p-danger); }
+:where(.portal-root) .p-help { color: var(--p-muted); font-size: var(--p-size-small); line-height: 1.45; }
+:where(.portal-root) .p-error { color: var(--p-danger); font-size: var(--p-size-small); font-weight: 600; line-height: 1.45; }
+:where(.portal-root) .p-input { inline-size: 100%; min-inline-size: 0; min-block-size: 46px; padding: 9px 13px; border: 1px solid color-mix(in srgb, var(--p-text) 45%, var(--p-background)); border-radius: var(--p-field-radius); background-color: var(--p-background); color: var(--p-text); font-size: max(16px, 1em); line-height: 1.4; }
+:where(.portal-root) .p-input:where(textarea) { min-block-size: 112px; resize: vertical; }
+:where(.portal-root) .p-input:where(select) { padding-inline-end: 36px; appearance: none; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%); background-size: 6px 6px; background-position: right 20px center, right 14px center; background-repeat: no-repeat; }
+:where(.portal-root[dir="rtl"]) .p-input:where(select) { background-position: left 14px center, left 20px center; }
+:where(.portal-root) .p-input:where(:disabled, [readonly]) { background-color: var(--p-surface); color: var(--p-muted); }
+:where(.portal-root) .p-input:where([aria-invalid="true"]) { border-color: var(--p-danger); border-width: 2px; }
+:where(.portal-root[data-fields="filled"]) .p-input:where(:not([aria-invalid="true"])) { border-color: transparent; border-block-end-color: color-mix(in srgb, var(--p-text) 55%, var(--p-background)); background-color: var(--p-surface); }
+:where(.portal-root[data-fields="underline"]) .p-input:where(:not([aria-invalid="true"])) { border-color: transparent; border-block-end-color: color-mix(in srgb, var(--p-text) 55%, var(--p-background)); border-radius: 0; background-color: transparent; padding-inline: 2px; }
+:where(.portal-root) .p-input::placeholder { color: var(--p-muted); opacity: .85; }
+:where(.portal-root) .p-code { max-inline-size: 240px; font-size: 1.6em; letter-spacing: .32em; font-variant-numeric: tabular-nums; }
+:where(.portal-root) .p-choices { display: flex; flex-direction: column; gap: 2px; }
+:where(.portal-root) .p-check { display: flex; align-items: flex-start; gap: 10px; min-block-size: 44px; padding-block: 9px; line-height: 1.45; cursor: pointer; }
+:where(.portal-root) .p-check > :where(input) { flex: none; inline-size: 20px; block-size: 20px; margin-block-start: .12em; accent-color: var(--p-primary); }
+:where(.portal-root) .p-fieldset { min-inline-size: 0; }
+:where(.portal-root) .p-fieldset > :where(legend) { margin-block-end: 6px; font-weight: 600; }
+:where(.portal-root) .p-upload { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 20px; border: 2px dashed color-mix(in srgb, var(--p-text) 35%, var(--p-background)); border-radius: var(--p-radius); text-align: center; }
+:where(.portal-root) .p-upload:where([data-over]) { border-color: var(--p-primary); background: color-mix(in srgb, var(--p-primary) 7%, transparent); }
+:where(.portal-root) .p-file { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 14px; border: 1px solid var(--p-border); border-radius: min(var(--p-radius), 12px); }
+:where(.portal-root) .p-form-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-block-start: 8px; }
+
+:where(.portal-root) .p-steps { display: flex; flex-direction: column; gap: 4px; counter-reset: p-step; }
+:where(.portal-root) .p-steps:where([data-place="top"]) { flex-direction: row; gap: 8px; overflow-x: auto; }
+:where(.portal-root) .p-steps > :where(li) { display: flex; align-items: center; gap: 10px; min-block-size: 44px; color: var(--p-muted); counter-increment: p-step; }
+:where(.portal-root) .p-steps > :where(li)::before { content: counter(p-step); flex: none; display: inline-flex; align-items: center; justify-content: center; inline-size: 28px; block-size: 28px; border: 1.5px solid currentColor; border-radius: 50%; font-size: 13px; font-weight: 700; }
+:where(.portal-root) .p-steps > :where(li[data-state="current"]) { color: var(--p-text); font-weight: 600; }
+:where(.portal-root) .p-steps > :where(li[data-state="current"])::before { border-color: var(--p-primary); background: var(--p-primary); color: var(--p-on-primary); }
+:where(.portal-root) .p-steps > :where(li[data-state="done"])::before { content: "\2713"; border-color: var(--p-success); color: var(--p-success); }
+:where(.portal-root) .p-timeline { display: flex; flex-direction: column; }
+:where(.portal-root) .p-timeline > :where(li) { position: relative; padding: 0 0 20px 26px; padding-inline: 26px 0; border-inline-start: 2px solid var(--p-border); margin-inline-start: 7px; }
+:where(.portal-root) .p-timeline > :where(li:last-child) { border-inline-start-color: transparent; padding-block-end: 0; }
+:where(.portal-root) .p-timeline > :where(li)::before { content: ""; position: absolute; inset-block-start: 4px; inset-inline-start: -8px; inline-size: 14px; block-size: 14px; border-radius: 50%; background: var(--p-primary); border: 2px solid var(--p-background); }
+:where(.portal-root) .p-messages { display: flex; flex-direction: column; gap: 10px; }
+:where(.portal-root) .p-message { inline-size: fit-content; max-inline-size: min(100%, 560px); padding: 10px 14px; border-radius: min(var(--p-radius), 16px); background: var(--p-surface); white-space: pre-wrap; }
+:where(.portal-root) .p-message:where([data-from="me"]) { align-self: flex-end; background: color-mix(in srgb, var(--p-primary) 12%, var(--p-background)); }
+
+/* ---- Motion ----------------------------------------------------------------------------------------------------- */
+@keyframes p-turn { to { transform: rotate(1turn); } }
+@keyframes p-breathe { 50% { opacity: .5; } }
+@keyframes p-fade { from { opacity: 0; } }
+@keyframes p-rise { from { opacity: 0; transform: translateY(24px); } }
+@keyframes p-slide-left { from { opacity: 0; transform: translateX(-32px); } }
+@keyframes p-slide-right { from { opacity: 0; transform: translateX(32px); } }
+@keyframes p-zoom { from { opacity: 0; transform: scale(.94); } }
+:where(.portal-root) .p-node:where([data-hover]) { transition: background-color .2s, color .2s, box-shadow .2s, opacity .2s, border-color .2s, transform .2s; }
+@media (prefers-reduced-motion: no-preference) {
+  :where(html:has(.portal-root[data-site])) { scroll-behavior: smooth; }
+  :where(.portal-root) .p-slides { scroll-behavior: smooth; }
+  /* Plays when the page opens; a part further down waits until it comes into sight (page-motion.ts). */
+  :where(.portal-root) :where([data-anim]) { animation: .6s cubic-bezier(.2, .7, .3, 1) backwards; }
+  :where(.portal-root) :where([data-anim="fade"]) { animation-name: p-fade; }
+  :where(.portal-root) :where([data-anim="rise"]) { animation-name: p-rise; }
+  :where(.portal-root) :where([data-anim="slide-left"]) { animation-name: p-slide-left; }
+  :where(.portal-root) :where([data-anim="slide-right"]) { animation-name: p-slide-right; }
+  :where(.portal-root) :where([data-anim="zoom"]) { animation-name: p-zoom; }
+  :where(.portal-root) :where([data-anim][data-wait]) { animation-name: none; opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.portal-root) :where(*, *::before, *::after) { transition: none; }
+  :where(.portal-root) .p-node:where(:hover) { transform: none !important; }
+  :where(.portal-root) .p-skeleton { animation: none; }
+}
+
+/* ---- Builder only ------------------------------------------------------------------------------------------------ */
+:where(.portal-root) .p-drop-hint { display: flex; align-items: center; justify-content: center; inline-size: 100%; min-block-size: 64px; padding: 12px; border: 1.5px dashed color-mix(in srgb, currentColor 35%, transparent); border-radius: 8px; color: color-mix(in srgb, currentColor 70%, transparent); font: 500 13px/1.4 system-ui, sans-serif; text-align: center; }
+:where(.portal-root[data-builder]) :where(a, button, summary, input, select, textarea) { cursor: default; }
+
+/* ---- Screen sizes ------------------------------------------------------------------------------------------------ */
+@container portal (max-width: 1023px) {
+  :where(.portal-root) .p-slides:where([data-per="3"], [data-per="4"]) { --per: 2 !important; }
+  :where(.portal-root) .p-testimonials { --cols: 2 !important; }
+  :where(.portal-root) :where([data-cols="1"]).p-testimonials { --cols: 1 !important; }
+}
+@container portal (max-width: 767px) {
+  /* The menu of the header folds up behind one button. */
+  :where(.portal-root) :where(.p-menu[data-folds]) .p-menu-toggle { display: inline-flex; }
+  :where(.portal-root) :where(.p-menu[data-folds]) > .p-menu-list { display: none; }
+  :where(.portal-root) :where(.p-menu[data-folds][data-open]) > .p-menu-list { position: absolute; inset-inline: 0; inset-block-start: 100%; z-index: 40; display: flex; flex-flow: column nowrap; align-items: stretch; gap: 0; max-block-size: 75vh; overflow-y: auto; padding: 8px var(--p-gutter) 16px; border-block: 1px solid var(--p-border); background: var(--p-background); box-shadow: 0 16px 30px rgb(0 0 0 / .14); }
+  :where(.portal-root) :where(.p-menu[data-folds]) .p-submenu { position: static; border: 0; box-shadow: none; padding: 0 0 0 14px; max-inline-size: none; }
+}
+@container portal (max-width: 639px) {
+  /* In a phone's header the menu button comes last and the language is a globe, so everything fits on one line. */
+  :where(.portal-root) .p-menu:where([data-folds]) { order: 9; }
+  :where(.portal-root) .p-row:where(:has(.p-menu[data-folds])) { flex-wrap: nowrap !important; gap: 8px !important; }
+  :where(.portal-root) .p-row:where(:has(.p-menu[data-folds])) > :where(.p-logo) { min-inline-size: 0; white-space: normal; }
+  :where(.portal-root) .p-language-box { display: inline-flex; align-items: center; justify-content: center; inline-size: 44px; block-size: 44px; }
+  :where(.portal-root) .p-language-box > :where(svg) { display: block; }
+  :where(.portal-root) .p-language-box > .p-language { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; opacity: 0; }
+  :where(.portal-root) .p-language-box:focus-within { outline: 2px solid var(--p-link); border-radius: 8px; }
+  :where(.portal-root) :where(.p-frame, .p-section, .p-main, .p-popup-sketch) { --p-gutter: 16px; }
+  :where(.portal-root) .p-slides { --per: 1 !important; }
+  :where(.portal-root) .p-testimonials { --cols: 1 !important; }
+  :where(.portal-root) .p-gallery:where(:not([data-cols="1"])) { --cols: 2 !important; }
+  :where(.portal-root) .p-form-grid > :where([data-width="half"], [data-width="third"]) { grid-column: 1 / -1; }
+  :where(.portal-root) .p-card { padding: 16px; }
+  :where(.portal-root) .p-dialog-in { padding: 16px; }
+}

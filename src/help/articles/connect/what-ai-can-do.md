@@ -5,7 +5,7 @@ for: People who use an AI app
 order: 90
 screens: /dashboard/account/ai-apps, /dashboard/ai-requests
 module: AI apps
-keywords: morning brief, target gap, course advice, clean up, draft automation, example questions, prompts, ask claude, ask chatgpt, ai limits, safe, undo, hidden phone number
+keywords: portal, morning brief, target gap, course advice, clean up, draft automation, example questions, prompts, ask claude, ask chatgpt, ai limits, safe, undo, hidden phone number
 related: connect/connect-claude, my-work/ai-requests, connect/ai-apps, reports/build-report
 ---
 Write as you would to a colleague. The AI looks things up in the CRM and answers from your own records.
@@ -50,7 +50,17 @@ The answer comes only from your own courses, fees and articles. When the CRM doe
 
 - "What needs cleaning up in our CRM?" It lists unused fields, automations that fail and senders with problems, and where to fix them.
 - "Write an automation: when a new lead comes in, make a call task for the owner."
+- "Write an automation: when somebody hasn't finished the portal's form for 3 days, make a call task."
 - "Here is a list from an education fair. Clean it and prepare the import."
+
+**For people who build portals**
+
+- "Here is our design. Build an admissions portal from it."
+- "Check the draft of our portal, and tell me what is still missing."
+- "Translate the texts of the portal into Hindi. I will read them before we publish."
+- "How many people started and paid on our admissions portal last month, and where did they stop?"
+
+The last answer has only numbers, no names. See [Build a portal with an AI app](service/portal-ai).
 
 Claude also shows ready questions you can pick. Your admin can add more.
 
@@ -63,6 +73,7 @@ Claude also shows ready questions you can pick. Your admin can add more.
 | Notes, tasks and activities | Changing the owner of records |
 | Saving a report or a view | Changing many records together, or exporting them |
 | Leaving a morning brief in your own notifications | |
+| Changing the draft of a portal, and putting it on staging | |
 
 The left side also needs **Read and change**. With **Read only**, the AI only answers.
 
@@ -77,6 +88,7 @@ The left side also needs **Read and change**. With **Read only**, the AI only an
 - Switch on an automation, start a journey or start an import
 - Change people, roles or access
 - Touch commission and payouts, keys or security settings
+- Publish a portal to live, or change its web address or payments
 - See more than you can see
 - Send a message to a student without a person confirming it
 

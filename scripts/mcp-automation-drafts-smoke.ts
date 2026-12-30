@@ -333,6 +333,58 @@ async function main() {
     const prompts = async (key: string) => (await rpc(key, "prompts/list")).json.result.prompts.map((prompt: any) => prompt.name);
     check((await prompts(pass.writer)).includes("write_an_automation") && !(await prompts(pass.reader)).includes("write_an_automation"), "the guided prompt goes with the tools");
 
+    // --- Applications and portals: only with their modules and the right to them ---
+    {
+      const [group, university, bba, mca, portalId, foreignPortal, feeId] = Array.from({ length: 7 }, () => randomUUID());
+      await q(`insert into "ProductCatalog" (id, "tenantId", name) values ($1, $2, 'Catalogue')`, [group, tenantId]);
+      await q(`insert into "University" (id, "tenantId", "catalogId", name) values ($1, $2, $3, 'City University')`, [university, tenantId, group]);
+      for (const [programId, name] of [[bba, "BBA"], [mca, "MCA"]]) {
+        await q(`insert into "Program" (id, "tenantId", "universityId", name, "durationMonths") values ($1, $2, $3, $4, 36)`, [programId, tenantId, university, name]);
+        for (const [index, stage] of ["New", "Papers checked"].entries()) await q(`insert into "ApplicationStage" (id, "tenantId", "programId", name, "order") values ($1, $2, $3, $4, $5)`, [randomUUID(), tenantId, programId, stage, index + 1]);
+      }
+      const applicationObject = make.of(tenantId).objects.application ?? (await q(`insert into "ObjectDefinition" (id, "tenantId", name, label, "updatedAt") values ($1, $2, 'application', 'Application', now()) on conflict ("tenantId", name) do update set label = excluded.label returning id`, [randomUUID(), tenantId])).rows[0].id;
+      for (const [key, label, program] of [["abc_id", "ABC id", null], ["mca_only", "Work experience", mca], ["hidden_one", "Zorb hidden", null], ["fixed_one", "Fixed", null]]) await q(`insert into "FieldDefinition" (id, "tenantId", "objectId", key, label, type, "entityTypeId", "isCustom", "isActive", "updatedAt") values ($1, $2, $3, $4, $5, 'TEXT', $6, true, true, now())`, [randomUUID(), tenantId, applicationObject, key, label, program]);
+      for (const [at, where] of [[portalId, tenantId], [foreignPortal, other]]) await q(`insert into "Portal" (id, "tenantId", name, draft, settings) values ($1, $2, 'Admissions', $3, '{}')`, [at, where, JSON.stringify({ forms: [{ id: "form1", name: "Application form" }] })]);
+      await q(`insert into "PortalFee" (id, "tenantId", "portalId", name, "amountMinor") values ($1, $2, $3, 'Application fee', 150000)`, [feeId, tenantId, portalId]);
+      const desk = await make.person(tenantId, "desk", { recordAccess: "ALL", modules: { ...full, applications: "full", portals: "read" }, fieldPermissions: { applications: { hidden_one: "hidden", fixed_one: "readonly" } } });
+      await make.open(admin, [desk], "CHANGE", { changesEnabled: true });
+      pass.desk = (await connect(desk)).pass;
+      const names = async () => ((await ask(pass.desk, "describe_automation_options")).triggers as any[]).map((entry) => entry.type);
+      for (const key of ["PRODUCT_CATALOG", "PORTALS"]) await setModule(tenantId, key, "DISABLED");
+      check(!(await names()).some((type) => /^(APPLICATION|PORTAL)_/.test(type)), "none of them while the modules are off");
+      for (const key of ["PRODUCT_CATALOG", "PORTALS"]) await setModule(tenantId, key, "ENABLED");
+      same((await names()).filter((type) => type.startsWith("PORTAL_")).length, 14, "all the triggers of a portal");
+      await refuses(pass.writer, "describe_automation_options", { trigger: "PORTAL_FEE_DUE" }, /can't choose that trigger/, "not for a role without portals");
+      await refuses(pass.writer, "describe_automation_options", { trigger: "APPLICATION_UPDATED" }, /can't choose that trigger/, "nor applications for a role without them");
+      const changed = await ask(pass.desk, "describe_automation_options", { trigger: "APPLICATION_UPDATED" });
+      same(changed.triggerSettings.changedFields.map((entry: any) => entry.id), ["stageId", "ownerId", "eligibility", "customFields.abc_id", "customFields.fixed_one", "customFields.mca_only"], "the fields that can be waited for, without the hidden one");
+      const canSet = changed.fields.filter((entry: any) => entry.canSet && entry.field.startsWith("application.")).map((entry: any) => entry.field);
+      same([canSet, changed.applicationStages, JSON.stringify(changed).includes("Zorb")], [["application.customFields.abc_id", "application.customFields.mca_only"], ["New", "Papers checked"], false], "what may be set, and the stages by name");
+      const appSteps = [
+        { step: "if", conditions: [{ field: "application.stageName", operator: "equals", value: "New" }], yes: [
+          { step: "set_fields", values: [{ field: "application.customFields.abc_id", value: "77" }] }, { step: "clear_field", field: "application.customFields.mca_only" }, { step: "change_application_stage", stage: "Papers checked" }, { step: "create_task", title: "Look at it" },
+        ], no: [] },
+      ];
+      const onChange = { name: "When the id is there", trigger: { type: "APPLICATION_UPDATED", changedFields: ["customFields.abc_id"] }, steps: appSteps };
+      const madeOne = (await ask(pass.desk, "save_automation_draft", onChange)).automation;
+      same([(await stored(madeOne.id)).draft.trigger, madeOne.startsWith.means, madeOne.canChange], [onChange.trigger, "Application changed: only when one of these changes: ABC id", true], "saved with its field, and said in words");
+      const changedAgain = (await ask(pass.desk, "save_automation_draft", { automationId: madeOne.id, version: madeOne.version, steps: madeOne.steps })).automation;
+      same([changedAgain.steps, (await stored(madeOne.id)).draft.trigger], [madeOne.steps, onChange.trigger], "what was read can be sent back, and the trigger keeps its settings");
+      for (const field of ["hidden_one", "fixed_one", "nothing"]) await refuses(pass.desk, "save_automation_draft", { ...onChange, steps: [{ step: "set_fields", values: [{ field: `application.customFields.${field}`, value: "x" }] }] }, /Nothing was saved/, `can't set ${field}`);
+      await refuses(pass.desk, "save_automation_draft", { ...onChange, trigger: { type: "APPLICATION_UPDATED", changedFields: ["customFields.hidden_one"] } }, /isn't among the trigger's settings/, "nor wait for a hidden one");
+      const feeOptions = await ask(pass.desk, "describe_automation_options", { trigger: "PORTAL_FEE_DUE" });
+      same([feeOptions.triggerSettings.portals, feeOptions.triggerSettings.fees.map((entry: any) => entry.id), feeOptions.triggerSettings.programs.map((entry: any) => entry.name)], [[{ id: portalId, name: "Admissions", forms: [{ id: "form1", name: "Application form" }] }], [feeId], ["BBA", "MCA"]], "this workspace's portals, forms, fees and programs");
+      check(["portal.feeName", "portal.amountDue", "application.stageName"].every((name) => feeOptions.fields.some((entry: any) => entry.field === name)), "with the fee's own details");
+      const onFee = { name: "Remind of the fee", trigger: { type: "PORTAL_FEE_DUE", portalId, feeId, programId: bba }, steps: [{ step: "wait", amount: 2, unit: "days" }, { step: "if", conditions: [{ field: "portal.amountDue", operator: "greater_than", value: 0 }], yes: [{ step: "create_task", title: "Call about the fee" }], no: [] }] };
+      const madeFee = (await ask(pass.desk, "save_automation_draft", onFee)).automation;
+      same([(await stored(madeFee.id)).draft.trigger, madeFee.startsWith.means], [onFee.trigger, "Portal fee to pay: portal Admissions, fee Application fee, program BBA"], "saved for that portal, fee and program");
+      const abandoned = (await ask(pass.desk, "save_automation_draft", { ...onFee, name: "Left", trigger: { type: "PORTAL_FORM_ABANDONED", formId: "form1" }, steps: [{ step: "create_task", title: "Call them" }] })).automation;
+      same((await stored(abandoned.id)).draft.trigger, { type: "PORTAL_FORM_ABANDONED", formId: "form1", after: 3, afterUnit: "days" }, "three days when nothing was said");
+      for (const [trigger, why] of [[{ type: "PORTAL_FEE_DUE", portalId: foreignPortal }, /portalId isn't one/], [{ type: "PORTAL_FEE_DUE", sentIn: "FIRST" }, /has no setting sentIn/], [{ type: "LEAD_CREATED", portalId }, /has no setting portalId/], [{ type: "PORTAL_FORM_STARTED", formId: "gone" }, /formId isn't a form/]] as const) await refuses(pass.desk, "save_automation_draft", { ...onFee, trigger }, why, `refused: ${JSON.stringify(trigger)}`);
+      const byReader = await ask(pass.writer, "get_automation", { automationId: madeFee.id });
+      check(!byReader.canChange && !/Admissions|Application fee|BBA|amountDue/.test(JSON.stringify(byReader.startsWith) + JSON.stringify(byReader.steps)), `a role without portals sees that there is a trigger, not what it is kept to: ${JSON.stringify(byReader.startsWith)}`);
+    }
+
     // --- The limit on waiting drafts, and the module switched off ---
     await q(`insert into "AutomationV2" (id, "tenantId", name, trigger, workflow, "isActive", "updatedAt", "createdBy", "publishedVersion") select gen_random_uuid()::text, $1, 'Waiting ' || n, '{"type":"MANUAL"}', '{}', false, now(), $2, 0 from generate_series(1, $3::int) n`, [tenantId, writer.id, MOST_DRAFTS]);
     await refuses(pass.writer, "save_automation_draft", { ...base, name: "One more" }, /drafts of automations and journeys/, "nobody piles up drafts");
@@ -349,7 +401,7 @@ async function main() {
     console.log(`MCP automations smoke OK (${checks} checks)`);
   } finally {
     const all = [make.tenants];
-    const tables = ["WhatsAppMessage", "WhatsAppConversation", "WhatsAppTemplate", "WhatsAppNumber", "WhatsAppConnection", "CommunicationOutbox", "MarketingJourneyEnrollment", "MarketingJourneyVersion", "MarketingJourney", "AutomationQueue", "AutomationExecution", "AutomationVersion", "AutomationV2", "CustomFieldValue", "FieldDefinition", "CustomReportVersion", "CustomReport", "LeadStatusDefinition", "UserSession"];
+    const tables = ["PortalFee", "PortalVersion", "Portal", "ApplicationStage", "Program", "University", "ProductCatalog", "WhatsAppMessage", "WhatsAppConversation", "WhatsAppTemplate", "WhatsAppNumber", "WhatsAppConnection", "CommunicationOutbox", "MarketingJourneyEnrollment", "MarketingJourneyVersion", "MarketingJourney", "AutomationQueue", "AutomationExecution", "AutomationVersion", "AutomationV2", "CustomFieldValue", "FieldDefinition", "CustomReportVersion", "CustomReport", "LeadStatusDefinition", "UserSession"];
     for (let round = 0; round < 3; round++) for (const table of tables) await q(`delete from "${table}" where "tenantId" = any($1)`, all).catch((error) => { if (round === 2) console.error(table, error.message); });
     // A used template can't be deleted, by a rule of the database; here it goes with its temporary workspace.
     const client = new Client({ connectionString: createRequire(import.meta.url)("./db-utils.js").directDatabaseUrl() });

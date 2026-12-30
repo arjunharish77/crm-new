@@ -28,4 +28,7 @@ describe("what happened to a case comment", () => {
   it("an AI app's reply is kept right after its email went out", () => {
     expect(told([comment("later", 30), comment("reply", 2), comment("before", 0)], { leadEmails: [{ by: "agent", status: "QUEUED", createdAt: at(1) }] })).toEqual({ later: "NOT_SENT", reply: "EMAILED", before: "NOT_SENT" });
   });
+  it("on a case from a portal, what isn't an internal note is read there; the person's own words and older comments aren't answers", () => {
+    expect(told([comment("before", 0), comment("in", 20, { authorId: null }), comment("answer", 30), comment("note", 31, { isInternal: true }), comment("rule", 32, { authorId: null })], { received: ["in"], askedOnPortalAt: at(10) })).toEqual({ before: "NOT_SENT", in: "RECEIVED", answer: "ON_PORTAL", rule: "NOT_SENT" });
+  });
 });

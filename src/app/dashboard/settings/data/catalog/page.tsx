@@ -10,10 +10,12 @@ import { PageHeader } from "@/components/layout/page-header";
 // `Specialization` are deliberately NOT managed here -- neither is named in this checklist
 // item's own wording (see `catalog-postgres.ts`'s own comment on why `ProductCatalog` is
 // auto-managed per tenant instead of a user-facing concept).
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { PageTabs } from "@/components/common/page-tabs";
 import { CatalogEntityManager } from "@/components/catalog/catalog-entity-manager";
+import { FieldsEditor } from "@/components/admin/fields-editor";
+import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDate } from "@/lib/date-format";
 
 const PROGRAM_LEVEL_OPTIONS = [
@@ -42,7 +44,23 @@ const PROGRAM_TABS = [
     { value: "eligibility", label: "Eligibility" },
     { value: "stages", label: "Stages" },
     { value: "checklists", label: "Document checklist" },
+    { value: "fields", label: "Fields" },
 ] as const;
+
+/** The fields that applications to this program have: those of every program and its own. */
+function useApplicationFields(programId: string | null, version: string) {
+    const [fields, setFields] = useState<Array<{ id: string; label: string }>>([]);
+    useEffect(() => {
+        if (!programId) return;
+        let active = true;
+        // Without them a stage only can't be asked to need one.
+        apiFetch<any[]>("/custom-fields?objectType=APPLICATION")
+            .then((rows) => { if (active) setFields((Array.isArray(rows) ? rows : []).filter((field) => field.isActive !== false && (!field.entityTypeId || field.entityTypeId === programId))); })
+            .catch(() => { if (active) setFields([]); });
+        return () => { active = false; };
+    }, [programId, version]);
+    return fields;
+}
 
 const joined = (...parts: Array<string | number | null | undefined | false>) => parts.filter(Boolean).join(" · ") || null;
 const day = (value: unknown) => (value ? formatWorkspaceDate(String(value)) : null);
@@ -57,11 +75,16 @@ export default function CatalogSettingsPage() {
     const [universityTab, setUniversityTab] = useState<(typeof UNIVERSITY_TABS)[number]["value"]>("programs");
     const [programTab, setProgramTab] = useState<(typeof PROGRAM_TABS)[number]["value"]>("courses");
 
+    const applicationFields = useApplicationFields(selectedProgram?.id ?? null, programTab);
+    const fieldScope = useMemo(() => (selectedProgram ? { entityType: "PROGRAM" as const, typeId: selectedProgram.id as string, typeName: String(selectedProgram.name) } : undefined), [selectedProgram]);
+
     const path: Array<{ label: string; onOpen: () => void }> = [
         { label: "Universities", onOpen: () => { setSelectedUniversity(null); setSelectedProgram(null); } },
         ...(selectedUniversity ? [{ label: String(selectedUniversity.name), onOpen: () => setSelectedProgram(null) }] : []),
         ...(selectedProgram ? [{ label: String(selectedProgram.name), onOpen: () => {} }] : []),
     ];
+
+    const neededFields = (stage: { requiredFieldIds?: string[] }) => applicationFields.filter((field) => stage.requiredFieldIds?.includes(field.id)).map((field) => field.label).join(", ");
 
     return (
         <div className="min-w-0 max-w-5xl">
@@ -233,7 +256,7 @@ export default function CatalogSettingsPage() {
                                 parentId={selectedProgram.id}
                                 title="Application stages"
                                 emptyDescription="Add a stage that applications to this program go through."
-                                summary={(item) => joined(item.slaDays ? `${item.slaDays} days` : null, item.isWon ? "Won" : item.isClosed ? "Closed" : null, item.requiresVerifiedDocuments && "needs verified documents", item.requiresEligibility && "needs eligibility")}
+                                summary={(item) => joined(item.slaDays ? `${item.slaDays} days` : null, item.isWon ? "Won" : item.isClosed ? "Closed" : null, item.requiresVerifiedDocuments && "needs verified documents", item.requiresEligibility && "needs eligibility", neededFields(item) && `needs ${neededFields(item)}`)}
                                 fields={[
                                     { key: "name", label: "Name", type: "text" },
                                     { key: "slaDays", label: "SLA (days)", type: "number" },
@@ -242,8 +265,14 @@ export default function CatalogSettingsPage() {
                                     { key: "isWon", label: "Won stage (does not create enrollment)", type: "boolean" },
                                     { key: "requiresVerifiedDocuments", label: "Require verified documents before entry", type: "boolean" },
                                     { key: "requiresEligibility", label: "Require eligibility checks to be met before entry", type: "boolean" },
+                                    {
+                                        key: "requiredFieldIds", label: "Fields that must be filled in before entry", type: "choices", options: applicationFields.map((field) => ({ value: field.id, label: field.label })),
+                                        help: applicationFields.length ? "An application can't be moved into this stage while one of these is empty." : "Applications have no fields of your own yet. Add them in the Fields tab.",
+                                    },
                                 ]}
                             />
+                        ) : programTab === "fields" ? (
+                            <FieldsEditor key={selectedProgram.id} objectType="APPLICATION" scope={fieldScope} />
                         ) : (
                             <CatalogEntityManager
                                 key="application-checklists"

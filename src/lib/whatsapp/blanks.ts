@@ -50,7 +50,8 @@ const clean = cleanTemplateValue;
 /** A source that reads a field, as opposed to fixed words or nothing. */
 export const isMergeSource = (source: string) => !FIXED_SOURCES.has(source);
 
-export type MergeGroup = "Lead" | "Opportunity" | "Lead's owner" | "Sender" | "Workspace";
+/** "Portal": only in an automation that a portal starts (automation-step.ts). */
+export type MergeGroup = "Lead" | "Opportunity" | "Lead's owner" | "Sender" | "Workspace" | "Portal";
 export type MergeField = { source: string; label: string; group: MergeGroup };
 /** The built-in fields a blank can read. Custom lead and opportunity fields are added by their key. */
 export const STANDARD_MERGE_FIELDS: readonly MergeField[] = [

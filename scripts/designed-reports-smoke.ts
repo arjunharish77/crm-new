@@ -32,7 +32,7 @@ async function main() {
   try {
     const tenantId = await make.workspace("Designed reports smoke");
     const other = await make.workspace("Designed reports smoke, another");
-    for (const key of ["REPORTS", "OPPORTUNITIES", "CASES", "SERVICE_DESK"]) await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status) select $1, $2, key, 'ENABLED' from "PlatformModule" where key = $3 on conflict ("tenantId", "moduleKey") do update set status = excluded.status`, [randomUUID(), tenantId, key]);
+    for (const key of ["REPORTS", "OPPORTUNITIES", "CASES", "SERVICE_DESK", "PRODUCT_CATALOG"]) await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status) select $1, $2, key, 'ENABLED' from "PlatformModule" where key = $3 on conflict ("tenantId", "moduleKey") do update set status = excluded.status`, [randomUUID(), tenantId, key]);
     const full = { leads: "full", opportunities: "full", activities: "full", tasks: "full", reports: "full", exports: "full", cases: "full" };
     const admin = await make.admin(tenantId);
     const rep = await make.person(tenantId, "rep", { recordAccess: "OWN", modules: full });
@@ -132,7 +132,7 @@ async function main() {
       }
     }
     const totals = new Map<string, number>();
-    for (const [records, table] of [["lead", "Lead"], ["opportunity", "Opportunity"], ["activity", "Activity"], ["task", "Task"], ["case", "Case"]] as const) totals.set(records, Number((await q(`select count(*) as n from "${table}" where "tenantId" = $1`, [tenantId])).rows[0].n));
+    for (const [records, table] of [["lead", "Lead"], ["opportunity", "Opportunity"], ["activity", "Activity"], ["task", "Task"], ["case", "Case"], ["application", "Application"]] as const) totals.set(records, Number((await q(`select count(*) as n from "${table}" where "tenantId" = $1`, [tenantId])).rows[0].n));
     const attempt = async ({ label, input }: (typeof tries)[number]) => {
       try {
         const result = await run(asAdmin, input, label.endsWith("dates") ? { ...NO_REPORT_FILTERS, from: "2020-01-01", to: "2030-01-01" } : NO_REPORT_FILTERS);

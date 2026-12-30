@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "crypto";
 import { z } from "zod";
 import { TRIGGER_TYPES } from "@/components/automations/trigger-types";
 import { WAIT_TIMEOUT_MAX_MINUTES } from "@/lib/automation-engagement";
-import { stepVariables, WHATSAPP_STEP, type StepVariable } from "@/lib/whatsapp/automation-step";
+import { PORTAL_BLANK_SOURCES, stepVariables, WHATSAPP_STEP, type StepVariable } from "@/lib/whatsapp/automation-step";
 import { ToolError } from "@/mcp/types";
 
 // Automations as an AI app writes and reads them: a plain list of steps, with the paths of a branch inside it.
@@ -30,6 +30,8 @@ export type Catalogue = {
   ownerOf: ReadonlySet<"lead" | "opportunity">;
   people: ReadonlyMap<string, string>;
   stages: ReadonlyMap<string, string>;
+  /** Stages of applications go by name: one automation covers every program that has a stage of that name. */
+  applicationStages: ReadonlySet<string>;
   activityTypes: ReadonlyMap<string, string>;
   emailTemplates: ReadonlyMap<string, EmailTemplate>;
   whatsAppTemplates: ReadonlyMap<string, WhatsAppTemplate>;
@@ -60,7 +62,9 @@ const SHAPES = {
   set_fields: z.strictObject({ step: z.literal("set_fields"), name, values: z.array(z.strictObject({ field: z.string().min(1).max(120), value: scalar })).min(1).max(LIMITS.values) }),
   add_tag: z.strictObject({ step: z.literal("add_tag"), name, tag: line(60) }),
   remove_tag: z.strictObject({ step: z.literal("remove_tag"), name, tag: line(60) }),
+  clear_field: z.strictObject({ step: z.literal("clear_field"), name, field: z.string().min(1).max(120) }),
   change_stage: z.strictObject({ step: z.literal("change_stage"), name, stageId: id }),
+  change_application_stage: z.strictObject({ step: z.literal("change_application_stage"), name, stage: line(200) }),
   assign_owner: z.strictObject({ step: z.literal("assign_owner"), name, userId: id, record: z.enum(["lead", "opportunity"]).default("lead") }),
   auto_assign: z.strictObject({ step: z.literal("auto_assign"), name, record: z.enum(["lead", "opportunity"]).default("lead") }),
   create_task: z.strictObject({ step: z.literal("create_task"), name, title: line(200), description: plain(2_000).optional(), userId: id.optional(), priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).default("MEDIUM") }),
@@ -69,7 +73,7 @@ const SHAPES = {
   send_email: z.strictObject({ step: z.literal("send_email"), name, templateId: id }),
   send_whatsapp: z.strictObject({
     step: z.literal("send_whatsapp"), name, templateId: id,
-    blanks: z.array(z.strictObject({ blank: z.string().min(1).max(100), text: line(500).optional(), from: z.enum(["lead.name", "lead.firstName", "owner.name", "owner.firstName", "workspace.name"]).optional(), ifEmpty: line(200).optional() })).max(40).default([]),
+    blanks: z.array(z.strictObject({ blank: z.string().min(1).max(100), text: line(500).optional(), from: z.enum(["lead.name", "lead.firstName", "owner.name", "owner.firstName", "workspace.name", ...PORTAL_BLANK_SOURCES]).optional(), ifEmpty: line(200).optional() })).max(40).default([]),
   }),
   stop: z.strictObject({ step: z.literal("stop"), name, reason: line(200).optional() }),
 } as const;
@@ -88,17 +92,19 @@ export const STEP_HELP: Record<StepName, string> = {
   wait: '{"step":"wait","amount":2,"unit":"days"}; optional "onlyBetween":{"from":"09:00","until":"18:00"} (the workspace\'s time)',
   if: '{"step":"if","match":"all","conditions":[{"field":"lead.status","operator":"equals","value":"NEW"}],"yes":[steps],"no":[steps]}. The two paths never come together again, so it is the last step of its list: put what follows inside "yes" and "no"',
   wait_for_email: '{"step":"wait_for_email","until":"clicked","amount":3,"unit":"days","engaged":[steps],"notEngaged":[steps]}, somewhere after send_email. until: opened, clicked or opened_or_clicked. It is the last step of its list',
-  set_fields: '{"step":"set_fields","values":[{"field":"lead.status","value":"CONTACTED"}]}: only fields with canSet, and all of one record',
+  set_fields: '{"step":"set_fields","values":[{"field":"lead.status","value":"CONTACTED"}]}: only fields with canSet, and all of one record. A field of an application is set only when its program has that field',
   add_tag: '{"step":"add_tag","tag":"Hot"}: on the lead',
   remove_tag: '{"step":"remove_tag","tag":"Hot"}: from the lead',
+  clear_field: '{"step":"clear_field","field":"lead.source"}: empties a field of the lead or of the application, only one with canSet',
   change_stage: '{"step":"change_stage","stageId":"…"}: of the opportunity',
+  change_application_stage: '{"step":"change_application_stage","stage":"Documents received"}: moves the application to the stage with this name, from applicationStages',
   assign_owner: '{"step":"assign_owner","userId":"…","record":"lead"}: gives it to one fixed person',
   auto_assign: '{"step":"auto_assign","record":"lead"}: the workspace\'s own assignment rules choose the person',
   create_task: '{"step":"create_task","title":"Call them","description":"…","priority":"HIGH","userId":"…"}. A task can\'t get a due date here: say so if one was asked for',
   log_activity: '{"step":"log_activity","activityTypeId":"…","notes":"…"}',
   notify_person: '{"step":"notify_person","userId":"…","title":"…","message":"…"}: a notification inside the CRM to one colleague',
   send_email: '{"step":"send_email","templateId":"…"}: an approved email template, to the lead',
-  send_whatsapp: '{"step":"send_whatsapp","templateId":"…","blanks":[{"blank":"body.1","from":"lead.name","ifEmpty":"there"},{"blank":"body.2","text":"Monday"}]}: an approved WhatsApp template, to the lead. A blank that has a default may be left out',
+  send_whatsapp: '{"step":"send_whatsapp","templateId":"…","blanks":[{"blank":"body.1","from":"lead.name","ifEmpty":"there"},{"blank":"body.2","text":"Monday"}]}: an approved WhatsApp template, to the lead. A blank that has a default may be left out. When a portal starts the automation, "from" can also be one of its fields (portal.feeName, portal.amountDue, portal.dueDate, portal.link; portal.linkEnd for a button\'s link)',
   stop: '{"step":"stop","reason":"…"}: ends the run on this path',
 };
 
@@ -165,7 +171,7 @@ export type Workflow = { config: Record<string, unknown>; nodes: Node[]; edges: 
 export const STEP_LABELS: Record<string, string> = {
   trigger: "Trigger", condition: "If/else", multi_if_else: "Multi if/else", compare: "Compare", wait: "Wait", wait_until_activity: "Wait until activity", split_test: "Split test", wait_for_engagement: "Wait for email engagement",
   update_lead: "Update lead", update_opportunity: "Update opportunity", update_activity: "Update activity", add_activity: "Add activity", add_opportunity: "Add opportunity", distribute_lead: "Distribute lead", distribute_opportunity: "Distribute opportunity",
-  assign_owner: "Assign owner", change_stage: "Change stage", change_application_stage: "Change application stage", share_opportunity: "Share opportunity", stop_share_opportunity: "Stop sharing opportunity",
+  assign_owner: "Assign owner", change_stage: "Change stage", change_application_stage: "Change application stage", update_application: "Update application", share_opportunity: "Share opportunity", stop_share_opportunity: "Stop sharing opportunity",
   calculate_commission: "Calculate partner commission", award_points: "Award gamification points", evaluate_badges: "Evaluate badges", tag_lead: "Tag lead", remove_tag: "Remove tag", add_to_list: "Add to list", remove_from_list: "Remove from list", star_lead: "Star lead",
   create_task: "Create task", apply_task_playbook: "Apply task playbook", update_task: "Update task", assign_task: "Assign task", reschedule_task: "Reschedule task", complete_task: "Complete task", clear_field: "Clear field",
   notify_user: "Notify user", stop: "Stop automation", send_email: "Send Email / Notify", send_whatsapp_template: "Send WhatsApp template", call_with_voice_bot: "Call with voice bot", webhook: "Webhook", run_automation: "Run another automation", call_app_action: "Call app action",
@@ -175,7 +181,7 @@ export const STEP_LABELS: Record<string, string> = {
 /** Said for a step an AI app can't write. By its type only: its name, address and settings may hold anything. */
 const labelOfType = (type: unknown) => (typeof type === "string" && Object.hasOwn(STEP_LABELS, type) ? STEP_LABELS[type] : "A step of another kind");
 
-const RECORDS = { lead: "update_lead", opportunity: "update_opportunity", activity: "update_activity" } as const;
+const RECORDS = { lead: "update_lead", opportunity: "update_opportunity", activity: "update_activity", application: "update_application" } as const;
 const recordOf = (field: string) => field.slice(0, field.indexOf("."));
 const YES_NO = ["true", "false"];
 const OPERATORS_OF: Record<FieldKind, readonly string[]> = {
@@ -246,6 +252,14 @@ function settingsOf(step: Step, catalogue: Catalogue, say: (problem: string) => 
     }
     case "add_tag": return { type: "tag_lead", value: step.tag };
     case "remove_tag": return { type: "remove_tag", value: step.tag };
+    case "clear_field": {
+      const known = field(step.field);
+      if (known && (!known.canSet || !["lead", "application"].includes(recordOf(known.field)) || known.field === "lead.status")) say(`${known.field} can't be emptied here`);
+      return { type: "clear_field", field: step.field.replace(/^lead\./, "") };
+    }
+    case "change_application_stage":
+      if (!catalogue.applicationStages.has(step.stage)) say("needs the name of a stage from applicationStages in describe_automation_options");
+      return { type: "change_application_stage", stageName: step.stage };
     case "change_stage": {
       const stage = catalogue.stages.get(step.stageId);
       if (!stage) say("needs a stage's id, from describe_automation_options");
@@ -281,6 +295,8 @@ function settingsOf(step: Step, catalogue: Catalogue, say: (problem: string) => 
         if (given.has(blank)) say(`fills the blank ${blank} twice`);
         given.add(blank);
         if (!!text === !!from || (ifEmpty && !from)) { say(`the blank ${blank} takes either text, or from with an optional ifEmpty`); continue; }
+        // The end of a link comes with the link.
+        if (from?.startsWith("portal.") && !catalogue.fields.has(from === "portal.linkEnd" ? "portal.link" : from)) say(`the blank ${blank} can't take ${from}: what starts this automation doesn't have it`);
         if (text && known.maxLength && text.length > known.maxLength) say(`the blank ${blank} takes ${known.maxLength} characters at most`);
         variables[blank] = from ? { source: from, ...(ifEmpty ? { fallback: ifEmpty } : {}) } : { source: "text", value: text! };
       }
@@ -300,10 +316,12 @@ const pathKey = (label: unknown) => String(label ?? "").trim().toLowerCase();
 
 const isNothing = (value: unknown) => value === undefined || value === null || value === "" || value === false || (Array.isArray(value) && !value.length) || (typeof value === "object" && value !== null && !Array.isArray(value) && !Object.keys(value).length);
 const COSMETIC = new Set(["nodeId", "stageName", "ownerName", "templateName"]);
+/** An application's stage goes by its name: there it is the setting itself. */
+const isCosmetic = (key: string, record: object) => COSMETIC.has(key) && !(key === "stageName" && (record as Data).type === "change_application_stage");
 /** The same text for the same settings, whatever the order of the keys, and without empty ones. */
 function sameText(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(sameText).join(",")}]`;
-  if (value && typeof value === "object") return `{${Object.entries(value).filter(([key, inner]) => !isNothing(inner) && !COSMETIC.has(key)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, inner]) => `${key}:${sameText(inner)}`).join(",")}}`;
+  if (value && typeof value === "object") return `{${Object.entries(value).filter(([key, inner]) => !isNothing(inner) && !isCosmetic(key, value)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, inner]) => `${key}:${sameText(inner)}`).join(",")}}`;
   return JSON.stringify(String(value ?? ""));
 }
 
@@ -496,7 +514,7 @@ function shownSettings(data: Data, catalogue: Catalogue): (Omit<ShownStep, "step
       const events = Array.isArray(data.events) ? data.events.map(String) : [];
       return { step: "wait_for_email", until: events.includes("OPENED") ? (events.includes("CLICKED") ? "opened_or_clicked" : "opened") : "clicked", amount: isWhole(data.timeoutDuration) ? Number(data.timeoutDuration) : 3, unit: data.timeoutUnit ?? "days" };
     }
-    case "update_lead": case "update_opportunity": case "update_activity": {
+    case "update_lead": case "update_opportunity": case "update_activity": case "update_application": {
       const record = type.slice("update_".length);
       const updates = Array.isArray(data.updates) && data.updates.length ? data.updates as Data[] : data.field ? [data] : [];
       return { step: "set_fields", values: updates.map((entry) => {
@@ -509,6 +527,11 @@ function shownSettings(data: Data, catalogue: Catalogue): (Omit<ShownStep, "step
       return catalogue.shows.tags ? { step, tag: String(data.value ?? "") } : { step, means: CLOSED };
     }
     case "change_stage": { const stage = catalogue.stages.get(String(data.stageId)); return stage ? { step: "change_stage", stageId: data.stageId, means: stage } : { step: "change_stage", means: NO_STAGE }; }
+    case "change_application_stage": { const stage = String(data.stageName ?? ""); return catalogue.applicationStages.has(stage) ? { step: "change_application_stage", stage } : { step: "change_application_stage", means: NO_STAGE }; }
+    case "clear_field": {
+      const key = String(data.field ?? ""), known = catalogue.fields.get(/^(application|opportunity|activity)\./.test(key) ? key : `lead.${key.replace(/^lead\./, "")}`);
+      return known ? { step: "clear_field", field: known.field, means: known.label } : { step: "clear_field", field: UNAVAILABLE };
+    }
     case "assign_owner": {
       const record = data.target === "opportunity" || data.target === "lead" ? data.target : catalogue.currentRecord;
       if (!(record ? [record] : ["lead", "opportunity"] as const).every((one) => catalogue.shows.ownerOf.has(one))) return { step: "assign_owner", means: CLOSED };

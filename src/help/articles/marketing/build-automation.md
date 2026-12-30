@@ -4,15 +4,15 @@ summary: Choose what starts it, add steps, test it, and publish it.
 for: Managers and admins; publishing is for admins
 order: 50
 screens: /dashboard/automations-v2/[id]
-keywords: ai draft, write an automation, application trigger, document rejected, application stage, up-to-date details, workflow builder, trigger, if else, wait, send email, create task, webhook, test, publish, enroll, exit conditions, split test
-related: marketing/automations, marketing/automation-history, messages/whatsapp-templates
+keywords: ai draft, write an automation, up-to-date details, workflow builder, trigger, if else, wait, send email, create task, webhook, test, publish, enroll, exit conditions, split test
+related: marketing/automations, marketing/portal-automations, marketing/automation-history, messages/whatsapp-templates
 module: Automations
 ---
 Example: when a new lead comes in, make a task to call them, wait a day, and then send an email.
 
 1. Open **Automations** and press **New automation**.
 2. Type a name at the top. The automation saves itself as a draft from then on.
-3. Under **Designer**, choose the **Trigger**.
+3. Under **Designer**, choose the **Trigger**. The list has a heading for each subject, such as **Leads** or **Portal**. See also [Automations for applications and portals](marketing/portal-automations).
    ![The builder](marketing-automation-builder)
 4. Press the **+** below the trigger.
 5. Choose a step. You can search for it.
@@ -49,16 +49,6 @@ A date and time that you type in a step, such as **Due at**, **Reminder at** or 
 
 In a message, open **Details you can fill in** to see what you can write between double curly brackets, such as the name of the lead.
 
-## Start it from an application
-
-If you use applications, you can also choose these triggers: **New application**, **Application stage changed**, **Application document uploaded** and **Application document reviewed**.
-
-- An email with an empty **To** goes to the lead of the application.
-- Conditions can look at the application, such as its stage, its program, the document, or how many required documents still need to be verified.
-- The step **Change application stage** moves the application to the stage with that name in its own program. So one automation can work for all programs. The rules of the stage still count: if a document is missing, the application stays where it is, and [the history](marketing/automation-history) says why.
-
-Example: when a document is reviewed, and no required documents are left to verify, move the application to **Submitted**.
-
 ## Use up-to-date details
 
 New automations always read the lead and the opportunity as they are at that moment, with your own fields. An email with an empty **To** goes to the lead.
@@ -73,7 +63,7 @@ Under **Safety guards**, **Max runs per record** says how often it may run for o
 
 ### Does it also run for students who are already in the CRM?
 
-Not by itself. Press **Enroll** and choose the students. An automation that starts from an application has no **Enroll**.
+Not by itself. Press **Enroll** and choose the students. An automation that starts from an application or a portal has no **Enroll**.
 
 ### I changed it. Do people get the new version?
 

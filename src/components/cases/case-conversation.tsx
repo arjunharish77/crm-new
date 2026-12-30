@@ -96,7 +96,7 @@ function Comment({ comment, mine, name }: { comment: CaseComment; mine: boolean;
 }
 
 export function CaseComposer({ record, body, onBody, internal, onInternal, saving, onSave, onEmailed, macros, applying, onMacro, uploading, onFile }: {
-    record: { id: string; caseNumber: number; subject: string; openLeadId?: string | null; requesterEmail?: string | null; requesterName?: string | null; firstRespondedAt?: string | null };
+    record: { id: string; caseNumber: number; subject: string; openLeadId?: string | null; requesterEmail?: string | null; requesterName?: string | null; firstRespondedAt?: string | null; portalName?: string | null };
     body: string;
     onBody: (body: string) => void;
     internal: boolean;
@@ -111,15 +111,15 @@ export function CaseComposer({ record, body, onBody, internal, onInternal, savin
     onFile: () => void;
 }) {
     const [macroId, setMacroId] = useState("");
-    const canEmail = !internal && !!record.openLeadId;
+    const onPortal = !internal && !!record.portalName, canEmail = !internal && !onPortal && !!record.openLeadId;
     return (
         <div className={cn("space-y-1.5 border-t p-2", internal && "bg-status-warning/25")}>
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                 <Segmented<"NOTE" | "ANSWER"> label="What to write" className="h-7 max-md:h-9" value={internal ? "NOTE" : "ANSWER"} onChange={(kind) => onInternal(kind === "NOTE")} options={[{ value: "NOTE", label: "Internal note", icon: <Lock aria-hidden /> }, { value: "ANSWER", label: "Answer" }]} />
                 <p id="case-comment-help" role="status" className={cn("min-w-0 flex-1 basis-60 text-xs", internal ? "text-status-warning-foreground" : "text-muted-foreground")}>
                     {internal ? "Only your colleagues see this." : <>
-                        {record.openLeadId ? "“Email this answer” sends it to the lead and keeps it here. “Save without sending” only saves it." : "This is saved on the case, not sent to the requester."}
-                        {record.firstRespondedAt ? "" : " A saved answer counts as the first reply, because you may have answered by phone."}
+                        {record.portalName ? `The person reads this on the portal "${record.portalName}".` : record.openLeadId ? "“Email this answer” sends it to the lead and keeps it here. “Save without sending” only saves it." : "This is saved on the case, not sent to the requester."}
+                        {record.firstRespondedAt || record.portalName ? "" : " A saved answer counts as the first reply, because you may have answered by phone."}
                     </>}
                 </p>
             </div>
@@ -141,8 +141,8 @@ export function CaseComposer({ record, body, onBody, internal, onInternal, savin
                         </div>
                     ) : null}
                     <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
-                                                {/* Next to "Email this answer" it is the second choice, so nobody takes saving for sending. */}
-                        <Button size="sm" variant={canEmail ? "outline" : "default"} onClick={onSave} disabled={saving || !body.trim()}>{saving ? "Saving…" : internal ? "Save note" : "Save without sending"}</Button>
+                        {/* Next to "Email this answer" it is the second choice, so nobody takes saving for sending. */}
+                        <Button size="sm" variant={canEmail ? "outline" : "default"} onClick={onSave} disabled={saving || !body.trim()}>{saving ? "Saving…" : internal ? "Save note" : onPortal ? "Answer on the portal" : "Save without sending"}</Button>
                         {canEmail && record.openLeadId ? <CaseEmailAnswer record={{ ...record, openLeadId: record.openLeadId }} text={body} onSent={onEmailed} /> : null}
                     </div>
                 </div>

@@ -1,18 +1,23 @@
 import { importLines } from "@/lib/import-lines";
 import { randomUUID } from "crypto";
 import { z } from "zod";
-import { APPLICATION_IMPORT_ROWS, APPLICATION_IMPORT_UNDO_DAYS, readImportDay, type ApplicationImportCheck, type ApplicationImportRow, type RecentApplicationImport } from "@/lib/application-import";
+import { APPLICATION_IMPORT_ROWS, APPLICATION_IMPORT_UNDO_DAYS, readImportDay, readImportField, type ApplicationImportCheck, type ApplicationImportField, type ApplicationImportRow, type RecentApplicationImport } from "@/lib/application-import";
 import { canUseApplications, type ApplicationActor } from "@/lib/application-access";
 import { formatApplicationNumber, sequenceOf, type ApplicationNumberRule } from "@/lib/application-numbering";
 import { auditMetadataFor, userIdForWrite, type ChangeSource } from "@/lib/change-source";
 import { execute, query, queryOne, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
-import { phoneInputText, phoneKey } from "@/lib/phone";
+import { phoneInputText, phoneKey, PhoneValidationError } from "@/lib/phone";
 import { ApplicationError, applicationNumberFormats, applicationNumberRule, assertApplicationAccess } from "@/lib/repositories/applications-postgres";
 import { getActingUserById } from "@/lib/server/acting-user";
 import { getTenantTimeZone } from "@/lib/server/date-format";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { isFieldHidden, maskLinkedColumns } from "@/lib/server/record-privacy";
+import { fieldRuleModeFor } from "@/lib/server/field-rules";
+import { describeFieldRuleErrors } from "@/lib/field-rules";
+import { fieldPermissionMap } from "@/lib/field-permission-map";
+import { checkCustomFieldWrite, customFieldCheckContext, listCustomFieldDefinitions, type CustomFieldDefinition } from "@/lib/repositories/custom-field-values-postgres";
+import { applicationFieldLabels, insertImportedValues } from "@/lib/server/application-fields";
 import { startOfWorkspaceDay, workspaceDay } from "@/lib/server/reports/period";
 import { LEAD_PHONE_DIGITS_SQL } from "@/lib/server/telephony-lead-match";
 
@@ -22,7 +27,7 @@ import { LEAD_PHONE_DIGITS_SQL } from "@/lib/server/telephony-lead-match";
 
 type Importer = ApplicationActor & { changeSource?: ChangeSource | null };
 const cell = (most: number) => z.string().max(most).default("");
-const rowsSchema = z.array(z.object({ phone: cell(60), email: cell(320), program: cell(300), university: cell(300), stage: cell(200), course: cell(300), intake: cell(300), owner: cell(320), number: cell(200), created: cell(60) }))
+const rowsSchema = z.array(z.object({ phone: cell(60), email: cell(320), program: cell(300), university: cell(300), stage: cell(200), course: cell(300), intake: cell(300), owner: cell(320), number: cell(200), created: cell(60), fields: z.record(z.string().max(80), z.string().max(5000)).default({}) }))
     .min(1, "The file has no rows.").max(APPLICATION_IMPORT_ROWS, `A file can have up to ${APPLICATION_IMPORT_ROWS.toLocaleString("en-IN")} rows. Split it into smaller ones.`);
 
 const plain = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
@@ -34,7 +39,7 @@ type Lead = { id: string; name: string | null; ownerId: string | null; phoneDigi
 type Named = { id: string; programId: string; name: string; isActive: boolean };
 type Program = { id: string; name: string; universityId: string; universityName: string; isActive: boolean };
 type Stage = { id: string; programId: string; name: string; entry: boolean };
-type Ready = { row: number; leadId: string; programId: string; universityId: string; stageId: string; courseId: string | null; intakeId: string | null; ownerId: string; opportunityId: string | null; opportunityTypeId: string | null; number: string | null; createdAt: string | null };
+type Ready = { row: number; values: Record<string, unknown>; leadId: string; programId: string; universityId: string; stageId: string; courseId: string | null; intakeId: string | null; ownerId: string; opportunityId: string | null; opportunityTypeId: string | null; number: string | null; createdAt: string | null };
 
 const groupBy = <T,>(items: T[], key: (item: T) => string | null) => {
     const groups = new Map<string, T[]>();
@@ -53,6 +58,37 @@ async function readPeople(tenantId: string, found: Array<{ id: string; email: st
             known.set(id, { id, email, name: person?.name || email, active, able: active && canUseApplications(person, "read") });
         }));
     }
+}
+
+/** Checks what the file has for the fields of one programme, and gives it as it is stored. Keys and choices are asked once per programme. */
+function fieldReader(user: Importer, tx?: Queryable) {
+    // An import is held to the field rules like every other writer from outside.
+    const writer = { ...user, changeSource: { kind: "IMPORT" as const } };
+    const access = fieldPermissionMap(user as any, "applications");
+    const known = new Map<string, Promise<{ definitions: CustomFieldDefinition[]; context: Awaited<ReturnType<typeof customFieldCheckContext>> }>>();
+    return async (programId: string, input: Record<string, string>): Promise<{ values: Record<string, unknown> } | { problem: string }> => {
+        if (!Object.keys(input).length) return { values: {} };
+        if (!known.has(programId)) known.set(programId, (async () => {
+            const definitions = await listCustomFieldDefinitions(user.tenantId!, "APPLICATION", programId, tx);
+            return { definitions, context: await customFieldCheckContext(user.tenantId!, definitions, tx) };
+        })());
+        const { definitions, context } = await known.get(programId)!;
+        const mine = definitions.filter((field) => field.key in input && access[field.key] !== "hidden" && access[field.key] !== "readonly");
+        const values: Record<string, unknown> = {};
+        for (const field of mine) {
+            const read = readImportField(field, input[field.key]);
+            if ("problem" in read) return read;
+            if (read.value !== null) values[field.key] = read.value;
+        }
+        try {
+            const { refusal, after } = checkCustomFieldWrite({ definitions, values, current: {}, mode: fieldRuleModeFor(writer as any, "applications"), ...context });
+            return refusal ? { problem: describeFieldRuleErrors(definitions, refusal.errors) } : { values: after };
+        } catch (error) {
+            if (error instanceof PhoneValidationError) return { problem: "One of the phone numbers in your own fields isn't a phone number" };
+            if (error instanceof Error && error.message === "CUSTOM_FIELD_VALUE_INVALID") return { problem: "A value in one of your own fields is of the wrong kind" };
+            throw error;
+        }
+    };
 }
 
 /** `tx`: the check made while saving. It knows the people from the check before it, so it needs no second connection. */
@@ -100,11 +136,16 @@ async function check(user: Importer, input: unknown, people: Map<string, Person>
     const stagesByName = inProgram(stages), coursesByName = inProgram(courses), intakesByName = inProgram(intakes);
     const usedNumbers = new Map<string, number>(), usedLeads = new Map<string, Array<{ intakeId: string | null; row: number }>>();
     const ready: Ready[] = [];
-    const rows = cells.map((row, index): ApplicationImportRow => {
+    const readFields = fieldReader(user, tx);
+    const rows: ApplicationImportRow[] = [];
+    for (const [index, row] of cells.entries()) rows.push(await checkRow(row, index));
+    return { result: { rows, ready: ready.length, problems: rows.length - ready.length }, ready };
+
+    async function checkRow(row: (typeof cells)[number], index: number): Promise<ApplicationImportRow> {
         const place = places[index];
         const shown: ApplicationImportRow = {
             row: place, contact: [phoneHidden ? "" : phoneInputText(row.phone).trim(), emailHidden ? "" : row.email.trim()].filter(Boolean).join(", "), applicant: null, program: row.program.trim(), stage: row.stage.trim(),
-            intake: row.intake.trim(), owner: row.owner.trim(), number: row.number.trim() || null, created: row.created.trim() || null, opportunity: null, problem: null,
+            intake: row.intake.trim(), owner: row.owner.trim(), number: row.number.trim() || null, created: row.created.trim() || null, opportunity: null, fields: 0, problem: null,
         };
         const no = (problem: string) => ({ ...shown, problem });
         if (!row.phone.trim() && !row.email.trim()) return no("There is no phone or email to find the lead by");
@@ -168,14 +209,17 @@ async function check(user: Importer, input: unknown, people: Map<string, Person>
         const earlier = (usedLeads.get(key) ?? []).find(alike);
         if (earlier) return no(`Row ${earlier.row} is already this lead's application for this program`);
 
+        const own = await readFields(program.id, row.fields);
+        if ("problem" in own) return no(own.problem);
+        shown.fields = Object.keys(own.values).length;
+
         if (number) usedNumbers.set(plain(number), place);
         usedLeads.set(key, [...(usedLeads.get(key) ?? []), { intakeId: intake?.id ?? null, row: place }]);
         const deal = deals.get(key)?.length === 1 ? deals.get(key)![0] : null;
         if (deal) shown.opportunity = deal.title || "Opportunity";
-        ready.push({ row: place, leadId: lead.id, programId: program.id, universityId: program.universityId, stageId: stage.id, courseId: course?.id ?? null, intakeId: intake?.id ?? null, ownerId: owner?.id ?? user.id, opportunityId: deal?.id ?? null, opportunityTypeId: deal?.opportunityTypeId ?? null, number, createdAt });
+        ready.push({ row: place, values: own.values, leadId: lead.id, programId: program.id, universityId: program.universityId, stageId: stage.id, courseId: course?.id ?? null, intakeId: intake?.id ?? null, ownerId: owner?.id ?? user.id, opportunityId: deal?.id ?? null, opportunityTypeId: deal?.opportunityTypeId ?? null, number, createdAt });
         return shown;
-    });
-    return { result: { rows, ready: ready.length, problems: rows.length - ready.length }, ready };
+    }
 }
 
 async function assertImporter(user: Importer) {
@@ -245,6 +289,7 @@ export async function applyApplicationImport(user: Importer, input: unknown, fil
                 select r.id, $2, r."applicationNumber", r."leadId", r."opportunityId", r."programId", r."courseId", r."intakeId", r."stageId", r."ownerId", $3, r."requestKey", 'import', coalesce(r."createdAt", now()) from ${source}`, [data, tenantId, user.id], tx as Queryable);
             await execute(`insert into "ApplicationStageHistory" (id, "tenantId", "applicationId", "toStageId", "changedById", notes) select r."historyId", $2, r.id, r."stageId", $3, 'Imported from a file' from ${source}`, [data, tenantId, userIdForWrite(user)], tx as Queryable);
             await execute(`insert into "AuditLog" (id, "tenantId", "userId", action, "entityType", "entityId", after, metadata, "createdAt") select r."auditId", $2, $3, 'CREATE', 'APPLICATION', r.id, r.after, $4::jsonb, now() from ${source}`, [data, tenantId, user.id, JSON.stringify(metadata)], tx as Queryable);
+            await insertImportedValues(tenantId, records, tx as Queryable);
             // An application of last year isn't this month's result of anybody's target.
             await execute(`update "RecordHistory" h set at = r."createdAt" from ${source} where h."tenantId" = $2 and h."recordType" = 'APPLICATION' and h."recordId" = r.id and r."createdAt" is not null`, [data, tenantId], tx as Queryable);
             await execute(`insert into "AuditLog" (id, "tenantId", "userId", action, "entityType", "entityId", after, metadata, "createdAt") values ($1, $2, $3, 'IMPORT', 'APPLICATION_IMPORT', $4, $5, $6, now())`,
@@ -261,6 +306,13 @@ export async function applyApplicationImport(user: Importer, input: unknown, fil
 const UNTOUCHED = `a."eligibilityVersion" = 0 and not exists (select 1 from "ApplicationDocument" d where d."applicationId" = a.id) and not exists (select 1 from "ApplicationDocumentReminder" m where m."applicationId" = a.id)
     and (select count(*) = 1 and max(h."changedAt") = a."updatedAt" from "ApplicationStageHistory" h where h."applicationId" = a.id)`;
 const OF_IMPORT = `a."tenantId" = $1 and a."requestKey" like 'import:%'`;
+
+/** The workspace's own fields that a column can fill: those this admin may change, whatever their programme. */
+export async function applicationImportFields(user: Importer): Promise<ApplicationImportField[]> {
+    await assertImporter(user);
+    const access = fieldPermissionMap(user as any, "applications");
+    return (await applicationFieldLabels(user)).filter((field) => access[field.key] !== "readonly").map(({ key, label }) => ({ key, label }));
+}
 
 /** The last imports, with how many of each one's applications can still be taken back. */
 export async function recentApplicationImports(user: Importer): Promise<RecentApplicationImport[]> {
@@ -284,6 +336,8 @@ export async function undoApplicationImport(user: Importer, importId: string): P
         // Locked first, so somebody saving one of them right now is either seen or waits.
         const all = await query<{ id: string }>(`select a.id from "Application" a where ${mine} order by a.id for update`, [user.tenantId, importId], tx);
         const gone = await query<{ id: string }>(`delete from "Application" a where ${mine} and ${UNTOUCHED} returning a.id`, [user.tenantId, importId], tx);
+        // Its values have no link to it in the database that would take them along.
+        if (gone.length) await execute(`delete from "CustomFieldValue" where "tenantId" = $1 and "objectType" = 'APPLICATION' and "recordId" = any($2::text[])`, [user.tenantId, gone.map((row) => row.id)], tx);
         const answer = { removed: gone.length, kept: all.length - gone.length };
         if (answer.removed) await execute(`insert into "AuditLog" (id, "tenantId", "userId", action, "entityType", "entityId", after, metadata, "createdAt") values ($1, $2, $3, 'UNDO_IMPORT', 'APPLICATION_IMPORT', $4, $5, $6, now())`,
             [randomUUID(), user.tenantId, user.id, importId, JSON.stringify(answer), JSON.stringify(auditMetadataFor(user) ?? {})], tx);

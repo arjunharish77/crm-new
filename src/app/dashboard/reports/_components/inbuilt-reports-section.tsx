@@ -22,6 +22,7 @@ import { PageHeader, type PageHeaderMenuItem } from "@/components/layout/page-he
 import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { EmailReportGroupBySelect, emailReportParams } from "@/components/communications/reports/email-report-panel";
 import { WhatsAppReportFilters, whatsAppReportParams, type WhatsAppReportChoice } from "@/components/whatsapp/reports/report-filters";
+import { ResultsFilters, type ResultsChoice } from "@/components/portals/results/results-filters";
 import { useDrilldown } from "@/components/reports/drilldown";
 import { ReportView } from "@/components/reports/report-view";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
@@ -71,6 +72,7 @@ export function StandardReport({ option, address }: { option: InbuiltReportOptio
     const [opportunityType, setOpportunityType] = useState(ALL);
     const [ticketCategory, setTicketCategory] = useState(ALL);
     const [emailGroupBy, setEmailGroupBy] = useState<string | null>(null);
+    const [portalChoice, setPortalChoice] = useState<ResultsChoice>({});
     const [whatsApp, setWhatsApp] = useState<WhatsAppReportChoice>({});
     const [report, setReport] = useState<any>(null);
     const [problem, setProblem] = useState<{ status?: number; message: string } | null>(null);
@@ -87,11 +89,12 @@ export function StandardReport({ option, address }: { option: InbuiltReportOptio
     const query = useMemo(() => new URLSearchParams({
         ...(REPORT_CHOICES[key] ? { [REPORT_CHOICES[key].param]: choice } : {}),
         ...(key === "funnel_conversion_by_stage" && opportunityType !== ALL ? { opportunityType } : {}),
+        ...(key === "portal_results" ? portalChoice : {}),
         ...(key === "internal_tickets" && ticketCategory !== ALL ? { categoryId: ticketCategory } : {}),
         ...emailReportParams(key, emailGroupBy),
         ...whatsAppReportParams(key, whatsApp),
         ...filterParams,
-    }).toString(), [key, choice, opportunityType, ticketCategory, emailGroupBy, whatsApp, filterParams]);
+    }).toString(), [key, choice, opportunityType, ticketCategory, portalChoice, emailGroupBy, whatsApp, filterParams]);
 
     // Runs on opening and again whenever a filter or choice changes; an answer to an older question
     // is dropped. The figures on screen stay until the new ones arrive.
@@ -162,6 +165,7 @@ export function StandardReport({ option, address }: { option: InbuiltReportOptio
                             {definition && choices ? <ChoiceSelect id="report-choice" label={definition.label} value={choice} onChange={setChoice} options={choices} /> : null}
                             {key === "funnel_conversion_by_stage" && types.length > 1 ? <ChoiceSelect id="report-type" label="Opportunity type" value={opportunityType} onChange={setOpportunityType} options={[[ALL, "All types"], ...types.map((type): [string, string] => [type.id, type.name])]} /> : null}
                             {ticketCategories.length > 1 ? <ChoiceSelect id="report-ticket-category" label="Category" value={ticketCategory} onChange={setTicketCategory} options={[[ALL, "All categories"], ...ticketCategories.map((item): [string, string] => [item.id, item.name])]} /> : null}
+                            {key === "portal_results" ? <ResultsFilters report={report} value={portalChoice} onChange={setPortalChoice} withPortal /> : null}
                             <EmailReportGroupBySelect reportKey={key} value={emailGroupBy} onChange={setEmailGroupBy} />
                             <WhatsAppReportFilters reportKey={key} value={whatsApp} onChange={setWhatsApp} />
                         </div>

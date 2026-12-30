@@ -5,6 +5,7 @@ import { WHATSAPP_STEP_PROBLEMS } from "@/lib/whatsapp/automation-step";
 import { badRequest, forbidden, notFound, serverError, unauthorized, userMessage } from "@/lib/server/http";
 
 const FIELD_NOT_WRITABLE = "AUTOMATION_FIELD_NOT_WRITABLE:";
+const FIELD_CLOSED = "AUTOMATION_FIELD_CLOSED:";
 const WEBHOOK_STEP_INVALID = "AUTOMATION_WEBHOOK_STEP_INVALID:";
 const WHATSAPP_STEP_INVALID = "AUTOMATION_WHATSAPP_STEP_INVALID:";
 const TRIGGER_NEVER_STARTS = "AUTOMATION_TRIGGER_NEVER_STARTS:";
@@ -32,6 +33,9 @@ export function automationRouteError(error: unknown, fallback: string) {
     const field = (error as { field?: string }).field ?? message.slice(FIELD_NOT_WRITABLE.length).split(".").slice(1).join(".");
     return userMessage(`An update step changes "${field}", which automations can't change. Choose another field, then save again.`);
   }
+  if (message.startsWith(FIELD_CLOSED)) {
+    return userMessage(`A step changes the application field "${message.slice(FIELD_CLOSED.length)}", which you can't change yourself. Choose another field, or ask an admin who can change it to publish this.`, 403);
+  }
   if (message === "AUTOMATION_PUBLISH_FORBIDDEN") {
     return userMessage("Only workspace admins can publish automations or switch them on. Your changes are saved as a draft; ask an admin to publish them.", 403);
   }
@@ -53,5 +57,5 @@ export function automationRouteError(error: unknown, fallback: string) {
 // has a specific answer for this error that those routes don't.
 export function isAutomationValidationError(error: unknown) {
   const message = error instanceof Error ? error.message : "";
-  return message.startsWith(FIELD_NOT_WRITABLE) || message.startsWith(LEAD_STATUS_UNKNOWN) || message.startsWith(WEBHOOK_STEP_INVALID) || message.startsWith(WHATSAPP_STEP_INVALID) || message.startsWith(TRIGGER_NEVER_STARTS) || message === DRAFT_CHANGED || message === "AUTOMATION_PUBLISH_FORBIDDEN";
+  return message.startsWith(FIELD_NOT_WRITABLE) || message.startsWith(FIELD_CLOSED) || message.startsWith(LEAD_STATUS_UNKNOWN) || message.startsWith(WEBHOOK_STEP_INVALID) || message.startsWith(WHATSAPP_STEP_INVALID) || message.startsWith(TRIGGER_NEVER_STARTS) || message === DRAFT_CHANGED || message === "AUTOMATION_PUBLISH_FORBIDDEN";
 }

@@ -10,7 +10,7 @@ import { loadCustomFieldValues } from "@/lib/repositories/custom-field-values-po
  * part of a run after a wait) also reads the lead and the opportunity as they are now, custom fields included.
  *
  * Existing automations keep working as they did until an admin switches it on: it can make messages go out that
- * never did. Runs of an application always have it.
+ * never did. Runs of an application, and of something done on a portal, always have it.
  *
  * The values hang on the record under a hidden key, so they are never copied into a webhook, a stored message or a
  * waiting step.
@@ -19,10 +19,14 @@ type Values = Record<string, unknown>;
 /** `own`: the event's record is itself this lead or opportunity, not something about it. */
 export type CurrentValues = { lead: Values | null; opportunity: Values | null; own: "lead" | "opportunity" | null };
 
+/** The record of a portal's event: the lead, with `portal` and the application or opportunity it is about. */
+export const isPortalRecord = (record: Record<string, unknown> | null | undefined): boolean => !!record?.portal && typeof record.portal === "object";
+const OF_THE_PORTAL = new Set(["portal", "application", "applicationId", "opportunityId"]);
+
 const CURRENT = Symbol("automation current values");
 
-export function usesCurrentValues(entityType: string, workflow: unknown): boolean {
-  if (entityType === "APPLICATION") return true;
+export function usesCurrentValues(entityType: string, workflow: unknown, record?: Record<string, unknown> | null): boolean {
+  if (entityType === "APPLICATION" || isPortalRecord(record)) return true;
   return ((workflow as { config?: Record<string, unknown> } | null | undefined)?.config ?? {}).currentValues === true;
 }
 
@@ -67,6 +71,13 @@ export async function withCurrentValues(tenantId: string, entityType: string, en
     const { applicationForAutomation } = await import("@/lib/repositories/applications-postgres");
     Object.assign(next, await applicationForAutomation(tenantId, entityId, client));
   }
+  if (isPortalRecord(record)) {
+    // The form, the fee and the records as they are now: "still not paid" after a wait has to be true.
+    const { portalFactsNow } = await import("@/lib/server/portals/automation-events");
+    Object.assign(next, await portalFactsNow(tenantId, record, client));
+    const { applicationForAutomation } = await import("@/lib/repositories/applications-postgres");
+    next.application = next.applicationId ? await applicationForAutomation(tenantId, String(next.applicationId), client) : null;
+  }
   const opportunityId = entityType === "OPPORTUNITY" ? entityId : String(next.opportunityId ?? "");
   const opportunity = opportunityId ? await readRecord("Opportunity", tenantId, opportunityId, client) : null;
   // The opportunity's lead of now comes first: the event's own copy may name a lead merged away since.
@@ -79,7 +90,7 @@ export async function withCurrentValues(tenantId: string, entityType: string, en
   if (leadId && entityType !== "LEAD") next.leadId = leadId;
   if (opportunityId && !next.opportunityId && entityType !== "OPPORTUNITY") next.opportunityId = opportunityId;
   // A record that is the lead or the opportunity itself (not a call or a message about it) moves on to now.
-  if (own) for (const key of Object.keys(record)) if (Object.hasOwn(own, key)) next[key] = own[key];
+  if (own) for (const key of Object.keys(record)) if (Object.hasOwn(own, key) && !(isPortalRecord(record) && OF_THE_PORTAL.has(key))) next[key] = own[key];
   Object.defineProperty(next, CURRENT, { value: { lead, opportunity, own: own ? about : null } satisfies CurrentValues, enumerable: false });
   return next;
 }

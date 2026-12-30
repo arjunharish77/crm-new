@@ -7,14 +7,15 @@ type User = Parameters<typeof hiddenFieldsOf>[0] & { tenantId?: string | null };
 type Rule = readonly [FieldPermissionModule, string];
 type Used = { object?: string; field?: string; operator?: string; value?: unknown };
 
-const MODULE_OF_OBJECT: Record<string, FieldPermissionModule> = { lead: "leads", opportunity: "opportunities", activity: "activities" };
+const MODULE_OF_OBJECT: Record<string, FieldPermissionModule> = { lead: "leads", opportunity: "opportunities", activity: "activities", application: "applications" };
 // What a linked record tells is a field of the record it is linked to.
 const FIELD_OF_LINK: Record<string, Rule> = {
-  leadOwner: ["leads", "ownerId"], opportunityOwner: ["opportunities", "ownerId"], stage: ["opportunities", "stageId"], activityType: ["activities", "typeId"], activityCreator: ["activities", "createdBy"],
+  leadOwner: ["leads", "ownerId"], opportunityOwner: ["opportunities", "ownerId"], stage: ["opportunities", "stageId"], activityType: ["activities", "typeId"], activityCreator: ["activities", "createdBy"], applicationOwner: ["applications", "ownerId"],
 };
 // The student's name, phone and email of an opportunity follow the Leads field rules.
 export const CONTACT_OF_OPPORTUNITY: Record<string, string> = { leadName: "name", phone: "phone", email: "email" };
-const CONTACTS: Record<string, Rule[]> = { fromNumber: [["leads", "phone"]], toNumber: [["leads", "phone"]], recipient: [["leads", "phone"], ["leads", "email"]] };
+// An application names its applicant and its opportunity by the rules of those records.
+const CONTACTS: Record<string, Rule[]> = { applicantName: [["leads", "name"]], opportunityTitle: [["opportunities", "title"]], fromNumber: [["leads", "phone"]], toNumber: [["leads", "phone"]], recipient: [["leads", "phone"], ["leads", "email"]] };
 const MODULE_OF_OLD_REPORT: Record<string, FieldPermissionModule> = { LEADS: "leads", OPPORTUNITIES: "opportunities", ACTIVITIES: "activities" };
 
 /** The type a report keeps to: a field can be hidden for one type of opportunity or activity only. */
@@ -28,8 +29,9 @@ async function usesHiddenField(user: User, used: Used[], more: Rule[] = []): Pro
     leads: new Set(hiddenFieldsOf(user, "leads")),
     opportunities: new Set(hiddenFieldsOf(user, "opportunities", onlyType(used, "opportunity", "opportunityTypeId"))),
     activities: new Set(hiddenFieldsOf(user, "activities", onlyType(used, "activity", "typeId"))),
+    applications: new Set(hiddenFieldsOf(user, "applications")),
   };
-  if (!hidden.leads.size && !hidden.opportunities.size && !hidden.activities.size) return false;
+  if (!hidden.leads.size && !hidden.opportunities.size && !hidden.activities.size && !hidden.applications.size) return false;
   const rules: Rule[] = [...more, ...used.flatMap(({ object = "", field = "" }): Rule[] => [
     ...(MODULE_OF_OBJECT[object] ? [[MODULE_OF_OBJECT[object], field] as const] : []),
     ...(FIELD_OF_LINK[object] ? [FIELD_OF_LINK[object]] : []),
@@ -39,9 +41,13 @@ async function usesHiddenField(user: User, used: Used[], more: Rule[] = []): Pro
   // A custom field is named by its id in a report, and by its key in the permission template.
   const ids = used.filter((item) => item.object === "customField" && item.field).map((item) => item.field!);
   if (ids.length) {
-    const found = await query<{ key: string; object: string }>(
-      `select fd.key, od.name as object from "FieldDefinition" fd join "ObjectDefinition" od on od.id = fd."objectId" where fd.id = any($1::text[]) and od."tenantId" = $2`, [ids, user.tenantId]);
-    for (const { key, object } of found) if (MODULE_OF_OBJECT[object]) rules.push([MODULE_OF_OBJECT[object], key]);
+    const found = await query<{ key: string; type: string; object: string }>(
+      `select fd.key, upper(fd.type) as type, od.name as object from "FieldDefinition" fd join "ObjectDefinition" od on od.id = fd."objectId" where fd.id = any($1::text[]) and od."tenantId" = $2`, [ids, user.tenantId]);
+    for (const { key, type, object } of found) {
+      if (MODULE_OF_OBJECT[object]) rules.push([MODULE_OF_OBJECT[object], key]);
+      // Another phone or email field follows the student's own.
+      if (type === "PHONE" || type === "EMAIL") rules.push(["leads", type === "PHONE" ? "phone" : "email"]);
+    }
   }
   return rules.some(([module, field]) => hidden[module].has(field));
 }
@@ -70,8 +76,8 @@ export async function reportConditionsClosedTo(user: User, report: { module?: st
   return usesHiddenField(user, used, more);
 }
 
-const EXPORT_MODULE: Record<string, string> = { lead: "LEADS", opportunity: "OPPORTUNITIES", activity: "ACTIVITIES", task: "TASKS" };
-const MODULE_OF_LINK: Record<string, string> = { leads: "LEADS", opportunities: "OPPORTUNITIES", activities: "ACTIVITIES" };
+const EXPORT_MODULE: Record<string, string> = { lead: "LEADS", opportunity: "OPPORTUNITIES", activity: "ACTIVITIES", task: "TASKS", application: "APPLICATIONS" };
+const MODULE_OF_LINK: Record<string, string> = { leads: "LEADS", opportunities: "OPPORTUNITIES", activities: "ACTIVITIES", applications: "APPLICATIONS" };
 // What the plain files of these records call the same thing, so a rule made for those counts here as well.
 const SAME_AS: Record<string, Array<{ module: string; key: string }>> = {
   "opportunity.leadName": [{ module: "OPPORTUNITIES", key: "name" }, { module: "OPPORTUNITIES", key: "leadId" }],

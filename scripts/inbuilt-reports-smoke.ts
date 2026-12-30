@@ -66,6 +66,7 @@ async function main() {
     // WhatsApp is off until a Super Admin switches it on; its reports (W17) are walked like the others, so it is on here.
     await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status) values ($1, $2, 'COMMUNICATIONS_WHATSAPP', 'ENABLED')`, [randomUUID(), tenantId]);
     await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status) values ($1, $2, 'INTERNAL_TICKETS', 'ENABLED')`, [randomUUID(), tenantId]);
+    await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status) values ($1, $2, 'PORTALS', 'ENABLED')`, [randomUUID(), tenantId]);
     const teamId = randomUUID();
     await q(`insert into "Team" (id, "tenantId", name) values ($1, $2, 'Smoke team')`, [teamId, tenantId]);
     const person = async (name: string, recordAccess: "OWN" | "TEAM" | "ALL", modules: Record<string, string> = {}, more: object = {}) => {

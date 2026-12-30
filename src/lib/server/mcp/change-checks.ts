@@ -12,7 +12,7 @@ import { ToolError } from "@/mcp/types";
 
 type User = McpCaller["user"];
 
-const MODULE_OF: Record<CustomFieldObject, FieldPermissionModule> = { LEAD: "leads", OPPORTUNITY: "opportunities", ACTIVITY: "activities" };
+const MODULE_OF: Record<CustomFieldObject, FieldPermissionModule> = { LEAD: "leads", OPPORTUNITY: "opportunities", ACTIVITY: "activities", APPLICATION: "applications" };
 
 /** The record's own fields: none of them may be read-only or hidden for this account. */
 export function assertMayChangeFields(user: User, object: CustomFieldObject, fields: readonly string[], typeId?: string | null) {

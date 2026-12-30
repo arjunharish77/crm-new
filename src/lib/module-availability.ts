@@ -15,12 +15,14 @@ export const NOT_BUILT_MODULE_KEYS = ["COUNSELING", "QUALITY_MANAGEMENT", "DEVOP
 export const MCP_MODULE_KEY = "MCP";
 // Internal Tickets (owner, 29 Dec 2026): off everywhere until the Super Admin switches it on.
 export const INTERNAL_TICKETS_MODULE_KEY = "INTERNAL_TICKETS";
-export const OFF_BY_DEFAULT_MODULE_KEYS = ["VOICE_BOT", ...COMMUNICATION_MODULE_KEYS, MCP_MODULE_KEY, INTERNAL_TICKETS_MODULE_KEY] as const;
+// Portals (owner, 30 Dec 2026): off everywhere until the Super Admin switches it on.
+export const PORTALS_MODULE_KEY = "PORTALS";
+export const OFF_BY_DEFAULT_MODULE_KEYS = ["VOICE_BOT", ...COMMUNICATION_MODULE_KEYS, MCP_MODULE_KEY, INTERNAL_TICKETS_MODULE_KEY, PORTALS_MODULE_KEY] as const;
 // Communications P2 WP-A (audit F13): for these keys a workspace with NO entitlement row is OFF, not
 // ENABLED like the rest of the catalog, and a TRIAL counts only until its end date (checked inline,
 // not only by the trial job). Every runtime gate goes through isEntitlementStatusOn below.
-// The MCP and Internal Tickets modules follow the same strict rule.
-export const NO_ROW_MEANS_OFF_MODULE_KEYS = [...COMMUNICATION_MODULE_KEYS, MCP_MODULE_KEY, INTERNAL_TICKETS_MODULE_KEY] as const;
+// The MCP, Internal Tickets and Portals modules follow the same strict rule.
+export const NO_ROW_MEANS_OFF_MODULE_KEYS = [...COMMUNICATION_MODULE_KEYS, MCP_MODULE_KEY, INTERNAL_TICKETS_MODULE_KEY, PORTALS_MODULE_KEY] as const;
 const MISSING_ROW_DISABLED = new Set<string>(NO_ROW_MEANS_OFF_MODULE_KEYS);
 const INLINE_TRIAL_EXPIRY = new Set<string>(NO_ROW_MEANS_OFF_MODULE_KEYS);
 export const MODEL_SCORING_MODULE_KEY = "PREDICTIVE_SCORING";
@@ -51,7 +53,7 @@ export const MODULE_AVAILABILITY_NOTES: Record<Exclude<ModuleAvailability, "AVAI
   PLATFORM_OFF: "Switched off for every workspace while model scoring is being improved. Rule-based lead scores keep working.",
 };
 
-/** True for keys whose TRIAL ends inline at trialEndsAt (the Communications keys, MCP and Internal Tickets). */
+/** True for keys whose TRIAL ends inline at trialEndsAt (the Communications keys, MCP, Internal Tickets and Portals). */
 export function hasInlineTrialExpiry(key: string) {
   return INLINE_TRIAL_EXPIRY.has(key);
 }

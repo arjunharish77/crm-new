@@ -12,16 +12,16 @@ import { getTenantPhoneCountry } from "@/lib/server/phone";
 // in "CustomFieldValue", one row per record and field, typed by the field's type. Used for
 // activities now; written so leads and opportunities can use the same functions.
 
-export type CustomFieldObject = "ACTIVITY" | "LEAD" | "OPPORTUNITY";
+export type CustomFieldObject = "ACTIVITY" | "LEAD" | "OPPORTUNITY" | "APPLICATION";
 
-const OBJECT_NAMES: Record<CustomFieldObject, string> = { ACTIVITY: "activity", LEAD: "lead", OPPORTUNITY: "opportunity" };
+const OBJECT_NAMES: Record<CustomFieldObject, string> = { ACTIVITY: "activity", LEAD: "lead", OPPORTUNITY: "opportunity", APPLICATION: "application" };
 
 // `ruleConfig` and `dependency` are the field's validation rules and what it depends on (MH-18;
 // lib/field-rules.ts reads them): null for every field of a workspace that has set none up.
 type FieldDefinitionRow = { id: string; key: string; label: string; type: string; options: unknown; entityTypeId: string | null; isRequired: boolean; order: number; ruleConfig?: unknown; dependency?: unknown };
 export type CustomFieldDefinition = FieldDefinitionRow;
 
-// The custom fields of a record type; with `entityTypeId` (an activity or opportunity type), the
+// The custom fields of a record type; with `entityTypeId` (an activity or opportunity type, or an application's programme), the
 // fields for every type plus that type's own ones.
 export async function listCustomFieldDefinitions(tenantId: string, object: CustomFieldObject, entityTypeId?: string | null, client?: Queryable) {
   return query<FieldDefinitionRow>(
@@ -337,7 +337,7 @@ export async function customFieldsByRecord(tenantId: string | null | undefined, 
 export async function customFieldFilterColumns(
   tenantId: string | null | undefined,
   object: CustomFieldObject,
-  table: '"Lead"' | '"Opportunity"',
+  table: '"Lead"' | '"Opportunity"' | '"Application"' | 'a',
   filters: unknown,
 ): Promise<Map<string, { column: string; kind: "text" | "number" | "date" | "select" | "boolean"; expression: string }>> {
   const columns = new Map<string, { column: string; kind: "text" | "number" | "date" | "select" | "boolean"; expression: string }>();

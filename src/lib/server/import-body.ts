@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { userMessage } from "@/lib/server/http";
-import { readAtMost } from "@/lib/server/mcp/http";
+import { readAtMost } from "@/lib/server/read-at-most";
 
 // The most one import may send, a little above the import window's own limit (MAX_REQUEST_BYTES in
 // components/imports/import-mapping.ts), which counts only the rows. Every row is kept with the job, so

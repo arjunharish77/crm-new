@@ -22,6 +22,8 @@ When a student asks you not to call or write, turn on a switch on their page. Th
 
 The change is saved at once. The line then says what is off, for example "No calls". An opportunity shows the same switches, because they belong to its lead.
 
+One thing still goes out: the sign-in code of a [portal](service/portal-sign-in), because the student asks for it at that moment.
+
 ## When it happens by itself
 
 **Do not Email** turns on when a student unsubscribes, marks your email as spam, or when their address refuses email for good.

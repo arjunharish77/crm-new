@@ -322,7 +322,8 @@ async function main() {
       }
       wentLate.push(lateLeads);
     }
-    check(wentLate.slice(1).every((count) => count < wentLate[0]), `days off leave fewer leads late (${wentLate.join(", ")})`);
+    // On some weekdays one of the choices leaves as many as before, never more.
+    check(wentLate.slice(1).every((count) => count <= wentLate[0]) && wentLate.some((count) => count < wentLate[0]), `days off leave fewer leads late (${wentLate.join(", ")})`);
     await updateCallReportSettingsForTenant(owner, { workingHours: null });
     await teamDays([]);
     await q(`delete from "AuditLog" where "tenantId" = $1 and "entityType" = 'CALL_REPORT_SETTINGS'`, [tenantId]);

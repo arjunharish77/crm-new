@@ -212,6 +212,8 @@ export interface CommunicationTemplate {
     subject?: string;
     body: string;
     tokens?: string[];
+    /** `sms`: the template's ids on the DLT portal and in MSG91 (sms-template-fields.tsx). */
+    metadata?: Record<string, any>;
     isActive: boolean;
     version?: number;
     locale?: string;

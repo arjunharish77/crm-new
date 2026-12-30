@@ -52,6 +52,10 @@ Choose **Replace the key** in the agent's menu. Untick the choice that keeps the
 
 No. Switch it off. Its history stays readable.
 
+### Can an agent build a portal?
+
+No. Only a person can do that, with their own AI app. See [Build a portal with an AI app](service/portal-ai).
+
 ### Do I need an agent for my own questions?
 
 No. Connect [your own AI app](connect/connect-claude).

@@ -1,5 +1,8 @@
 import { TRIGGER_TYPES } from "@/components/automations/trigger-types";
+import { canUseApplications } from "@/lib/application-access";
+import { APPLICATION_CHANGE_FIELDS, isPortalTrigger, PORTAL_FORM_STATES, PORTAL_TRIGGERS, portalFieldsOf, type PortalTriggerSettings } from "@/lib/automation-portal-triggers";
 import { formFieldType } from "@/lib/custom-field-types";
+import { query } from "@/lib/db/query";
 import { fieldPermissionMap, isFieldHidden, type FieldPermissionModule } from "@/lib/field-permission-map";
 import { canUseModule } from "@/lib/module-access";
 import { optionLabelOf, optionValueOf, type FieldOption } from "@/lib/option-match";
@@ -10,8 +13,10 @@ import type { McpCaller } from "@/lib/server/mcp/access";
 import { operatorsFor, scopeOf, STEP_NAMES, type Catalogue, type EmailTemplate, type FieldKind, type FieldOfRecord, type StepName, type WhatsAppTemplate } from "@/lib/server/mcp/automation-steps";
 import { messageTextHeldBack } from "@/lib/server/mcp/messages";
 import { closedCustomFields } from "@/lib/server/mcp/open-fields";
-import { readColleagues, readCustomFields, readLeadStatuses } from "@/lib/server/mcp/reference";
+import { readColleagues, readCustomFields, readLeadStatuses, readPrograms } from "@/lib/server/mcp/reference";
 import { getEffectiveModuleStates } from "@/lib/server/module-entitlements";
+import { mayUsePortals } from "@/lib/server/portals/access";
+import { portalChoices, type PortalChoices } from "@/lib/server/portals/automation-options";
 import { WhatsAppError } from "@/lib/server/whatsapp/access";
 import { listTemplatesForAutomations } from "@/lib/server/whatsapp/automation";
 import { templateAllows } from "@/lib/template-actions";
@@ -24,12 +29,12 @@ import { compact } from "@/mcp/inputs";
 
 type User = McpCaller["user"];
 type Reading = { caller: McpCaller; reader: User };
-type Scope = "lead" | "opportunity" | "activity" | "task" | "opportunity_journey";
+type Scope = "lead" | "opportunity" | "activity" | "task" | "opportunity_journey" | "application" | "portal";
 type Kind = { id: string; name: string };
 
 /**
  * The triggers an AI app may choose. Left out: the ones no part of the CRM starts (a date, a regular
- * interval), an app's own events, cases, applications and messages. Activities and tasks "on an opportunity" start
+ * interval), an app's own events, cases and messages. Activities and tasks "on an opportunity" start
  * since 28 Dec 2026, but need two types and fields of two records: they are left to the builder for now.
  */
 const TRIGGERS: Record<string, { scope: Scope; module?: string }> = {
@@ -38,6 +43,9 @@ const TRIGGERS: Record<string, { scope: Scope; module?: string }> = {
   ACTIVITY_CREATED: { scope: "activity" }, ACTIVITY_UPDATED: { scope: "activity" },
   TASK_CREATED_ON_LEAD: { scope: "task" }, TASK_UPDATED_ON_LEAD: { scope: "task" }, TASK_COMPLETED_ON_LEAD: { scope: "task" }, TASK_REMINDER_ON_LEAD: { scope: "task" }, TASK_OVERDUE_ON_LEAD: { scope: "task" },
   CALL_MISSED: { scope: "lead", module: "TELEPHONY" }, CALL_ANSWERED: { scope: "lead", module: "TELEPHONY" }, CALL_COMPLETED: { scope: "lead", module: "TELEPHONY" }, CALL_FAILED: { scope: "lead", module: "TELEPHONY" },
+  APPLICATION_CREATED: { scope: "application", module: "PRODUCT_CATALOG" }, APPLICATION_UPDATED: { scope: "application", module: "PRODUCT_CATALOG" }, APPLICATION_STAGE_CHANGED: { scope: "application", module: "PRODUCT_CATALOG" },
+  APPLICATION_DOCUMENT_UPLOADED: { scope: "application", module: "PRODUCT_CATALOG" }, APPLICATION_DOCUMENT_REVIEWED: { scope: "application", module: "PRODUCT_CATALOG" },
+  ...Object.fromEntries(PORTAL_TRIGGERS.map(({ value }) => [value, { scope: "portal" as const, module: "PORTALS" }])),
   MANUAL: { scope: "lead" },
 };
 /** Started for a lead or for an opportunity, so "the current record" isn't the same one each time. */
@@ -69,19 +77,21 @@ export async function readReach(reader: User): Promise<Reach> {
   };
   const isOpen: Record<Scope, boolean> = {
     lead: reads("leads"), opportunity: reach.opportunityTypes.length > 0, opportunity_journey: reach.opportunityTypes.length > 0, activity: reads("leads") && reach.activityTypes.length > 0, task: reads("leads") && reads("tasks"),
+    application: reads("leads") && canUseApplications(reader as never, "read"), portal: reads("leads") && mayUsePortals(reader as never, "read"),
   };
   reach.triggers = Object.entries(TRIGGERS).filter(([, entry]) => isOpen[entry.scope] && (!entry.module || isOn(entry.module)))
     .map(([type, { scope }]) => ({ type, label: TRIGGER_TYPES.find((entry) => entry.value === type)!.label, needs: scope === "opportunity" ? "opportunityTypeId" : scope === "activity" ? "activityTypeId" : null }));
   return reach;
 }
 
-export type TriggerChoice = { type: string; opportunityTypeId?: string; activityTypeId?: string };
+/** What starts it, with its type and its own settings: which changes of an application, which portal, form or fee. */
+export type TriggerChoice = { type: string; opportunityTypeId?: string; activityTypeId?: string; changedFields?: string[] } & PortalTriggerSettings;
 
 /** For a saved automation: any trigger the builder knows, also one an AI app can't choose. */
 function scopeFor(trigger: TriggerChoice, journeyOf: "LEAD" | "OPPORTUNITY" | null): Scope {
   if (journeyOf) return journeyOf === "OPPORTUNITY" ? "opportunity_journey" : "lead";
   const scope = TRIGGERS[trigger.type]?.scope ?? scopeOf(trigger.type);
-  return scope.startsWith("opportunity") ? "opportunity" : scope.startsWith("activity") ? "activity" : scope.startsWith("task") ? "task" : "lead";
+  return scope.startsWith("opportunity") ? "opportunity" : scope.startsWith("activity") ? "activity" : scope.startsWith("task") ? "task" : scope === "application" || scope === "portal" ? scope : "lead";
 }
 
 const KINDS: Record<string, FieldKind> = { TEXT: "text", TEXTAREA: "text", LONG_TEXT: "text", URL: "text", NUMBER: "number", DATE: "date", DATETIME: "date", DROPDOWN: "choice", MULTI_SELECT: "several", BOOLEAN: "yes_no" };
@@ -97,26 +107,30 @@ const optionsOf = (items: ReadonlyArray<{ id: string; name: string }>) => items.
 export async function loadCatalogue({ caller, reader }: Reading, reach: Reach, trigger: TriggerChoice, journeyOf: "LEAD" | "OPPORTUNITY" | null = null): Promise<Catalogue> {
   const scope = scopeFor(trigger, journeyOf);
   const user = reader as never;
-  const may = (module: string, need: "read" | "write") => canUseModule(user, module, need);
-  const hasOpportunity = scope === "opportunity" || scope === "opportunity_journey";
+  const may = (module: string, need: "read" | "write") => (module === "applications" ? canUseApplications(user, need === "read" ? "read" : "update") : canUseModule(user, module, need));
+  // An application has a lead and often an opportunity; what somebody does on a portal has a lead, and both of those when the form made them.
+  const isAround = scope === "application" || scope === "portal";
+  const hasOpportunity = scope === "opportunity" || scope === "opportunity_journey" || (isAround && reach.opportunityTypes.length > 0);
+  const hasApplication = isAround && reach.isOn("PRODUCT_CATALOG") && may("applications", "read");
   const typeId = { opportunities: scope === "opportunity" ? trigger.opportunityTypeId ?? null : null, activities: trigger.activityTypeId ?? null };
   const fields = new Map<string, FieldOfRecord>();
 
-  // `typeId` undefined: any type, so a field hidden for one type counts as hidden.
-  const add = (record: string, module: FieldPermissionModule, type: string | null | undefined, list: Array<{ key: string; label: string; kind: FieldKind; options?: FieldOfRecord["options"]; set?: boolean }>) => {
+  // `asked`: the name the role's field rules know it by. `typeId` undefined: any type, so a field hidden for one type counts as hidden.
+  const add = (record: string, module: FieldPermissionModule, type: string | null | undefined, list: Array<{ key: string; label: string; kind: FieldKind; options?: FieldOfRecord["options"]; set?: boolean; asked?: string }>) => {
     const access = fieldPermissionMap(user, module, type ?? null);
-    for (const { key, label, kind, options, set } of list) {
-      if (fields.has(`${record}.${key}`) || isFieldHidden(user, module, key, type)) continue;
-      fields.set(`${record}.${key}`, { field: `${record}.${key}`, label, kind, ...(options ? { options } : {}), canSet: !!set && may(module, "write") && access[key] !== "readonly" });
+    for (const { key, label, kind, options, set, asked = key } of list) {
+      if (fields.has(`${record}.${key}`) || isFieldHidden(user, module, asked, type)) continue;
+      fields.set(`${record}.${key}`, { field: `${record}.${key}`, label, kind, ...(options ? { options } : {}), canSet: !!set && may(module, "write") && access[asked] !== "readonly" });
     }
   };
-  const addCustom = async (record: string, module: FieldPermissionModule, object: CustomFieldObject, type: string | null | undefined, canSet = true) => {
-    const own = await readCustomFields(reader, object, type ?? null);
+  type OwnField = { key: string; label: string; type: string; options: unknown };
+  const addCustom = async (record: string, module: FieldPermissionModule, object: CustomFieldObject, type: string | null | undefined) => addOwn(record, module, type, await readCustomFields(reader, object, type ?? null));
+  const addOwn = async (record: string, module: FieldPermissionModule, type: string | null | undefined, own: OwnField[], before = "") => {
     const closed = await closedCustomFields(caller, own.map((field) => field.key));
     add(record, module, type, own.filter((field) => !closed.has(field.key) && Object.hasOwn(KINDS, formFieldType(field.type)) && /^[A-Za-z0-9_-]{1,100}$/.test(field.key)).map((field) => {
       const kind = KINDS[formFieldType(field.type)];
       const options = Array.isArray(field.options) && (kind === "choice" || kind === "several") ? (field.options as FieldOption[]).map((option) => ({ value: optionValueOf(option), label: optionLabelOf(option) })) : undefined;
-      return { key: field.key, label: field.label, kind, options, set: canSet && kind !== "several" };
+      return { key: `${before}${field.key}`, asked: field.key, label: field.label, kind, options, set: kind !== "several" };
     }));
   };
 
@@ -133,7 +147,32 @@ export async function loadCatalogue({ caller, reader }: Reading, reach: Reach, t
       { key: "typeId", label: "The lead's latest activity: type", kind: "choice", options: optionsOf(reach.activityTypes) }, { key: "outcome", label: "The lead's latest activity: outcome", kind: "choice", options: OUTCOMES },
     ]);
   }
-  if (scope === "opportunity" && may("opportunities", "read")) {
+  let applicationStages: string[] = [];
+  if (scope === "portal" && reach.triggers.some((entry) => entry.type === trigger.type)) {
+    for (const { key, label, type } of portalFieldsOf(trigger.type)) fields.set(key, { field: key, label: `Portal: ${label}`, kind: KINDS[type], ...(key === "portal.formState" ? { options: PORTAL_FORM_STATES.map((state) => ({ ...state })) } : {}), canSet: false });
+  }
+  if (hasApplication) {
+    const [stages, programs, own] = await Promise.all([
+      query<{ name: string }>(`select s.name from "ApplicationStage" s join "Program" p on p.id = s."programId" and p."tenantId" = s."tenantId" where s."tenantId" = $1 group by s.name order by min(s."order"), s.name`, [reader.tenantId]),
+      readPrograms(reader),
+      // A field of one program or of all of them; the same key in two programs is offered once.
+      query<OwnField>(
+        `select fd.key, case when p.name is null then fd.label else fd.label || ' (' || p.name || ')' end as label, fd.type, fd.options
+           from "FieldDefinition" fd join "ObjectDefinition" od on od.id = fd."objectId" and od."tenantId" = fd."tenantId" left join "Program" p on p.id = fd."entityTypeId" and p."tenantId" = fd."tenantId"
+          where fd."tenantId" = $1 and od.name = 'application' and fd."isCustom" and fd."deletedAt" is null and fd."isActive" order by (fd."entityTypeId" is not null), fd."order", fd."createdAt"`, [reader.tenantId]),
+    ]);
+    applicationStages = stages.map((stage) => stage.name);
+    const byName = applicationStages.map((name) => ({ value: name, label: name })), isOneEvent = scope === "application";
+    add("application", "applications", null, [
+      { key: "stageName", label: "Application stage", kind: "choice", options: byName }, ...(isOneEvent ? [{ key: "fromStageName", label: "Application stage it came from", kind: "choice" as const, options: byName }] : []),
+      { key: "stageState", label: "Application is open, won or closed", kind: "choice", options: ["OPEN", "WON", "CLOSED"].map((value) => ({ value, label: value })) }, { key: "programId", label: "Program", kind: "choice", options: optionsOf(programs) },
+      { key: "universityName", label: "University", kind: "text" }, { key: "courseName", label: "Course", kind: "text" }, { key: "intakeName", label: "Intake", kind: "text" }, { key: "ownerId", label: "Application owner", kind: "person" },
+      { key: "documentsLeft", label: "Required documents still to verify", kind: "number" },
+      ...(isOneEvent ? [{ key: "documentName", label: "Document uploaded or reviewed", kind: "text" as const }, { key: "documentStatus", label: "Document review", kind: "choice" as const, options: ["PENDING", "VERIFIED", "REJECTED"].map((value) => ({ value, label: value })) }] : []),
+    ]);
+    await addOwn("application", "applications", null, own, "customFields.");
+  }
+  if ((scope === "opportunity" || (isAround && hasOpportunity)) && may("opportunities", "read")) {
     const type = trigger.opportunityTypeId ? reach.opportunityTypes.find((entry) => entry.id === trigger.opportunityTypeId) : undefined;
     add("opportunity", "opportunities", typeId.opportunities ?? undefined, [
       { key: "stageId", label: "Opportunity stage", kind: "choice", options: optionsOf(type?.stages ?? reach.opportunityTypes.flatMap((entry) => entry.stages)) }, { key: "amount", label: "Opportunity amount", kind: "number", set: true },
@@ -156,9 +195,9 @@ export async function loadCatalogue({ caller, reader }: Reading, reach: Reach, t
     }
   }
 
-  const currentRecord = hasOpportunity ? "opportunity" as const : !journeyOf && EITHER_RECORD(trigger.type) ? null : "lead" as const;
+  const currentRecord = hasOpportunity && !isAround ? "opportunity" as const : !journeyOf && EITHER_RECORD(trigger.type) ? null : "lead" as const;
   // As the run does it: the task's own person, then the owner of the record the event is about (a call and an activity have none), then whoever caused the event.
-  const taskGoesTo = hasOpportunity ? "the opportunity's owner" : journeyOf ? "the lead's owner" : scope === "activity" || trigger.type.startsWith("CALL_") || !Object.hasOwn(TRIGGERS, trigger.type) ? null
+  const taskGoesTo = scope === "application" ? "the application's owner" : scope === "portal" ? "the lead's owner" : hasOpportunity ? "the opportunity's owner" : journeyOf ? "the lead's owner" : scope === "activity" || trigger.type.startsWith("CALL_") || !Object.hasOwn(TRIGGERS, trigger.type) ? null
     : scope === "task" ? "the owner of the task that started it" : trigger.type === "MANUAL" ? "the record's owner" : "the lead's owner";
   const shows: Catalogue["shows"] = {
     tags: may("leads", "read") && !isFieldHidden(user, "leads", "tags", null), tasks: may("tasks", "read"),
@@ -178,10 +217,27 @@ export async function loadCatalogue({ caller, reader }: Reading, reach: Reach, t
 
   const available: Record<StepName, boolean> = {
     wait: true, if: fields.size > 0, stop: true, notify_person: true, wait_for_email: emailTemplates.size > 0, send_email: emailTemplates.size > 0, send_whatsapp: whatsAppTemplates.size > 0,
-    set_fields: [...fields.values()].some((field) => field.canSet), add_tag: open("leads", "tags", null), remove_tag: open("leads", "tags", null), change_stage: stages.size > 0, assign_owner: ownerOf.size > 0, auto_assign: ownerOf.size > 0,
+    set_fields: [...fields.values()].some((field) => field.canSet), add_tag: open("leads", "tags", null), remove_tag: open("leads", "tags", null), clear_field: [...fields.values()].some((field) => field.canSet && /^(lead\.(?!status$)|application\.)/.test(field.field)),
+    change_stage: stages.size > 0, change_application_stage: hasApplication && may("applications", "write") && applicationStages.length > 0, assign_owner: ownerOf.size > 0, auto_assign: ownerOf.size > 0,
     create_task: may("tasks", "write"), log_activity: activityTypes.size > 0,
   };
-  return { fields, steps: new Set(STEP_NAMES.filter((name) => available[name])), currentRecord, taskGoesTo, shows, ownerOf, people, stages, activityTypes, emailTemplates, whatsAppTemplates };
+  return { fields, steps: new Set(STEP_NAMES.filter((name) => available[name])), currentRecord, taskGoesTo, shows, ownerOf, people, stages, applicationStages: new Set(applicationStages), activityTypes, emailTemplates, whatsAppTemplates };
+}
+
+// --- A trigger's own settings ---
+
+export type SettingChoices = { changedFields: Array<{ id: string; name: string }>; portals: PortalChoices["portals"]; fees: PortalChoices["fees"]; programs: Kind[] };
+const NO_CHOICES: SettingChoices = { changedFields: [], portals: [], fees: [], programs: [] };
+/** What the settings of this trigger can be set to. Nothing for a trigger without settings, or one that is closed to the account. */
+export async function readSettingChoices(reader: User, reach: Reach, type: string, catalogue: Catalogue): Promise<SettingChoices> {
+  if (!reach.triggers.some((entry) => entry.type === type)) return NO_CHOICES;
+  if (type === "APPLICATION_UPDATED") {
+    const own = [...catalogue.fields.values()].filter((field) => field.field.startsWith("application.customFields."));
+    return { ...NO_CHOICES, changedFields: [...APPLICATION_CHANGE_FIELDS.map(({ key, label }) => ({ id: key, name: label })), ...own.map((field) => ({ id: field.field.slice("application.".length), name: field.label }))] };
+  }
+  if (!isPortalTrigger(type)) return NO_CHOICES;
+  const [{ portals, fees }, programs] = await Promise.all([portalChoices(reader as never), readPrograms(reader)]);
+  return { ...NO_CHOICES, portals, fees, programs: programs.map(({ id, name }) => ({ id, name })) };
 }
 
 /** The approved versions the builder offers. */
@@ -210,7 +266,7 @@ const MANY = 100;
 /** The catalogue as an answer. A long list is cut, and says so. */
 export function describeCatalogue(catalogue: Catalogue) {
   const some = <Item, Out>(items: Iterable<Item>, shape: (item: Item) => Out) => [...items].slice(0, MANY).map(shape);
-  const long = [["fields", catalogue.fields], ["stages", catalogue.stages], ["activityTypes", catalogue.activityTypes], ["emailTemplates", catalogue.emailTemplates], ["whatsAppTemplates", catalogue.whatsAppTemplates]] as const;
+  const long = [["fields", catalogue.fields], ["stages", catalogue.stages], ["applicationStages", catalogue.applicationStages], ["activityTypes", catalogue.activityTypes], ["emailTemplates", catalogue.emailTemplates], ["whatsAppTemplates", catalogue.whatsAppTemplates]] as const;
   return {
     operators: Object.fromEntries([...new Set([...catalogue.fields.values()].map((field) => field.kind))].map((kind) => [kind, operatorsFor(kind)])),
     fields: some(catalogue.fields.values(), (field) => compact({
@@ -219,6 +275,7 @@ export function describeCatalogue(catalogue: Catalogue) {
     })),
     ownersOf: [...catalogue.ownerOf],
     stages: some(catalogue.stages, ([id, name]) => ({ id, name })),
+    applicationStages: some(catalogue.applicationStages, (stage) => stage),
     activityTypes: some(catalogue.activityTypes, ([id, name]) => ({ id, name })),
     emailTemplates: some(catalogue.emailTemplates.values(), (row) => ({ id: row.id, name: row.name, version: row.version, subject: row.subject, purpose: row.purpose })),
     whatsAppTemplates: some(catalogue.whatsAppTemplates.values(), (row) => ({

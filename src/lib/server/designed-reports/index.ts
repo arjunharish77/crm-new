@@ -121,7 +121,7 @@ export async function designedReportSheets(user: User, id: string, chosen: URLSe
   return { title: opened.report.name, sheets, cut };
 }
 
-const MODULE = { lead: "LEADS", opportunity: "OPPORTUNITIES", activity: "ACTIVITIES", task: "TASKS", case: "CASES" } as const;
+const MODULE = { lead: "LEADS", opportunity: "OPPORTUNITIES", activity: "ACTIVITIES", task: "TASKS", case: "CASES", application: "APPLICATIONS" } as const;
 /** What a saved report's row holds for a design: only what was checked. */
 export async function designedContent(user: User, input: unknown) {
   const design = await checkedDesign(user, input);

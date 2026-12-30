@@ -39,11 +39,11 @@ See the table in the [plan](../INTERNAL_TICKETS_PLAN.md) (29 Dec 2026). Choices 
 
 | Item | Status | Release |
 |---|---|---|
-| Release 1: everything in the plan | locally tested, reviewed twice (29 Dec 2026) | with the WhatsApp blue ticks |
-| Bulk actions on the list; a follower can be removed on the ticket page (29 Dec 2026) | locally tested, reviewed | same release |
+| Release 1: everything in the plan | deployed 30 Dec 2026, `sha-3a1b4fa` | `sha-3a1b4fa` |
+| Bulk actions on the list; a follower can be removed on the ticket page (29 Dec 2026) | deployed 30 Dec 2026, `sha-3a1b4fa` | `sha-3a1b4fa` |
 
 ## Pending
 
-- Owner: look at it, confirm the choices, commit and deploy (migration 0219 is approved for it). Then switch it on in the demo workspace first.
+- Owner: tried it on the live CRM and accepted it (30 Dec 2026). Next: switch it on for Unnati Vidya when the owner wants.
 - Files are checked for size and type but not scanned for viruses (same as the rest of the CRM).
 - Later ideas, **not approved**: two approval steps, rating the help received, repeated tickets, automations and AI apps (MCP) for tickets, merging duplicates.

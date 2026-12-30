@@ -36,6 +36,7 @@ import { apiFetch } from '@/lib/api';
 import { formatWorkspaceDate } from '@/lib/date-format';
 import { toast } from 'sonner';
 import { inbuiltReportOption, reportStatus } from '@/lib/report-catalog';
+import { loadReportCatalog } from '@/lib/load-report-catalog';
 import { OBJECT_LABELS, formatFieldLabel } from '@/lib/report-fields';
 import { plainLabel } from '@/lib/report-format';
 import { DEFAULT_REPORT_FILTERS, RANGE_LABELS, ReportFilterBar, reportFilterParams, type ReportFilterState } from '@/app/dashboard/reports/_components/report-filter-bar';
@@ -1218,8 +1219,7 @@ function AddWidgetDialog({ open, widget, defaultTabId, existingWidgets, onClose,
         if (canViewMetrics(user)) apiFetch<any[]>('/metrics')
             .then((result) => setPivotMetrics(Array.isArray(result) ? result.filter((metric) => metric.groupBy) : []))
             .catch(() => undefined);
-        apiFetch<{ objects: Record<string, string[]> }>('/reports/query')
-            .then((result) => setPivotCatalog(result.objects ?? {}))
+        loadReportCatalog().then(setPivotCatalog)
             .catch(() => undefined);
     }, [open, type]);
 

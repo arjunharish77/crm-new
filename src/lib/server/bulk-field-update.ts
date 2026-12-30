@@ -536,7 +536,7 @@ async function stageInUse(tenantId: string, stageId: unknown): Promise<boolean> 
 async function writeOne(user: BulkUser, ref: FieldRef, id: string, value: unknown, note: string | null, quiet: boolean, undo = false): Promise<{ reason: BulkRefusal; detail?: string } | null> {
   try {
     const payload: Record<string, unknown> = ref.definition ? { customFields: { [ref.name]: value } } : { [ref.name]: value, ...(note ? { stageChangeNote: note } : {}) };
-    const options = { holdPairs: true, ...(quiet ? { quiet: true } : {}), ...(undo || ref.input !== "STAGE" ? {} : { stageRules: true }) };
+    const options = { holdPairs: true, ...(quiet ? { quiet: true } : {}), ...(ref.input !== "STAGE" ? {} : undo ? { feeHold: false } : { stageRules: true }) };
     const saved = ref.module === "LEAD" ? await updateLeadForTenant(user as never, id, payload, options) : await updateOpportunityForTenant(user as never, id, payload, options);
     return saved ? null : { reason: "GONE" };
   } catch (error) {

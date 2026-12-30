@@ -5,7 +5,7 @@ for: Everyone who works with leads
 order: 40
 screens: /dashboard/leads/[id]
 keywords: lead detail, open lead, student page, timeline, tabs, details, contact, history, share, favourites
-related: sales/update-lead, sales/log-activity, calls/make-a-call
+related: sales/update-lead, sales/log-activity, calls/make-a-call, service/portal-invite
 ---
 This page shows one person and everything that happened with them. Read it before you call, so you don't ask Demo Student 1 the same question twice.
 
@@ -49,7 +49,7 @@ Some tabs are missing when your workspace or your role doesn't have that part.
 
 ## More actions
 
-The three dots open this list. You only see what your role allows.
+The three dots open this list. You only see what your role allows. With **Send portal link** the student gets a link to [your portal](service/portal-invite), by email, SMS or WhatsApp.
 
 ![The three dots on a lead, as an admin sees them](sales-lead-more)
 

@@ -4,7 +4,7 @@ summary: Give a person a copy of their data, or delete it for good.
 for: Admins
 order: 240
 screens: /dashboard/settings/security/privacy-requests
-keywords: GDPR, DPDP, delete my data, right to be forgotten, erase, copy of data, personal data, data request
+keywords: portal account, uploaded files, GDPR, DPDP, delete my data, right to be forgotten, erase, copy of data, personal data, data request
 related: settings/recycle-bin, settings/merge-duplicates, messages/do-not-contact, settings/audit-log
 ---
 A student can ask you: "What do you know about me?" or "Please delete my data." You answer both here.
@@ -24,7 +24,7 @@ One request covers every lead with that email, together with its opportunities. 
 4. Check the leads in the list, and press the button that exports them.
 5. When it is ready, press **Download** in the list. Send the file in a safe way.
 
-You get one file for all these leads. It holds each lead, its opportunities, activities, tasks, notes and messages.
+You get one file for all these leads. It holds each lead, its opportunities, activities, tasks, notes and messages. If the person used one of your [portals](service/portals), their account, answers, questions, fees and receipts are in it too, with a list of the files they uploaded. If they agreed to something after opening [a link from an admin](service/portal-help-person), or your team filled in the form, the file says so.
 
 ## Delete the data
 
@@ -38,6 +38,8 @@ You get one file for all these leads. It holds each lead, its opportunities, act
 If somebody adds or changes a lead with this email while you read, nothing is deleted. The window shows the new list, and you decide again.
 
 Applications, cases and call records stay. Remove those yourself if you must.
+
+**From your portals**, the account, the answers, the questions and the uploaded files go, also the copies of those files on an application. The person is signed out and can't get in any more. Payments and receipts stay, because tax law asks for them. The name on a receipt stays too, but the email and phone number go.
 
 > Important: this can't be undone. The lead doesn't go to the recycle bin. If you only want to stop messages, use [do not contact](messages/do-not-contact).
 

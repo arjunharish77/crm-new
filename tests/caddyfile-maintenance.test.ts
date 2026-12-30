@@ -42,6 +42,11 @@ describe("Caddyfile: maintenance page and body limit (B2-4)", () => {
     expect(block).not.toMatch(/unnatify|unnati vidya|<script|https?:\/\//i);
   });
 
+  it("lets the app's own page policies count: a portal's pages send others than the CRM's", () => {
+    expect(crmSite).toMatch(/\n\theader @crmPages \?Permissions-Policy /);
+    expect(crmSite).toMatch(/\n\theader @appPages \{\n\t\t\?X-Frame-Options "DENY"\n\t\t\?Content-Security-Policy "/);
+  });
+
   it("handles only proxy errors, so an oversized body keeps its 413", () => {
     expect(crmSite).toMatch(/\n\thandle_errors 502 503 504 \{\n/);
     expect(crmSite).not.toMatch(/handle_errors[^\n{]*413/);

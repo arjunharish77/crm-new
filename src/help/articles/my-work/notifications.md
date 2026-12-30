@@ -30,6 +30,8 @@ You can choose, for example:
 - **Task reminders and SLA alerts**
 - **Notes that mention me**
 - **Records reassigned to or from me**
+- **Application document reminders**
+- **Portals: what people send, ask and pay**, for your [portals](service/portals)
 - **Incoming calls**
 - **Internal ticket updates**
 - **Scheduled report failures**

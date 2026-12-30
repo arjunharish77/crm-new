@@ -129,7 +129,7 @@ function AutomationBuilderContent() {
                         </Button>
                     )}
                     {/* Enrolling picks leads or opportunities; an application's steps need an application. */}
-                    {!isNew && publishedVersion > 0 && triggerScope !== "application" && (
+                    {!isNew && publishedVersion > 0 && triggerScope !== "application" && triggerScope !== "portal" && (
                         <Button variant="outline" size="sm" onClick={() => setShowEnrollDialog(true)} title={`Runs version ${publishedVersion} for the records you choose`}>
                             <Users className="size-4" />
                             Enroll

@@ -100,7 +100,7 @@ const FACT_LABELS: Record<string, string> = { educationLevel: "Education", perce
 const EDUCATION_NAMES = new Map<string, string>(educationLevels.map((level) => [level.id, level.name]));
 const factText = (key: string, fact: unknown) => (key === "educationLevel" ? EDUCATION_NAMES.get(String(fact)) ?? String(fact) : key === "percentage" ? `${fact}%` : Array.isArray(fact) ? fact.join(", ") : String(fact));
 
-const PERMISSION_MODULE = { LEAD: "leads", OPPORTUNITY: "opportunities", ACTIVITY: "activities" } as const;
+const PERMISSION_MODULE = { LEAD: "leads", OPPORTUNITY: "opportunities", ACTIVITY: "activities", APPLICATION: "applications" } as const;
 const SHOWN_ACTIONS = new Set(["CREATE", "UPDATE", "DELETE", "ASSIGN", "AUTOMATION_UPDATE", "MERGE", "UNMERGE", "RESTORE"]);
 // A paused or resumed case clock is a change of its "SLA paused" field.
 const ACTION_ALIASES: Record<string, string> = { SLA_PAUSE: "UPDATE", SLA_RESUME: "UPDATE" };
@@ -369,7 +369,7 @@ export function historyContextFrom(parts: Partial<Omit<HistoryContext, "hidden" 
     clean: (value) => hideContactsInValue(parts.user as any, value, parts.leadName),
     hidden(entity, typeId) {
       if (entity === "CASE") return new Set([...this.hidden("LEAD", null)].map((field) => CASE_LEAD_FIELDS[field]).filter(Boolean));
-      if (entity === "NOTE" || entity === "APPLICATION" || entity === "TASK") return new Set();
+      if (entity === "NOTE" || entity === "TASK") return new Set();
       const key = `${entity}:${typeId ?? ""}`;
       if (!cache.has(key)) {
         const permissions = fieldPermissionMap(parts.user as any, PERMISSION_MODULE[entity], typeId);
@@ -452,7 +452,7 @@ export async function loadHistoryContext(user: HistoryUser, rows: AuditRowLike[]
     query<{ object: string; key: string; label: string; type: string; options: unknown }>(
       `select od.name as object, fd.key, fd.label, fd.type, fd.options
          from "FieldDefinition" fd join "ObjectDefinition" od on od.id = fd."objectId" and od."tenantId" = fd."tenantId"
-        where fd."tenantId" = $1 and fd."isCustom" = true and od.name in ('lead', 'opportunity', 'activity')
+        where fd."tenantId" = $1 and fd."isCustom" = true and od.name in ('lead', 'opportunity', 'activity', 'application')
         order by fd."deletedAt" desc nulls first`,
       [tenantId],
     ),

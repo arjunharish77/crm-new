@@ -6,27 +6,31 @@ import { RecordPicker, type PickedRecord } from "@/components/common/record-pick
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { ApplicationFieldInputs, filledValues, type ApplicationFormField, type FieldValues } from "@/components/applications/application-field-inputs";
 import { apiFetch } from "@/lib/api";
 import type { BulkApplicationResult } from "@/lib/repositories/applications-postgres";
 
+const NOTHING: ApplicationFormField[] = [], NO_MUST: ReadonlySet<string> = new Set(), NO_ERRORS = {};
 const NOUN = ["application", "applications"] as const;
 // A new stage starts the automations that wait for it before the answer comes, so fewer of those at a time.
 const AT_ONCE = { owner: 50, stage: 10 };
 
 /** One owner, or one stage, for the applications that are ticked. */
-export function BulkApplicationsDialog({ kind, selected, resolveIds, stages, onClose, onDone }: {
-    kind: "owner" | "stage"; selected: number; resolveIds: () => Promise<string[]>; stages: string[]; onClose: () => void; onDone: () => void;
+export function BulkApplicationsDialog({ kind, selected, resolveIds, stages, needs, onClose, onDone }: {
+    kind: "owner" | "stage"; selected: number; resolveIds: () => Promise<string[]>; stages: string[]; /** By a stage's name: the fields it asks for, in any program. */ needs: Record<string, ApplicationFormField[]>; onClose: () => void; onDone: () => void;
 }) {
     const [owner, setOwner] = useState<PickedRecord | null>(null);
     const [stage, setStage] = useState("");
     const [reason, setReason] = useState("");
+    const [own, setOwn] = useState<FieldValues>({});
+    const asked = kind === "stage" ? needs[stage] ?? NOTHING : NOTHING;
     const what = kind === "owner" ? "Change owner" : "Change stage";
     return (
         <BulkWindow
             title={`${what} of ${bulkCount(selected, NOUN)}`} confirm={what} noun={NOUN} selected={selected} resolveIds={resolveIds} perRequest={AT_ONCE[kind]}
             ready={kind === "owner" ? Boolean(owner) : Boolean(stage) && reason.trim().length >= 3}
             send={async (ids) => {
-                const answer = await apiFetch<BulkApplicationResult>("/applications/bulk", { method: "POST", body: JSON.stringify({ ids, ...(kind === "owner" ? { ownerId: owner!.id } : { stageName: stage }), reason: reason.trim() || undefined }) });
+                const answer = await apiFetch<BulkApplicationResult>("/applications/bulk", { method: "POST", body: JSON.stringify({ ids, ...(kind === "owner" ? { ownerId: owner!.id } : { stageName: stage, customFields: filledValues(asked, own) }), reason: reason.trim() || undefined }) });
                 return { changed: answer.changed, same: answer.same, refused: answer.refused.map(({ id, number, reason: why }) => ({ id, label: number, reason: why })), rest: [] };
             }}
             doneWords={kind === "owner" ? `given to ${owner?.label}` : `moved to ${stage}`}
@@ -45,7 +49,13 @@ export function BulkApplicationsDialog({ kind, selected, resolveIds, stages, onC
                         <SelectTrigger id="bulk-application-stage" className="w-full"><SelectValue placeholder="Choose a stage" /></SelectTrigger>
                         <SelectContent>{stages.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}</SelectContent>
                     </Select>
-                    <p className="text-xs text-muted-foreground">An application stays where it is when its program has no stage with this name, or when the stage asks for documents or eligibility that are missing.</p>
+                    <p className="text-xs text-muted-foreground">An application stays where it is when its program has no stage with this name, or when the stage asks for documents, eligibility or fields that are missing.</p>
+                    {asked.length ? (
+                        <div className="space-y-2 rounded-lg border p-3">
+                            <p className="text-sm">This stage asks for {asked.length === 1 ? "a field" : "fields"}. What you fill in here goes to the applications where it is still empty.</p>
+                            <ApplicationFieldInputs fields={asked} must={NO_MUST} values={own} errors={NO_ERRORS} programId={null} onChange={setOwn} />
+                        </div>
+                    ) : null}
                 </div>
             )}
             <div className="space-y-1.5">

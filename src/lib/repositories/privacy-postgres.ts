@@ -6,7 +6,9 @@ import { applyRecordScopeClause } from "@/lib/server/record-scope";
 import { maskFieldsForUser } from "@/lib/server/field-permissions";
 import { maskLinkedColumns } from "@/lib/server/record-privacy";
 import { createAuditLog } from "@/lib/server/crm";
+import { forgetMessages } from "@/lib/server/forget-messages";
 import { clearLeadAnswersSql } from "@/lib/server/internal-tickets/lead-answers";
+import { erasePortalPerson, portalDataAbout } from "@/lib/server/portals/erase";
 import { forgetDeletedRecordsOfLead } from "@/lib/server/recycle-bin";
 import { writePrivateFile, deletePrivateFile } from "@/lib/storage/file-storage";
 import { assertAccountActiveForDownload } from "@/lib/server/file-download-guards";
@@ -255,6 +257,8 @@ async function everythingAbout(tenantId: string, lead: Record<string, any>) {
     ? await query<any>(`select * from "CommunicationSuppression" where "tenantId" = $1 and address = any($2::text[])`, [tenantId, suppressionAddresses])
     : [];
 
+  const portals = await portalDataAbout(tenantId, leadId);
+
   return {
     lead,
     opportunities,
@@ -269,6 +273,7 @@ async function everythingAbout(tenantId: string, lead: Record<string, any>) {
     attachments: [...fileObjectsLead, ...fileObjectsOpps],
     whatsappChats,
     whatsappMessages,
+    ...(portals ? { portals } : {}),
     // Deleted, but still kept for a restore, with the tasks and notes that went along.
     ...(deleted.items.length ? { recycleBin: deleted.items } : {}),
   };
@@ -352,10 +357,11 @@ export async function runPrivacyDeleteForLead(user: TenantUser, leadId: string) 
 
     const deletedCounts: Record<string, number> = {};
     deletedCounts.tasks = await execute(`delete from "Task" where "tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[]))`, [tenantId, leadId, opportunityIds]);
-    // Custom field values of those activities, and of the lead and its opportunities, go too.
+    // Custom field values of those activities, and of the lead, its opportunities and its applications, go too.
     deletedCounts.customFieldValues = await execute(
       `delete from "CustomFieldValue" where "tenantId" = $1 and ("recordId" = $2 or "recordId" = any($3::text[])
-         or "recordId" in (select id from "Activity" where "tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[]) or (id = any($4::text[]) and "leadId" is null))))`,
+         or "recordId" in (select id from "Activity" where "tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[]) or (id = any($4::text[]) and "leadId" is null)))
+         or "recordId" in (select id from "Application" where "tenantId" = $1 and "leadId" = $2))`,
       [tenantId, leadId, opportunityIds, deleted.activityIds],
     );
     deletedCounts.activities = await execute(`delete from "Activity" where "tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[]) or (id = any($4::text[]) and "leadId" is null))`, [tenantId, leadId, opportunityIds, deleted.activityIds]);
@@ -393,12 +399,15 @@ export async function runPrivacyDeleteForLead(user: TenantUser, leadId: string) 
     );
     storedFilesToRemove.push(...fileObjects.flatMap((file) => (file.storageKey ? [file.storageKey] : [])));
 
+    const portals = await erasePortalPerson(user, tenantId, leadId);
+    if (portals.accounts) deletedCounts.portalAccounts = portals.accounts;
+    if (portals.submissions) deletedCounts.portalSubmissions = portals.submissions;
+    storedFilesToRemove.push(...portals.storedFiles);
+
     deletedCounts.emailLogs =
       (await execute(`delete from "EmailLog" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, leadId])) +
       (await execute(`delete from "EmailLog" where "tenantId" = $1 and "entityType" = 'OPPORTUNITY' and "entityId" = any($2::text[])`, [tenantId, opportunityIds]));
-    deletedCounts.communicationOutbox =
-      (await execute(`delete from "CommunicationOutbox" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, leadId])) +
-      (await execute(`delete from "CommunicationOutbox" where "tenantId" = $1 and "entityType" = 'OPPORTUNITY' and "entityId" = any($2::text[])`, [tenantId, opportunityIds]));
+    deletedCounts.communicationOutbox = await forgetMessages(tenantId, `(o."entityType" = 'LEAD' and o."entityId" = $2) or (o."entityType" = 'OPPORTUNITY' and o."entityId" = any($3::text[]))`, [leadId, opportunityIds]);
     deletedCounts.consent = await execute(`delete from "CommunicationConsent" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, leadId]);
     deletedCounts.consentHistory = await execute(`delete from "CommunicationConsentHistory" where "tenantId" = $1 and "entityType" = 'LEAD' and "entityId" = $2`, [tenantId, leadId]);
 

@@ -53,6 +53,10 @@ When documents are missing, press **Enable daily reminders** on the application.
 
 Press **Upload replacement**. The new file has to be checked again. The old file is kept.
 
+### The student uploaded it on a portal
+
+Then it is on the checklist already. If you reject it, the student reads your reason on the portal and can upload another copy. See [Work on what people send through a portal](service/portal-submissions).
+
 ### Who decides which documents are needed?
 
 Your admin, for each program in [the catalog](settings/catalog).

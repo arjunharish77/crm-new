@@ -336,6 +336,27 @@ Decisions made while building (tell the coordinator to change them): an import c
 
 Known limits: automations written by an AI can't use merge fields, task due dates (the step only takes a fixed date), journey schedules or the "on an opportunity" triggers. If an AI changes a message of a live automation, people already waiting for that message stop there once it is published; the answer says so. "Nobody contacted" in the brief can still scan a workspace's calls (an index would need a migration). One year of email template results is slower than the default three months.
 
+## Portals (30 Dec 2026)
+
+Part of the Portals build the owner approved on 30 Dec 2026. Status: implemented locally; no AI app has tried it for real.
+
+| Level | Tools |
+|---|---|
+| Read | `list_portals`, `get_portal`, `get_portal_content`, `check_portal`, `get_portal_kit`, `list_portal_files`, `list_portal_versions`, `get_portal_results`, `compare_portal_versions` |
+| Write | `create_portal`, `edit_portal`, `add_portal_picture`, `change_portal_file`, `make_portal_upload_link`, `make_portal_preview_link`, `publish_portal` (staging), `restore_portal_version` (into the draft) |
+| Full | `change_portal_texts` (texts people agree to and stage words; closed once the portal is live) |
+
+With the second build (30 Dec 2026): `update_application_fields` and own fields in `create_application` and `move_application_stage`; applications in the report tools; portal and "application changed" triggers in automation drafts.
+
+Prompt: `build_a_portal`. Code: `src/mcp/modules/portals.ts`, `src/lib/server/mcp/portals*.ts`, the kit in `src/lib/portals/kit.ts`. Checks: `scripts/mcp-portals-smoke.ts`, `tests/mcp-portals.test.ts`.
+
+- **Never:** live, web addresses, testers, payment keys, fees, refunds, what people sent in, deleting. Tracking ids are refused.
+- **For people only,** not for automated agents.
+- **Undo:** the draft is kept as a numbered version before an AI app's first change in a while; "AI changes" can put it back.
+- **Pictures** by web address: https only, through the guard for outside addresses, 60 an hour; or a one-time upload link the person opens.
+- **What could leak:** nothing about single visitors is given out; `get_portal_results` gives numbers only, without names of partners. With contact details hidden, emails and long numbers in page texts are hidden too.
+- **Limit:** `restore_portal_version` doesn't check the revision, as the builder's button doesn't.
+
 ## Pending
 
 - ~~One workspace on, claude.ai tried there~~ done by the owner on 27 Dec 2026: the demo workspace, claude.ai connected, a report that isn't inbuilt ("Pipeline at risk") made from the CRM's records; its totals add up. **ChatGPT is still to be tried**; it needs a Business, Enterprise or Edu account.

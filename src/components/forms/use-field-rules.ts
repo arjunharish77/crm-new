@@ -11,7 +11,7 @@ import { useAuth } from "@/providers/auth-provider";
 // values that break a rule. The same functions the server enforces with (lib/field-rules.ts).
 // Used by the record form (DynamicFormRenderer) and the one-field edit on a record page (CustomFieldList).
 
-const MODULES: Record<string, FieldPermissionModule> = { lead: "leads", opportunity: "opportunities", activity: "activities" };
+const MODULES: Record<string, FieldPermissionModule> = { lead: "leads", opportunity: "opportunities", activity: "activities", application: "applications" };
 
 type FormField = { key: string; label: string; type?: string; options?: unknown; isCustom?: boolean; rules?: FieldRules | null; dependsOn?: FieldDependency | null };
 

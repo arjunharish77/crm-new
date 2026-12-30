@@ -75,7 +75,7 @@ async function applyOptionalBaseSchema(client) {
 // P2-P3 M-5: derived from the migrations and base schema; tests/append-only-lists.test.ts fails when this
 // list, deploy/vps/sql/harden-db-roles.sql, deploy/vps/sql/check-db-roles.sql or
 // scripts/db-restricted-login-smoke.ts diverge; scripts/db-setup-tenant-role-local.js reads this export).
-const APPEND_ONLY_TABLES = ["PlatformAuditLog", "SecretAccess", "CommunicationCreditEntry", "CommunicationConsentEvent", "CommunicationPurposeBasisChange", "MarketingCampaignVersion", "MarketingCampaignVariant", "MarketingCampaignAudienceDefinition", "MarketingCampaignAudienceSnapshotMember", "MarketingCampaignAudienceExclusion", "CommunicationSendingStateEvent", "MarketingCampaignRunEvent", "LeadContactFlagChange", "CommunicationLinkCatalogue", "CommunicationRoutingRuleVersion", "CommunicationDomainCheck", "CommissionLedger", "GamificationPointsLedger"];
+const APPEND_ONLY_TABLES = ["PlatformAuditLog", "SecretAccess", "CommunicationCreditEntry", "CommunicationConsentEvent", "CommunicationPurposeBasisChange", "MarketingCampaignVersion", "MarketingCampaignVariant", "MarketingCampaignAudienceDefinition", "MarketingCampaignAudienceSnapshotMember", "MarketingCampaignAudienceExclusion", "CommunicationSendingStateEvent", "MarketingCampaignRunEvent", "LeadContactFlagChange", "CommunicationLinkCatalogue", "CommunicationRoutingRuleVersion", "CommunicationDomainCheck", "CommissionLedger", "GamificationPointsLedger", "PortalPaymentLedger", "PortalReceipt"];
 
 // Phase B B2-3 (BE-21): the app login gets USAGE on the schema, never ALL. ALL includes CREATE, which
 // would let a non-owner app login create tables after the restricted-login release (B2-5). Run as

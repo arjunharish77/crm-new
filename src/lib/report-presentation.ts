@@ -5,6 +5,7 @@ import { isMoreReportKey, MORE_REPORT_KEYS } from "@/lib/more-report-keys";
 import { MORE_PRESENTATIONS } from "@/lib/more-report-presentation";
 import { EMAIL_REPORT_DATASETS, isEmailReportKey } from "@/lib/communication-reports/datasets";
 import { isWhatsAppReportKey, WHATSAPP_REPORT_KEYS } from "@/lib/whatsapp/reports";
+import { presentPortalResults } from "@/lib/portal-results-presentation";
 import { WHATSAPP_PRESENTATIONS } from "@/lib/whatsapp-report-presentation";
 import { formatReportDay, formatReportValue, plainLabel, type ReportValueType } from "@/lib/report-format";
 
@@ -594,6 +595,8 @@ const REPORTS: Record<string, Present> = {
             empty: n(totals.totalCases) === 0,
         };
     },
+
+    portal_results: (report, context) => presentPortalResults(report, context),
 
     internal_tickets(report, context) {
         const totals = report.totals ?? {};

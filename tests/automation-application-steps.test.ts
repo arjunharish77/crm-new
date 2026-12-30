@@ -6,14 +6,20 @@ import { usesCurrentValues } from "@/lib/server/automation-current-values";
 const allowed = (scope: string) => NODE_TYPES.filter((node) => nodeAllowedForScope(node.type, scope)).map((node) => node.type);
 
 describe("automations that an application starts", () => {
-  it("offers four triggers", () => {
+  it("offers five triggers", () => {
     expect(TRIGGER_TYPES.filter((trigger) => trigger.scope === "application").map((trigger) => trigger.value))
-      .toEqual(["APPLICATION_CREATED", "APPLICATION_STAGE_CHANGED", "APPLICATION_DOCUMENT_UPLOADED", "APPLICATION_DOCUMENT_REVIEWED"]);
+      .toEqual(["APPLICATION_CREATED", "APPLICATION_UPDATED", "APPLICATION_STAGE_CHANGED", "APPLICATION_DOCUMENT_UPLOADED", "APPLICATION_DOCUMENT_REVIEWED"]);
   });
-  it("offers the application's own step only there, with the steps for its lead and opportunity", () => {
-    expect(allowed("application")).toEqual(expect.arrayContaining(["change_application_stage", "send_email", "send_whatsapp_template", "create_task", "tag_lead", "change_stage"]));
+  it("offers the application's own steps there and on a portal, with the steps for its lead and opportunity", () => {
+    expect(allowed("application")).toEqual(expect.arrayContaining(["change_application_stage", "update_application", "send_email", "send_whatsapp_template", "create_task", "tag_lead", "change_stage"]));
     expect(allowed("application")).not.toContain("close_case");
-    for (const scope of ["lead", "opportunity", "activity_lead", "task_lead", "case", "communication"]) expect(allowed(scope)).not.toContain("change_application_stage");
+    for (const scope of ["lead", "opportunity", "activity_lead", "task_lead", "case", "communication"]) for (const step of ["change_application_stage", "update_application"]) expect(allowed(scope)).not.toContain(step);
+    expect(allowed("portal")).toEqual(expect.arrayContaining(["change_application_stage", "update_application", "update_lead", "change_stage"]));
+  });
+  it("offers the workspace's own fields of an application in messages", () => {
+    const own = [{ key: "abc_id", label: "ABC id" }];
+    for (const scope of ["application", "portal"]) expect(messageTokens(scope, own).map((row) => row.token)).toContain("{{application.customFields.abc_id}}");
+    expect(messageTokens("lead", own).some((row) => row.token.includes("abc_id"))).toBe(false);
   });
   it("offers the application's details in messages only there", () => {
     expect(messageTokens("application").map((row) => row.token)).toContain("{{application.rejectionReason}}");

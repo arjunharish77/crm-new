@@ -17,10 +17,11 @@ const DERIVED_FIELDS: Record<FieldPermissionModule, Record<string, string[]>> = 
   leads: { ownerId: ["ownerName", "owner", "assignedUserId", "assignedUser"], phone: ["phoneCountryCode", "phoneNational"] },
   opportunities: { ownerId: ["ownerName", "owner"], stageId: ["stage", "stageName", "stageSince"] },
   activities: { createdBy: ["user", "createdByName"], outcome: ["outcomeLabel"] },
+  applications: {},
 };
 
 /** The words of a record that can hold a number or address; saving them puts back what was hidden (restoreContactsInText). */
-export const NAMED_FIELDS: Record<FieldPermissionModule, string[]> = { leads: ["name", "company"], opportunities: ["title"], activities: [] };
+export const NAMED_FIELDS: Record<FieldPermissionModule, string[]> = { leads: ["name", "company"], opportunities: ["title"], activities: [], applications: [] };
 
 // Applied to every record read from the server -- a "hidden" field's value is replaced with
 // null and flagged (`${field}Hidden`) so the UI can distinguish "genuinely empty" from

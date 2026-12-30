@@ -50,6 +50,10 @@ Press the name of the partner. You see the commission they earned, what is paid 
 
 No. They see only their own records.
 
+### Can a partner fill in an application on our portal?
+
+Yes, if you allow it in the portal's settings. You also find a link there that the partner can share with students. See [Decide what happens with what people send](service/portal-settings).
+
 ### How do I stop a partner?
 
 Tick the row and press **Suspend**. For one login only, open the sign-ins and set the **Status** to **Suspended**.

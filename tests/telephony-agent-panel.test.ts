@@ -197,7 +197,7 @@ describe("header rules", () => {
     expect(caddy).toContain("@crmPages not path /f/* /public-form/* /api/public/forms/* /api/integrations/telephony/agent-panel/frame");
     // Only the form-embed matcher (which never matches the frame path) sets another policy in the CRM's site block.
     const crmSite = caddy.slice(0, caddy.indexOf("www."));
-    expect([...crmSite.matchAll(/^\s*header (@\w+) Permissions-Policy/gm)].map((match) => match[1]).sort()).toEqual(["@crmPages", "@formEmbeds"]);
+    expect([...crmSite.matchAll(/^\s*header (@\w+) \??Permissions-Policy/gm)].map((match) => match[1]).sort()).toEqual(["@crmPages", "@formEmbeds"]);
     expect(crmSite).toContain("@formEmbeds path /f/* /public-form/* /api/public/forms/*\n");
   });
 });

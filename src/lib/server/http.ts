@@ -212,7 +212,7 @@ const MODULE_DISPLAY_NAMES: Record<string, string> = {
   DISTRIBUTION: "Lead distribution", PARTNERS: "Partners", PAYOUTS: "Payouts", GAMIFICATION: "Gamification",
   PRODUCT_CATALOG: "Product Catalog", COUNSELING: "Learning and Counseling Operations", TELEPHONY: "Telephony",
   SERVICE_DESK: "Service Desk", QUALITY_MANAGEMENT: "Quality Management", DATA_PLATFORM: "Data Platform",
-  MARKETPLACE: "Marketplace", DEVOPS_OPS: "DevOps & Ops", MCP: "AI apps and agents", INTERNAL_TICKETS: "Internal Tickets",
+  MARKETPLACE: "Marketplace", DEVOPS_OPS: "DevOps & Ops", MCP: "AI apps and agents", INTERNAL_TICKETS: "Internal Tickets", PORTALS: "Portals",
 };
 
 const DISPOSITION_SETTING_MESSAGES: Record<string, string> = {

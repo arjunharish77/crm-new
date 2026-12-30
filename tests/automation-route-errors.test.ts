@@ -20,6 +20,12 @@ describe("automationRouteError", () => {
     });
   });
 
+  it("names the application field the person can't change themselves", async () => {
+    const error = new Error("AUTOMATION_FIELD_CLOSED:ABC ID"), response = automationRouteError(error, "Failed");
+    expect([response.status, await response.json()]).toEqual([403, { code: "USER_MESSAGE", message: 'A step changes the application field "ABC ID", which you can\'t change yourself. Choose another field, or ask an admin who can change it to publish this.' }]);
+    expect(isAutomationValidationError(error)).toBe(true);
+  });
+
   it("says what to fix in a webhook step", async () => {
     const response = automationRouteError(new Error("AUTOMATION_WEBHOOK_STEP_INVALID:URL_INVALID"), "Failed");
     expect(response.status).toBe(400);

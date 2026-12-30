@@ -132,17 +132,22 @@
  "marketing-automation-builder": {
   "width": 2140,
   "height": 1800,
-  "version": "6faf85a7"
+  "version": "01009527"
  },
  "marketing-automation-steps": {
   "width": 1256,
   "height": 1792,
-  "version": "18fd7e07"
+  "version": "fa3e5293"
+ },
+ "marketing-automation-triggers": {
+  "width": 648,
+  "height": 1600,
+  "version": "c2f988b3"
  },
  "marketing-automations": {
   "width": 2140,
   "height": 854,
-  "version": "990f31a6"
+  "version": "a96dc3ba"
  },
  "marketing-cost-add": {
   "width": 1256,
@@ -152,22 +157,22 @@
  "marketing-form-analytics": {
   "width": 2140,
   "height": 1264,
-  "version": "d922bfbc"
+  "version": "ecba7cdc"
  },
  "marketing-form-builder": {
   "width": 2140,
   "height": 1484,
-  "version": "9f2ecc58"
+  "version": "8d7566e6"
  },
  "marketing-form-placement": {
   "width": 2140,
   "height": 1326,
-  "version": "24f225dd"
+  "version": "6b4fc18e"
  },
  "marketing-form-submissions": {
   "width": 2140,
   "height": 1600,
-  "version": "23ba27ee"
+  "version": "aee1fdb2"
  },
  "marketing-forms": {
   "width": 2140,
@@ -312,7 +317,7 @@
  "my-work-notification-choices": {
   "width": 2560,
   "height": 1120,
-  "version": "adb4b0dc"
+  "version": "bfeea41b"
  },
  "my-work-notifications": {
   "width": 2560,
@@ -340,6 +345,194 @@
   "width": 1256,
   "height": 1038,
   "version": "e0a6186b"
+ },
+ "portal-addresses": {
+  "width": 2140,
+  "height": 1284,
+  "version": "c0aafd47"
+ },
+ "portal-ask-change": {
+  "width": 1256,
+  "height": 916,
+  "version": "a80e7814"
+ },
+ "portal-builder": {
+  "width": 2880,
+  "height": 1720,
+  "version": "bc0743a2",
+  "marks": 4
+ },
+ "portal-builder-phone": {
+  "width": 2880,
+  "height": 1720,
+  "version": "05082314"
+ },
+ "portal-charges": {
+  "width": 2140,
+  "height": 1600,
+  "version": "cd8a1554"
+ },
+ "portal-fee-new": {
+  "width": 1856,
+  "height": 1188,
+  "version": "0329518b"
+ },
+ "portal-fees": {
+  "width": 2140,
+  "height": 978,
+  "version": "de36cc7b"
+ },
+ "portal-fill-for": {
+  "width": 944,
+  "height": 624,
+  "version": "53304c7a"
+ },
+ "portal-form": {
+  "width": 2880,
+  "height": 1720,
+  "version": "503eeae1"
+ },
+ "portal-interview": {
+  "width": 1256,
+  "height": 704,
+  "version": "a554adde",
+  "marks": 4
+ },
+ "portal-interview-change": {
+  "width": 944,
+  "height": 774,
+  "version": "1218d3a0"
+ },
+ "portal-interview-settings": {
+  "width": 2140,
+  "height": 2298,
+  "version": "6a6a71b8"
+ },
+ "portal-interviewers": {
+  "width": 2140,
+  "height": 1126,
+  "version": "f230284e"
+ },
+ "portal-interviews-list": {
+  "width": 2140,
+  "height": 1074,
+  "version": "8174392e"
+ },
+ "portal-invite": {
+  "width": 944,
+  "height": 862,
+  "version": "f66aa8eb"
+ },
+ "portal-journey": {
+  "width": 1136,
+  "height": 1794,
+  "version": "43df9534"
+ },
+ "portal-new": {
+  "width": 1256,
+  "height": 1644,
+  "version": "06a5d1b6"
+ },
+ "portal-news": {
+  "width": 2140,
+  "height": 2312,
+  "version": "d773691d"
+ },
+ "portal-news-template": {
+  "width": 944,
+  "height": 1166,
+  "version": "e5929249"
+ },
+ "portal-page": {
+  "width": 2560,
+  "height": 1720,
+  "version": "09f34105"
+ },
+ "portal-person-interview": {
+  "width": 1000,
+  "height": 298,
+  "version": "d9c490b4"
+ },
+ "portal-privacy": {
+  "width": 2140,
+  "height": 1426,
+  "version": "97642a0c"
+ },
+ "portal-publish": {
+  "width": 1256,
+  "height": 682,
+  "version": "fe4e6d34"
+ },
+ "portal-record-payment": {
+  "width": 944,
+  "height": 752,
+  "version": "37368ded"
+ },
+ "portal-refunds": {
+  "width": 2140,
+  "height": 818,
+  "version": "0d3a455e",
+  "marks": 2
+ },
+ "portal-results": {
+  "width": 2140,
+  "height": 2430,
+  "version": "61d3f897"
+ },
+ "portal-shown-fields": {
+  "width": 2088,
+  "height": 620,
+  "version": "220c2f98"
+ },
+ "portal-sign-in": {
+  "width": 2140,
+  "height": 992,
+  "version": "5e072ba8"
+ },
+ "portal-stage-words": {
+  "width": 2140,
+  "height": 1260,
+  "version": "58a388a0"
+ },
+ "portal-step-opens": {
+  "width": 2880,
+  "height": 2000,
+  "version": "70247ca2"
+ },
+ "portal-submission-files": {
+  "width": 1856,
+  "height": 1352,
+  "version": "4add23e8"
+ },
+ "portal-submission-more": {
+  "width": 2560,
+  "height": 1800,
+  "version": "b616caa9"
+ },
+ "portal-submissions": {
+  "width": 2560,
+  "height": 1600,
+  "version": "9c9208f7"
+ },
+ "portal-testers": {
+  "width": 2140,
+  "height": 736,
+  "version": "fd2a9deb"
+ },
+ "portal-translations": {
+  "width": 2880,
+  "height": 1720,
+  "version": "1b6bf36d"
+ },
+ "portal-versions": {
+  "width": 2140,
+  "height": 1600,
+  "version": "fcf6afc3"
+ },
+ "portals-list": {
+  "width": 2560,
+  "height": 1600,
+  "version": "360c24ff"
  },
  "preferences": {
   "width": 2140,
@@ -420,7 +613,7 @@
  "reports-new": {
   "width": 2560,
   "height": 1400,
-  "version": "fea855f6"
+  "version": "50efd2a9"
  },
  "reports-pipeline": {
   "width": 2560,
@@ -495,22 +688,22 @@
  "sales-application": {
   "width": 2560,
   "height": 1800,
-  "version": "a39496ad"
+  "version": "3d1cf15d"
  },
  "sales-application-documents": {
   "width": 1224,
   "height": 786,
-  "version": "fe9c7af1"
+  "version": "823a8a1a"
  },
  "sales-application-import": {
   "width": 2456,
-  "height": 1008,
-  "version": "bbd270ca"
+  "height": 1104,
+  "version": "d78612cc"
  },
  "sales-application-new": {
   "width": 1256,
   "height": 872,
-  "version": "802e7407"
+  "version": "9d7f77f2"
  },
  "sales-application-numbering": {
   "width": 2560,
@@ -522,15 +715,20 @@
   "height": 710,
   "version": "8363e326"
  },
+ "sales-application-stage-fields": {
+  "width": 888,
+  "height": 1106,
+  "version": "a9675965"
+ },
  "sales-applications": {
   "width": 2560,
   "height": 1600,
-  "version": "53f7514c"
+  "version": "0657850f"
  },
  "sales-applications-bulk": {
   "width": 944,
-  "height": 714,
-  "version": "775beb74"
+  "height": 978,
+  "version": "c0d6687f"
  },
  "sales-board": {
   "width": 2880,
@@ -580,8 +778,8 @@
  },
  "sales-lead-more": {
   "width": 472,
-  "height": 606,
-  "version": "1bf49a8d"
+  "height": 670,
+  "version": "4a3bfeb1"
  },
  "sales-lead-new": {
   "width": 1256,
@@ -775,6 +973,11 @@
   "height": 980,
   "version": "4ea1682d"
  },
+ "settings-application-fields": {
+  "width": 1920,
+  "height": 756,
+  "version": "51c45cd9"
+ },
  "settings-assignment-rules": {
   "width": 1920,
   "height": 634,
@@ -830,6 +1033,11 @@
   "height": 816,
   "version": "3202eb5a"
  },
+ "settings-catalog-stage": {
+  "width": 1256,
+  "height": 1004,
+  "version": "e6dbaabd"
+ },
  "settings-duplicate-rule": {
   "width": 944,
   "height": 876,
@@ -868,7 +1076,12 @@
  "settings-fields": {
   "width": 1920,
   "height": 1052,
-  "version": "380e4658"
+  "version": "a039eb72"
+ },
+ "settings-gateway-connect": {
+  "width": 1256,
+  "height": 1148,
+  "version": "6e4b93b4"
  },
  "settings-home": {
   "width": 2560,
@@ -878,7 +1091,7 @@
  "settings-insights-catalog": {
   "width": 2560,
   "height": 1520,
-  "version": "caddab5d"
+  "version": "4d539964"
  },
  "settings-insights-commission": {
   "width": 2560,
@@ -970,6 +1183,16 @@
   "height": 1284,
   "version": "6b60659a"
  },
+ "settings-portal-payments": {
+  "width": 2460,
+  "height": 1090,
+  "version": "14c578d3"
+ },
+ "settings-portal-receipts": {
+  "width": 2460,
+  "height": 1650,
+  "version": "5255a4e8"
+ },
  "settings-privacy-found": {
   "width": 1256,
   "height": 634,
@@ -1002,8 +1225,8 @@
  },
  "settings-role-window": {
   "width": 1856,
-  "height": 1886,
-  "version": "c121d222"
+  "height": 1894,
+  "version": "b81496e0"
  },
  "settings-sales-group-new": {
   "width": 1256,
@@ -1040,10 +1263,15 @@
   "height": 1246,
   "version": "968837b2"
  },
+ "settings-sms-provider": {
+  "width": 1256,
+  "height": 970,
+  "version": "855aea32"
+ },
  "settings-sms-template": {
   "width": 1256,
-  "height": 834,
-  "version": "e571ba7a"
+  "height": 1038,
+  "version": "be95acd5"
  },
  "settings-snippet-new": {
   "width": 1256,

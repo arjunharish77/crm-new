@@ -158,6 +158,11 @@ async function take(browser, find, shot) {
     ...(width < 600 ? { hasTouch: true, isMobile: true } : {}),
   });
   context.setDefaultTimeout(15000);
+  // A dev server that ran out of memory starts itself again, and then tells every page to load again, over and over.
+  await context.routeWebSocket(/_next\/hmr/, (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => { if (!String(message).includes('"type":"restart"')) socket.send(message); });
+  });
   const page = await context.newPage();
   try {
     const address = typeof shot.path === 'function' ? await shot.path(find) : shot.path;
@@ -172,7 +177,7 @@ async function take(browser, find, shot) {
     // The floating chat button covers what is behind it; it stays only where it is the subject (chat: true).
     if (!shot.chat) await page.addStyleTag({ content: 'button.fixed.rounded-full.bg-primary{visibility:hidden!important}' });
     // A notice that pops up by chance covers part of the picture.
-    await page.addStyleTag({ content: '[data-sonner-toaster]{visibility:hidden!important}' });
+    await page.addStyleTag({ content: '[data-sonner-toaster]{visibility:hidden!important}nextjs-portal{display:none!important}' });
     await page.evaluate(showRealAddress, BASE);
     const problems = problemsIn(await visibleText(page));
     if (problems.length) throw new Error(problems.join('; '));

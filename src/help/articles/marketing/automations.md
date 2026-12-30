@@ -41,6 +41,7 @@ Everyone with access to automations can switch one off. Only workspace admins ca
 - Send a WhatsApp template when a student moves to a new stage.
 - Give a lead to another person when a task is overdue.
 - Tell a student which document was rejected, and why.
+- Make a call task when somebody started a form on your [portal](service/portals) and didn't finish it.
 
 ## Common questions
 

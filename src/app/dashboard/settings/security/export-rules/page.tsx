@@ -22,7 +22,7 @@ import { humanizeEnum } from "@/lib/display/status";
 import { UnsavedGuard } from "../../components/unsaved-guard";
 
 type SensitiveFieldRule = { id: string; moduleName: string; fieldKey: string; createdAt: string };
-const MODULES = ["LEADS", "OPPORTUNITIES", "ACTIVITIES", "TASKS", "PARTNERS", "PAYOUTS", "REPORTS", "FORMS", "USERS"];
+const MODULES = ["LEADS", "OPPORTUNITIES", "APPLICATIONS", "ACTIVITIES", "TASKS", "PARTNERS", "PAYOUTS", "REPORTS", "FORMS", "USERS"];
 
 // Settings › Security & compliance › Export rules (UI/UX plan §5.17): an export that includes one
 // of these fields waits for an admin to approve it. These rules were on the Exports page, which

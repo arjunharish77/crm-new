@@ -5,6 +5,8 @@ vi.mock("@/lib/server/tenant-branding-read", () => ({ findBrandingByHostname: mo
 vi.mock("@/lib/server/tenant-branding-dns", () => ({ checkBrandingDns: mocks.dns }));
 vi.mock("@/lib/server/auth", () => ({ verifyAuthToken: mocks.jwt }));
 vi.mock("@/lib/db/query", () => ({ queryOneAsSystem: mocks.user }));
+// Whether an address is a portal's has its own checks (scripts/portals-smoke.ts).
+vi.mock("@/lib/server/portals/hosts", () => ({ portalForHostname: vi.fn(async () => null) }));
 import { guardTenantHostname, publicBrandingForRequest } from "@/lib/server/tenant-domain-host";
 import { proxy } from "@/proxy";
 const binding = { tenantId: "tenant-a", publicKey: "public-a", domainHostname: "crm.unext.com", domainToken: "proof", domainState: "ACTIVE" };

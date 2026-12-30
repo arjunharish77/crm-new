@@ -6,6 +6,7 @@ import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/h
 const ENTITY_TYPE_TO_OBJECT_TYPE: Record<string, string> = {
   ACTIVITY_TYPE: "ACTIVITY",
   OPPORTUNITY_TYPE: "OPPORTUNITY",
+  PROGRAM: "APPLICATION",
 };
 
 export async function POST(request: Request) {

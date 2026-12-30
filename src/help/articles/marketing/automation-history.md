@@ -14,7 +14,7 @@ Look here when a student didn't get the email or the task that you expected.
 2. Open **History** on the left.
 3. Find the run by its time. It shows the steps it took, and the reason if something went wrong.
 
-Under each step you read what it did: the branch it took, when a wait ends, or why it did nothing. A step does nothing when, for example, its playbook was deleted, its app isn't installed any more, the lead has no email address, or an application may not enter a stage yet. The steps after it still run.
+Under each step you read what it did: the branch it took, when a wait ends, or why it did nothing. A step does nothing when, for example, its playbook was deleted, its app isn't installed any more, the lead has no email address, an application may not enter a stage yet, or its program doesn't have the field. The steps after it still run.
 
 ## What the statuses mean
 

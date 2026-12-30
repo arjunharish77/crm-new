@@ -45,7 +45,10 @@ describe("proxy", () => {
   });
 
   it("runs for the API and the signed-in areas", async () => {
-    expect(config.matcher).toEqual(expect.arrayContaining(["/api/:path*", "/dashboard/:path*", "/platform-admin/:path*"]));
+    // Any path may be a page of a portal, so only the app's own built files go past it.
+    const runs = (path: string) => config.matcher.some((pattern) => new RegExp(`^${pattern}$`).test(path));
+    for (const path of ["/", "/login", "/api/leads", "/dashboard/leads", "/platform-admin/tenants", "/f/abc", "/programmes"]) expect(runs(path), path).toBe(true);
+    for (const path of ["/_next/static/chunks/a.js", "/_next/image"]) expect(runs(path), path).toBe(false);
   });
 });
 

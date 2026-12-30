@@ -3,21 +3,21 @@
 // are in lib/server/custom-field-usage.ts.
 import type { UsedBy } from "@/lib/used-by";
 
-export type FieldRecord = "LEAD" | "OPPORTUNITY" | "ACTIVITY";
+export type FieldRecord = "LEAD" | "OPPORTUNITY" | "ACTIVITY" | "APPLICATION";
 export type NamedField = { id: string; key: string; record: FieldRecord };
 
 /** `names`: a few of them, without the ones only their owner may see. */
 export type FieldUsage = { records: number; sharedKey: boolean; uses: UsedBy };
 
 const RECORDS: Record<FieldRecord, [string, string]> = {
-  LEAD: ["lead", "leads"], OPPORTUNITY: ["opportunity", "opportunities"], ACTIVITY: ["activity", "activities"],
+  LEAD: ["lead", "leads"], OPPORTUNITY: ["opportunity", "opportunities"], ACTIVITY: ["activity", "activities"], APPLICATION: ["application", "applications"],
 };
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
  * Whether a saved setup (its JSON or text) names the field: by its id, or by its key the ways the
- * CRM writes one ("customFields.city", "custom:city", "customField:city", "lead.city"). `record`:
+ * CRM writes one ("customFields.city", "custom:city", "customField:city", "lead.city", "lead.custom.city"). `record`:
  * what the setup is about, when known; then another record's field with the same key doesn't count.
  * `bare`: the setup may also hold the key alone, as a whole quoted word.
  */
@@ -26,7 +26,7 @@ export function namesField(text: string | null | undefined, field: NamedField, o
   if (field.id && text.includes(field.id)) return true;
   const key = escaped(field.key);
   const own = field.record.toLowerCase();
-  if (new RegExp(`(?:^|[^A-Za-z0-9_.])${own}\\.(?:customFields\\.)?${key}(?![A-Za-z0-9_-])`).test(text)) return true;
+  if (new RegExp(`(?:^|[^A-Za-z0-9_.])${own}\\.(?:customFields\\.|custom\\.)?${key}(?![A-Za-z0-9_-])`).test(text)) return true;
   if (options.record && recordOf(options.record) !== field.record) return false;
   if (new RegExp(`(?:^|[^A-Za-z0-9_.])(?:customFields\\.|customField:|custom:)${key}(?![A-Za-z0-9_-])`).test(text)) return true;
   return !!options.bare && (text === field.key || text.includes(JSON.stringify(field.key)));
@@ -38,6 +38,7 @@ export function recordOf(value: string | null | undefined): FieldRecord | null {
   if (text === "LEAD" || text === "LEADS") return "LEAD";
   if (text === "OPPORTUNITY" || text === "OPPORTUNITIES") return "OPPORTUNITY";
   if (text === "ACTIVITY" || text === "ACTIVITIES") return "ACTIVITY";
+  if (text === "APPLICATION" || text === "APPLICATIONS") return "APPLICATION";
   return null;
 }
 

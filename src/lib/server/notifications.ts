@@ -22,6 +22,8 @@ export type NotificationCategory =
   | "CASES"
   | "TICKETS"
   | "APPLICATIONS"
+  // What people send, ask and pay on a portal.
+  | "PORTALS"
   | "NBA"
   // A target was reached.
   | "TARGETS"
@@ -36,6 +38,8 @@ export type UserNotificationInput = {
   message: string;
   data?: Record<string, unknown>;
   category?: NotificationCategory;
+  /** Work that can run twice gives its news an id of its own, so that it is told once. */
+  deliveryId?: string;
 };
 
 // Recipient ownership and preference checks are part of the INSERT, including on the owner
@@ -64,8 +68,8 @@ export async function createUserNotification(input: UserNotificationInput, clien
      select $1, $2, $3, $4, $5, $6, $7, false, $8, null from "User" u
      where ${recipientFilter}
        and (nullif(current_setting('app.tenant_id', true), '') = $2
-         or ($9::boolean = false and nullif(current_setting('app.tenant_id', true), '') is null))`,
-    [...valuesFor(input), process.env.ENFORCE_TENANT_RLS === "true"], client,
+         or ($9::boolean = false and nullif(current_setting('app.tenant_id', true), '') is null)) on conflict (id) do nothing`,
+    [...valuesFor(input, input.deliveryId), process.env.ENFORCE_TENANT_RLS === "true"], client,
   );
   if (client) await insert();
   else await backgroundStep("notification", insert, { category: input.category ?? null });

@@ -7,6 +7,7 @@ export type CommentDelivery =
   | "SENT" | "WAITING" | "SEND_FAILED" // a macro's message
   | "WAITING_APPROVAL" | "APPROVED" | "REFUSED" // a macro whose message an admin approves first
   | "EMAILED" // the author emailed the lead in the same moment
+  | "ON_PORTAL" // the case is a question from a portal: the person reads the answer there
   | "NOT_SENT";
 
 export const COMMENT_DELIVERY_LABELS: Record<CommentDelivery, string> = {
@@ -18,6 +19,7 @@ export const COMMENT_DELIVERY_LABELS: Record<CommentDelivery, string> = {
   APPROVED: "Approved for sending",
   REFUSED: "Sending refused, not sent",
   EMAILED: "Email sent to the lead",
+  ON_PORTAL: "On the portal",
   NOT_SENT: "Saved, not sent",
 };
 
@@ -31,6 +33,8 @@ export type CommentEvents = {
   approvals: Event[];
   /** One-to-one emails to the case's lead. */
   leadEmails: Event[];
+  /** When the person asked on a portal; what isn't an internal note is shown to them there from then on. */
+  askedOnPortalAt?: string | Date | null;
 };
 
 const time = (value: string | Date) => new Date(value).getTime();
@@ -59,5 +63,7 @@ export function commentDeliveries(comments: Comment[], events: CommentEvents): M
       .sort((a, b) => time(a.createdAt) - time(b.createdAt))[0];
     if (next && result.get(next.id) === "NOT_SENT") result.set(next.id, event.status in MESSAGE ? "EMAILED" : "SEND_FAILED");
   }
+  // The same second counts: the case and its first question are saved together.
+  if (events.askedOnPortalAt) for (const comment of outside) if (comment.authorId && result.get(comment.id) === "NOT_SENT" && time(comment.createdAt) >= time(events.askedOnPortalAt) - 1000) result.set(comment.id, "ON_PORTAL");
   return result;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkRecipientEligibility, effectiveDecision, legacySendBlockedByPreferences, type EligibilityFacts } from "@/lib/communication-preferences/eligibility";
+import { checkRecipientEligibility, effectiveDecision, isSignInCode, legacySendBlockedByPreferences, type EligibilityFacts } from "@/lib/communication-preferences/eligibility";
 import { DEFAULT_PURPOSES, effectivePurposes, validateBasisChange, validateNewPurpose, validatePurposePatch, type ConsentPurpose } from "@/lib/communication-preferences/purposes";
 
 // P2 WP-H eligibility as simplified by the owner decision of 14 Dec 2026 (do-not-contact flags), plus purpose validation.
@@ -81,6 +81,12 @@ describe("legacy B10 path: the same two refusals", () => {
     expect(legacySendBlockedByPreferences(facts({ doNotEmail: true }))).toBe("DO_NOT_EMAIL");
     expect(legacySendBlockedByPreferences(facts({ decisions: [{ scopeKey: "channel", status: "OPTED_OUT", occurredAt: at("2026-12-01T00:00:00Z") }] }))).toBeNull();
     expect(legacySendBlockedByPreferences(facts({ recipientValid: false, doNotEmail: true }))).toBeNull();
+  });
+});
+
+describe("a portal's sign-in code (owner, 30 Dec 2026)", () => {
+  it("only the code itself is one: news, receipts and everything else follow the switches", () => {
+    expect(["PORTAL_CODE", "PORTAL_MESSAGE", "PORTAL_RECEIPT", "MANUAL", "portal_code", "", null, undefined].filter((source) => isSignInCode(source))).toEqual(["PORTAL_CODE"]);
   });
 });
 

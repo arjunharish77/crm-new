@@ -133,6 +133,8 @@ export const RIGHT_NEEDS_MODULE: Record<string, string[]> = {
     "voice-bot-bulk": ["VOICE_BOT"],
     cases: ["SERVICE_DESK"],
     "internal-tickets": ["INTERNAL_TICKETS"],
+    "portal-submissions": ["PORTALS"],
+    "portal-publish": ["PORTALS"],
     "reports-manager": ["REPORTS"],
     "reports-workspace": ["REPORTS"],
     "reports-payouts": ["REPORTS", "PAYOUTS"],
@@ -199,7 +201,7 @@ function listed(items: string[]) {
 // ---------------------------------------------------------------------------------------------
 export type ActionRoute = { method: "GET" | "POST" | "PATCH" | "DELETE"; path: string; file: string; asserts: string | null };
 
-export const RECORD_ACTION_ROUTES: Record<TemplateRecordModule, Partial<Record<TemplateAction, ActionRoute>>> = {
+export const RECORD_ACTION_ROUTES: Record<Exclude<TemplateRecordModule, "applications">, Partial<Record<TemplateAction, ActionRoute>>> = {
     leads: {
         view: { method: "GET", path: "/api/leads", file: "src/app/api/leads/route.ts", asserts: null },
         create: { method: "POST", path: "/api/leads", file: "src/app/api/leads/route.ts", asserts: 'assertLeadAction(user, "create")' },

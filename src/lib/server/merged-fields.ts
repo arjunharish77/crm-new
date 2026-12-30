@@ -36,10 +36,13 @@ const PLAIN_LEAD_TOKENS: Record<string, string> = {
   name: "lead.name", leadName: "lead.name", email: "lead.email", phone: "lead.phone",
   company: "lead.company", source: "lead.source", status: "lead.status", score: "lead.score",
 };
+const APPLICATION_FIELD = "application.customFields.";
 const aboutOpportunity = (recordType: RecordType) => String(recordType ?? "").toUpperCase() === "OPPORTUNITY";
 
 function tokenSource(key: string): string | null {
   if (Object.hasOwn(PLAIN_LEAD_TOKENS, key)) return PLAIN_LEAD_TOKENS[key];
+  // A field the workspace made for its applications: "application.customFields.<key>".
+  if (key.startsWith(APPLICATION_FIELD)) return key;
   // "lead.phone.e164" is the lead's phone; "owner.phone.dashed" the owner's.
   const [part, field] = key.split(".");
   return field && (part === "lead" || part === "owner" || part === "opportunity") ? `${part}.${field}` : null;
@@ -114,7 +117,8 @@ const opportunitySources = (user: User, typeId?: string | null) => hiddenFieldsO
 
 function rulesFor(user: User): Rules | null {
   const lead = leadSources(user);
-  const list = (typeId?: string | null) => [...new Set([...lead, ...opportunitySources(user, typeId)])].sort();
+  const application = hiddenFieldsOf(user, "applications").map((field) => `${APPLICATION_FIELD}${field}`);
+  const list = (typeId?: string | null) => [...new Set([...lead, ...opportunitySources(user, typeId), ...application])].sort();
   const any = list();
   const noOpportunities = !canUseModule(user as never, "opportunities", "read");
   if (!any.length && !noOpportunities) return null;
@@ -154,7 +158,8 @@ export function heldMessageSql(user: User, alias = "o"): string | null {
     // An opportunity's fields are hidden per type. Without a known type, a field hidden for any type counts.
     : `(select case ${["when kind.id is null then " + textArray(rules.any), ...differing.map(([id, list]) => `when kind.id = ${quoted(id)} then ${textArray(list)}`)].join(" ")} else ${textArray(rules.base)} end from (select ${typeId} as id) kind)`;
   const isHidden = (source: string) => `(${source} = any(rule.hidden)${rules.noOpportunities ? ` or ${source} like 'opportunity.%'` : ""})`;
-  const unknown = `(cardinality(rule.hidden) > 0${rules.noOpportunities ? ` or ${isOpportunity}` : ""})`;
+  // A message without a list is older than the applications' own fields in messages: those say nothing about it.
+  const unknown = `(exists (select 1 from unnest(rule.hidden) as hidden_field(source) where hidden_field.source not like '${APPLICATION_FIELD}%')${rules.noOpportunities ? ` or ${isOpportunity}` : ""})`;
 
   // A template of the Communications path declares its variables; the owner is the record's own.
   const variable = `case held_v ->> 'fieldId' ${STANDARD_TEMPLATE_FIELDS.filter((field) => field.source !== "tenant").map((field) => `when ${quoted(field.fieldId)} then ${
@@ -179,9 +184,11 @@ export function heldMessageSql(user: User, alias = "o"): string | null {
   end from (select ${hidden} as hidden) rule)`;
 }
 
+/** A sign-in code of a portal: nobody of the workspace, an admin neither, reads one. It is the key to a person's account. */
+export const portalCodeSql = (alias = "o") => `(coalesce(${alias}."sourceType", '') = 'PORTAL_CODE' or coalesce(${alias}."idempotencyKey", '') like 'wf:portal-code.%')`;
 /** The decision as a column of a query that reads messages: "heldBack". */
 export function heldMessageColumn(user: User, alias = "o"): string {
-  return `${heldMessageSql(user, alias) ?? "false"} as "heldBack"`;
+  return `(${portalCodeSql(alias)} or ${heldMessageSql(user, alias) ?? "false"}) as "heldBack"`;
 }
 
 /**

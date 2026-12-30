@@ -5,7 +5,7 @@ import { FileDown, LogIn } from "lucide-react"; // Sign-in activity, Export acti
 import { UserSearch } from "lucide-react"; // Access check (25 Dec 2026)
 import { BotMessageSquare } from "lucide-react"; // AI apps and agents (26 Dec 2026)
 import { Target } from "lucide-react"; // Targets (27 Dec 2026)
-import { TicketCheck } from "lucide-react"; // Internal tickets (29 Dec 2026)
+import { CreditCard, TicketCheck } from "lucide-react"; // Portal payments (30 Dec 2026), internal tickets (29 Dec 2026)
 import {
     AudioLines, Bot, Boxes, Briefcase, Building2, ClipboardCheck, Compass, Copy, FileText, Fingerprint, GitBranch, GraduationCap, Handshake,
     ImageUp, KeyRound, Layers, LayoutTemplate, LifeBuoy, ListChecks, Megaphone, Network, Palette, Percent, PhoneCall, PlugZap, ScrollText, ShieldAlert,
@@ -40,7 +40,7 @@ export const SETTINGS_GROUPS: Array<{ key: SettingsGroupKey; title: string; desc
     { key: "data", title: "Data model", description: "Fields, lead statuses, opportunity stages, activity types, duplicates and the recycle bin.", icon: Table2 },
     { key: "automation", title: "Sales automation", description: "Who gets new records, scoring, playbooks and task deadlines.", icon: GitBranch },
     { key: "calling", title: "Calling", description: "Phone system, call outcomes, scripts and calling campaigns.", icon: Headset },
-    { key: "service", title: "Service desk", description: "Cases, the knowledge base and tickets between staff.", icon: LifeBuoy },
+    { key: "service", title: "Service desk", description: "Cases, the knowledge base, tickets between staff and payments on portals.", icon: LifeBuoy },
     { key: "messaging", title: "Messaging & AI", description: "Email, WhatsApp and SMS, sending limits, snippets and the AI assistant.", icon: MessagesSquare },
     { key: "integrations", title: "Integrations", description: "Webhooks, lead capture, imports and installed apps.", icon: PlugZap },
     { key: "analytics", title: "Analytics", description: "Notes on report charts and the fields reports can use.", icon: BookOpen },
@@ -98,6 +98,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
 
     { group: "service", title: "Service desk", href: `${base}/service/desk`, icon: LifeBuoy, description: "Case types, statuses, queues, service levels, macros and the knowledge base.", keywords: ["cases", "queues", "macros", "knowledge base", "case sla"], gate: { module: "SERVICE_DESK" } },
     { group: "service", title: "Internal tickets", href: `${base}/service/internal-tickets`, icon: TicketCheck, description: "Categories of staff tickets: who works on them, who sees them, approval, deadlines, questions and working hours.", keywords: ["staff tickets", "ticket categories", "raise ticket", "ticket approval", "working hours", "holidays", "private tickets", "team notes"], gate: { module: "INTERNAL_TICKETS" } },
+    { group: "service", title: "Portal payments", href: `${base}/service/portal-payments`, icon: CreditCard, description: "Payment gateways for your portals, who approves refunds, and receipts and tax invoices.", keywords: ["razorpay", "cashfree", "payu", "stripe", "juspay", "gateway", "fees", "refunds", "receipts", "gst", "tax invoice", "gstin", "student portal"], gate: { module: "PORTALS" } },
 
     // Messaging & AI (owner, 24 Dec 2026): one page per channel, each with its parts as tabs (?section=),
     // instead of fourteen entries that named email and WhatsApp several times. The old addresses

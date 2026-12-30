@@ -23,12 +23,13 @@ import { briefModule } from "@/mcp/modules/brief";
 import { courseAdviceModule } from "@/mcp/modules/course-advice";
 import { importsModule } from "@/mcp/modules/imports";
 import { automationDraftsModule } from "@/mcp/modules/automation-drafts";
+import { portalsModule } from "@/mcp/modules/portals";
 import { setupCheckModule } from "@/mcp/modules/setup-check";
 
 /** Every module that offers tools to AI apps. A new one is one line here (and its tests). */
 export const MCP_MODULES: readonly McpModule[] = [
   startModule, searchModule, recordsModule, messagesModule, callsModule, viewsModule, dayModule, reportsModule, reportDesignModule, referenceModule, changesModule, requestsModule, applicationsModule, casesModule, adminQuestionsModule, guidesModule, draftsModule, cleanupModule,
-  targetsModule, marketingModule, briefModule, courseAdviceModule, importsModule, automationDraftsModule, setupCheckModule,
+  targetsModule, marketingModule, briefModule, courseAdviceModule, importsModule, automationDraftsModule, setupCheckModule, portalsModule,
 ];
 
 export const MCP_TOOLS: readonly McpTool[] = MCP_MODULES.flatMap((entry) => entry.tools);

@@ -1,4 +1,5 @@
-import { statusLabel, type StatusKind } from "@/lib/display/status";
+import { applicationNamesOf, ownReportField } from "@/lib/report-fields";
+import { humanizeEnum, statusLabel, type StatusKind } from "@/lib/display/status";
 import type { ReportValueType } from "@/lib/report-format";
 
 // What a report filter can be compared with (UI review 23 Dec 2026, R21): a pick list where the
@@ -17,12 +18,14 @@ export type ReportLists = {
     casePriorities?: Array<{ name: string }>;
 };
 
-const PEOPLE = new Set(["leadOwner", "opportunityOwner", "activityCreator", "assignedTo", "taskOwner", "telephonyAgent", "caseOwner", "partner"]);
-const NUMBERS = new Set(["score", "order", "duration", "ringSeconds", "defaultSLA", "fitScore", "engagementScore", "conversionProbability", "winProbability", "stallRisk", "confidence", "value", "goal", "sharePercent"]);
+const PEOPLE = new Set(["leadOwner", "opportunityOwner", "activityCreator", "assignedTo", "taskOwner", "telephonyAgent", "caseOwner", "partner", "applicationOwner"]);
+const NUMBERS = new Set(["score", "order", "duration", "ringSeconds", "defaultSLA", "fitScore", "engagementScore", "conversionProbability", "winProbability", "stallRisk", "confidence", "value", "goal", "sharePercent", "stageDays", "ageDays", "changedDays"]);
 const MONEY = new Set(["amount", "baseAmount", "commissionAmount", "totalCommissionAmount"]);
-const CODES = new Set(["status", "priority", "slaStatus", "direction", "channel", "category", "scoreBand", "entryType", "triggerEvent", "provider", "entityType", "outcome", "exitReason", "level"]);
+const CODES = new Set(["status", "priority", "slaStatus", "direction", "channel", "category", "scoreBand", "entryType", "triggerEvent", "provider", "entityType", "outcome", "exitReason", "level", "stageState", "eligibility", "cameIn"]);
 
 export function reportFieldType(field: string): ReportValueType {
+    const own = ownReportField(field);
+    if (own) return own.type;
     if (/At$|Date$/.test(field) || field === "slaTarget") return "date";
     if (/^is[A-Z]/.test(field)) return "yesno";
     if (MONEY.has(field)) return "money";
@@ -38,6 +41,8 @@ const codes = (kind: StatusKind, values: string[]): ValueOption[] => values.map(
 
 export function reportValueOptions(object: string, field: string, lists: ReportLists): ValueOption[] {
     const users = lists.users ?? [];
+    if (object === "application" && applicationNamesOf(field)?.length) return applicationNamesOf(field)!.map((name) => ({ value: name, label: name }));
+    if (object === "customField" && ownReportField(field)?.options.length) return ownReportField(field)!.options.map((option) => ({ value: option, label: option }));
     if (field === "ownerId" || field === "createdBy") return users.map((user) => ({ value: user.id, label: user.name || user.email || "Unnamed" }));
     if (PEOPLE.has(object)) {
         if (field === "name") return names(users);
@@ -50,6 +55,9 @@ export function reportValueOptions(object: string, field: string, lists: ReportL
     if (field === "opportunityTypeId") return types.map((type) => ({ value: type.id, label: type.name }));
     if (field === "typeId" && object === "activity") return (lists.activityTypes ?? []).map((type) => ({ value: type.id, label: type.name }));
     switch (`${object}.${field}`) {
+        case "application.stageState": return [{ value: "OPEN", label: "Open" }, { value: "WON", label: "Won" }, { value: "CLOSED", label: "Closed" }];
+        case "application.eligibility": return ["MET", "NOT_MET", "NEEDS_INFO", "MANUAL_REVIEW", "NOT_CONFIGURED"].map((value) => ({ value, label: humanizeEnum(value) }));
+        case "application.cameIn": return ["PORTAL", "PARTNER", "IMPORTED_FILE", "ADDED_BY_STAFF"].map((value) => ({ value, label: humanizeEnum(value) }));
         case "target.kind": return [{ value: "Person", label: "Person" }, { value: "Team", label: "Team" }];
         case "target.periodType": return [{ value: "Week", label: "Weekly" }, { value: "Month", label: "Monthly" }];
         case "target.who": return names(users);

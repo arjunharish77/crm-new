@@ -15,7 +15,7 @@ A metric is a figure you define once and use on dashboards. For example: "Open l
 2. Press **New metric**.
    ![A new metric](reports-metric-new)
 3. Type a **Name** that says what it counts.
-4. Choose the **Records**, such as leads.
+4. Choose the **Records**, such as leads or applications.
 5. Under **Work out**, choose **Number of records**, **Total**, **Average**, **Smallest** or **Largest**.
 6. Add filters to count only some records.
 7. Choose **Split by** if you want one number for each source, owner and so on.

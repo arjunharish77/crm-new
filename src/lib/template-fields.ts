@@ -9,7 +9,7 @@ export type TemplateFieldDef = { key: string; label: string; type?: string };
 export const TEMPLATE_FIELD_RULES_HELP = "Hidden and read-only fields apply to everyone who has this template, workspace admins too.";
 export const TEMPLATE_ASSIGN_HINT = "A template's hidden and read-only fields apply to whoever has it, workspace admins too.";
 
-export const TEMPLATE_BASE_FIELDS: Record<"lead" | "opportunity" | "activity", TemplateFieldDef[]> = {
+export const TEMPLATE_BASE_FIELDS: Record<"lead" | "opportunity" | "activity" | "application", TemplateFieldDef[]> = {
     lead: [
         { key: "name", label: "Lead name", type: "Text" },
         { key: "email", label: "Email", type: "Email" },
@@ -34,6 +34,8 @@ export const TEMPLATE_BASE_FIELDS: Record<"lead" | "opportunity" | "activity", T
         { key: "expectedCloseDate", label: "Expected close", type: "Date" },
         { key: "ownerId", label: "Owner", type: "User" },
     ],
+    // Only the workspace's own fields: the rest of an application (its programme, stage, owner) follows the actions.
+    application: [],
     activity: [
         { key: "outcome", label: "Outcome", type: "Dropdown" },
         { key: "notes", label: "Notes", type: "Long Text" },

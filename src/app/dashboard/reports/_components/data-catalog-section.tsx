@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Search } from "lucide-react";
-import { apiFetch } from "@/lib/api";
+import { loadReportCatalog } from "@/lib/load-report-catalog";
 import { OBJECT_LABELS, formatFieldLabel } from "@/lib/report-fields";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -21,8 +21,8 @@ export function DataCatalogSection() {
     const [search, setSearch] = useState("");
     const [chosen, setChosen] = useState<string | null>(null);
     const load = () => {
-        apiFetch<{ objects?: Record<string, string[]> }>("/reports/query")
-            .then((data) => { setCatalog(data.objects ?? {}); setState("ready"); })
+        loadReportCatalog()
+            .then((objects) => { setCatalog(objects); setState("ready"); })
             .catch(() => setState("error"));
     };
     useEffect(load, []);

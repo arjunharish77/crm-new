@@ -25,7 +25,7 @@ A target says what is counted, such as calls connected or fees won. Each person 
 
 Under **What it counts**, choose **Records with your own conditions**.
 
-1. Choose the **Records**, such as opportunities.
+1. Choose the **Records**, such as opportunities or applications.
 2. Choose the date that decides the week or month.
 3. Count the records, or add up one of their number fields.
 4. Add conditions, such as only MBA.

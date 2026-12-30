@@ -5,7 +5,7 @@ for: Admins
 order: 350
 screens: /dashboard/settings/data/catalog
 keywords: product catalog, university, program, course, intake, fee plan, scholarship, eligibility, document checklist, campus
-related: settings/opportunity-types, sales/applications, sales/application-documents, sales/add-opportunity
+related: settings/opportunity-types, sales/application-fields, sales/applications, sales/application-documents, sales/add-opportunity
 module: Product Catalog
 ---
 The catalog is the list of what you offer. When a counsellor adds an opportunity or an application, they choose from it. So the names and fees are the same everywhere.
@@ -23,7 +23,7 @@ The catalog is the list of what you offer. When a counsellor adds an opportunity
 3. Press the university to open it.
 4. In **Programs**, add the program. In **Campuses**, add the places.
 5. Press the program to open it.
-6. Go through the tabs: **Courses**, **Intakes**, **Fee plans**, **Scholarships**, **Eligibility**, **Stages** and **Document checklist**.
+6. Go through the tabs: **Courses**, **Intakes**, **Fee plans**, **Scholarships**, **Eligibility**, **Stages**, **Document checklist** and **Fields**.
 
 The path above the list shows where you are. Press a name in it to go back.
 
@@ -34,6 +34,7 @@ The **Stages** tab holds the steps of an application to this program. For a stag
 - how many days it may take
 - that all documents must be verified before it starts
 - that the eligibility checks must be met before it starts
+- which of [your own fields](sales/application-fields) must be filled in first
 
 The **Document checklist** tab holds the papers a student must send. It shows on each [application](sales/application-documents).
 

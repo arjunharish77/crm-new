@@ -31,6 +31,8 @@ An AI app never gets more than the person has. Somebody who sees only their own 
 
 **Read and change** works only when **Let AI apps change records** is on, in the tab **Settings**.
 
+People who may build [portals](service/portals) can also change a draft and put it on staging that way. No AI app can publish to live. See [Build a portal with an AI app](service/portal-ai).
+
 ## Phone numbers and emails
 
 They are hidden in every answer, also inside notes. **Show phone numbers and emails** in **Settings** changes that for everyone. They then go to the company behind the AI app. Leave it off unless people really need it.

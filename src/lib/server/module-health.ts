@@ -188,6 +188,16 @@ export const MODULE_HEALTH_CHECKS: Record<string, Check[]> = {
               or (status in ('OPEN', 'IN_PROGRESS') and "firstRepliedAt" is null and "firstReplyMissedAt" is null and "firstReplyDueAt" <= now() - ${GRACE})
               or (status in ('OPEN', 'IN_PROGRESS') and "solveMissedAt" is null and "solveDueAt" <= now() - ${GRACE}))` },
   ],
+  PORTALS: [
+    { kind: "SETUP_INCOMPLETE", message: "No portal is on live yet.", action: { label: "Open portals", href: "/dashboard/portals" },
+      sql: exists(`select 1 from "Portal" where "tenantId" = $1 and status = 'ACTIVE' and "liveVersionId" is not null`) },
+    // Mirrors the retries of the sweep (lib/server/portals/watch.ts).
+    { kind: "WORKER_BACKLOG", noun: ["portal submission not yet in the CRM", "portal submissions not yet in the CRM"], job: "portals.sweep",
+      sql: `select count(*)::int as count from "PortalSubmission" where "tenantId" = $1 and "syncStatus" = 'PENDING' and "nextSyncAt" <= now() - ${GRACE}` },
+    // Mirrors what the payments round hands out (lib/server/portals/payments/common.ts).
+    { kind: "WORKER_BACKLOG", noun: ["portal payment update", "portal payment updates"], job: "portalPayments.sweep",
+      sql: `select count(*)::int as count from "PortalPaymentChange" where "tenantId" = $1 and "deliveredAt" is null and attempts < 20 and "nextTryAt" <= now() - ${GRACE}` },
+  ],
   DATA_PLATFORM: [
     // Mirrors webhooks.processOutbox's claim condition.
     { kind: "WORKER_BACKLOG", noun: ["webhook delivery", "webhook deliveries"], job: "webhooks.processOutbox",

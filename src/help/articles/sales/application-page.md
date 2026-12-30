@@ -5,7 +5,7 @@ for: Everyone whose role includes applications
 order: 140
 screens: /dashboard/applications/[id]
 keywords: application stage, eligibility, offer letter, stage history, admission status, applicant
-related: sales/application-documents, sales/applications, settings/catalog
+related: sales/application-documents, sales/application-fields, sales/applications, settings/catalog
 module: Product catalog
 ---
 The application page shows one student's application. You see at once what is missing and what comes next.
@@ -17,6 +17,10 @@ At the top are the links to the lead and the opportunity, and the buttons **Call
 ## See what was said before
 
 Open the tab **Applicant's activity**. It shows the calls, messages and notes of the lead, newest first, so you don't have to leave the application. You see it when you may open the lead.
+
+## Fill in the details
+
+The card **Details** holds [your own fields](sales/application-fields), for example the interview score. Press the pencil beside a field, change it and save. **Change history**, at the bottom of the page, shows who changed what.
 
 ## Give it to somebody else
 
@@ -38,8 +42,9 @@ This is a help, not a decision. The university still decides.
 1. Go to **Change stage**.
    ![Change the stage of an application](sales-application-stage)
 2. Choose the **Next stage**.
-3. Write a **Reason for change**. It is always needed.
-4. Press **Save stage change**.
+3. If the stage asks for fields, fill them in right there.
+4. Write a **Reason for change**. It is always needed.
+5. Press **Save stage change**.
 
 **Stage history** shows every move, who made it and the reason.
 
@@ -47,7 +52,7 @@ This is a help, not a decision. The university still decides.
 
 ### The stage won't change
 
-The next stage may need something first: all required [documents](sales/application-documents) checked, or the eligibility rules met. Do that, then try again.
+The next stage may need something first: all required [documents](sales/application-documents) checked, the eligibility rules met, a field filled in, or [a fee of a portal](service/portal-fees) paid. Do that, then try again. If it says that you can't change the field, ask an admin or a colleague.
 
 ### I can't close or reopen an application
 
@@ -55,7 +60,7 @@ Closing an application, marking it won and opening it again need the manage perm
 
 ### Can the application move by itself?
 
-Yes. An admin can make [an automation](marketing/build-automation) for it, for example when the last document is verified. **Stage history** then says **Moved by an automation**.
+Yes. An admin can make [an automation](marketing/portal-automations) for it, for example when the last document is verified. **Stage history** then says **Moved by an automation**.
 
 ### Does the opportunity move too?
 

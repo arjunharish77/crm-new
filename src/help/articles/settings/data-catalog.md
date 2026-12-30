@@ -12,7 +12,7 @@ Before you build a report, you may wonder: can it show the city, or the lead's o
 ![The data catalog](settings-insights-catalog)
 
 1. Open Settings › Analytics › **Data catalog**.
-2. Choose a kind of record on the left, such as **Lead**. The number shows how many fields it has.
+2. Choose a kind of record on the left, such as **Lead** or **Application**. The number shows how many fields it has.
 3. Read the fields on the right.
 4. Or type a word in **Find a record or a field**.
 

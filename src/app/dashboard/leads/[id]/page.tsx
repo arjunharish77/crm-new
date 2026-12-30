@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
-import { AudioLines, ClipboardList, GitMerge, GraduationCap, LifeBuoy, ListPlus, Mail, MoreHorizontal, NotebookPen, Pencil, Phone, PhoneCall, Plus, Share2, Sparkles, Star, Target, TicketCheck, Users } from "lucide-react";
+import { AudioLines, ClipboardList, GitMerge, GraduationCap, LifeBuoy, ListPlus, Mail, MoreHorizontal, NotebookPen, PanelsTopLeft, Pencil, Phone, PhoneCall, Plus, Share2, Sparkles, Star, Target, TicketCheck, Users } from "lucide-react";
 import { useBackToList } from "@/hooks/use-back-to-list";
 import { apiFetch } from "@/lib/api";
 import { Lead } from "@/types/leads";
@@ -15,6 +15,7 @@ import { CreateActivityDialog } from "@/app/dashboard/activities/create-activity
 import { CreateOpportunityDialog } from "@/app/dashboard/opportunities/create-opportunity-dialog";
 import { EditLeadDialog } from "../edit-lead-dialog";
 import { ContextualFormsPanel } from "@/components/forms/contextual-forms-panel";
+import { InviteWindow } from "@/components/portals/invite-window";
 import { ExternalPushDialog } from "@/components/integrations/external-push-dialog";
 import { ExternalPushBadge } from "@/components/integrations/external-push-badge";
 import { LogCallOutcomeDialog } from "@/components/telephony/log-call-outcome-dialog";
@@ -67,6 +68,7 @@ import { isFavoriteRecord, recordRecentView, toggleFavoriteRecord } from "@/lib/
 import { useRecordsChanged } from "@/lib/records-events";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { formatMoney } from "@/lib/display/format";
+import { canUseModule } from "@/lib/module-access";
 import { PhoneText } from "@/components/common/phone-text";
 
 const TABS = ["activity", "details", "opportunities", "tasks", "applications", "cases", "tickets", "communications", "scoring", "history"] as const;
@@ -93,6 +95,7 @@ export default function LeadDetailPage() {
     const canCreateOpportunity = useCanCreateAnyType("opportunities");
     const leadId = params.id as string;
     const serviceDeskEnabled = useModuleEnabled("SERVICE_DESK");
+    const portalsOn = useModuleEnabled("PORTALS") && !!user && canUseModule(user as never, "portals", "read") && canUseModule(user as never, "leads", "write");
     const catalogEnabled = useModuleEnabled("PRODUCT_CATALOG");
     const telephonyEnabled = useModuleEnabled("TELEPHONY");
     const voiceBotCalling = useVoiceBotCalling();
@@ -128,6 +131,7 @@ export default function LeadDetailPage() {
     const [showLogOutcomeDialog, setShowLogOutcomeDialog] = useState(false);
     const [showPlaybookDialog, setShowPlaybookDialog] = useState(false);
     const [showShareDialog, setShowShareDialog] = useState(false);
+    const [showInvite, setShowInvite] = useState(false);
     const [showVoiceBotDialog, setShowVoiceBotDialog] = useState(false);
     // It waits for the lead, so its data is fetched once. "Send email" (piece 2): one context for the header button, the phone bar and the composer.
     const emailComposer = useEmailComposer("LEAD", lead ? leadId : null, lead?.email ?? null);
@@ -277,6 +281,7 @@ export default function LeadDetailPage() {
         { label: "AI assistant", icon: <Sparkles className="size-4" />, onSelect: () => setAiOpen(true) },
         { label: "Call with voice bot", icon: <AudioLines className="size-4" />, onSelect: () => setShowVoiceBotDialog(true), hidden: !voiceBotCalling.canCall || !lead.phone || !!lead.phoneReviewReason },
         { label: "Apply task playbook", icon: <ClipboardList className="size-4" />, onSelect: () => setShowPlaybookDialog(true) },
+        { label: "Send portal link", icon: <PanelsTopLeft className="size-4" />, onSelect: () => setShowInvite(true), hidden: !portalsOn },
         { label: "Share", icon: <Users className="size-4" />, onSelect: () => setShowShareDialog(true), hidden: !canShare, separatorBefore: true },
         { label: "Merge with another lead", icon: <GitMerge className="size-4" />, onSelect: merge.start, hidden: !merge.canMerge },
         { label: "Push to external system", icon: <Share2 className="size-4" />, onSelect: () => setShowPushDialog(true), hidden: !(hasIntegrationsPermission(user) && dataPlatformEnabled) },
@@ -480,6 +485,7 @@ export default function LeadDetailPage() {
             {telephonyEnabled && <LogCallOutcomeDialog open={showLogOutcomeDialog} onClose={() => setShowLogOutcomeDialog(false)} leadId={leadId} onLogged={() => { setFeedKey((key) => key + 1); loadData(); }} />}
             <CallWithVoiceBotDialog open={showVoiceBotDialog} onClose={() => setShowVoiceBotDialog(false)} count={1} noun={["lead", "leads"]} recordName={lead.name} resolveTargets={async () => [{ leadId: lead.id }]} />
             {merge.element}
+            {showInvite ? <InviteWindow leadId={leadId} onClose={() => setShowInvite(false)} onSent={() => setFeedKey((key) => key + 1)} /> : null}
             <RecordShareDialog open={showShareDialog} onClose={() => setShowShareDialog(false)} recordType="leads" recordId={leadId} recordLabel={lead.name} />
             <ApplyPlaybookDialog open={showPlaybookDialog} onClose={() => setShowPlaybookDialog(false)} leadId={leadId} targetModule="LEAD" onApplied={() => setTasksRefreshKey((key) => key + 1)} />
         </div>

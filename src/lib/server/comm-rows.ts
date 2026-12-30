@@ -29,6 +29,7 @@ import { COMMUNICATION_ENTRY_POINTS, type CommunicationEntryPoint } from "@/lib/
 import { checkTenantCommunicationGate } from "@/lib/server/comm-gates";
 import { resolveSenderForSendNow } from "@/lib/server/comm-senders";
 import { evaluateRecipientEligibility } from "@/lib/server/comm-preferences";
+import { portalCodeSql } from "@/lib/server/merged-fields";
 import { captureCredits, holdCredits, releaseCredits, resolveHold } from "@/lib/server/comm-credits";
 import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
 
@@ -85,6 +86,8 @@ export type TenantRow = RowBase & {
   templateId: string | null;
   needsManualDecision: boolean;
   error: string | null;
+  /** A portal's sign-in code (portalCodeSql). */
+  signInCode: boolean;
   /** Review M-1 (migration 0205): the snapshot was handed to the current claim (release refused). */
   payloadHandedOutAt: Date | null;
 };
@@ -98,7 +101,7 @@ const PLATFORM_COLUMNS = `id, status, attempts, "claimId", "claimGeneration" as 
 const TENANT_COLUMNS = `id, "tenantId", status, attempts, "claimId", "claimGeneration" as generation, "leaseExpiresAt", "expiresAt", recipient,
   category, channel, subject, body, payload, "senderIdentityId", "entityType", "entityId", "acceptedAt", "providerMessageId",
   "entryPoint", "actorKind", "createdBy", "snapshotId", "contentSha256", "sendingDomainId", "consentPurposeKey", "creditReservationId",
-  "templateId", "needsManualDecision", error, "payloadHandedOutAt", clock_timestamp() as "dbNow"`;
+  "templateId", "needsManualDecision", error, "payloadHandedOutAt", ${portalCodeSql('"CommunicationOutbox"')} as "signInCode", clock_timestamp() as "dbNow"`;
 
 /** Due for a claim: queued and due, or SENDING with an expired lease (the holder is gone). */
 export const COMM_DUE_PREDICATE = `((status = 'QUEUED' and "nextAttemptAt" <= clock_timestamp())
@@ -423,7 +426,7 @@ export async function tenantEligibility(tx: Queryable, row: TenantRow, _settings
   if (!set || set.state !== "READY" || !set.name) return { ok: false, code: "CONNECTOR_UNHEALTHY", action: "HOLD" };
   const recipient = await evaluateRecipientEligibility({
     scope: "TENANT", tenantId: row.tenantId, channel: "EMAIL", address: row.recipient, purposeKey: row.consentPurposeKey,
-    entity: row.entityType && row.entityId ? { entityType: row.entityType, entityId: row.entityId } : null,
+    entity: row.entityType && row.entityId ? { entityType: row.entityType, entityId: row.entityId } : null, signInCode: row.signInCode,
   }, tx, new Date(row.dbNow));
   if (!recipient.allowed) {
     if (recipient.code === "SUPPRESSED" || recipient.code === "DO_NOT_EMAIL") return { ok: false, code: "SUPPRESSED", action: "SUPPRESSED" };

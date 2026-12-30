@@ -162,7 +162,7 @@ function Definition({ draft, set, choices, say, waits }: PartProps & { choices: 
     }, [needed]);
     const list = fields[draft.records];
     const numbers = useMemo(() => (list ?? []).filter((field) => field.number), [list]);
-    const asksCredit = draft.kind === "READY" ? info.owned : draft.records === "lead" || draft.records === "opportunity";
+    const asksCredit = draft.kind === "READY" ? info.owned : draft.records === "lead" || draft.records === "opportunity" || draft.records === "application";
     return (
         <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_300px]">
             <div className="min-w-0 space-y-3">
@@ -185,7 +185,7 @@ function Definition({ draft, set, choices, say, waits }: PartProps & { choices: 
                                 <Label htmlFor="target-records">Records</Label>
                                 <Select value={draft.records} onValueChange={(value) => set({ records: value as DesignRecords, conditions: [], date: "createdAt", of: "count", field: "" })}>
                                     <SelectTrigger id="target-records" className="w-full"><SelectValue /></SelectTrigger>
-                                    <SelectContent>{DESIGN_RECORDS.map((kind) => <SelectItem key={kind} value={kind}>{DESIGN_RECORD_LABEL[kind]}</SelectItem>)}</SelectContent>
+                                    <SelectContent>{DESIGN_RECORDS.filter((kind) => kind === draft.records || choices.records.includes(kind)).map((kind) => <SelectItem key={kind} value={kind}>{DESIGN_RECORD_LABEL[kind]}</SelectItem>)}</SelectContent>
                                 </Select>
                             </div>
                             <div className="space-y-1">

@@ -23,6 +23,8 @@ import { aboutClosedLead, withoutClosedNumbers } from "@/lib/server/closed-numbe
 import { heldMessageSql, readableNotesSql, TEXT_LEFT_OUT_SQL } from "@/lib/server/merged-fields";
 import { hidePhoneColumnsFor } from "@/lib/server/field-permissions";
 import { assertFiltersOpen } from "@/lib/server/report-hidden-filters";
+import { APPLICATION_REPORT_FIELDS, NO_APPLICATIONS, readApplicationRows, type ApplicationRows } from "@/lib/server/application-report-rows";
+import type { ReportValueType } from "@/lib/report-format";
 
 export type ReportObject =
   | "lead"
@@ -51,6 +53,9 @@ export type ReportObject =
   | "journeyEnrollment"
   | "recordScore"
   | "customField"
+  // Only with one another, their lead and their opportunity.
+  | "application"
+  | "applicationOwner"
   // One person's or team's result for one target in one week or month. Joined with nothing.
   | "target";
 
@@ -65,7 +70,7 @@ export type ReportOperator =
   | "is_empty"
   | "is_not_empty";
 
-export const REPORT_ROOTS = ["lead", "opportunity", "activity", "target"] as const;
+export const REPORT_ROOTS = ["lead", "opportunity", "activity", "application", "target"] as const;
 export type ReportQueryRoot = (typeof REPORT_ROOTS)[number];
 
 export type ReportQueryDefinition = {
@@ -104,10 +109,10 @@ type TenantUser = {
 };
 
 type ReportExecutionResult = {
-  columns: Array<{ key: string; label: string; object: ReportObject; field: string }>;
+  columns: Array<{ key: string; label: string; object: ReportObject; field: string; /** What kind of value it has, for a field the workspace made itself. */ type?: ReportValueType }>;
   rows: Array<Record<string, unknown>>;
   // The record to open for each row, in the same order (an activity opens its lead or opportunity).
-  links: Array<{ type: "lead" | "opportunity" | "target"; id: string } | null>;
+  links: Array<{ type: "lead" | "opportunity" | "application" | "target"; id: string } | null>;
   meta: {
     root: ReportQueryDefinition["root"];
     totalRows: number;
@@ -139,6 +144,7 @@ type DataSets = {
   journeyEnrollments: any[];
   recordScores: any[];
   customFieldValues: any[];
+  applications: ApplicationRows;
 };
 
 type JoinContext = Partial<Record<ReportObject, any>>;
@@ -215,6 +221,8 @@ const FIELD_CATALOG: Record<ReportObject, Set<string>> = {
   // selectable custom fields are discovered via the existing `GET /custom-fields` endpoint, not
   // this static catalog (see getReportQueryCatalog, which deliberately omits this object).
   customField: new Set(),
+  application: new Set(APPLICATION_REPORT_FIELDS),
+  applicationOwner: new Set(["id", "name", "email", "managerId", "teamId"]),
   // The share is in percent, so 85 is 85%. A result is a count, an amount or minutes, whatever its target counts.
   target: new Set(["target", "who", "kind", "team", "period", "periodType", "startDate", "value", "goal", "sharePercent", "isReached", "isFinal"]),
 };
@@ -252,6 +260,8 @@ const REQUIRED_JOIN_FIELDS: Record<ReportObject, string[]> = {
   journeyEnrollment: ["id", "recordType", "recordId"],
   recordScore: ["id", "recordType", "recordId"],
   customField: [],
+  application: ["id", "ownerId"],
+  applicationOwner: ["id"],
   target: ["id"],
 };
 
@@ -305,7 +315,7 @@ export async function executeReportQueryForTenant(
   assertMoneyFieldsAllowed(user, [...normalized.fields, ...normalized.filters, normalized.orderBy].map((item) => item?.object));
   await assertFiltersOpen(user as any, normalized.filters);
   const reportFilters = await phoneAwareFilters(user, normalized.filters ?? []);
-  const { contexts: matching, partial } = await loadContexts(user, normalized.root, collectNeededObjects(normalized), reportFilters, null, usesContact([...normalized.fields, ...normalized.filters, normalized.orderBy]));
+  const { contexts: matching, partial, ownTypes } = await loadContexts(user, normalized.root, collectNeededObjects(normalized), reportFilters, null, [...normalized.fields, ...normalized.filters, normalized.orderBy]);
   const contexts = normalized.relatedRows === "LATEST" ? firstPerRecord(matching, normalized.root) : matching;
 
   const sortedContexts = sortContexts(contexts, normalized.orderBy);
@@ -315,6 +325,7 @@ export async function executeReportQueryForTenant(
     label: field.label || `${field.object}.${field.field}`,
     object: field.object,
     field: field.field,
+    ...(field.object === "customField" && ownTypes?.has(field.field) ? { type: ownTypes.get(field.field)! } : {}),
   }));
 
   const rows = limitedContexts.map((context) => {
@@ -350,7 +361,7 @@ export async function executeReportQueryForTenant(
 export type MetricAggregation = "SUM" | "COUNT" | "AVG" | "MIN" | "MAX";
 
 /** A metric is counted by the day its records were created, and a target's result has no such day. */
-export const METRIC_ROOTS = ["lead", "opportunity", "activity"] as const;
+export const METRIC_ROOTS = ["lead", "opportunity", "activity", "application"] as const;
 export type MetricQueryDefinition = {
   root: (typeof METRIC_ROOTS)[number];
   aggregation: MetricAggregation;
@@ -415,7 +426,7 @@ export async function executeMetricQueryForTenant(user: TenantUser, definition: 
   }
 
   await assertFiltersOpen(user as any, filters, "metric");
-  const { contexts, partial } = await loadContexts(user, root, neededObjects, await phoneAwareFilters(user, filters), null, usesContact([aggregateField, groupBy, ...filters]));
+  const { contexts, partial } = await loadContexts(user, root, neededObjects, await phoneAwareFilters(user, filters), null, [aggregateField, groupBy, ...filters]);
   const note = partial ? { partial } : {};
 
   if (!groupBy) {
@@ -477,7 +488,7 @@ export async function executePivotQueryForTenant(user: TenantUser, definition: P
   }
 
   await assertFiltersOpen(user as any, filters, "metric");
-  const { contexts, partial } = await loadContexts(user, definition.root, neededObjects, await phoneAwareFilters(user, filters), scope, usesContact([aggregateField, rowGroupBy, columnGroupBy, ...filters]));
+  const { contexts, partial } = await loadContexts(user, definition.root, neededObjects, await phoneAwareFilters(user, filters), scope, [aggregateField, rowGroupBy, columnGroupBy, ...filters]);
   const cellKey = (row: string, column: string) => JSON.stringify([row, column]);
   const rowLabels = [...new Set(contexts.map((context) => groupLabelOf(context, rowGroupBy)))];
   const columnLabels = [...new Set(contexts.map((context) => groupLabelOf(context, columnGroupBy)))];
@@ -678,6 +689,7 @@ function dependenciesForObject(object: ReportObject): ReportObject[] {
   if (object === "activityCreator") return ["activity"];
   if (object === "assignedTo") return ["assignmentLog"];
   if (object === "taskOwner") return ["task"];
+  if (object === "applicationOwner") return ["application"];
   if (object === "telephonyAgent") return ["telephonyCall"];
   if (object === "caseType") return ["case"];
   if (object === "caseStatus") return ["case"];
@@ -715,8 +727,8 @@ async function loadContexts(
   neededObjects: Set<ReportObject>,
   filters: Required<ReportQueryDefinition>["filters"],
   scope: ReportFilters | null | undefined,
-  contacts: boolean,
-): Promise<{ contexts: JoinContext[]; partial: boolean }> {
+  refs: readonly FieldRef[],
+): Promise<{ contexts: JoinContext[]; partial: boolean; ownTypes?: ApplicationRows["ownTypes"] }> {
   assertRootFields(root, neededObjects);
   assertDatasetsOn(user, neededObjects);
   if (root === "target") return loadTargetContexts(user, filters);
@@ -726,18 +738,20 @@ async function loadContexts(
     const rootWhere = scope ? await reportFilterWhere(user as any, root, scope) : null;
     return withTransaction({ id: user.id, tenantId: user.tenantId, roleId: (user as any).roleId ?? null }, async (tx) => {
       await tx.query(`set local statement_timeout = ${REPORT_QUERY_TIMEOUT_MS}`);
-      return readDataSets(user, root, neededObjects, people, rootWhere, contacts, tx, deadline);
+      return readDataSets(user, root, neededObjects, people, rootWhere, refs, tx, deadline);
     });
   };
   const { dataSets, partial } = await withQueryTimeout(read(), REPORT_QUERY_TIMEOUT_MS).catch((error) => {
     throw (error as { code?: string })?.code === "57014" ? new Error("REPORT_QUERY_TIMEOUT") : error; // cancelled by the database
   });
   const { contexts, cut } = buildJoinContexts(root, dataSets);
-  return { contexts: contexts.filter((context) => matchesFilters(context, filters)), partial: partial || cut };
+  return { contexts: contexts.filter((context) => matchesFilters(context, filters)), partial: partial || cut, ownTypes: dataSets.applications.ownTypes };
 }
 
-/** Results of targets have no lead, opportunity or other record of their own, and no record has them. */
+const WITH_APPLICATIONS = new Set<ReportObject>(["application", "applicationOwner", "lead", "leadOwner", "opportunity", "opportunityOwner", "stage", "customField"]);
+/** Results of targets have no lead, opportunity or other record of their own, and no record has them. Applications come with their lead and opportunity, and with nothing else. */
 function assertRootFields(root: ReportQueryRoot, objects: Set<ReportObject>) {
+  if (root === "application" ? [...objects].some((object) => !WITH_APPLICATIONS.has(object)) : objects.has("application")) throw new Error("Unsupported report field: applications can only be combined with their lead and opportunity");
   if (![...objects].some((object) => (object === "target") !== (root === "target"))) return;
   throw new Error(`Unsupported report field: results of targets can't be combined with other records`);
 }
@@ -765,7 +779,7 @@ async function readDataSets(
   neededObjects: Set<ReportObject>,
   people: string[] | null,
   rootWhere: Where | null,
-  contacts: boolean,
+  refs: readonly FieldRef[],
   tx: Queryable,
   deadline: number,
 ): Promise<{ dataSets: DataSets; partial: boolean }> {
@@ -796,13 +810,21 @@ async function readDataSets(
     return { sql: `${where.sql} and ${rootWhere.sql.replace(/\$(\d+)/g, (_, index) => `$${Number(index) + offset}`)}`, values: [...where.values, ...rootWhere.values] };
   };
 
+  const used = (object: ReportObject) => refs.flatMap((ref) => (ref?.object === object ? [ref.field] : []));
+  const applications = root === "application" && opens("application")
+    ? await readApplicationRows(user, { fields: used("application"), own: used("customField") }, rootWhere, REPORT_ROW_CAP, tx) : NO_APPLICATIONS;
+  if (applications.partial) partial = true;
+  // The leads and opportunities of the applications read, not the newest ones of the workspace.
+  const ofApplications = (column: "leadId" | "opportunityId", where: Where): Where => root !== "application" ? where
+    : { sql: `${where.sql} and id = any($${where.values.length + 1}::text[])`, values: [...where.values, applications.applications.map((row) => row[column]).filter(Boolean)] };
+
   // Permission template actions (16 Dec 2026): no leads when the Leads module is closed to this user;
   // no opportunities or activities of a type whose View isn't allowed. Same for the other modules.
-  const leads = needs("lead", "leadOwner") && opens("lead") ? await select("leads", rootOnly("lead", buildLeadWhere(user as any, null))) : [];
+  const leads = needs("lead", "leadOwner") && opens("lead") ? await select("leads", ofApplications("leadId", rootOnly("lead", buildLeadWhere(user as any, null)))) : [];
   const hiddenOpportunityTypes = new Set(deniedTypeIds(user as any, "opportunities", "view"));
-  const opportunities = (needs("opportunity", "opportunityOwner", "stage") && opens("opportunity") ? await select("opportunities", rootOnly("opportunity", buildOpportunityWhere(user as any, null, null))) : [])
+  const opportunities = (needs("opportunity", "opportunityOwner", "stage") && opens("opportunity") ? await select("opportunities", ofApplications("opportunityId", rootOnly("opportunity", buildOpportunityWhere(user as any, null, null)))) : [])
     .filter((row: any) => !hiddenOpportunityTypes.has(String(row.opportunityTypeId)));
-  const contactByLead = contacts ? await contactsOfOpportunities(user, opportunities, tx) : null;
+  const contactByLead = usesContact(refs) ? await contactsOfOpportunities(user, opportunities, tx) : null;
   const hiddenActivityTypes = new Set(deniedTypeIds(user as any, "activities", "view"));
   const activities = await withoutClosedNumbers(user as any, (needs("activity", "activityType", "activityCreator") && opens("activity") ? await select("activities", rootOnly("activity", buildActivityWhere(user as any, null))) : [])
     .filter((row: any) => !hiddenActivityTypes.has(String(row.typeId))));
@@ -855,7 +877,7 @@ async function readDataSets(
   const journeyEnrollments = needs("journeyEnrollment") ? await select("journeyEnrollments", linked(byRecord("recordType", "recordId"))) : [];
   const recordScores = needs("recordScore") && isModelScoringEnabled() ? await select("recordScores", linked(byRecord("recordType", "recordId"))) : [];
   // A custom field value names no record type, so its record id is looked for among both.
-  const customFieldValues = needs("customField") ? await select("customFieldValues", linked([[(ids) => `"recordId" = ${ids}`, [...leadIds, ...opportunityIds]]])) : [];
+  const customFieldValues = needs("customField") && root !== "application" ? await select("customFieldValues", linked([[(ids) => `"recordId" = ${ids}`, [...leadIds, ...opportunityIds]]])) : [];
 
   return {
     partial,
@@ -879,6 +901,7 @@ async function readDataSets(
       journeyEnrollments,
       recordScores,
       customFieldValues: await visibleCustomFieldValues(user, customFieldValues, opportunities, tx),
+      applications,
     },
   };
 }
@@ -963,6 +986,7 @@ function needsUsers(objects: Set<ReportObject>) {
     objects.has("activityCreator") ||
     objects.has("assignedTo") ||
     objects.has("taskOwner") ||
+    objects.has("applicationOwner") ||
     objects.has("telephonyAgent") ||
     objects.has("caseOwner") ||
     objects.has("partner");
@@ -1105,6 +1129,16 @@ function buildJoinContexts(root: ReportQueryDefinition["root"], dataSets: DataSe
       journeyEnrollment: journeyEnrollmentsByOpportunityId.get(opportunity.id),
       recordScore: recordScoresByOpportunityId.get(opportunity.id),
     }, maps));
+  }
+
+  if (root === "application") {
+    return joinAll(dataSets.applications.applications, (application) => expandContext({
+      application,
+      applicationOwner: userById.get(application.ownerId),
+      lead: leadById.get(application.leadId),
+      opportunity: opportunityById.get(application.opportunityId),
+      customField: dataSets.applications.own.get(application.id) ?? {},
+    }, {}, maps));
   }
 
   return joinAll(dataSets.activities, (activity) => expandContext({

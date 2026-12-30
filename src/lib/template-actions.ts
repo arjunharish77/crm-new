@@ -3,6 +3,7 @@
 //   actions["lead"]                  -- leads
 //   actions["opportunity:<typeId>"]  -- one opportunity type
 //   actions["activity:<typeId>"]     -- one activity type
+//   actions["application"]           -- applications
 // with View / Create / Edit / Delete / Import / Export. They were saved but never enforced.
 //
 // The rule:
@@ -14,7 +15,7 @@
 //     an action needs both (lib/module-access.ts).
 
 export type TemplateAction = "view" | "create" | "edit" | "delete" | "import" | "export";
-export type TemplateRecordModule = "leads" | "opportunities" | "activities";
+export type TemplateRecordModule = "leads" | "opportunities" | "activities" | "applications";
 
 type UserLike = {
     isTenantAdmin?: boolean | null;
@@ -27,6 +28,7 @@ const ACTIONS: TemplateAction[] = ["view", "create", "edit", "delete", "import",
 /** The template scope key for a module (and type), or null when the module has no scope without a type. */
 export function templateScope(module: TemplateRecordModule, typeId?: string | null): string | null {
     if (module === "leads") return "lead";
+    if (module === "applications") return "application";
     if (!typeId) return null;
     return module === "opportunities" ? `opportunity:${typeId}` : `activity:${typeId}`;
 }
@@ -91,15 +93,15 @@ export function nameableTypes<T extends { id: string }>(user: UserLike, module: 
 }
 
 const VERB: Record<TemplateAction, string> = { view: "seeing", create: "creating", edit: "changing", delete: "deleting", import: "importing", export: "exporting" };
-const NOUN: Record<TemplateRecordModule, string> = { leads: "leads", opportunities: "opportunities", activities: "activities" };
+const NOUN: Record<TemplateRecordModule, string> = { leads: "leads", opportunities: "opportunities", activities: "activities", applications: "applications" };
 
 /** The message shown when a template refuses an action. */
 export function templateDeniedMessage(module: TemplateRecordModule, action: TemplateAction, typeLabel?: string | null): string {
-    const what = typeLabel ? `${typeLabel} ${module === "opportunities" ? "opportunities" : "activities"}` : module === "leads" ? NOUN.leads : `this type of ${module === "opportunities" ? "opportunity" : "activity"}`;
+    const what = typeLabel ? `${typeLabel} ${module === "opportunities" ? "opportunities" : "activities"}` : module === "leads" || module === "applications" ? NOUN[module] : `this type of ${module === "opportunities" ? "opportunity" : "activity"}`;
     return `Your access doesn't allow ${VERB[action]} ${what}. Ask an admin if you need it.`;
 }
 
-const EXPORTED_MODULE: Record<string, TemplateRecordModule> = { lead: "leads", opportunity: "opportunities", stage: "opportunities", activity: "activities" };
+const EXPORTED_MODULE: Record<string, TemplateRecordModule> = { lead: "leads", opportunity: "opportunities", stage: "opportunities", activity: "activities", application: "applications" };
 
 /**
  * Whether a file listing these kinds of records (a custom report, the records behind a metric) may be made:
@@ -108,5 +110,5 @@ const EXPORTED_MODULE: Record<string, TemplateRecordModule> = { lead: "leads", o
  */
 export function mayExportRecords(user: UserLike, objects: Array<string | null | undefined>): boolean {
     const modules = new Set(objects.flatMap((object) => (object && EXPORTED_MODULE[object] ? [EXPORTED_MODULE[object]] : [])));
-    return [...modules].every((module) => (module === "leads" ? templateAllows(user, "leads", "export") : deniedTypeIds(user, module, "export").length === 0));
+    return [...modules].every((module) => (module === "leads" || module === "applications" ? templateAllows(user, module, "export") : deniedTypeIds(user, module, "export").length === 0));
 }

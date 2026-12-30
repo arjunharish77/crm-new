@@ -1,5 +1,6 @@
 import { query, queryOne, type Queryable } from "@/lib/db/query";
 import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
+import { isSignInCode } from "@/lib/communication-preferences/eligibility";
 import { getTenantTimeZone, zonedWallClockParts } from "@/lib/server/date-format";
 import { withUserManagementContext, type UserManagementActor } from "@/lib/server/user-management-context";
 import { randomUUID } from "node:crypto";
@@ -202,9 +203,21 @@ export async function assertStorageAvailable(tenantId: string, addBytes: number,
 }
 
 /**
+ * The same check where nobody is signed in (a portal's visitor, a one-time upload link): in the workspace's own
+ * transaction. A refusal is thrown after it, so that the notice about the limit stays.
+ */
+export async function assertStorageForWorkspace(tenantId: string, addBytes: number) {
+  const refusal = await withTransaction({ id: "", tenantId }, (tx) => assertStorageAvailable(tenantId, addBytes, tx).then(() => null, (error) => {
+    if (error instanceof UsageLimitError) return error;
+    throw error;
+  }));
+  if (refusal) throw refusal;
+}
+
+/**
  * Reserves one message against this month's limit. Returns false (do not send) when the limit is
  * reached. Atomic: the increment only happens while the counter is below the limit. Uncounted
- * sources always return true. Pass the caller's transaction client so a rolled-back send does
+ * sources always return true. A sign-in code always goes out: it counts, and may take the count past the limit. Pass the caller's transaction client so a rolled-back send does
  * not consume the allowance.
  */
 export async function reserveMonthlyMessage(tenantId: string, sourceType: string | null | undefined, client?: Queryable) {
@@ -214,7 +227,7 @@ export async function reserveMonthlyMessage(tenantId: string, sourceType: string
     // tenant context must be used, without checking out a second connection from a held pool.
     const { maxMonthlyMessages: limit } = await getTenantUsageLimits(tenantId, tx);
     const period = await monthPeriod(tenantId, tx);
-    const row = limit === null
+    const row = limit === null || isSignInCode(sourceType)
       ? await queryOne<{ count: number }>(
           `insert into "TenantUsageCounter" ("tenantId", metric, period, count) values ($1, 'MONTHLY_MESSAGES', $2, 1)
            on conflict ("tenantId", metric, period) do update set count = "TenantUsageCounter".count + 1 returning count`,
@@ -259,7 +272,7 @@ async function evaluateThresholds(tenantId: string, metric: UsageMetric, used: n
     const shown = metric === "STORAGE" ? `${Math.round(limit / 1024 / 1024)} MB` : String(limit);
     const title = level === 100 ? `Limit reached: ${METRIC_LABEL[metric]}` : `80% of ${METRIC_LABEL[metric]} limit used`;
     const message = level === 100
-      ? `This workspace has reached its limit (${shown} ${METRIC_LABEL[metric]}). New ${metric === "MONTHLY_MESSAGES" ? "messages are not sent" : metric === "STORAGE" ? "uploads are refused" : "activations are refused"} until the limit is raised${metric === "MONTHLY_MESSAGES" ? " or the month resets" : ""}. Existing data keeps working.`
+      ? `This workspace has reached its limit (${shown} ${METRIC_LABEL[metric]}). New ${metric === "MONTHLY_MESSAGES" ? "messages are not sent (sign-in codes of portals still are)" : metric === "STORAGE" ? "uploads are refused" : "activations are refused"} until the limit is raised${metric === "MONTHLY_MESSAGES" ? " or the month resets" : ""}. Existing data keeps working.`
       : `This workspace has used 80% of its limit of ${shown} ${METRIC_LABEL[metric]}.`;
     await notifyAdmins(tenantId, title, message, { event: level === 100 ? "USAGE_LIMIT_REACHED" : "USAGE_LIMIT_WARNING", metric, level, limit }, { metric, period, level, occurrenceId: randomUUID() }, client);
   }

@@ -4,6 +4,7 @@ import type { TransactionClient } from "@/lib/db/transaction";
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
+import { FieldRuleError } from "@/lib/field-rules";
 import { appendWhere, buildLeadWhere } from "@/lib/repositories/leads-postgres";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
 import { distributeRecord } from "@/lib/server/distribution-engine";
@@ -670,7 +671,9 @@ async function takesBackOwnMove(user: TenantUser, id: string, fromStageId: strin
 // caller; owner's answer 20): no automation, webhook or connected-app event for this update, the stage-changed
 // ones included; the audit line, the stage history, next-best-actions and report figures are as always.
 // `stageRules`: a move to another stage has to meet the rules an admin set on it (lib/server/stage-rules.ts).
-export type OpportunityWriteOptions = { holdPairs?: boolean; quiet?: boolean; stageRules?: boolean };
+// `feeHold: false`: only putting something back where it was, so a portal fee that has to be paid before that
+// stage doesn't hold it. Every other move is held (lib/server/portals/payments/stage-move.ts).
+export type OpportunityWriteOptions = { holdPairs?: boolean; quiet?: boolean; stageRules?: boolean; feeHold?: boolean };
 
 export async function updateOpportunityForTenant(user: TenantUser, id: string, payload: Record<string, unknown>, options: OpportunityWriteOptions = {}) {
   await assertFeatureEnabled(user.tenantId, "opportunityEnabled", { isPlatformAdmin: user.isPlatformAdmin });
@@ -723,6 +726,11 @@ export async function updateOpportunityForTenant(user: TenantUser, id: string, p
       const note = typeof payload.stageChangeNote === "string" && payload.stageChangeNote.trim() ? payload.stageChangeNote.trim().slice(0, 1000) : null;
       const back = options.stageRules && user.tenantId ? await takesBackOwnMove(user, updated.id, before.stageId, updated.stageId, tx) : null;
       const stage = options.stageRules && user.tenantId && !back ? await stageWithRules(user.tenantId, updated.stageId, tx) : null;
+      if (user.tenantId) {
+        const { portalStageMove } = await import("@/lib/server/portals/payments/stage-move");
+        const held = await portalStageMove(tx, user.tenantId, { opportunityId: updated.id }, updated.stageId, { hold: options.feeHold !== false && !back });
+        if (held) throw new FieldRuleError({ stageId: held });
+      }
       const reason = stage ? await checkStageMove(user, user.tenantId!, stage, updated, { reason: payload.stageChangeReason, note }, tx) : back?.reason ?? null;
       await tx.query(
         'insert into "OpportunityStageHistory" (id, "tenantId", "opportunityId", "fromStageId", "toStageId", "changedById", notes, reason) values ($1, $2, $3, $4, $5, $6, $7, $8)',

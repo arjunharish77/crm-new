@@ -3,6 +3,7 @@
  * phone numbers of the 1234567890 kind and example.com emails (owner, 27 Dec 2026).
  *   npx tsx scripts/help/demo.ts            build it
  *   npx tsx scripts/help/demo.ts --reset    build it again from the start
+ *   npx tsx scripts/help/demo.ts --portals  only adds what demo-portals-more.ts has to a workspace that is there
  * Local only: it refuses to run unless both database addresses are the throwaway database crm_help on this computer.
  * Nothing is ever sent: no worker runs on that database, and every connection in it is made up.
  */
@@ -11,6 +12,7 @@ import { closePool } from "../../src/lib/db/pool";
 import { isLocalDatabase } from "../demo/config";
 import { buildDemoWorkspace } from "../demo/build";
 import { addHelpExtras } from "./demo-extras";
+import { addPortalsMore } from "./demo-portals-more";
 import { HELP_DATABASE, HELP_PASSWORD, HELP_WORKSPACE, REPLACE } from "./demo-names";
 
 const require = createRequire(import.meta.url);
@@ -49,6 +51,7 @@ async function main() {
     if (!urls.every((url) => isLocalDatabase(url) && new URL(url).pathname === `/${HELP_DATABASE}`)) throw new Error(`Only runs on the database ${HELP_DATABASE} on this computer.`);
     const started = Date.now();
     const log = (line: string) => console.log(line);
+    if (process.argv.includes("--portals")) { await addPortalsMore(); return log(`The portals are ready (${Math.round((Date.now() - started) / 1000)} s)`); }
     const args = { reset: process.argv.includes("--reset"), confirmProduction: false, size: "full" as const };
     const result = await buildDemoWorkspace(HELP_WORKSPACE, args, HELP_PASSWORD, d.directDatabaseUrl(), log);
     log("WhatsApp, voice bot, calls, AI apps, branding…");

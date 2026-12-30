@@ -103,7 +103,8 @@ Module keys (entitlements per workspace, set by the platform admin): CORE, LEADS
 | Automations | [automations.md](modules/automations.md) | deployed |
 | Applications and catalogue | [applications-catalog.md](modules/applications-catalog.md) | deployed (phase 1–6); admissions suite planned (phase E) |
 | Service desk | [service-desk.md](modules/service-desk.md) | deployed |
-| Internal Tickets | [internal-tickets.md](modules/internal-tickets.md) | locally tested, reviewed (29 Dec 2026) |
+| Internal Tickets | [internal-tickets.md](modules/internal-tickets.md) | deployed 30 Dec 2026, `sha-3a1b4fa`; off until switched on per workspace |
+| Portals | [portals.md](modules/portals.md) | both builds locally tested, reviewed 30 Dec 2026, migrations 0220 to 0229, all approved for production; not committed, not deployed; off until switched on per workspace |
 | Reports and analytics | [reports-analytics.md](modules/reports-analytics.md) | deployed |
 | Import/export | [data-import-export.md](modules/data-import-export.md) | deployed; smarter phone import in `05c5c97` (22 Dec) |
 | Integrations and API | [integrations-api.md](modules/integrations-api.md) | deployed |
@@ -118,8 +119,8 @@ Module keys (entitlements per workspace, set by the platform admin): CORE, LEADS
 
 ## Status overview
 
-- **Production:** CRM `sha-5f881b7` (28 Dec 2026, about 23:20 IST, health read then, no migration, rollback `sha-2a316c8`; not yet production accepted); before it `sha-2a316c8` (health output 28 Dec 2026 21:08 IST, migrations 0215 to 0218, rollback `sha-fa03a99`; not yet production accepted); before it `sha-fa03a99` (27 Dec 2026 04:07 IST, rollback `sha-9b80988`: steps in the LEDGER entry; not yet production accepted), Communications `sha-f99273c` (rollback `sha-f0458a2`), voice-bot rebuilt from `dfa57c8`, migrations through 0214: LEDGER, 27 Dec 2026.
-- **Working tree:** everything up to `5f881b7` (recording player, fewer requests per page) is deployed since 28 Dec 2026. Not committed: brighter read ticks in the WhatsApp chat, and notes.
+- **Production:** CRM `sha-3a1b4fa` (30 Dec 2026, 00:11 IST, health read 00:12, migration 0219, rollback `sha-5f881b7`; production accepted by the owner 30 Dec 2026); before it `sha-5f881b7` (28 Dec 2026, about 23:20 IST, no migration, rollback `sha-2a316c8`; production accepted by the owner 30 Dec 2026); before it `sha-2a316c8` (health output 28 Dec 2026 21:08 IST, migrations 0215 to 0218, rollback `sha-fa03a99`; production accepted by the owner 30 Dec 2026); before it `sha-fa03a99` (27 Dec 2026 04:07 IST, rollback `sha-9b80988`: steps in the LEDGER entry; production accepted by the owner 30 Dec 2026), Communications `sha-f99273c` (rollback `sha-f0458a2`), voice-bot rebuilt from `dfa57c8`, migrations through 0214: LEDGER, 27 Dec 2026.
+- **Working tree:** everything up to `3a1b4fa` is deployed since 30 Dec 2026. Not committed: the Portals module with SMS providers, its second build and fields for applications (30 Dec 2026, migrations 0220 to 0229), and notes.
 - **Program phases** (from the product readiness audit, 3 Dec 2026): A stop-ship — **done and deployed** (13 Dec); B operate safely — backups and restricted login done, the rest on hold; C first segment — partly done through Communications and branding; D usability, E admissions suite, F scale and foundations, G SMB and delighters — planned. After launch: Razorpay billing, the ML fix, the voice bot. Details: [BACKLOG.md](BACKLOG.md).
 - **Communications:** P0 exit recorded 15 Dec; P1 deployed and integration tested, Phase J canary ended early (16 Dec) by owner decision; P2/P3 live for Unnati Vidya; WhatsApp (P4/P5) through Meta deployed 25 Dec, the second part 27 Dec; P6 planned.
 

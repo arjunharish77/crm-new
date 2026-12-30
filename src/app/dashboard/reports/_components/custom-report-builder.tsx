@@ -6,6 +6,7 @@ import { useConfirm } from "@/components/common/dialogs-provider";
 import { ErrorState } from "@/components/common/error-state";
 import { useEffect, useMemo, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { loadReportCatalog } from "@/lib/load-report-catalog";
 import { fieldRefLabel } from "@/lib/report-fields";
 import { operatorNeedsValue, reportFieldType } from "@/lib/report-value-options";
 import { isTenantAdminPermissions } from "@/lib/tenant-admin";
@@ -28,7 +29,7 @@ import { StandardDialog } from "@/components/common/standard-dialog";
 import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
 import { SelectField } from "@/components/voice-bots/builder/select-field";
 import { PlainSelect, ReportFilterRows, fieldOptions, objectOptions } from "./report-filter-rows";
-import { OBJECTS_BY_ROOT, ROOT_OPTIONS, ReportRoot, ReportVersionHistoryDialog } from "./report-shared";
+import { OBJECTS_BY_ROOT, openRoots, ROOT_OPTIONS, ReportRoot, ReportVersionHistoryDialog } from "./report-shared";
 import { mayExportReport } from "./custom-reports-section";
 import { ReportRows, type ReportRowsResult } from "./report-rows";
 import { useReportLists } from "./use-report-lists";
@@ -190,8 +191,7 @@ export function CustomReportBuilder({ selectedReport, reportId: routeReportId }:
     const fetchCatalog = () => {
         setLoadingCatalog(true);
         setCatalogError(false);
-        apiFetch<{ objects: Record<string, string[]> }>("/reports/query")
-            .then((data) => setCatalog(data.objects ?? {}))
+        loadReportCatalog().then(setCatalog)
             .catch(() => setCatalogError(true))
             .finally(() => setLoadingCatalog(false));
     };
@@ -277,7 +277,9 @@ export function CustomReportBuilder({ selectedReport, reportId: routeReportId }:
     };
     const defaultFieldForObject = (object: string) => {
         const fields = getFieldsForObject(object);
-        return fields.includes("name")
+        return fields.includes("applicationNumber")
+            ? "applicationNumber"
+            : fields.includes("name")
             ? "name"
             : fields.includes("title")
                 ? "title"
@@ -531,7 +533,7 @@ export function CustomReportBuilder({ selectedReport, reportId: routeReportId }:
                             <Input id="report-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="New website leads" aria-required />
                         </div>
                         <SelectField id="report-root" label="Records" help="One row for each. You can add columns from related records." value={root} onValueChange={(value) => changeRoot(value as ReportRoot)}>
-                            {ROOT_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+                            {openRoots(ROOT_OPTIONS, catalog, root).map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
                         </SelectField>
                         <SelectField id="report-view" label="From" value={savedViewId} onValueChange={setSavedViewId}>
                             <SelectItem value="__all__">All records you can see</SelectItem>
@@ -620,6 +622,7 @@ function orderDirections(field: string) {
 function smartViewModuleForReportRoot(root: ReportRoot) {
     if (root === "lead") return "LEADS";
     if (root === "opportunity") return "OPPORTUNITIES";
+    if (root === "application") return "APPLICATIONS";
     if (root === "target") return null; // there are no views of them
     return "ACTIVITIES";
 }
