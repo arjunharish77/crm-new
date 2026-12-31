@@ -62,7 +62,7 @@ export async function checkTenantProvisioning({ target, runtimeRole, a, b }: { t
     const features = await one('select "opportunityEnabled","payoutsEnabled","salesGroupsEnabled","apiAccessEnabled" from "TenantFeature" where "tenantId"=$1', [id]);
     assert.deepEqual(features, { opportunityEnabled: false, payoutsEnabled: false, salesGroupsEnabled: false, apiAccessEnabled: true });
     assert.deepEqual((await target.query('select key from "LeadStatusDefinition" where "tenantId"=$1 order by "order"', [id])).rows.map(row => row.key), ["NEW", "CONTACTED", "QUALIFIED", "CONVERTED", "LOST"]);
-    assert.deepEqual((await target.query('select name from "ObjectDefinition" where "tenantId"=$1 order by name', [id])).rows.map(row => row.name), ["activity", "lead", "opportunity"]);
+    assert.deepEqual((await target.query('select name from "ObjectDefinition" where "tenantId"=$1 order by name', [id])).rows.map(row => row.name), ["activity", "application", "lead", "opportunity"]);
     const opportunity = await one('select t.id,o.name from "OpportunityType" t join "ObjectDefinition" o on o.id=t."objectId" and o."tenantId"=t."tenantId" where t."tenantId"=$1', [id]);
     assert.equal(opportunity.name, "opportunity");
     assert.deepEqual((await target.query('select name from "StageDefinition" where "tenantId"=$1 and "opportunityTypeId"=$2 order by "order"', [id, opportunity.id])).rows.map(row => row.name), ["New", "Qualified", "Won", "Lost"]);
