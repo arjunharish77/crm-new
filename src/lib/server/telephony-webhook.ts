@@ -281,6 +281,13 @@ async function queueMissedInboundCall(tenantId: string, config: any, callLog: Re
   await queueTelephonyCall(tenantId, String(callLog.id), { teamId: defaultQueueTeamId, queueType: "MISSED_CALLBACK" });
 }
 
+// Whoever waits for a first call is followed by it, and a missed call can start one (docs/crm/FIRST_CONTACT_PLAN.md).
+async function tellFirstCalls(tenantId: string, callLog: any, wasOver: boolean) {
+  const [{ firstCallHeard }, { missedCallCame }] = await Promise.all([import("@/lib/server/first-call/calls"), import("@/lib/server/first-call/start")]);
+  await firstCallHeard(tenantId, callLog, wasOver);
+  if (!wasOver && callLog.direction === "INBOUND" && MISSED_STATUSES.has(callLog.status) && !callLog.metadata?.voiceBotCallId) await missedCallCame(tenantId, callLog);
+}
+
 // A recording usually arrives after the call has ended (Plivo sends it once the file is ready),
 // so the RECORDING_AVAILABLE automation is fired when it is stored rather than with the outcome.
 export async function fireRecordingAvailableAutomation(tenantId: string, callLogId: string) {
@@ -420,7 +427,9 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
           opportunityId: input.opportunityId ?? existing?.opportunityId,
           outcome: status === "completed" ? "SUCCESS" : status,
           notes,
-        }, { system: true });
+          // Click-to-call has decided that this person may call this record; a first call or a campaign may give
+          // them a lead they can't open.
+        }, { system: true, linksChecked: true });
         activityId = activity.id;
         await execute(`update "TelephonyCallLog" set "activityId" = $1 where id = $2 and "tenantId" = $3`, [activityId, callLogId, tenantId]);
       }
@@ -464,6 +473,7 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
     if (existing.direction === "INBOUND" && MISSED_STATUSES.has(status) && !wasTerminalAlready) {
       await queueMissedInboundCall(tenantId, setting?.config, updated).catch(() => undefined);
     }
+    await tellFirstCalls(tenantId, updated, wasTerminalAlready);
     return { ...updated, deduped: true };
   }
 
@@ -512,6 +522,7 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
   await createAuditLog(actor, "CREATE", "TELEPHONY_CALL_LOG", created.id, null, created, null).catch(() => undefined);
   if (shouldFireOutcomeAutomations) await fireCallOutcomeAutomations(actor, created, status);
   await handleNewInboundCall(actor, tenantId, setting?.config, created, status).catch(() => undefined);
+  await tellFirstCalls(tenantId, created, false);
   return { ...created, deduped: false };
 }
 

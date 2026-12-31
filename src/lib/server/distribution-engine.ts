@@ -157,6 +157,13 @@ function ruleMatches(bundle: RuleBundle, record: Record<string, unknown>, phoneC
   return conditions.every((condition) => conditionMatches(valueAt(record, condition.field), condition.operator, condition.value, timeZone));
 }
 
+/** Whether a record meets conditions written with the same builder as an assignment rule's (first call rules). */
+export async function meetsConditions(tenantId: string, conditions: Array<{ field: string; operator: string; value?: unknown }>, record: Record<string, unknown>, client?: Queryable): Promise<boolean> {
+  if (!conditions.length) return true;
+  const normalized = normalizePhoneConditionValues(conditions, await getTenantPhoneCountry(tenantId, client)), timeZone = await conditionTimeZone(tenantId, conditions, client);
+  return normalized.every((condition) => conditionMatches(valueAt(record, condition.field), condition.operator, condition.value, timeZone));
+}
+
 // Optional dates of a rule (DistributionAvailability.activeFrom/activeUntil, plain dates): with neither
 // it is always active. Compared with today's date in the workspace (owner, 27 Dec 2026; it was the UTC
 // date, so a rule began and ended at 05:30 in India). Both days are included in full.

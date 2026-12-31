@@ -52,6 +52,7 @@ Workflow automations (AutomationV2 builder at `/dashboard/automations-v2`) trigg
 
 ## Pending
 
+- First calls are not an automation: they have rules of their own ([first-contact.md](first-contact.md)). A "booking made" trigger isn't there; not asked for.
 - Build the triggers for a date on a lead or an opportunity and for a regular interval (hidden since 28 Dec 2026, never worked): not asked for yet.
 - "Discard" and "Restore as draft" replace the draft without the version check; a running journey whose steps are later published empty is only stopped at its next status change (28 Dec 2026).
 - `processDueAutomationJobs` reads automations without a tenant context — must be fixed before `ENFORCE_TENANT_RLS=true` (phase F; G-W16).

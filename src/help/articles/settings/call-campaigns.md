@@ -4,7 +4,7 @@ summary: Give a team, or a voice bot, a list of people to call one after another
 for: Admins
 order: 430
 screens: /dashboard/settings/calling/campaigns
-keywords: calling campaign, outbound, call list, bulk calls, dialler, audience, attempts, retry, activate
+keywords: auto dialler, power dialler, preview dialler, pause between calls, calling campaign, outbound, call list, bulk calls, dialler, audience, attempts, retry, activate
 related: calls/my-call-campaigns, settings/call-campaign-results, sales/lists, calls/voice-bots
 module: Telephony
 ---
@@ -17,10 +17,21 @@ Use a call campaign when many people need a call, for example everyone who fille
 3. Type a name. In **Audience source**, choose **List** or **Saved view**, then the one you made.
    ![The Add call campaign window](settings-call-campaign-new)
 4. In **Dialled by**, choose **People (from the Call center)** or **A voice bot**.
-5. Choose the **Assigned team**. With **Any team**, everyone who can make calls can work on it.
-6. Choose a **Call script** if you like. Your team sees it when they call from this campaign.
-7. Set **Max attempts** and **Retry delay (minutes)**. A person who got no outcome is offered again after this time.
-8. Press **Save**.
+5. In **How calls start**, choose what your team does between two calls. See below.
+6. Choose the **Assigned team**. With **Any team**, everyone who can make calls can work on it.
+7. Choose a **Call script** if you like. Your team sees it when they call from this campaign.
+8. Set **Max attempts** and **Retry delay (minutes)**. A person who got no outcome is offered again after this time.
+9. Press **Save**.
+
+## How calls start
+
+| Choice | What your team does |
+|---|---|
+| **One at a time, with Get next call** | They ask for each person themselves |
+| **The next call starts by itself** | They press **Start calling** once. After each outcome and a short pause, the next call starts |
+| **The next person opens, the agent presses Call** | The next student's details open, and the agent calls when ready |
+
+You set the pause in seconds. Every agent talks to one person at a time, so no student hears silence. The second choice needs a phone system that starts calls. Without one, the next person's details open instead.
 
 ## Start it
 

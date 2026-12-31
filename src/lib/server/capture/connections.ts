@@ -100,6 +100,7 @@ export async function removeConnection(user: Admin, id: string): Promise<void> {
     if (!row) throw new Error("CONNECTION_NOT_FOUND");
     const users = (await tx.query<{ name: string }>(`select name from "CaptureSource" where "tenantId" = $1 and "archivedAt" is null and ("connectionId" = $2 or settings->'spend'->>'connectionId' = $2) order by lower(name) limit 3`, [user.tenantId, id])).rows;
     if (users.length) throw new SourceError(`Still used by ${users.map((item) => `“${item.name}”`).join(", ")}. Change or remove ${users.length > 1 ? "those sources" : "that source"} first.`);
+    if ((await tx.query(`select 1 from "AdResultPlan" where "tenantId" = $1 and "connectionId" = $2 and "isActive" limit 1`, [user.tenantId, id])).rows.length) throw new SourceError("Results are still sent back through it. Switch that off first, under Results of the lead source.");
     await tx.query(`update "CaptureSource" set "connectionId" = null where "tenantId" = $1 and "connectionId" = $2`, [user.tenantId, id]);
     await tx.query(`delete from "CaptureConnection" where "tenantId" = $1 and id = $2`, [user.tenantId, id]);
     await writeAuditRow(user as never, { action: "DELETE", entityType: "CAPTURE_CONNECTION", entityId: id, before: { name: row.name } }, tx);

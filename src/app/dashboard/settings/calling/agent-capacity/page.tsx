@@ -26,6 +26,7 @@ type AgentRow = {
     name: string;
     email: string;
     status: "ONLINE" | "OFFLINE" | "BREAK";
+    away?: boolean;
     workingHours: { enabled?: boolean; start?: string; end?: string };
     dailyCallCap: number | null;
     maxSimultaneousAssignments: number | null;
@@ -125,6 +126,7 @@ function AgentAvailabilitySettingsPageContent() {
                                                     ))}
                                                 </SelectContent>
                                             </Select>
+                                            {agent.away ? <span className="ml-1.5 text-xs text-muted-foreground" title="Online, but not using the CRM right now: not asked to call new leads">Away</span> : null}
                                         </TableCell>
                                         <TableCell>
                                             <div className="flex items-center gap-1.5">

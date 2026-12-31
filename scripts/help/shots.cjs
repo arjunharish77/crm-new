@@ -10,7 +10,7 @@
 // Pictures are described in scripts/help/shots/<section>.cjs, one entry each:
 //   {
 //     id: 'leads-list',                       // used in the article: ![What it shows](leads-list)
-//     as: 'counsellor',                       // admin | manager | senior | counsellor | partner | nobody (signed out)
+//     as: 'counsellor',                       // admin | manager | senior | counsellor | third (has a new lead to call) | partner | nobody (signed out)
 //     path: '/dashboard/leads',               // or (find) => `/dashboard/leads/${find.leadId}`
 //     ready: (page) => page.getByRole(…),     // wait until this shows (optional)
 //     steps: async (page, tools) => {…},      // open a window, fill something in; never save (optional)
@@ -38,7 +38,7 @@ const OUT = path.join(ROOT, 'public', 'help');
 const INDEX = path.join(ROOT, 'src', 'help', 'shots.json');
 const STATES = process.env.CRM_HELP_STATE_DIR || path.join(os.tmpdir(), 'crm-help-sign-ins');
 const PASSWORD = 'Demo-Pictures#2026'; // only the made-up workspace on this computer has it (demo-names.ts)
-const PEOPLE = { admin: 'demo.admin', manager: 'demo.manager', senior: 'demo.counsellor1', counsellor: 'demo.counsellor2', partner: 'demo.partner' };
+const PEOPLE = { admin: 'demo.admin', manager: 'demo.manager', senior: 'demo.counsellor1', counsellor: 'demo.counsellor2', third: 'demo.counsellor3', partner: 'demo.partner' };
 const AT_ONCE = Number(process.env.CRM_HELP_AT_ONCE) || 3;
 
 // The product's own name and logo may be seen where they are part of the CRM, never in something typed in (owner, 27 Dec 2026).

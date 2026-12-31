@@ -48,7 +48,7 @@ describe("who may open them", () => {
   it("follows the audience of each report", () => {
     expect(allowed(people.counsellor)).toEqual(["task_productivity", "admissions_funnel", "close_reasons", "targets"]);
     expect(allowed(people.counsellorWithoutApplications)).toEqual(["task_productivity", "close_reasons", "targets"]);
-    expect(allowed(people.manager)).toEqual(["task_productivity", "form_results", "admissions_funnel", "close_reasons", "campaign_influence", "gamification_activity", "targets"]);
+    expect(allowed(people.manager)).toEqual(["task_productivity", "form_results", "admissions_funnel", "close_reasons", "first_calls", "campaign_influence", "gamification_activity", "targets"]);
     expect(allowed(people.managerWithoutApplications)).not.toContain("admissions_funnel");
     expect(allowed(people.leader)).toContain("partner_performance");
     expect(allowed(people.leader)).not.toContain("payout_disputes");
@@ -239,6 +239,18 @@ describe("what they show", () => {
     expect(tableOf(free, "sources").columns.map((column: any) => column.key)).not.toContain("spend");
     expect(tableOf(free, "sources").rows[0].href).toBeUndefined();
     expect(free.notes.join(" ")).toMatch(/No costs yet/);
+  });
+
+  it("shows how soon leads are called, on which call they are reached and which booked calls took place", () => {
+    const shown = show("first_calls"), figureOf = (label: string) => shown.figures.find((item: any) => item.label === label);
+    expect(figureOf("First calls")).toMatchObject({ hint: "2 not finished yet", href: "/dashboard/call-center/new-leads" });
+    expect([figureOf("Called within 5 minutes").hint, figureOf("Reached").hint, figureOf("Booked calls kept").hint]).toEqual(["6 of 10", "5 of 10", "2 kept, 1 missed"]);
+    expect(tableOf(shown, "tries").rows.map((row: any) => row.cells.call)).toEqual(["1st call", "3rd call"]);
+    expect(tableOf(shown, "ends").rows[0].cells).toMatchObject({ reason: "Spoke to them", share: 5 / 8 });
+    expect(tableOf(shown, "starts").rows[0].cells.start).toBe("A new one comes in");
+    expect(shown.notes.join(" ")).toMatch(/2 first calls are not finished.*1 booked call is over without a result/);
+    const quiet = show("first_calls", { totals: { came: 0, called: 0, quick: 0, reached: 0, open: 0 } });
+    expect([quiet.empty, quiet.figures.length, tableOf(quiet, "bookings")]).toEqual([true, 5, undefined]);
   });
 
   it("leaves commission out for people without payouts access", () => {

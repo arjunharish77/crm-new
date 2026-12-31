@@ -16,14 +16,14 @@ const BOXES: Record<Kind, Box[]> = {
     META: [
         { name: "appId", label: "App ID", help: "At the top of your app on developers.facebook.com." },
         { name: "appSecret", label: "App secret", secret: true, help: "In the app under App settings, Basic." },
-        { name: "accessToken", label: "Access token", secret: true, help: "Of a system user in Business settings, with the page assigned to it. Rights: leads_retrieval, pages_show_list, pages_read_engagement, pages_manage_metadata, and ads_read for costs." },
+        { name: "accessToken", label: "Access token", secret: true, help: "Of a system user in Business settings, with the page assigned to it. Rights: leads_retrieval, pages_show_list, pages_read_engagement, pages_manage_metadata, and ads_read for costs. For results also assign your dataset to it." },
     ],
     GOOGLE_ADS: [
         { name: "managerId", label: "Google Ads account number", help: "Of the manager account, ten digits." },
         { name: "developerToken", label: "Developer token", secret: true, help: "In the manager account under API Center. Google has to approve it." },
         { name: "clientId", label: "Client ID", help: "Of an OAuth client in Google Cloud." },
         { name: "clientSecret", label: "Client secret", secret: true },
-        { name: "refreshToken", label: "Refresh token", secret: true, help: "Made with that client for somebody who can open the ad account." },
+        { name: "refreshToken", label: "Refresh token", secret: true, help: "Made with that client for somebody who can open the ad account. Rights: Google Ads, and for results also the Data Manager API." },
     ],
 };
 

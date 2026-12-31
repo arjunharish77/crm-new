@@ -6,6 +6,8 @@ import { randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { isAway } from "@/lib/first-call/people";
+import { presenceOf } from "@/lib/server/first-call/presence";
 
 type TenantUser = {
   id: string;
@@ -23,6 +25,7 @@ function hasAvailabilityAdminAccess(user: TenantUser) {
 }
 
 export { isWithinWorkingHours };
+const latest = (...times: Array<Date | string | null | undefined>) => { const last = Math.max(...times.map((at) => (at ? new Date(at).getTime() : 0))); return last ? new Date(last) : null; };
 
 function defaultAvailability(userId: string) {
   return {
@@ -46,7 +49,7 @@ export async function getMyAvailabilityForTenant(user: TenantUser) {
     tenantId,
     user.id,
   ]);
-  return row ?? defaultAvailability(user.id);
+  return { ...(row ?? defaultAvailability(user.id)), presence: await presenceOf(tenantId, row) };
 }
 
 export async function setMyAvailabilityStatus(user: TenantUser, status: string, reason?: string | null) {
@@ -98,7 +101,7 @@ export async function listAgentAvailabilityForTenant(user: TenantUser) {
   const availabilityByUser = new Map(availability.map((row) => [row.userId, row]));
   const callCountByUser = new Map(callCounts.map((row) => [row.agentId, Number(row.count)]));
   const taskCountByUser = new Map(taskCounts.map((row) => [row.ownerId, Number(row.count)]));
-  const now = new Date();
+  const now = new Date(), firstCalls = await presenceOf(tenantId, null);
 
   return users.map((u) => {
     const availabilityRow = availabilityByUser.get(u.id) ?? defaultAvailability(u.id);
@@ -110,6 +113,7 @@ export async function listAgentAvailabilityForTenant(user: TenantUser) {
       email: u.email,
       managerId: u.managerId,
       status: availabilityRow.status,
+      away: availabilityRow.status === "ONLINE" && firstCalls.watched && isAway(latest(availabilityRow.lastSeenAt, availabilityRow.lastStatusChangeAt), firstCalls.awayAfter, now),
       statusReason: availabilityRow.statusReason,
       workingHours: availabilityRow.workingHours ?? {},
       dailyCallCap: availabilityRow.dailyCallCap,

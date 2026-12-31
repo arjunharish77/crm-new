@@ -135,6 +135,18 @@ async function main() {
     await refused(inside(async () => visit.bookInterview(await live(), { ...asha.account, kind: "PARTNER" } as never, asha.id, { startsAt: new Date(ten).toISOString(), requestKey: randomUUID() })), /Only the person/, "a partner doesn't choose for them");
     await refused(book(asha, ten + 60_000), /just been taken/, "only a time that was offered");
 
+    // ---- A call booked on a booking page takes the interviewer's time as well
+    const call = async (userId: string, at: number) => { const callId = randomUUID(); await q(`insert into "Booking" (id, "tenantId", "userId", kind, "startsAt", "endsAt", name, "tokenHash", "bookedBy") values ($1, $2, $3, 'PHONE', $4, $5, 'Caller Demo', $1, 'STAFF')`, [callId, tenantId, userId, new Date(at + 600_000), new Date(at + 900_000)]); return callId; };
+    const irasCall = await call(ira.userId, ten);
+    equal(await times(asha), [ten, half, eleven], "one of the two has a call then: the time is still offered");
+    await call(jay.userId, ten);
+    equal(await times(asha), [half, eleven], "both have one: it isn't");
+    await refused(book(asha, ten), /just been taken/, "nor can it be booked");
+    await refused(as(one, (user) => team.bookByStaff(user, asha.id, { startsAt: new Date(ten).toISOString(), interviewerId: ira.userId })), /just been taken/, "by staff neither");
+    await q(`update "Booking" set status = 'CANCELLED' where id = $1`, [irasCall]);
+    equal(await times(asha), [ten, half, eleven], "a cancelled call gives the time back");
+    await q(`delete from "Booking" where "tenantId" = $1`, [tenantId]);
+
     // ---- Booking, and two people after the same time
     const key = randomUUID();
     await Promise.all([book(asha, half, key), book(asha, half, key)]);

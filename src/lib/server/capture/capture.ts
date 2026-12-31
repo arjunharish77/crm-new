@@ -213,6 +213,8 @@ export function followUpRepeat(unit: CreateUnitOfWork, input: { actor: CaptureAc
     let ownerId = lead.ownerActive ? (lead.ownerId as string) : null;
     if (!ownerId) ownerId = (await distributeRecord(actor as never, "LEAD", leadId, lead, undefined, { unlessTaken: true }).catch(() => null))?.assignedUserId ?? null;
     const byThemselves = ownerId === actor.id && (!actor.changeSource || ["USER", "AI_APP"].includes(actor.changeSource.kind));
+    const { startFirstCall, startOf } = await import("@/lib/server/first-call/start");
+    if (startOf(actor) === "NEW") await startFirstCall(tenantId, { start: "REPEAT", leadId });
     if (input.told || !settings.tellOwner || !ownerId || byThemselves) return;
     const day = new Date().toISOString().slice(0, 10), hash = createHash("sha256").update(`capture-repeat:${tenantId}:${leadId}:${ownerId}:${day}`).digest("hex");
     await createUserNotification({

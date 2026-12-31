@@ -17,6 +17,7 @@ Write as you would to a colleague. The AI looks things up in the CRM and answers
 - "Plan my day: what is overdue, and which new leads should I call first?"
 - "Which of my leads has nobody contacted in the last 7 days?"
 - "Tell me what has happened with Demo Student 1, and what I promised."
+- "Which new leads are still waiting for their first call, and who booked a call today?"
 
 **Your numbers**
 

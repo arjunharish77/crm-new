@@ -5,7 +5,7 @@ for: Admins
 order: 32
 screens: /dashboard/settings/integrations/lead-sources, /dashboard/settings/integrations/lead-sources/[id]
 keywords: lead source, facebook, instagram, meta, google ads, lead ads, agency, campaign, cost per lead, missed leads, refused leads
-related: connect/meta-leads, connect/google-ads-leads, connect/agency-leads, connect/capture-rules, connect/lead-source-costs
+related: connect/ad-results, connect/meta-leads, connect/google-ads-leads, connect/agency-leads, connect/capture-rules, connect/lead-source-costs
 ---
 You run an ad for the MBA course on Instagram, and an agency calls students for you. Add each of them as a lead source. Their leads then come into the CRM by themselves, and you see which one brings students.
 
@@ -33,6 +33,10 @@ Every sender has its own names for a phone number or a course. Fields with a usu
 ## See what came in
 
 The tab **Leads** lists every lead with what became of it: **New lead**, **Lead updated**, **No change** or **Refused**, with the reason. After you repaired the cause, press **Try again** next to one, or **Try refused again** for all.
+
+## Tell the ad which leads did well
+
+The tab **Results** sends back which leads applied or enrolled, so the ad finds more people like them. See [Tell Google and Meta which leads did well](connect/ad-results).
 
 ## Common questions
 

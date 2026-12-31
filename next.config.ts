@@ -28,6 +28,7 @@ const CSP_DEFAULT =
   // calls (Caddy forwards it to the bot service). In development the bot service runs on its own
   // localhost port, so ws://localhost is allowed there only.
   `connect-src 'self'${process.env.NODE_ENV === "production" ? "" : " ws://localhost:* ws://127.0.0.1:*"}; ` +
+  "worker-src 'self'; " + // public/push-sw.js, which shows alerts when the CRM isn't open
   "frame-src 'self'; " +
   "frame-ancestors 'none'; " + // the default: nothing may iframe the app itself
   "base-uri 'self'; " +
@@ -93,6 +94,8 @@ const nextConfig: NextConfig = {
       { source: "/:path((?!f/|public-form/|api/integrations/telephony/agent-panel/frame).*)*", headers: SECURITY_HEADERS },
       { source: "/f/:slug*", headers: EMBEDDABLE_FORM_HEADERS },
       { source: "/public-form/:id*", headers: EMBEDDABLE_FORM_HEADERS },
+      // The browser asks for this file by itself to see whether it changed.
+      { source: "/push-sw.js", headers: [{ key: "Cache-Control", value: "no-cache" }] },
       // Help pictures: their address carries a version, so a browser can keep them.
       { source: "/help/:picture.webp", has: [{ type: "query", key: "v" }], headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
     ];

@@ -6,6 +6,7 @@ import { canUseModule } from "@/lib/module-access";
 import { listCallDispositionsForTenant } from "@/lib/server/dispositions";
 import { listAgentAvailabilityForTenant } from "@/lib/server/agent-availability";
 import { getCallQueueHealthForTenant } from "@/lib/server/call-queues";
+import { waitingNow } from "@/lib/server/first-call/list";
 import { closeDialledNumbers, closeLinkedColumns, contactLeadIds } from "@/lib/server/open-links";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { hidePhoneColumnsFor } from "@/lib/server/field-permissions";
@@ -162,6 +163,7 @@ export async function getCallCenterWorkspaceForTenant(user: TenantUser) {
 
   return {
     isSupervisor,
+    newLeadsWaiting: await waitingNow(user as never).catch(() => 0),
     myLiveCalls: calls(await open(myLiveCalls)),
     myMissedCallsToday: calls(await open(myMissedCallsToday)),
     myCallbacksDue: callbacks(await open(myCallbacksDue)),

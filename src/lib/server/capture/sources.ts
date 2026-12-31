@@ -155,9 +155,19 @@ export async function updateSource(user: Admin, id: string, input: Omit<SourceIn
     const otherForms = before.kind === "META" && JSON.stringify([before.settings.page?.id, before.settings.forms.map((form) => form.id)]) !== JSON.stringify([next.settings.page?.id, next.settings.forms.map((form) => form.id)]);
     await tx.query(`update "CaptureSource" set name = $3, "isActive" = $4, "connectionId" = $5, settings = $6, version = version + 1, "sweptAt" = case when $7 then null else "sweptAt" end, "sweepTriedAt" = case when $7 then null else "sweepTriedAt" end, "spendReadAt" = case when $8 then null else "spendReadAt" end, "spendErrorAt" = case when $8 then null else "spendErrorAt" end, "spendError" = case when $8 then null else "spendError" end, "updatedAt" = now() where "tenantId" = $1 and id = $2`,
       [user.tenantId, id, next.name, input.isActive, next.connectionId, JSON.stringify(next.settings), otherForms || (!before.isActive && input.isActive), JSON.stringify(before.settings.spend) !== JSON.stringify(next.settings.spend)]);
+    await stopLostPlans(tx, user.tenantId);
     await writeAuditRow(user as never, { action: "UPDATE", entityType: "CAPTURE_SOURCE", entityId: id, before: { name: before.name, isActive: before.isActive, ...before.settings }, after: { name: next.name, isActive: input.isActive, ...next.settings } }, tx);
   });
 }
+
+/**
+ * Results go back only while an admin can still reach their settings: a source's own while it is there, those of all
+ * other leads through any source of Meta with that connection, or any of Google.
+ */
+const stopLostPlans = (tx: Queryable, tenantId: string) => tx.query(
+  `update "AdResultPlan" p set "isActive" = false, version = p.version + 1, "updatedAt" = now() from "CaptureConnection" c
+    where p."tenantId" = $1 and p."isActive" and c."tenantId" = $1 and c.id = p."connectionId" and not exists (select 1 from "CaptureSource" s where s."tenantId" = $1 and s."archivedAt" is null
+      and case when p."sourceId" is not null then s.id = p."sourceId" when c.kind = 'GOOGLE_ADS' then s.kind = 'GOOGLE_ADS' else s."connectionId" = c.id end)`, [tenantId]);
 
 /** Gone from the page; its leads, its log and its costs stay in the reports. Nothing more is taken from it. */
 export async function archiveSource(user: Admin, id: string): Promise<void> {
@@ -166,6 +176,7 @@ export async function archiveSource(user: Admin, id: string): Promise<void> {
     if (!done) throw new Error("SOURCE_NOT_FOUND");
     // Nobody of the agency can come in any more.
     await tx.query(`delete from "CaptureAccess" where "tenantId" = $1 and "contactId" in (select id from "CaptureContact" where "sourceId" = $2)`, [user.tenantId, id]);
+    await stopLostPlans(tx, user.tenantId);
     await writeAuditRow(user as never, { action: "DELETE", entityType: "CAPTURE_SOURCE", entityId: id, before: { name: done.name } }, tx);
   });
 }

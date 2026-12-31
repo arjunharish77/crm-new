@@ -1,4 +1,5 @@
 import { notFirstCaptureSql } from "@/lib/capture/rules";
+import { noticeAdResult } from "@/lib/server/capture/results-notice";
 import { createObjectDefinition } from "@/lib/repositories/object-definitions";
 import type { CreateUnitOfWork } from "./create-unit-of-work";
 import type { TransactionClient } from "@/lib/db/transaction";
@@ -642,6 +643,8 @@ export async function createOpportunityForTenant(user: TenantUser, payload: Reco
   const distribution = givenOwner ? null : await distributeRecord(user, "OPPORTUNITY", created.id, created).catch(() => null);
   const createdWithOwner = distribution?.assignedUserId ? { ...created, ownerId: distribution.assignedUserId } : created;
   await runAutomationsForEvent(user, "OPPORTUNITY_CREATED", "OPPORTUNITY", createdWithOwner.id, createdWithOwner).catch(() => undefined);
+  const { startFirstCall, startOf } = await import("@/lib/server/first-call/start");
+  await startFirstCall(user.tenantId, { start: startOf(user), leadId: createdWithOwner.leadId, opportunityId: createdWithOwner.id });
   await enqueueAppEvent(user.tenantId, "OPPORTUNITY_CREATED", createdWithOwner).catch(() => undefined);
   await refreshNextBestActionsForRecord(user, "OPPORTUNITY", createdWithOwner.id);
   // Credited against the LEAD, not the Opportunity itself, so it joins the lead's earlier
@@ -787,6 +790,7 @@ export async function updateOpportunityForTenant(user: TenantUser, id: string, p
       if (!unit) await enqueueWebhookEvent(user.tenantId, "OPPORTUNITY_UPDATED", updated).catch(() => undefined);
       await enqueueAppEvent(user.tenantId, "OPPORTUNITY_UPDATED", updated).catch(() => undefined);
     }
+    if (stageChanged) await noticeAdResult(user.tenantId, "OPPORTUNITY", updated.id);
     await nameStages();
     if (stageChangedPayload) {
       await runAutomationsForEvent(user, "STAGE_CHANGED", "OPPORTUNITY", updated.id, stageChangedPayload).catch(() => undefined);

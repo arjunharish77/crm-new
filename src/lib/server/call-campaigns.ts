@@ -6,14 +6,13 @@ import { withTransaction } from "@/lib/db/transaction";
 import { createAuditLog } from "@/lib/server/crm";
 import { assertAudienceOpen } from "@/lib/server/campaign-audience-access";
 import { forEachJourneyAudienceBatch } from "@/lib/server/marketing-journeys";
-import { canOpenLinked } from "@/lib/server/open-links";
-import { getLeadForTenant } from "@/lib/repositories/leads-postgres";
-import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
-import { checkTelephonyComplianceForCall } from "@/lib/server/telephony-webhook";
+import { claimCampaignCall } from "@/lib/server/campaign-claims";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { reportsTo } from "@/lib/server/reporting-line";
 import { teamIdsOfUser } from "@/lib/server/team-lists";
 import { CALL_SQL } from "@/lib/server/reports/calls/definitions";
+import { DIALLER_MODES, DIALLER_PAUSE, type DiallerMode } from "@/lib/campaign-dialler";
+import { z } from "zod";
 
 type TenantUser = {
   id: string;
@@ -23,7 +22,7 @@ type TenantUser = {
   role?: { permissions?: any } | string | null;
 };
 
-const CAMPAIGN_COLUMNS = `id, name, description, module, "audienceType", "audienceConfig", "callScriptId", "dispositionGroupId", "assignedTeamId", "retryPolicy", "callbackPolicy", status, "dialledBy", "voiceBotId", "createdBy", "createdAt", "updatedAt"`;
+const CAMPAIGN_COLUMNS = `id, name, description, module, "audienceType", "audienceConfig", "callScriptId", "dispositionGroupId", "assignedTeamId", "retryPolicy", "callbackPolicy", status, "dialledBy", "voiceBotId", dialler, "diallerPause", "createdBy", "createdAt", "updatedAt"`;
 
 export const CAMPAIGN_DIALLING_MESSAGES: Record<string, string> = {
   CAMPAIGN_DIALLER_LOCKED: "Pause the campaign to change who dials it.",
@@ -31,6 +30,7 @@ export const CAMPAIGN_DIALLING_MESSAGES: Record<string, string> = {
   CAMPAIGN_BOT_REQUIRED: "Choose the voice bot that dials this campaign.",
   CAMPAIGN_BOT_NOT_LIVE: "The chosen voice bot isn't live. Make it live first, then start the campaign.",
   CAMPAIGN_DIALLED_BY_BOT: "A voice bot dials this campaign, so there are no calls to take here.",
+  CAMPAIGN_DIALLER_INVALID: `Choose how the calls start, and a pause of ${DIALLER_PAUSE.least} to ${DIALLER_PAUSE.most} whole seconds.`,
   CAMPAIGN_AUDIENCE_REQUIRED: "Choose the list or saved view this campaign calls.",
   CAMPAIGN_AUDIENCE_EMPTY: "The new audience has nobody in it, so nothing was changed. Choose another audience, or pause the campaign to stop its calls.",
   CAMPAIGN_MODULE_LOCKED: "This campaign already has people in it, so its module can't be changed. Add a new campaign for the other module.",
@@ -51,6 +51,21 @@ async function resolveDialling(tenantId: string, input: Record<string, unknown>,
     if (nextStatus === "ACTIVE" && bot.status !== "LIVE") throw new Error("CAMPAIGN_BOT_NOT_LIVE");
   }
   return { dialledBy, voiceBotId };
+}
+
+const diallerInput = z.object({
+  dialler: z.enum(DIALLER_MODES).optional(),
+  diallerPause: z.number().int().min(DIALLER_PAUSE.least).max(DIALLER_PAUSE.most).optional(),
+});
+
+// How the calls of a campaign that people dial start (owner decision, 31 Dec 2026). A voice bot has its own queue.
+function resolveDialler(input: Record<string, unknown>, existing: { dialler?: DiallerMode; diallerPause?: number } | null, dialledBy: string): { dialler: DiallerMode; diallerPause: number } {
+  const parsed = diallerInput.safeParse(input);
+  if (!parsed.success) throw new Error("CAMPAIGN_DIALLER_INVALID");
+  return {
+    dialler: dialledBy === "BOT" ? "MANUAL" : parsed.data.dialler ?? existing?.dialler ?? "MANUAL",
+    diallerPause: parsed.data.diallerPause ?? existing?.diallerPause ?? DIALLER_PAUSE.start,
+  };
 }
 
 // A bot-dialled campaign paused, completed or deleted: its calls still waiting are withdrawn and
@@ -157,11 +172,12 @@ export async function createCallCampaignForTenant(user: TenantUser, input: Recor
   const audienceType = ["MANUAL", "LEAD_LIST", "SAVED_VIEW"].includes(String(input.audienceType)) ? String(input.audienceType) : "MANUAL";
   await assertAudienceOpen({ ...user, tenantId }, { ...((input.audienceConfig as Record<string, unknown> | null) ?? {}), type: audienceType });
   const dialling = await resolveDialling(tenantId, input, null, "DRAFT");
+  const { dialler, diallerPause } = resolveDialler(input, null, dialling.dialledBy);
   const now = new Date().toISOString();
   const row = await queryOne<any>(
     `insert into "CallCampaign"
-      (id, "tenantId", name, description, module, "audienceType", "audienceConfig", "callScriptId", "dispositionGroupId", "assignedTeamId", "retryPolicy", "callbackPolicy", status, "createdBy", "createdAt", "updatedAt", "dialledBy", "voiceBotId")
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'DRAFT', $13, $14, $14, $15, $16)
+      (id, "tenantId", name, description, module, "audienceType", "audienceConfig", "callScriptId", "dispositionGroupId", "assignedTeamId", "retryPolicy", "callbackPolicy", status, "createdBy", "createdAt", "updatedAt", "dialledBy", "voiceBotId", dialler, "diallerPause")
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'DRAFT', $13, $14, $14, $15, $16, $17, $18)
      returning ${CAMPAIGN_COLUMNS}`,
     [
       randomUUID(),
@@ -180,6 +196,8 @@ export async function createCallCampaignForTenant(user: TenantUser, input: Recor
       now,
       dialling.dialledBy,
       dialling.voiceBotId,
+      dialler,
+      diallerPause,
     ],
   );
   await createAuditLog(user, "CREATE", "CALL_CAMPAIGN", row!.id, null, row, null).catch(() => undefined);
@@ -272,6 +290,7 @@ export async function updateCallCampaignForTenant(user: TenantUser, id: string, 
   }
   const nextStatus = "status" in input ? String(input.status) : existing.status;
   const dialling = await resolveDialling(tenantId, input, existing, nextStatus);
+  const { dialler, diallerPause } = resolveDialler(input, existing, dialling.dialledBy);
   const audience = await changedAudience(user, tenantId, existing, input);
   // Starting it. A paused campaign only carries on with the people it already has.
   if (!audience && existing.status === "DRAFT" && nextStatus === "ACTIVE") await assertAudienceStillOpen(user, tenantId, existing);
@@ -281,7 +300,7 @@ export async function updateCallCampaignForTenant(user: TenantUser, id: string, 
     `update "CallCampaign"
      set name = $1, description = $2, "callScriptId" = $3, "dispositionGroupId" = $4, "assignedTeamId" = $5,
          "retryPolicy" = $6, "callbackPolicy" = $7, status = $8, "updatedAt" = $9, "dialledBy" = $12, "voiceBotId" = $13,
-         module = $14, "audienceType" = $15, "audienceConfig" = $16
+         module = $14, "audienceType" = $15, "audienceConfig" = $16, dialler = $17, "diallerPause" = $18
      where "tenantId" = $10 and id = $11
      returning ${CAMPAIGN_COLUMNS}`,
     [
@@ -301,6 +320,8 @@ export async function updateCallCampaignForTenant(user: TenantUser, id: string, 
       (audience ?? existing).module,
       (audience ?? existing).audienceType,
       (audience ?? existing).audienceConfig ?? {},
+      dialler,
+      diallerPause,
     ],
     client,
   );
@@ -429,64 +450,7 @@ export async function getNextCampaignCallForAgent(user: TenantUser, campaignId: 
   if (campaign.dialledBy === "BOT") throw new Error("CAMPAIGN_DIALLED_BY_BOT");
 
   if (!(await mayTakeCampaignCalls(user, tenantId, campaign.assignedTeamId ?? null))) throw new Error("FORBIDDEN");
-
-  const maxAttempts = Number(campaign.retryPolicy?.maxAttempts ?? 3);
-  const retryDelayMinutes = Number(campaign.retryPolicy?.retryDelayMinutes ?? 60);
-
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const claimed = await queryOne<any>(
-      `with candidate as (
-         select id, status as "prevStatus", "assignedTo" as "prevAssignedTo", "lastAttemptAt" as "prevLastAttemptAt", "nextEligibleAt" as "prevNextEligibleAt"
-         from "CallCampaignMember"
-         where "tenantId" = $1 and "campaignId" = $2
-           and (status = 'PENDING' or (status = 'QUEUED' and "nextEligibleAt" <= $3))
-         order by attempts asc, "createdAt" asc
-         limit 1
-         for update skip locked
-       )
-       update "CallCampaignMember" m
-       set status = 'QUEUED', attempts = m.attempts + 1, "assignedTo" = $4, "lastAttemptAt" = $3,
-           "nextEligibleAt" = $3::timestamptz + ($5 || ' minutes')::interval, "updatedAt" = $3
-       from candidate c
-       where m.id = c.id
-       returning m.*, c."prevStatus", c."prevAssignedTo", c."prevLastAttemptAt", c."prevNextEligibleAt"`,
-      [tenantId, campaignId, new Date().toISOString(), user.id, retryDelayMinutes],
-    );
-    if (!claimed) return null;
-
-    if (claimed.attempts > maxAttempts) {
-      await execute(`update "CallCampaignMember" set status = 'EXHAUSTED', "updatedAt" = $1 where id = $2`, [new Date().toISOString(), claimed.id]);
-      continue;
-    }
-
-    // A role without the module gets the member, not the record (27 Dec 2026).
-    const mayOpen = await canOpenLinked(user as any, claimed.leadId ? "LEAD" : "OPPORTUNITY", claimed.leadId ?? claimed.opportunityId);
-    const record = !mayOpen ? null : claimed.leadId ? await getLeadForTenant(user, claimed.leadId) : await getOpportunityForTenant(user, claimed.opportunityId);
-    const phone = record?.phone;
-    if (phone) {
-      const compliance = await checkTelephonyComplianceForCall(tenantId, phone, {
-        entityType: claimed.leadId ? "LEAD" : "OPPORTUNITY",
-        entityId: claimed.leadId ?? claimed.opportunityId,
-      });
-      if (!compliance.allowed && compliance.reason === "QUIET_HOURS") {
-        // Not the member's fault and not permanent: undo the claim and report nothing to call now.
-        await execute(
-          `update "CallCampaignMember"
-           set status = $1, attempts = attempts - 1, "assignedTo" = $2, "lastAttemptAt" = $3, "nextEligibleAt" = $4, "updatedAt" = $5
-           where id = $6`,
-          [claimed.prevStatus ?? "PENDING", claimed.prevAssignedTo ?? null, claimed.prevLastAttemptAt ?? null, claimed.prevNextEligibleAt ?? null, new Date().toISOString(), claimed.id],
-        );
-        return null;
-      }
-      if (!compliance.allowed) {
-        await execute(`update "CallCampaignMember" set status = 'DO_NOT_CALL', "updatedAt" = $1 where id = $2`, [new Date().toISOString(), claimed.id]);
-        continue;
-      }
-    }
-
-    return { member: claimed, record };
-  }
-  return null;
+  return (await claimCampaignCall(user, tenantId, campaign)).next;
 }
 
 // Who may log the outcome of a campaign member (owner decision 8, 25 Dec 2026). Before, the request was

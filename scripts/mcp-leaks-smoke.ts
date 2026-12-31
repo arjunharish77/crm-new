@@ -50,6 +50,8 @@ const ARGS: Record<string, (t: Target, l: Lists) => Array<Record<string, unknown
   list_calls: (t) => [{ recordType: "LEAD", recordId: t.lead }, { recordType: "OPPORTUNITY", recordId: t.deal }],
   get_call: (t) => [{ callId: t.call }],
   get_call_report: (t) => ["counsellor_day_summary", "counsellor_performance", "call_log", "calls_by_hour", "disposition_summary"].flatMap((report) => [{ report }, { report, person: t.user }]),
+  list_first_calls: () => [{}, { show: "later" }, { show: "ended" }],
+  list_bookings: (t) => [{}, { show: "past" }, { show: "cancelled" }, { person: t.user }],
   list_views: () => [{}],
   open_view_tab: (t) => [{ view: t.view }],
   create_view: (t) => [
@@ -218,6 +220,13 @@ async function main() {
       for (const [type, id] of [["LEAD", lead], ["OPPORTUNITY", deal], ["ACTIVITY", activity]]) await q(`insert into "Note" (id, "tenantId", "entityType", "entityId", content, "authorId", mentions, "createdAt", "updatedAt") values ($1, $2, $3, $4, $5, $6, '{}', now(), now())`, [randomUUID(), by.tenantId, type, id, said, by.id]);
       const [call, message, connection, number, chat, team] = Array.from({ length: 6 }, () => randomUUID());
       await q(`insert into "TelephonyCallLog" (id, "tenantId", provider, "callId", direction, status, "agentId", "leadId", "toNumber", "startedAt", duration, "recordingUrl") values ($1, $2, 'plivo', $3, 'OUTBOUND', 'completed', $4, $5, $6, now() - interval '1 hour', 90, $7)`, [call, by.tenantId, randomUUID(), by.id, lead, phone, `https://${SECRET}.invalid/recording`]);
+      const ended = [randomUUID(), randomUUID()];
+      for (const [firstCall, over] of [[ended[0], true], [ended[1], false]] as const) {
+        await q(`insert into "FirstCall" (id, "tenantId", "ruleName", settings, "leadId", "opportunityId", start, status, "nextAt", "takenBy", "botNotes", "endedAt", "endReason", "endNote") values ($1, $2, 'Leaks', $3, $4, $5, 'NEW', $6, now(), $7, $8, $9, $10, $11)`,
+          [firstCall, by.tenantId, JSON.stringify({ how: "ACCEPT", tries: [], hidden: SECRET }), lead, deal, over ? "ENDED" : "OFFERING", by.id, JSON.stringify({ summary: said, raw: SECRET }), over ? new Date() : null, over ? "REACHED" : null, over ? said.slice(0, 300) : null]);
+      }
+      for (const status of ["BOOKED", "DONE", "CANCELLED"]) await q(`insert into "Booking" (id, "tenantId", "userId", "leadId", "opportunityId", kind, "startsAt", "endsAt", name, phone, email, note, status, "meetingUrl", "tokenHash", "bookedBy") values ($1, $2, $3, $4, $5, 'MEETING', now() + interval '1 day', now() + interval '25 hours', $6, $7, $8, $9, $10, $11, $12, 'VISITOR')`,
+        [randomUUID(), by.tenantId, by.id, lead, deal, `Leaks ${word}`, phone, email, said, status, `https://${SECRET}.invalid/meet`, `${SECRET}${randomUUID()}`]);
       await q(`insert into "CommunicationOutbox" (id, "tenantId", channel, recipient, subject, body, status, dispatcher, "entityType", "entityId", "createdBy", "providerMessageId", payload, "sentAt", "updatedAt") values ($1, $2, 'EMAIL', $3, $4, $4, 'SENT', 'LEGACY', 'LEAD', $5, $6, $7, $8, now(), now())`, [message, by.tenantId, email, said, lead, by.id, SECRET, JSON.stringify({ provider: SECRET })]);
       await q(`insert into public."WhatsAppConnection" (id, "tenantId", provider, name, "accountId", secrets) values ($1, $2, 'META', $3, $4, '{}')`, [connection, by.tenantId, `Main ${number.slice(0, 6)}`, `acct-${connection.slice(0, 12)}`]);
       await q(`insert into public."WhatsAppNumber" (id, "tenantId", "connectionId", "externalId", "displayPhone", "verifiedName") values ($1, $2, $3, $4, '+91 80311 28040', 'Smoke School')`, [number, by.tenantId, connection, `num-${number.slice(0, 12)}`]);
@@ -322,7 +331,7 @@ async function main() {
     throw error;
   } finally {
     const all = [make.tenants];
-    for (const table of ["Portal", "CaseSurveyResponse", "CaseAssignmentLog", "CaseComment", "Case", "CaseQueue", "CaseSlaPolicy", "CaseType", "CasePriority", "CaseStatus", "ApplicationDocument", "ApplicationStageHistory", "Application", "ApplicationChecklist", "ApplicationStage", "ApplicationNumberCounter", "ApplicationNumberRule", "Program", "University", "ProductCatalog",
+    for (const table of ["Portal", "FirstCall", "Booking", "CaseSurveyResponse", "CaseAssignmentLog", "CaseComment", "Case", "CaseQueue", "CaseSlaPolicy", "CaseType", "CasePriority", "CaseStatus", "ApplicationDocument", "ApplicationStageHistory", "Application", "ApplicationChecklist", "ApplicationStage", "ApplicationNumberCounter", "ApplicationNumberRule", "Program", "University", "ProductCatalog",
       "MarketingAttributionTouch","CallDisposition", "TelephonyCallLog", "DispositionOutcome", "DispositionGroup", "WhatsAppMessage", "WhatsAppConversationRead", "WhatsAppConversation", "WhatsAppNumber", "WhatsAppConnection", "CommunicationDeliveryEvent", "CommunicationOutbox", "Note", "CustomFieldValue", "FieldDefinition", "AssignmentLog", "UserSession", "CustomReportVersion", "CustomReport", "Team"]) await q(`delete from public."${table}" where "tenantId" = any($1)`, all).catch((error) => console.error(table, error.message));
     await make.cleanUp();
   }

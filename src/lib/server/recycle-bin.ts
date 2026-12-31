@@ -4,6 +4,7 @@ import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
 import { RECYCLE_BIN_DAYS, RECYCLE_BIN_MAX_IDS, type RecycleBinEntry, type RecycleBinType, type RestoreResult } from "@/lib/recycle-bin";
 import { invalidateReportRollupsForTenant } from "@/lib/server/report-rollups";
 import { writeAuditRow, type AuditWriter } from "@/lib/server/audit-write";
+import { makeRoomForBookings } from "@/lib/server/booking/erase";
 import { makeRoomForCaptures, markCapturesOfLeads } from "@/lib/server/capture/gone";
 import { clearLeadAnswersSql } from "@/lib/server/internal-tickets/lead-answers";
 import { assertNotImpersonating } from "@/lib/server/sessions";
@@ -216,6 +217,9 @@ async function restoreItem(user: BinUser, tenantId: string, id: string): Promise
     if (item.recordType === "OPPORTUNITY") await tx.query(`update "Opportunity" set "closedAt" = $2 where id = $1`, [item.recordId, record.closedAt ?? null]);
 
     if (item.recordType === "LEAD") await makeRoomForCaptures(tx, item.snapshot.rows?.["CaptureEvent.leadId"] ?? []);
+    if (item.recordType === "LEAD") await makeRoomForBookings(tx, item.snapshot.rows?.["Booking.leadId"] ?? []);
+    // A first call that was going on comes back ended: nobody expects the student to be called because of a restore.
+    if (item.recordType === "LEAD") for (const row of item.snapshot.rows?.["FirstCall.leadId"] ?? []) if (!row.endedAt) Object.assign(row, { status: "ENDED", endedAt: new Date().toISOString(), endReason: "CLOSED", nextAt: null });
     // A duplicate that had been merged into this record came back to the lists when it was deleted.
     // If someone has worked on it since, it stays; otherwise it is merged again.
     await bringBackLinked(tx, table, item.recordId, item.snapshot, item.deletedAt);

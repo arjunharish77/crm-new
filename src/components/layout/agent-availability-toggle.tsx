@@ -2,7 +2,7 @@
 
 import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { useCallback, useEffect, useState } from "react";
-import { Circle, CircleHelp, Coffee, CircleOff } from "lucide-react";
+import { Circle, CircleHelp, Clock, Coffee, CircleOff } from "lucide-react";
 import { toast } from "sonner";
 import {
     DropdownMenu,
@@ -14,6 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/providers/auth-provider";
+import { usePresence, type Presence } from "@/hooks/use-presence";
 
 type Status = "ONLINE" | "OFFLINE" | "BREAK";
 
@@ -32,10 +33,12 @@ function AgentAvailabilityToggleContent() {
     const [status, setStatus] = useState<Status | null>(null);
     const [failed, setFailed] = useState(false);
     const [saving, setSaving] = useState(false);
+    const [presence, setPresence] = useState<Presence | null>(null);
+    const away = usePresence(status === "ONLINE", presence, setPresence);
 
     const load = useCallback(() => {
-        apiFetch<{ status: Status }>("/agent-availability/me")
-            .then((data) => { setStatus(data?.status ?? "OFFLINE"); setFailed(false); })
+        apiFetch<{ status: Status; presence?: Presence }>("/agent-availability/me")
+            .then((data) => { setStatus(data?.status ?? "OFFLINE"); setPresence(data?.presence ?? null); setFailed(false); })
             .catch(() => setFailed(true));
     }, []);
     useEffect(load, [load]);
@@ -54,19 +57,19 @@ function AgentAvailabilityToggleContent() {
         }
     };
 
-    const Meta = status ? STATUS_META[status] : { label: failed ? "Unknown" : "Loading", icon: CircleHelp, className: "text-muted-foreground" };
+    const Meta = away ? { label: "Away", icon: Clock, className: "text-status-warning-foreground" } : status ? STATUS_META[status] : { label: failed ? "Unknown" : "Loading", icon: CircleHelp, className: "text-muted-foreground" };
     const Icon = Meta.icon;
 
     return (
         <DropdownMenu onOpenChange={(open) => { if (open && failed) load(); }}>
             <DropdownMenuTrigger asChild>
                 <Button variant="outline" size="sm" className="gap-1.5 px-2 sm:px-3" aria-label={`Taking calls: ${Meta.label}`} disabled={saving}>
-                    <Icon className={`size-3 ${status ? "fill-current" : ""} ${Meta.className}`} />
+                    <Icon className={`size-3 ${status && !away ? "fill-current" : ""} ${Meta.className}`} />
                     <span className="hidden md:inline"><span className="font-normal text-muted-foreground">Calls:</span> {Meta.label.toLowerCase()}</span>
                 </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{failed ? "Your status couldn't be loaded. Choose one to set it." : "Your status for incoming calls"}</DropdownMenuLabel>
+            <DropdownMenuContent align="end" className="max-w-64">
+                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{failed ? "Your status couldn't be loaded. Choose one to set it." : presence?.watched ? `Your status for calls. After ${presence.awayAfter} minutes without using the CRM you count as away, and new leads go to others until you are back.` : "Your status for calls"}</DropdownMenuLabel>
                 {(Object.keys(STATUS_META) as Status[]).map((key) => {
                     const option = STATUS_META[key];
                     const OptionIcon = option.icon;

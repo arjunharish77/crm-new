@@ -553,6 +553,8 @@ async function main() {
         `insert into "Lead" (id, "tenantId", "objectId", name, phone, "phoneCountryCode", "phoneNational", "ownerId", "updatedAt")
          select gen_random_uuid()::text, $1, $2, 'Volume lead ' || g, '+9160' || lpad(g::text, 8, '0'), '91', '60' || lpad(g::text, 8, '0'), ($3::text[])[1 + g % 60], now() from generate_series(1, $4::int) g`,
         [volumeTenantId, objects[volumeTenantId], agentIds.map((row) => row.id), VOLUME]);
+      // Counted before rows that point to them: with old figures ("no rows") each of the many new rows may read the whole table, for minutes.
+      await bulk("analyze leads", `analyze "Lead"`);
       // One chat for each lead, seven seconds apart; every fifth customer is still waiting. And some who aren't leads.
       await bulk("chats",
         `insert into public."WhatsAppConversation" (id, "tenantId", "numberId", "contactPhone", "leadId", "lastInboundAt", "lastReceivedAt", "lastMessageAt")
@@ -562,6 +564,7 @@ async function main() {
         `insert into public."WhatsAppConversation" (id, "tenantId", "numberId", "contactPhone", "contactName", "lastInboundAt", "lastReceivedAt", "lastMessageAt")
          select gen_random_uuid()::text, $1, $2, '+9161' || lpad(g::text, 8, '0'), 'Unknown ' || g, t.at, t.at + interval '400 milliseconds', t.at
            from generate_series(1, $3::int) g cross join lateral (select now() - make_interval(secs => g * 11) as at) t`, [volumeTenantId, V1, Math.ceil(VOLUME / 30)]);
+      await bulk("analyze chats", `analyze public."WhatsAppConversation"`);
       await bulk("messages",
         `insert into public."WhatsAppMessage" (id, "tenantId", "conversationId", direction, kind, body, status, source, "occurredAt", "createdAt")
          select gen_random_uuid()::text, c."tenantId", c.id, 'IN', 'TEXT', 'A question', 'RECEIVED', 'CUSTOMER', c."lastInboundAt", c."lastReceivedAt" from public."WhatsAppConversation" c where c."tenantId" = $1

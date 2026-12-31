@@ -17,7 +17,7 @@ This page shows one person and everything that happened with them. Read it befor
 ## The marked parts
 
 1. **Status**: where the lead is now. The owner is next to it. See [change a lead](sales/update-lead).
-2. **Add**: a note, a task, an activity, an opportunity, a case, an internal ticket or an application.
+2. **Add**: a note, a task, an activity, an opportunity, a case, an internal ticket, an application or a [booking](calls/bookings).
 3. **The three dots**: edit, share, add to favourites and more.
 4. **Contact**: press the email to write, or **Call** to phone.
 5. **The tabs**: the full story, sorted by subject.
@@ -26,6 +26,7 @@ The large buttons at the top are for the things you do most: [email](messages/se
 
 ## On the left
 
+- **First call**: shows while the CRM gets this person called, with who has it and when the next call is. See [call new leads](calls/new-leads).
 - **Next task**: the open task that is due first.
 - **Lead Details**: the facts your admin chose to show here.
 - **Can be contacted**: if this line says no email or no calls instead, respect it.

@@ -474,13 +474,13 @@ async function main() {
       const { sheets } = await inContext(users.admin, () => reportExportSheets(users.admin as any, key, { from, to }, ZONE, "data"));
       const view = presentReport(key, await report(users.admin, key, { from, to, ownerIds: null, teamId: null }));
       assert.deepEqual(sheets.map((sheet) => [sheet.title, sheet.rows.length]), view.tables.map((table) => [table.title, table.rows.length]), `${key}: the file has the screen's tables`);
-      // This workspace has no targets and no lead sources, so theirs have no table (targets-smoke and lead-source-reports-smoke check filled ones).
-      check(key === "targets" || key === "lead_sources" ? sheets.length === 0 : sheets.length > 0, `${key}: the file isn't empty`);
+      // This workspace has no targets, lead sources or first calls, so theirs have no table (targets-smoke, lead-source-reports-smoke and first-call-access-smoke check filled ones).
+      check(["targets", "lead_sources", "first_calls"].includes(key) ? sheets.length === 0 : sheets.length > 0, `${key}: the file isn't empty`);
       await assert.rejects(inContext(users.partner, () => reportExportSheets(users.partner as any, key, { from, to }, ZONE, "data")), /REPORT_ACCESS_DENIED/).then(() => { checks++; });
     }
 
     // A module switched off means no report, and it comes back when it is switched on.
-    const switches: Array<[MoreReportKey, string]> = [["task_productivity", "TASKS"], ["form_results", "FORMS"], ["admissions_funnel", "PRODUCT_CATALOG"], ["partner_performance", "PARTNERS"], ["campaign_influence", "MARKETING"], ["close_reasons", "OPPORTUNITIES"], ["campaign_influence", "OPPORTUNITIES"], ["gamification_activity", "GAMIFICATION"], ["payout_disputes", "PAYOUTS"], ["task_productivity", "REPORTS"]];
+    const switches: Array<[MoreReportKey, string]> = [["task_productivity", "TASKS"], ["form_results", "FORMS"], ["admissions_funnel", "PRODUCT_CATALOG"], ["first_calls", "TELEPHONY"], ["partner_performance", "PARTNERS"], ["campaign_influence", "MARKETING"], ["close_reasons", "OPPORTUNITIES"], ["campaign_influence", "OPPORTUNITIES"], ["gamification_activity", "GAMIFICATION"], ["payout_disputes", "PAYOUTS"], ["task_productivity", "REPORTS"]];
     for (const [key, moduleKey] of switches) {
       await add("TenantModuleEntitlement", [{ id: randomUUID(), tenantId, moduleKey, status: "DISABLED" }]);
       await assert.rejects(report(users.admin, key), /DISABLED|NOT_ENABLED|ENTITLEMENT/, `${moduleKey} off closes ${key}`).then(() => { checks++; });

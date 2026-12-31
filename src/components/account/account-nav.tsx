@@ -1,10 +1,13 @@
 "use client";
 
+import { useMemo } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, Bot, History, KeyRound, SlidersHorizontal, UserRound } from "lucide-react";
+import { Bell, Bot, CalendarClock, History, KeyRound, SlidersHorizontal, UserRound } from "lucide-react";
+import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { useMyAiApps } from "@/hooks/use-my-ai-apps";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/providers/auth-provider";
 
 const PAGES = [
     { title: "Profile", href: "/dashboard/account", icon: UserRound },
@@ -14,11 +17,15 @@ const PAGES = [
     { title: "My activity", href: "/dashboard/account/activity", icon: History },
 ] as const;
 // Only for a person whose workspace has AI apps and opened them for them (docs/crm/modules/mcp.md).
-const PAGES_WITH_AI_APPS = [...PAGES, { title: "AI apps", href: "/dashboard/account/ai-apps", icon: Bot }] as const;
+const AI_APPS = { title: "AI apps", href: "/dashboard/account/ai-apps", icon: Bot } as const;
+// Where students book a time with them; it belongs to calling.
+const BOOKING = { title: "Booking page", href: "/dashboard/account/booking", icon: CalendarClock } as const;
 
 /** The pages of My account this person has: the menu here and the search box show the same. */
 export function useAccountPages(when = true) {
-    return useMyAiApps(when) ? PAGES_WITH_AI_APPS : PAGES;
+    const { user } = useAuth(), permissions = (user?.role as { permissions?: { isPartnerRole?: boolean } } | null | undefined)?.permissions;
+    const hasAiApps = useMyAiApps(when), hasCalling = useModuleEnabled("TELEPHONY") && !permissions?.isPartnerRole;
+    return useMemo(() => [...PAGES, ...(hasCalling ? [BOOKING] : []), ...(hasAiApps ? [AI_APPS] : [])], [hasAiApps, hasCalling]);
 }
 
 // My account's menu (UI/UX plan decision 8): the same quiet style as the Settings menu.

@@ -7,12 +7,27 @@
  "account-profile": {
   "width": 2140,
   "height": 980,
-  "version": "01aaab1c"
+  "version": "42e944c6"
  },
  "calls-availability": {
-  "width": 440,
-  "height": 324,
-  "version": "77c20d1e"
+  "width": 568,
+  "height": 420,
+  "version": "4021417a"
+ },
+ "calls-book-for": {
+  "width": 1256,
+  "height": 1340,
+  "version": "93310a94"
+ },
+ "calls-booking-public": {
+  "width": 2000,
+  "height": 1520,
+  "version": "db35549c"
+ },
+ "calls-bookings": {
+  "width": 2560,
+  "height": 1440,
+  "version": "83803a28"
  },
  "calls-bot-calling": {
   "width": 2140,
@@ -49,20 +64,40 @@
   "height": 430,
   "version": "f27dd584"
  },
+ "calls-campaign-auto": {
+  "width": 1900,
+  "height": 438,
+  "version": "f131a594"
+ },
  "calls-center": {
   "width": 2560,
   "height": 1600,
-  "version": "99d099b2"
+  "version": "2874f681"
  },
  "calls-confirm": {
   "width": 944,
   "height": 334,
-  "version": "e6e1b96e"
+  "version": "539d998d"
+ },
+ "calls-first-offer": {
+  "width": 776,
+  "height": 438,
+  "version": "c1542219"
  },
  "calls-lead-call": {
   "width": 612,
   "height": 276,
   "version": "2ab7e22f"
+ },
+ "calls-my-booking-page": {
+  "width": 2560,
+  "height": 1800,
+  "version": "8b1affae"
+ },
+ "calls-new-leads": {
+  "width": 2560,
+  "height": 1240,
+  "version": "a5056ac7"
  },
  "calls-outcome-window": {
   "width": 1256,
@@ -86,8 +121,13 @@
  },
  "calls-team": {
   "width": 2088,
-  "height": 2232,
-  "version": "2a5171f8"
+  "height": 2150,
+  "version": "1984900e"
+ },
+ "connect-ad-results": {
+  "width": 2560,
+  "height": 1800,
+  "version": "e01156b7"
  },
  "connect-agency-page": {
   "width": 2360,
@@ -97,7 +137,7 @@
  "connect-agency-people": {
   "width": 2560,
   "height": 1800,
-  "version": "659909b2"
+  "version": "5251e44b"
  },
  "connect-agent-new": {
   "width": 1856,
@@ -117,7 +157,7 @@
  "connect-google-setup": {
   "width": 2560,
   "height": 1800,
-  "version": "49d86853"
+  "version": "2c046192"
  },
  "connect-integrations": {
   "width": 2880,
@@ -136,8 +176,8 @@
  },
  "connect-meta-connection": {
   "width": 1256,
-  "height": 1050,
-  "version": "1c28710b"
+  "height": 1082,
+  "version": "1129cd01"
  },
  "connect-my-ai-apps": {
   "width": 1592,
@@ -147,12 +187,12 @@
  "connect-source-costs": {
   "width": 2560,
   "height": 1800,
-  "version": "92de4774"
+  "version": "a6c1ac7a"
  },
  "connect-source-fields": {
   "width": 2560,
   "height": 1800,
-  "version": "13a4ca5c"
+  "version": "26616600"
  },
  "connect-source-new": {
   "width": 1256,
@@ -339,6 +379,11 @@
   "height": 1040,
   "version": "90c19547"
  },
+ "my-work-alerts": {
+  "width": 1648,
+  "height": 378,
+  "version": "a2fa7e61"
+ },
  "my-work-approvals": {
   "width": 2560,
   "height": 1040,
@@ -357,7 +402,7 @@
  "my-work-notification-choices": {
   "width": 2560,
   "height": 1120,
-  "version": "bfeea41b"
+  "version": "1f867e43"
  },
  "my-work-notifications": {
   "width": 2560,
@@ -577,7 +622,7 @@
  "preferences": {
   "width": 2140,
   "height": 1166,
-  "version": "1b63a784"
+  "version": "0e58cbf5"
  },
  "reports-best-times": {
   "width": 2560,
@@ -623,6 +668,11 @@
   "width": 2560,
   "height": 1040,
   "version": "9c03d85b"
+ },
+ "reports-first-calls": {
+  "width": 2560,
+  "height": 1800,
+  "version": "e661694d"
  },
  "reports-forms": {
   "width": 2560,
@@ -808,8 +858,8 @@
  },
  "sales-lead-add": {
   "width": 440,
-  "height": 542,
-  "version": "7c1b7db0"
+  "height": 606,
+  "version": "0c64f312"
  },
  "sales-lead-contact-off": {
   "width": 612,
@@ -824,7 +874,7 @@
  "sales-lead-more": {
   "width": 472,
   "height": 670,
-  "version": "4a3bfeb1"
+  "version": "482eb95b"
  },
  "sales-lead-new": {
   "width": 1256,
@@ -839,7 +889,7 @@
  "sales-lead-page": {
   "width": 2560,
   "height": 1600,
-  "version": "0c673752",
+  "version": "07e0c296",
   "marks": 5
  },
  "sales-lead-share": {
@@ -1005,8 +1055,8 @@
  },
  "settings-agent-capacity": {
   "width": 2460,
-  "height": 1194,
-  "version": "443fe7af"
+  "height": 1298,
+  "version": "8cb30c14"
  },
  "settings-ai-assistant": {
   "width": 2460,
@@ -1038,6 +1088,16 @@
   "height": 1498,
   "version": "a2805656"
  },
+ "settings-booking-page": {
+  "width": 2560,
+  "height": 1800,
+  "version": "26b106fd"
+ },
+ "settings-booking-pages": {
+  "width": 2560,
+  "height": 1280,
+  "version": "124a143b"
+ },
  "settings-branding": {
   "width": 1920,
   "height": 1520,
@@ -1045,18 +1105,18 @@
  },
  "settings-call-campaign-new": {
   "width": 1856,
-  "height": 1128,
-  "version": "54c3122a"
+  "height": 1300,
+  "version": "e681ab70"
  },
  "settings-call-campaign-results": {
   "width": 2460,
-  "height": 1194,
-  "version": "a7eac56b"
+  "height": 1298,
+  "version": "beaba07f"
  },
  "settings-call-campaigns": {
   "width": 2460,
-  "height": 1194,
-  "version": "0b41b437"
+  "height": 1298,
+  "version": "035dfe90"
  },
  "settings-call-outcome-edit": {
   "width": 1856,
@@ -1065,13 +1125,13 @@
  },
  "settings-call-outcomes": {
   "width": 2460,
-  "height": 1194,
-  "version": "c236b61a"
+  "height": 1298,
+  "version": "92b0ba74"
  },
  "settings-call-script-edit": {
   "width": 1856,
   "height": 1536,
-  "version": "5009f3a6"
+  "version": "5fc8bcaf"
  },
  "settings-catalog": {
   "width": 1920,
@@ -1122,6 +1182,16 @@
   "width": 1920,
   "height": 1052,
   "version": "a039eb72"
+ },
+ "settings-first-call-who": {
+  "width": 1856,
+  "height": 1028,
+  "version": "ef5a1ed4"
+ },
+ "settings-first-calls": {
+  "width": 2560,
+  "height": 1120,
+  "version": "48d3ffe6"
  },
  "settings-gateway-connect": {
   "width": 1256,
@@ -1458,7 +1528,7 @@
  },
  "two-factor": {
   "width": 2140,
-  "height": 704,
-  "version": "fb30e853"
+  "height": 722,
+  "version": "d41bb9de"
  }
 }

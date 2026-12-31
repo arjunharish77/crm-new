@@ -25,6 +25,9 @@ export const HOUSEKEEPING_RULES: ReadonlyArray<{ table: string; where: string; l
   { table: "RecordHistory", label: "record history", where: `at < now() - interval '400 days'` },
   // What was sent to the CRM and made no lead (refused, failed, a test): what was sent is kept for a while to look into.
   { table: "CaptureEvent", label: "captures that made no lead", where: `"leadId" is null and status <> 'WAITING' and "createdAt" < now() - interval '90 days'` },
+  // What Meta and Google were told, as long as the history it was found in ("RecordHistory"): then nothing is found twice.
+  { table: "FirstCall", label: "ended first calls", where: `"endedAt" < now() - interval '400 days'` },
+  { table: "AdResult", label: "results told to the ads", where: `"createdAt" < now() - interval '400 days'` },
   // Voice bot test calls (wave C) are for checking a bot while building it; a month is plenty.
   { table: "VoiceBotSession", label: "voice bot test calls", where: `kind = 'TEST' and "createdAt" < now() - interval '30 days'` },
 ];

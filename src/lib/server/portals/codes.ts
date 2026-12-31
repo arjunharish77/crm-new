@@ -56,7 +56,8 @@ export async function signInTemplateId(tx: Queryable, tenantId: string): Promise
   return templates.find((row) => isLoginCodeTemplate({ category: row.category, components: row.components ?? [] }))?.id ?? null;
 }
 
-async function sendWhatsAppCode(tenantId: string, chosenId: string | null | undefined, to: string, code: string): Promise<boolean> {
+/** Also for the codes of booking pages. */
+export async function sendWhatsAppCode(tenantId: string, chosenId: string | null | undefined, to: string, code: string): Promise<boolean> {
   const ready = await withTransaction({ id: "", tenantId }, async (tx) => {
     if ((await whatsAppState(tx, tenantId)) !== "ON" || (await isCommunicationEmergencyStopActive(tx))) return null;
     // The person asked for it: a lead's Do not WhatsApp and the monthly limit don't hold it back, a blocked number does.

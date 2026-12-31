@@ -15,10 +15,11 @@ import {
 // rather than silently drifting from scripts/worker.ts's own recurring-job arrays (which
 // assertRegistryConsistency() cross-checks against this registry at worker startup).
 describe("JOB_REGISTRY", () => {
-  it("classifies the twelve realtime jobs", () => {
+  it("classifies the thirteen realtime jobs", () => {
     expect(jobNamesForClass("realtime").sort()).toEqual(
       [
         "voiceBots.dispatchCalls",
+        "firstCalls.advance",
         "communications.processDue",
         "communications.projectProviderEvents",
         "communications.expirePlatformIntents",
@@ -88,6 +89,8 @@ describe("JOB_REGISTRY", () => {
         "portalPayments.sweep",
         "portals.sweep",
         "leadSources.sweep",
+        "bookings.sweep",
+        "adResults.sweep",
       ].sort(),
     );
   });
@@ -132,10 +135,10 @@ describe("JOB_REGISTRY", () => {
     expect(queueNames.size).toBe(4);
   });
 
-  it("totals 73 distinct job names across all four classes (69 recurring + 4 dynamic)", () => {
-    expect(Object.keys(JOB_REGISTRY)).toHaveLength(73);
+  it("totals 76 distinct job names across all four classes (72 recurring + 4 dynamic)", () => {
+    expect(Object.keys(JOB_REGISTRY)).toHaveLength(76);
     const recurringCount = Object.values(JOB_REGISTRY).filter((entry) => entry.isRecurring).length;
-    expect(recurringCount).toBe(69);
+    expect(recurringCount).toBe(72);
   });
 });
 

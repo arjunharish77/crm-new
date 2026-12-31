@@ -74,6 +74,12 @@ What is left:
 - ~~`addCalls` and `addDispositions` could be slow right after a very large import~~ (looked at 27 Dec 2026: each call or disposition finds its opportunity by the primary key, so nothing to change).
 - ~~Deleting 25,000 opportunities or leads in one go reaches the 30-second limit~~ (27 Dec 2026, locally tested: eight small indexes in migration 0216; 300 leads beside 180,000 activities went from 5.9 s to 0.03 s) — [core-records](modules/core-records.md).
 
+### Faster first contact (owner, 31 Dec 2026)
+
+- **Built 31 Dec 2026, locally tested, not released:** first call rules, tries and messages, a dialler that goes on by itself, booking pages, phone and browser alerts, results to Meta and Google — [first-contact](modules/first-contact.md), [plan](FIRST_CONTACT_PLAN.md). Not chosen: email alerts, a daily summary, WhatsApp to staff, visits.
+- Migrations 0231 to 0235: approved for production by the owner on 31 Dec 2026. Owed: the deploy's own yes, after portals and lead sources; after the deploy a real call with each phone system, a test alert, a test result.
+- Later: the portals' own sign-in still answers differently for a blocked address ([portals](modules/portals.md)); the list of free staff times sends every person's id, large for big teams.
+
 ### Internal Tickets and the support inbox for cases (owner, 29 Dec 2026)
 
 - **Internal Tickets, Release 1 (deployed 30 Dec 2026, `sha-3a1b4fa`, migration 0219):** tickets between staff, all inside the CRM. "Pass on" became "Assign", and the ticket and case pages got a new look the same day. Production accepted 30 Dec 2026. Left for the owner: switch it on for Unnati Vidya — [INTERNAL_TICKETS_PLAN](INTERNAL_TICKETS_PLAN.md).
@@ -207,7 +213,7 @@ What was built: [LEDGER](../LEDGER.md), entry of 26 Dec 2026. One migration, **0
 - MH-13 Google/Microsoft sign-in then SAML; MH-15 calendar and email sync + `.ics` invites (G3); MH-19 ~~targets~~ (27 Dec 2026, local), quotas, forecasting; MH-21 products/quotes/invoices (CPQ-lite) — [access-permissions](modules/access-permissions.md), [reports-analytics](modules/reports-analytics.md).
 - P1 must-haves: MH-11 counsellor Android app with SIM call logging; MH-16 email/push/digest notifications (G2, H2; @mentions in notes with an in-app notification are built, 23 Dec 2026); MH-17 partner lead registration and performance (G6) — [rewards](modules/rewards.md); MH-18 ~~dependent picklists, validation rules~~ (built 25 Dec 2026, local), education starter pack; MH-20 ~~OpenAPI reference (G7)~~ (built 27 Dec 2026, local), Zapier/Pabbly/Make apps — [integrations-api](modules/integrations-api.md).
 - P2 must-haves: Hindi interface, multi-currency, custom objects, landing pages, ISO 27001, entrance test and interview scheduling.
-- Delighters (audit §7.3): WhatsApp-first counsellor inbox; AI summaries of human calls (planned, models tested 30 Dec 2026, building not approved: [CALL_TRANSCRIPTION_PLAN](CALL_TRANSCRIPTION_PLAN.md)); speed-to-lead autopilot + missed-call number; AI chat widget / WhatsApp bot from the knowledge base (G10); counselling booking links; power/progressive dialler; ROI to enrolment with conversions back to Google/Meta; publisher scorecard; student referral programme; per-rep email sequences.
+- Delighters (audit §7.3): WhatsApp-first counsellor inbox; AI summaries of human calls (planned, models tested 30 Dec 2026, building not approved: [CALL_TRANSCRIPTION_PLAN](CALL_TRANSCRIPTION_PLAN.md)); ~~speed-to-lead autopilot~~ (31 Dec 2026, local) + missed-call number; AI chat widget / WhatsApp bot from the knowledge base (G10); ~~counselling booking links; power/progressive dialler; conversions back to Google/Meta~~ (31 Dec 2026, local, [first-contact](modules/first-contact.md)); publisher scorecard; student referral programme; per-rep email sequences.
 - Not this round (round-2 §7.7): G4 Counseling workspace, G8 languages, G9 offline/installable app, H5 unused ReportDefinition table.
 - Marketplace connectors beyond lead sources (round-2 wave 8 catalogue) — [integrations-api](modules/integrations-api.md).
 

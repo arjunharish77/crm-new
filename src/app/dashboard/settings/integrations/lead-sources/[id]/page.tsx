@@ -9,6 +9,7 @@ import { SourceCosts } from "@/components/capture/source-costs";
 import { SourceFields } from "@/components/capture/source-fields";
 import { SourceFiles } from "@/components/capture/source-files";
 import { SourceLog } from "@/components/capture/source-log";
+import { SourceResults } from "@/components/capture/source-results";
 import { SourceRules } from "@/components/capture/source-rules";
 import { SourceSetup, type Draft } from "@/components/capture/source-setup";
 import { useConfirm } from "@/components/common/dialogs-provider";
@@ -22,7 +23,7 @@ import { apiFetch } from "@/lib/api";
 import { SOURCE_KIND_LABELS } from "@/lib/capture/sources";
 import { differs } from "../../../components/unsaved-guard";
 
-const TABS = [{ value: "leads", label: "Leads" }, { value: "setup", label: "Setup" }, { value: "fields", label: "Fields" }, { value: "rules", label: "Field rules" }, { value: "agency", label: "Agency page" }, { value: "files", label: "Files" }, { value: "costs", label: "Costs" }] as const;
+const TABS = [{ value: "leads", label: "Leads" }, { value: "setup", label: "Setup" }, { value: "fields", label: "Fields" }, { value: "rules", label: "Field rules" }, { value: "agency", label: "Agency page" }, { value: "files", label: "Files" }, { value: "costs", label: "Costs" }, { value: "results", label: "Results" }] as const;
 type Tab = (typeof TABS)[number]["value"];
 const ONLY_AGENCY = new Set<Tab>(["agency", "files"]);
 const draftOf = (source: SourceShown): Draft => ({ name: source.name, isActive: source.isActive, connectionId: source.connectionId, settings: source.settings });
@@ -71,7 +72,7 @@ export default function LeadSourcePage() {
         try { await apiFetch(`${API}/${id}`, { method: "DELETE" }); toast.success("Source deleted"); router.push(SOURCES_PAGE); } catch (error) { toast.error(words(error, "The source couldn't be deleted.")); }
     };
     if (failure) return <div className="min-w-0"><PageHeader title="Lead source" backHref={SOURCES_PAGE} backLabel="Lead sources" /><ErrorState kind={failure.status === 403 ? "permission" : undefined} description={failure.status === 403 ? failure.message : failure.status === 404 ? "This source was deleted." : "The source couldn't be loaded."} onRetry={load} /></div>;
-    const tabs = TABS.filter((item) => source?.kind === "AGENCY" || !ONLY_AGENCY.has(item.value)), shown: Tab = tabs.some((item) => item.value === tab) ? tab : "leads";
+    const tabs = TABS.filter((item) => (source?.kind === "AGENCY" ? item.value !== "results" : !ONLY_AGENCY.has(item.value))), shown: Tab = tabs.some((item) => item.value === tab) ? tab : "leads";
     const part = source && options && draft ? { source, options, draft, onChange: setDraft, disabled: saving } : null;
     return (
         <div className="min-w-0">
@@ -88,6 +89,7 @@ export default function LeadSourcePage() {
                         {shown === "agency" ? <SourceAgency {...part} /> : null}
                         {shown === "files" ? <SourceFiles source={source} onChanged={refresh} onOpen={(item) => { setUpload(item); setTab("leads"); }} /> : null}
                         {shown === "costs" ? <SourceCosts {...part} /> : null}
+                        {shown === "results" ? <SourceResults source={source} options={options!} /> : null}
                     </div>
                     <SaveBar dirty={differs(draft, draftOf(source))} saving={saving} onSave={() => void save()} onDiscard={() => setDraft(draftOf(source))} />
                 </div>

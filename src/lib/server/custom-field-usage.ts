@@ -54,6 +54,7 @@ const SOURCES: Source[] = [
   { kind: "captureRules", sql: `select 'Leads' as name, 'LEAD' as record, (t.settings -> 'lead')::text as text from "CaptureSetting" t where t."tenantId" = $1
       union all select ot.name, 'OPPORTUNITY', o.value::text from "CaptureSetting" t cross join lateral jsonb_each(coalesce(t.settings -> 'opportunity', '{}'::jsonb)) o
         join "OpportunityType" ot on ot."tenantId" = t."tenantId" and ot.id = o.key where t."tenantId" = $1` },
+  { kind: "firstCallRule", bare: true, sql: `select t.name, t.module as record, t.conditions::text as text from "FirstCallRule" t where t."tenantId" = $1` },
   { kind: "leadSource", sql: `select t.name, null as record, t.settings::text as text from "CaptureSource" t where t."tenantId" = $1 and t."archivedAt" is null` },
   // The details of a lead a ticket shows, and the ones its questions start with.
   { kind: "ticketCategory", bare: true, sql: `select t.name, 'LEAD' as record, concat_ws(' ', jsonb_path_query_array(t.config, '$.leadCardFields'), jsonb_path_query_array(t.config, '$.questions[*].leadField')) as text from "InternalTicketCategory" t where t."tenantId" = $1` },

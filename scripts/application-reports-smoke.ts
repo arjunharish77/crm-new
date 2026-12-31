@@ -286,8 +286,11 @@ async function main() {
 
     // --- 20,000 applications of 2,000 leads ---
     await q(`insert into "Lead" (id, "tenantId", "objectId", name, source, "ownerId", tags, "createdAt", "updatedAt") select $2 || n, $1, $3, 'Bulk ' || n, 'Website', $4, '{}', now(), now() from generate_series(1, 2000) n`, [tenantId, `${tenantId}-`, make.of(tenantId).objects.lead, rep.id]);
+    // Counted before rows that point to them: with old figures ("no rows") each of the many new rows may read the whole table, for minutes.
+    await tidied("analyze", "Lead");
     await q(`insert into "Application" (id, "tenantId", "leadId", "applicationNumber", "programId", "intakeId", "stageId", "ownerId", "createdAt", "updatedAt")
       select gen_random_uuid()::text, $1, $6 || (1 + n % 2000), 'BULK-' || n, $2, $3, $4, $5, now() - n * interval '1 minute', now() from generate_series(1, 20000) n`, [tenantId, mba.id, mba.intake, mba.stages[0], rep.id, `${tenantId}-`]);
+    await tidied("analyze", "Application");
     await q(`insert into "ApplicationStageHistory" (id, "tenantId", "applicationId", "toStageId", "changedAt") select gen_random_uuid()::text, "tenantId", id, "stageId", "createdAt" from "Application" where "tenantId" = $1`, [tenantId]);
     await q(`insert into "CustomFieldValue" (id, "tenantId", "fieldDefinitionId", "recordId", "objectType", "valueString", "updatedAt") select gen_random_uuid()::text, "tenantId", $2, id, 'APPLICATION', 'Bulk', now() from "Application" where "tenantId" = $1 and "applicationNumber" like 'BULK-%'`, [tenantId, own.city]);
     await tidied("analyze", "Lead", "Application", "ApplicationStageHistory", "CustomFieldValue");

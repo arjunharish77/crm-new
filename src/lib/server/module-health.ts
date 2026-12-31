@@ -162,6 +162,9 @@ export const MODULE_HEALTH_CHECKS: Record<string, Check[]> = {
     { kind: "FAILURE_RATE", noun: callFailuresMessage, action: { label: "Check the phone system", href: "/dashboard/settings/integrations?section=phone-system" }, sql: CALL_FAILURES_SQL },
     { kind: "WORKER_BACKLOG", noun: ["expired call recording still stored", "expired call recordings still stored"], job: "telephony.expireRecordings",
       sql: `select count(*)::int as count from "TelephonyCallLog" where "tenantId" = $1 and "recordingUrl" is not null and "recordingExpiresAt" <= now() - ${GRACE}` },
+    // Mirrors the booked calls of the round (lib/server/booking/sweep.ts).
+    { kind: "WORKER_BACKLOG", noun: ["booked time not yet told to its person", "booked times not yet told to their people"], job: "bookings.sweep",
+      sql: `select count(*)::int as count from "Booking" where "tenantId" = $1 and status = 'BOOKED' and "offeredAt" is null and "startsAt" <= now() - ${GRACE} and "endsAt" > now()` },
   ],
   SERVICE_DESK: [
     { kind: "SETUP_INCOMPLETE", message: "No case queue with members yet.", action: { label: "Set up the service desk", href: "/dashboard/settings/service/desk" },
@@ -204,6 +207,13 @@ export const MODULE_HEALTH_CHECKS: Record<string, Check[]> = {
       sql: `select count(*)::int as count from "CaptureEvent" where "tenantId" = $1 and status = 'WAITING' and "nextAttemptAt" <= now() - ${GRACE}` },
     { kind: "FAILING_COUNT", message: (n) => `${n} lead ${n === 1 ? "source reports" : "sources report"} an error.`, action: { label: "Review lead sources", href: "/dashboard/settings/integrations/lead-sources" },
       sql: `select count(*)::int as count from "CaptureSource" where "tenantId" = $1 and "archivedAt" is null and "isActive" and "lastError" is not null` },
+    // Mirrors what the results' round sends (lib/server/capture/results-send.ts).
+    { kind: "WORKER_BACKLOG", noun: ["result not yet told to Meta or Google", "results not yet told to Meta or Google"], job: "adResults.sweep",
+      sql: `select count(*)::int as count from "AdResult" r join "AdResultPlan" p on p.id = r."planId" join "CaptureConnection" c on c.id = p."connectionId" and c."isActive"
+            where r."tenantId" = $1 and p."isActive" and r.status = 'WAITING' and r."nextAttemptAt" <= now() - ${GRACE}
+              and (p."sourceId" is null or exists (select 1 from "CaptureSource" s where s.id = p."sourceId" and s."archivedAt" is null))` },
+    { kind: "FAILING_COUNT", message: (n) => `Results for ${n === 1 ? "an ad can't" : `${n} lead sources or connections can't`} be sent.`, action: { label: "Review lead sources", href: "/dashboard/settings/integrations/lead-sources" },
+      sql: `select count(*)::int as count from "AdResultPlan" where "tenantId" = $1 and "isActive" and "lastError" is not null` },
     // Mirrors webhooks.processOutbox's claim condition.
     { kind: "WORKER_BACKLOG", noun: ["webhook delivery", "webhook deliveries"], job: "webhooks.processOutbox",
       sql: `select count(*)::int as count from "WebhookOutbox" where "tenantId" = $1

@@ -2,6 +2,7 @@ import { backgroundStep } from "@/lib/server/background-step";
 import { randomUUID } from "crypto";
 import { execute, executeAsSystem, type Queryable } from "@/lib/db/query";
 import { getTenantContext } from "@/lib/db/tenant-context";
+import { sendPush } from "@/lib/server/push/send";
 import { withUserManagementContext, type UserManagementActor } from "@/lib/server/user-management-context";
 
 // Gap checklist Module 10's "user workspace personalization" item, "notification preferences"
@@ -73,8 +74,16 @@ export async function createUserNotification(input: UserNotificationInput, clien
          or ($9::boolean = false and nullif(current_setting('app.tenant_id', true), '') is null)) on conflict (id) do nothing`,
     [...valuesFor(input, input.deliveryId), process.env.ENFORCE_TENANT_RLS === "true"], client,
   );
+  // Inside somebody's transaction nothing goes to a phone or browser: it isn't committed yet, and may never be.
   if (client) await insert();
-  else await backgroundStep("notification", insert, { category: input.category ?? null });
+  else if (await backgroundStep("notification", insert, { category: input.category ?? null })) alertDevices(input.tenantId, input);
+}
+
+// To the person's phones and browsers, where they switched "My other CRM notifications" on. Only the title: the text can
+// name people, and it shows on a locked screen. Calls, new leads to call and bookings have alerts of their own. Not waited for.
+function alertDevices(tenantId: string, input: UserNotificationInput) {
+  if (["INBOUND_CALL", "FIRST_CALL", "BOOKING"].includes(String(input.data?.type))) return;
+  void sendPush(tenantId, input.userId, { kind: "OTHER", title: input.title, link: "/dashboard/notifications" });
 }
 
 // Internal CRM platform-alert destination, not an arbitrary system-pool notification writer.

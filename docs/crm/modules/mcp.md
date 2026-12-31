@@ -357,6 +357,10 @@ Prompt: `build_a_portal`. Code: `src/mcp/modules/portals.ts`, `src/lib/server/mc
 - **What could leak:** nothing about single visitors is given out; `get_portal_results` gives numbers only, without names of partners. With contact details hidden, emails and long numbers in page texts are hidden too.
 - **Limit:** `restore_portal_version` doesn't check the revision, as the builder's button doesn't.
 
+## First contact (31 Dec 2026)
+
+`list_first_calls` and `list_bookings` (read level, for people only, not for agents): what the person sees on the two pages, with contact details hidden as everywhere. Nothing is started, taken, booked or moved. Code: `src/mcp/modules/first-calls.ts`. Locally tested, not released.
+
 ## Pending
 
 - ~~One workspace on, claude.ai tried there~~ done by the owner on 27 Dec 2026: the demo workspace, claude.ai connected, a report that isn't inbuilt ("Pipeline at risk") made from the CRM's records; its totals add up. **ChatGPT is still to be tried**; it needs a Business, Enterprise or Edu account.

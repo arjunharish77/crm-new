@@ -39,6 +39,14 @@ export const MORE_REPORT_SAMPLES: Record<MoreReportKey, any> = {
     ways: [{ way: "META", received: 7, newLeads: 5, again: 2, refused: 0, waiting: 0 }, { way: "AGENCY", received: 5, newLeads: 3, again: 1, refused: 1, waiting: 0 }],
     trend: { grain: "day", rows: [{ day: "2026-12-19", received: 4, newLeads: 3 }, { day: "2026-12-20", received: 8, newLeads: 5 }] }, stagesHidden: false,
   },
+  first_calls: {
+    totals: { came: 10, called: 8, quick: 6, reached: 5, open: 2, callMinutes: 1.5, reachMinutes: 70 },
+    rules: [{ rule: "New leads", came: 10, called: 8, quick: 6, reached: 5, open: 2, callMinutes: 1.5, reachMinutes: 70 }], starts: [{ start: "NEW", came: 10, called: 8, quick: 6, reached: 5, open: 2, callMinutes: 1.5, reachMinutes: 70 }],
+    ends: [{ reason: "REACHED", count: 5 }, { reason: "NO_ANSWER", count: 3 }], tries: [{ call: 1, reached: 4 }, { call: 3, reached: 1 }],
+    people: [{ ...person, asked: 8, taken: 6, declined: 1, missed: 1, answerMinutes: 0.4, reached: 5 }],
+    bookings: [{ ...person, booked: 4, kept: 2, missed: 1, cancelled: 0, coming: 0, noResult: 1 }], booked: { booked: 4, kept: 2, missed: 1, cancelled: 0, coming: 0, noResult: 1 },
+    trend: { grain: "day", rows: [{ day: "2026-12-19", came: 4, reached: 3 }, { day: "2026-12-20", came: 6, reached: 2 }] },
+  },
   partner_performance: {
     opportunities: true, money: false, firstResponseMinutes: 60, firstResponse: { basis: "CLOCK_HOURS" },
     totals: { partners: 1, withLeads: 1, leads: 3, convertedLeads: 1, won: 1, wonValue: 500 }, organisations: [],

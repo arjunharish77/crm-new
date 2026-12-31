@@ -296,6 +296,8 @@ const IMPERSONATION_READ_ONLY_PREFIXES = [
   // AI apps: who may connect, and what a person confirms for theirs.
   "/api/settings/ai-apps",
   "/api/ai-requests",
+  // Alerts on a device: they would go to the visitor's browser instead of the person's.
+  "/api/account/alerts",
 ];
 
 export function impersonationBlocksRequest(method: string, pathname: string) {

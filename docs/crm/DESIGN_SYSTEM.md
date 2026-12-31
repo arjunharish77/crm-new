@@ -60,6 +60,9 @@ The owner's brief, in short (23 and 24 Dec 2026): compact, little scrolling, not
 | A rule per field (update if empty, overwrite, do not update) | `FieldRulesTable` | `src/components/capture/field-rules-table.tsx` | One row per field with a pick list. With `workspace` it also offers "As in the workspace" and names that rule; `fixed` shows the reason instead of a list for fields that are never updated there. |
 | An address or key to copy into another system | `CopyValue`, `copyText` | `src/components/capture/copy-value.tsx` | A read-only box with a copy button. A key is shown once, never again. |
 | A file of leads from an agency | `LeadFileWindow` | `src/components/capture/lead-file-window.tsx` | Reads Excel and CSV in the browser and sends the rows in parts; used by staff and on the agency's own page. |
+| Somebody to call, in a list worked one by one | `CampaignPerson` | `src/components/telephony/campaign-person.tsx` | Name, attempt and number (hidden when it is). Used by Get next call and by campaigns that go on by themselves. |
+| A time to choose | `TimePicker` | `src/components/booking/time-picker.tsx` | A pick list of days with the number of free times, then buttons. Used on booking pages and by staff. |
+| A question for one person with a countdown | the offer window | `src/components/first-call/offer-window.tsx` | At the edge of the screen, never over what somebody is typing. Only first calls use it; don't add a second one. |
 | A module or permission check in a screen | `ModuleGate`, `useModuleAccess`, `useRecordAccess` | `src/components/common/module-gate.tsx`, `src/hooks/` | Hide what the person cannot use. The server decides; the screen only reflects it. |
 
 ## 3. Sizes, spacing and colour

@@ -1,6 +1,7 @@
 /** Local-only integration check of the duplicate scan, with one very large group. Temporary tenant. */
 import { createRequire } from "module";
 import { randomUUID } from "crypto";
+import { Client } from "pg";
 import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
 import { dismissDedupeMatchForTenant, listDedupeMatchesForTenant, runDedupeScanForTenant } from "../src/lib/repositories/dedupe-postgres";
@@ -46,6 +47,10 @@ async function main() {
 
     // 40,000 leads of one school: every pair would be 800 million comparisons.
     await q(`insert into "Lead" (id,"tenantId","objectId",name,company,"updatedAt") select gen_random_uuid()::text, $1, $2, substr(md5(n::text), 1, 12) || ' ' || substr(md5('x' || n), 1, 8), 'One Big School', now() from generate_series(1, 40000) n`, [tenantId, objectId]);
+    // Counted, as the database does by itself after a while: with old figures the scan and the clean-up below may read every lead again and again. Only the owner of the tables can ask.
+    const owner = new Client({ connectionString: d.directDatabaseUrl() });
+    await owner.connect();
+    try { await owner.query('analyze "Lead"'); } finally { await owner.end(); }
     const twins = [await lead("Zz Bigschool Twin", { company: "One Big School" }), await lead("Zz Bigschool Twinn", { company: "One Big School" })].sort();
     let longest = 0, last = performance.now();
     const ticker = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 5);

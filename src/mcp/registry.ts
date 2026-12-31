@@ -3,6 +3,7 @@ import { startModule } from "@/mcp/modules/start";
 import { adminQuestionsModule } from "@/mcp/modules/admin-questions";
 import { applicationsModule } from "@/mcp/modules/applications";
 import { callsModule } from "@/mcp/modules/calls";
+import { firstCallsModule } from "@/mcp/modules/first-calls";
 import { casesModule } from "@/mcp/modules/cases";
 import { changesModule } from "@/mcp/modules/changes";
 import { cleanupModule } from "@/mcp/modules/cleanup";
@@ -28,7 +29,7 @@ import { setupCheckModule } from "@/mcp/modules/setup-check";
 
 /** Every module that offers tools to AI apps. A new one is one line here (and its tests). */
 export const MCP_MODULES: readonly McpModule[] = [
-  startModule, searchModule, recordsModule, messagesModule, callsModule, viewsModule, dayModule, reportsModule, reportDesignModule, referenceModule, changesModule, requestsModule, applicationsModule, casesModule, adminQuestionsModule, guidesModule, draftsModule, cleanupModule,
+  startModule, searchModule, recordsModule, messagesModule, callsModule, firstCallsModule, viewsModule, dayModule, reportsModule, reportDesignModule, referenceModule, changesModule, requestsModule, applicationsModule, casesModule, adminQuestionsModule, guidesModule, draftsModule, cleanupModule,
   targetsModule, marketingModule, briefModule, courseAdviceModule, importsModule, automationDraftsModule, setupCheckModule, portalsModule,
 ];
 

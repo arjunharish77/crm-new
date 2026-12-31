@@ -105,7 +105,7 @@ CRM ⇄ service: signed internal API (`x-voice-bot-signature`, HMAC-SHA256, 1-mi
 - ~~Choices made without asking~~ reviewed 22 Dec (decisions 37–40); 37 and 38 built (deployed in `f99273c`: campaign form note; `enquirySourceConflict` in `voice-bots.ts`, triggers smoke +4 checks).
 - ~~`voice-bot-knowledge-smoke`'s unknown-site assertion~~ the smoke passed on 22 Dec (throwaway PostgreSQL 16).
 - Paid upgrade path: Sarvam speech-to-text **built 22 Dec** (decision 36; price quoted in Oct ≈ ₹0.49/min, check Sarvam's current price before switching bots); still open: Groq paid tier; Sarvam Bulbul V4 Flash voice.
-- Good-to-haves: WhatsApp/website chatbot reusing the knowledge base; speed-to-lead autopilot and missed-call number (audit §7.3).
+- Good-to-haves: WhatsApp/website chatbot reusing the knowledge base; a number of its own for missed calls (audit §7.3). A first call rule can let a bot call first, also after a missed call (31 Dec 2026, local): [first-contact.md](first-contact.md). Where the bot's own "call new enquiries" is on too, the rule goes first.
 
 ## Known issues / risks
 

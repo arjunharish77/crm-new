@@ -301,7 +301,7 @@ describe("mergeRecordsForTenant", () => {
 
     await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1" });
 
-    const moved = dbMocks.query.mock.calls.find((c) => String(c[0]).includes('update "CallDisposition" set "leadId" = $1'));
+    const moved = dbMocks.query.mock.calls.find((c) => String(c[0]).includes('update "CallDisposition" t set "leadId" = $1'));
     expect(moved?.[1]).toEqual(["lead-1", "lead-2", "tenant-a"]);
     const audit = dbMocks.execute.mock.calls.find((c) => String(c[0]).includes('insert into "MergeAudit"'));
     expect(audit![1][8].repointed).toEqual(expect.arrayContaining([{ table: "CallDisposition", column: "leadId", ids: ["disposition-1"] }]));

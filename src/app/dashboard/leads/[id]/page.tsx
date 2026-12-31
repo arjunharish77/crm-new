@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
-import { AudioLines, ClipboardList, GitMerge, GraduationCap, LifeBuoy, ListPlus, Mail, MoreHorizontal, NotebookPen, PanelsTopLeft, Pencil, Phone, PhoneCall, Plus, Share2, Sparkles, Star, Target, TicketCheck, Users } from "lucide-react";
+import { AudioLines, CalendarClock, ClipboardList, GitMerge, GraduationCap, LifeBuoy, ListPlus, Mail, MoreHorizontal, NotebookPen, PanelsTopLeft, Pencil, Phone, PhoneCall, Plus, Share2, Sparkles, Star, Target, TicketCheck, Users } from "lucide-react";
 import { useBackToList } from "@/hooks/use-back-to-list";
 import { apiFetch } from "@/lib/api";
 import { Lead } from "@/types/leads";
@@ -28,6 +28,7 @@ import { ApplyPlaybookDialog } from "@/components/tasks/apply-playbook-dialog";
 import { ContactFlagsCard } from "@/components/leads/contact-flags-card";
 import { MarketingTouches } from "@/components/leads/marketing-touches";
 import { RecordDetailsList, leadDetailValues, useRecordLayout } from "@/components/records/record-details";
+import { useBookFor } from "@/components/booking/use-book-for";
 import { CreateCaseButton } from "@/components/cases/create-case-button";
 import { SendEmailButton } from "@/components/communications/composer/send-email-button";
 import { EmailComposerDialog } from "@/components/communications/composer/email-composer-dialog";
@@ -37,6 +38,7 @@ import { WhatsAppButton } from "@/components/whatsapp/whatsapp-button";
 import { canUseApplications } from "@/lib/application-access";
 import { CreateApplicationDialog } from "@/components/applications/create-application-dialog";
 import { PredictiveScorePanel } from "@/components/scoring/predictive-score";
+import { FirstCallStrip } from "@/components/first-call/lead-strip";
 import { NextBestActionPanel } from "@/components/next-best-action/nba-panel";
 import { CallScriptPanel } from "@/components/telephony/call-script-panel";
 import { AiAssistantPanel } from "@/components/ai/ai-assistant-panel";
@@ -139,6 +141,7 @@ export default function LeadDetailPage() {
     const applications = useLinkedApplications({ entityType: "LEAD", entityId: leadId }, applicationsOn);
     const cases = useLinkedCases({ entityType: "LEAD", entityId: leadId }, serviceDeskEnabled && !!lead);
     const tickets = useRecordTickets({ type: "LEAD", id: leadId, label: lead?.name || lead?.email || "This lead" }, !!lead);
+    const booking = useBookFor(lead ? leadId : null, null, () => setFeedKey((key) => key + 1));
 
     const loadData = useCallback(async () => {
         setLoadError(null);
@@ -274,6 +277,7 @@ export default function LeadDetailPage() {
         { label: "Opportunity", icon: <Target className="size-4" />, onSelect: () => setShowOpportunityDialog(true), hidden: !canCreateOpportunity, separatorBefore: true },
         { label: "Case", icon: <LifeBuoy className="size-4" />, onSelect: () => setShowCaseDialog(true), hidden: !serviceDeskEnabled },
         { label: "Internal ticket", icon: <TicketCheck className="size-4" />, onSelect: tickets.raise, hidden: !tickets.canRaise },
+        { label: "Booking", icon: <CalendarClock className="size-4" />, onSelect: booking.book, hidden: !booking.canBook },
         { label: "Application", icon: <GraduationCap className="size-4" />, onSelect: () => setShowApplicationDialog(true), hidden: !catalogEnabled || !canUseApplications(user, "create") },
     ];
     const menuItems: DetailMenuItem[] = [
@@ -358,7 +362,8 @@ export default function LeadDetailPage() {
                     <NextBestActionPanel recordType="LEAD" recordId={lead.id} />
                 </aside>
 
-                <div className="min-w-0">
+                <div className="min-w-0 space-y-3">
+                    <FirstCallStrip leadId={lead.id} />
                     <Card className="min-w-0 gap-0 overflow-hidden py-0">
                         <WorkspaceTabs
                             value={tab}
@@ -481,6 +486,7 @@ export default function LeadDetailPage() {
             {showApplicationDialog ? <CreateApplicationDialog open onClose={() => { setShowApplicationDialog(false); applications.reload(); }} defaults={{ leadId: lead.id }} /> : null}
             {serviceDeskEnabled ? <CreateCaseButton open={showCaseDialog} onOpenChange={(next) => { setShowCaseDialog(next); if (!next) cases.reload(); }} relatedLeadId={lead.id} requesterName={lead.name} requesterEmail={lead.email} requesterPhone={lead.phoneReviewReason ? null : lead.phone} /> : null}
             {tickets.element}
+            {booking.element}
             <ExternalPushDialog open={showPushDialog} onClose={() => setShowPushDialog(false)} leadId={leadId} linkedOpportunities={opportunities} onPushed={() => setPushRefreshKey((key) => key + 1)} />
             {telephonyEnabled && <LogCallOutcomeDialog open={showLogOutcomeDialog} onClose={() => setShowLogOutcomeDialog(false)} leadId={leadId} onLogged={() => { setFeedKey((key) => key + 1); loadData(); }} />}
             <CallWithVoiceBotDialog open={showVoiceBotDialog} onClose={() => setShowVoiceBotDialog(false)} count={1} noun={["lead", "leads"]} recordName={lead.name} resolveTargets={async () => [{ leadId: lead.id }]} />

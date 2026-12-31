@@ -1,7 +1,7 @@
 const main = (page) => page.locator('main > *').last();
 const script = (page) => page.getByRole('heading', { name: 'Call Script' }).locator('xpath=ancestor::*[@data-slot="card"][1]');
 const dialog = (page) => page.getByRole('dialog').last();
-const activeCampaign = async (find) => (await find.get('/api/call-campaigns')).find((item) => item.status === 'ACTIVE');
+const activeCampaign = async (find) => (await find.get('/api/call-campaigns')).find((item) => item.status === 'ACTIVE' && item.name.startsWith('New enquiries'));
 const liveBot = async (find) => (await find.get('/api/voice-bots')).find((item) => item.status === 'LIVE');
 const openMyLead = async (page) => {
   await page.locator('main a[href^="/dashboard/leads/"]').first().click();

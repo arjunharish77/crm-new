@@ -11,6 +11,7 @@ import { createAuditLog } from "@/lib/server/crm";
 import { forgetMessages } from "@/lib/server/forget-messages";
 import { clearLeadAnswersSql } from "@/lib/server/internal-tickets/lead-answers";
 import { erasePortalPerson, portalDataAbout } from "@/lib/server/portals/erase";
+import { bookingsAbout, eraseBookingCodes } from "@/lib/server/booking/erase";
 import { forgetDeletedRecordsOfLead } from "@/lib/server/recycle-bin";
 import { writePrivateFile, deletePrivateFile } from "@/lib/storage/file-storage";
 import { assertAccountActiveForDownload } from "@/lib/server/file-download-guards";
@@ -265,7 +266,8 @@ async function everythingAbout(tenantId: string, lead: Record<string, any>) {
       where "tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[]) or ("leadId" is null and "personKeys" && $4::text[])) order by "createdAt"`,
     [tenantId, leadId, opportunityIds, personKeys(lead)]);
 
-  const portals = await portalDataAbout(tenantId, leadId);
+  const portals = await portalDataAbout(tenantId, leadId), bookings = await bookingsAbout(tenantId, leadId);
+  const firstCalls = await query(`select start, "createdAt", calls, "reachedAt", "endedAt", "endReason", "endNote", "botNotes"->>'summary' as "voiceBotSummary" from "FirstCall" where "tenantId" = $1 and "leadId" = $2 order by "createdAt"`, [tenantId, leadId]);
 
   return {
     lead,
@@ -283,6 +285,8 @@ async function everythingAbout(tenantId: string, lead: Record<string, any>) {
     whatsappMessages,
     ...(captures.length ? { captures } : {}),
     ...(portals ? { portals } : {}),
+    ...(bookings.length ? { bookings } : {}),
+    ...(firstCalls.length ? { firstCalls } : {}),
     // Deleted, but still kept for a restore, with the tasks and notes that went along.
     ...(deleted.items.length ? { recycleBin: deleted.items } : {}),
   };
@@ -409,6 +413,9 @@ export async function runPrivacyDeleteForLead(user: TenantUser, leadId: string) 
     );
     storedFilesToRemove.push(...fileObjects.flatMap((file) => (file.storageKey ? [file.storageKey] : [])));
 
+    // The bookings themselves go with the lead.
+    const bookingCodes = await eraseBookingCodes(tenantId, leadId);
+    if (bookingCodes) deletedCounts.bookingCodes = bookingCodes;
     const portals = await erasePortalPerson(user, tenantId, leadId);
     if (portals.accounts) deletedCounts.portalAccounts = portals.accounts;
     if (portals.submissions) deletedCounts.portalSubmissions = portals.submissions;

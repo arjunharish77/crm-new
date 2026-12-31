@@ -9,6 +9,7 @@ import { AiMessageDraftProvider } from './ai-message-draft-provider';
 import { clearUserScopedStorageOnSignOut, removeLegacySharedStorage, setStorageUserScope } from '@/lib/storage';
 import { resetSessionCaches, setSessionCacheScope } from '@/lib/session-cache-registry';
 import { setSharedListAccess } from '@/lib/shared-list-store';
+import { alertsAfterSignIn, leaveAlerts } from '@/components/alerts/this-device';
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
@@ -69,6 +70,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const login = async () => {
         const profile = await fetchMe();
         setUser(profile);
+        void alertsAfterSignIn(profile);
     };
 
     // Round-2 plan P1: the tree below used to be keyed on the user's identity, so the first
@@ -100,7 +102,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const logout = () => {
         clearUserScopedStorageOnSignOut();
         resetSessionCaches();
-        fetch(`${API_URL}/auth/logout`, { method: 'POST' }).catch(() => undefined);
+        // No more alerts on this device. While signed in as somebody else they are the visitor's own, and stay.
+        const alertsDevice = user?.isImpersonating ? null : leaveAlerts();
+        fetch(`${API_URL}/auth/logout`, { method: 'POST', ...(alertsDevice ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ alertsDevice }) } : {}) }).catch(() => undefined);
         setUser(null);
         router.push('/login');
     };

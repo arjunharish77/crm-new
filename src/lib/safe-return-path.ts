@@ -22,7 +22,7 @@ export function safeReturnPath(from: string | null | undefined, origin: string):
 // load did exactly that on every one of them, so invited users could never set a password.
 const PUBLIC_PAGE_PREFIXES = [
     "/login", "/register", "/forgot-password", "/reset-password", "/accept-invitation", "/bootstrap",
-    "/case-survey", "/agency", "/portal-upload", "/portal-preview", "/reply-to", "/unsubscribe", "/preferences", "/t", "/f", "/public-form", "/help",
+    "/case-survey", "/agency", "/book", "/portal-upload", "/portal-preview", "/reply-to", "/unsubscribe", "/preferences", "/t", "/f", "/public-form", "/help",
 ];
 
 export function isPublicPagePath(pathname: string): boolean {

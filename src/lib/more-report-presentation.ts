@@ -1,4 +1,5 @@
 import { workspaceDateInputToIso } from "@/lib/date-format";
+import { END_REASONS, START_LABELS } from "@/lib/first-call/rules";
 import type { MoreReportKey } from "@/lib/more-report-keys";
 import { firstResponseLimitText } from "@/lib/call-report-presentation";
 import { formatReportValue } from "@/lib/report-format";
@@ -481,11 +482,65 @@ function leadSources(report: Row): Parts {
     };
 }
 
+// ---------------------------------------------------------------------------------------------
+// First calls
+// ---------------------------------------------------------------------------------------------
+const NTH = (call: number) => `${call}${call === 1 ? "st" : call === 2 ? "nd" : call === 3 ? "rd" : "th"} call`;
+
+function firstCalls(report: Row): Parts {
+    const totals: Row = report.totals ?? {}, booked: Row = report.booked ?? {};
+    const each = (row: Row): Row => ({ ...row, quickShare: ratio(n(row.quick), n(row.came)), reachedShare: ratio(n(row.reached), n(row.came)) });
+    const whole = each(totals), rates = { quickShare: whole.quickShare, reachedShare: whole.reachedShare, callMinutes: totals.callMinutes ?? null, reachMinutes: totals.reachMinutes ?? null };
+    const columns: ColumnSpec[] = [["came", "First calls", "count", "sum"], ["quickShare", "Called within 5 min", "rate"], ["callMinutes", "Usual time to the call", "minutes"], ["reached", "Reached", "count", "sum"], ["reachedShare", "Reached share", "rate"], ["reachMinutes", "Usual time to reach", "minutes"]];
+    const took = (row: Row): Row => ({ ...row, takenShare: ratio(n(row.taken), n(row.asked)) }), kept = (row: Row): Row => ({ ...row, keptShare: ratio(n(row.kept), n(row.kept) + n(row.missed)) });
+    const people = list(report.people).map(took), bookings = list(report.bookings).map(kept), tries = list(report.tries).map((row): Row => ({ ...row, call: NTH(n(row.call)), share: ratio(n(row.reached), n(totals.reached)) }));
+    const starts = list(report.starts).map((row): Row => ({ ...each(row), start: START_LABELS[row.start as keyof typeof START_LABELS] ?? row.start }));
+    const ends = list(report.ends).map((row): Row => ({ ...row, reason: END_REASONS[row.reason as keyof typeof END_REASONS] ?? row.reason, share: ratio(n(row.count), n(totals.came) - n(totals.open)) }));
+    const add = (rows: Row[], key: string) => rows.reduce((all, row) => all + n(row[key]), 0), grain = report.trend?.grain ?? "day";
+    return {
+        figures: [
+            linked(figure("First calls", totals.came, "count", n(totals.open) ? `${count(totals.open)} not finished yet` : undefined), n(totals.open) ? "/dashboard/call-center/new-leads" : undefined, "Open New leads"),
+            figure("Called within 5 minutes", whole.quickShare, "rate", `${count(totals.quick)} of ${count(totals.came)}`),
+            figure("Usual time to the call", totals.callMinutes, "minutes"),
+            figure("Reached", whole.reachedShare, "rate", `${count(totals.reached)} of ${count(totals.came)}`),
+            figure("Usual time to reach", totals.reachMinutes, "minutes"),
+            ...(n(booked.booked) ? [figure("Booked calls kept", kept(booked).keptShare, "rate", `${count(booked.kept)} kept, ${count(booked.missed)} missed`)] : []),
+        ],
+        charts: [
+            ...lines(`First calls and leads reached by ${grain}`, list(report.trend?.rows), "day", [{ key: "came", label: "First calls" }, { key: "reached", label: "Reached" }]),
+            ...bars("Reached on which call", tries, "call", [{ key: "reached", label: "Reached" }]),
+        ],
+        tables: [
+            table("people", "People", people, withTeam(people, [["asked", "Asked", "count", "sum"], ["taken", "Took it", "count", "sum"], ["takenShare", "Share taken", "rate"], ["declined", "Not now", "count", "sum"], ["missed", "Didn't answer", "count", "sum"], ["answerMinutes", "Usual time to accept", "minutes"], ["reached", "Reached", "count", "sum"]]), {
+                totals: { takenShare: ratio(add(people, "taken"), add(people, "asked")), answerMinutes: null }, emptyText: "Nobody was asked during these dates.",
+            }),
+            table("rules", "Rules", list(report.rules).map(each), [["rule", "Rule"], ...columns], { totals: rates }),
+            table("starts", "What started it", starts, [["start", "Started by"], ...columns], { totals: rates }),
+            table("ends", "How they ended", ends, [["reason", "Ended"], ["count", "First calls", "count", "sum"], ["share", "Share", "rate"]]),
+            ...(tries.length ? [table("tries", "Reached on which call", tries, [["call", "Call"], ["reached", "Reached", "count", "sum"], ["share", "Share", "rate"]])] : []),
+            ...(bookings.length ? [table("bookings", "Booked calls", bookings, withTeam(bookings, [["booked", "Booked", "count", "sum"], ["kept", "Kept", "count", "sum"], ["missed", "Missed", "count", "sum"], ["keptShare", "Share kept", "rate"], ["cancelled", "Cancelled", "count", "sum"], ["coming", "Still to come", "count", "sum"], ["noResult", "No result yet", "count", "sum"]]), { totals: { keptShare: kept(booked).keptShare } })] : []),
+        ],
+        empty: !n(totals.came) && !people.length && !bookings.length,
+        method: "First calls that began in the dates, for leads you can open. A person is counted when they were asked in the dates, a booked call by the day it was for.",
+        notes: [
+            ...(n(totals.open) ? [`${plural(totals.open, "first call is", "first calls are")} not finished, so the share reached can still go up.`] : []),
+            ...(n(booked.noResult) ? [`${plural(booked.noResult, "booked call is", "booked calls are")} over without a result. Say on the Bookings page whether it took place.`] : []),
+            "First calls are kept for 400 days after they end.",
+        ],
+        definitions: [
+            { label: "Usual time to the call", text: "The middle value from when the lead could be called to when somebody took the call. A lead that came in at night counts from the start of working time." },
+            { label: "Usual time to reach", text: "The same, to when somebody spoke to them. The time between two tries counts, also when it is a night." },
+            { label: "Asked", text: "How often the person was asked and it was up to them. When somebody else was faster, or the lead was reached another way, it isn't counted." },
+        ],
+    };
+}
+
 export const MORE_PRESENTATIONS: Record<MoreReportKey, (report: Row, context: ReportContext) => Parts> = {
     task_productivity: taskProductivity,
     form_results: formResults,
     admissions_funnel: admissionsFunnel,
     lead_sources: leadSources,
+    first_calls: firstCalls,
     partner_performance: partnerPerformance,
     campaign_influence: campaignInfluence,
     gamification_activity: gamificationActivity,

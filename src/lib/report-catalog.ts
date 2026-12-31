@@ -62,6 +62,7 @@ export const INBUILT_REPORT_OPTIONS: InbuiltReportOption[] = [
 
     report("activity_call_volume_trends", "Activities and calls", "Calls and activity", "activity-call-volume-trends", "Activities and calls logged each day, and how many are overdue."),
     report("telephony_call_performance", "Call results", "Calls and activity", "telephony-call-performance", "Connect rate and call length, overall and for each person.", { module: "TELEPHONY" }),
+    report("first_calls", "First calls", "Calls and activity", "more/first_calls", "How soon new leads are called and reached, who takes the calls they are asked for, and which booked calls took place.", { module: "TELEPHONY" }),
     callReport("call_log", "Call log", "Every call, with the lead, the result, its length and the disposition given."),
     callReport("calls_by_hour", "Best times to call", "Calls made and the share that connected, for each hour and weekday."),
     callReport("call_attempts", "Calls needed to reach a lead", "How many calls it takes before a lead answers, and when people stop trying."),

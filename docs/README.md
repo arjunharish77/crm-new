@@ -42,6 +42,7 @@ This folder is the **single source of truth** for the Unnatify CRM, its Communic
 | [service-desk.md](crm/modules/service-desk.md) | Cases, SLA, macros, surveys, knowledge base; [support inbox plan](crm/SUPPORT_INBOX_PLAN.md) (planned, not started) |
 | [internal-tickets.md](crm/modules/internal-tickets.md) | Tickets between staff: categories, chat, team notes, deadlines, approval; [plan and decisions](crm/INTERNAL_TICKETS_PLAN.md) |
 | [portals.md](crm/modules/portals.md) | Portals: builder, staging and live, own web addresses, sign-in of visitors, forms, files, fees and gateways, SMS providers; [plan and decisions](crm/PORTALS_PLAN.md) |
+| [first-contact.md](crm/modules/first-contact.md) | First calls to new leads, booking pages, phone and browser alerts, campaigns that dial on, results to Meta and Google; [plan and decisions](crm/FIRST_CONTACT_PLAN.md) |
 | [reports-analytics.md](crm/modules/reports-analytics.md) | Reports, dashboards, schedules, email/campaign analytics |
 | [data-import-export.md](crm/modules/data-import-export.md) | CSV import and wizard, exports, privacy exports |
 | [integrations-api.md](crm/modules/integrations-api.md) | API v1, API keys, SCIM, webhooks, forms, external push, marketplace, website push; [lead sources and capture rules](crm/LEAD_SOURCES_PLAN.md) (built locally 31 Dec 2026) |

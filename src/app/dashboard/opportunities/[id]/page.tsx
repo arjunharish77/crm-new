@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
-import { AudioLines, ClipboardList, GitMerge, GraduationCap, LifeBuoy, ListPlus, Mail, MoreHorizontal, NotebookPen, Pencil, Phone, PhoneCall, Plus, Share2, Sparkles, Star, TicketCheck, Users } from "lucide-react";
+import { AudioLines, CalendarClock, ClipboardList, GitMerge, GraduationCap, LifeBuoy, ListPlus, Mail, MoreHorizontal, NotebookPen, Pencil, Phone, PhoneCall, Plus, Share2, Sparkles, Star, TicketCheck, Users } from "lucide-react";
 import { useBackToList } from "@/hooks/use-back-to-list";
 import { apiFetch } from "@/lib/api";
 import { Opportunity, OpportunityStageHistory, StageDefinition } from "@/types/opportunities";
@@ -23,6 +23,7 @@ import { useMergeFromRecord } from "@/components/records/merge-from-record";
 import { ApplyPlaybookDialog } from "@/components/tasks/apply-playbook-dialog";
 import { ContactFlagsCard } from "@/components/leads/contact-flags-card";
 import { RecordDetailsList, opportunityDetailValues, useRecordLayout } from "@/components/records/record-details";
+import { useBookFor } from "@/components/booking/use-book-for";
 import { CreateCaseButton } from "@/components/cases/create-case-button";
 import { SendEmailButton } from "@/components/communications/composer/send-email-button";
 import { EmailComposerDialog } from "@/components/communications/composer/email-composer-dialog";
@@ -131,6 +132,7 @@ export default function OpportunityDetailPage() {
     const applications = useLinkedApplications({ entityType: "OPPORTUNITY", entityId: opportunityId }, applicationsOn);
     const cases = useLinkedCases({ entityType: "OPPORTUNITY", entityId: opportunityId }, serviceDeskEnabled && !!opportunity);
     const tickets = useRecordTickets({ type: "OPPORTUNITY", id: opportunityId, label: opportunity?.title || "This opportunity" }, !!opportunity);
+    const booking = useBookFor(opportunity?.leadId, opportunityId, () => setFeedKey((key) => key + 1));
 
     const loadData = useCallback(async () => {
         setLoadError(null);
@@ -251,6 +253,7 @@ export default function OpportunityDetailPage() {
         { label: "Other activity", icon: <Plus className="size-4" />, onSelect: () => setShowActivityDialog(true), hidden: !telephonyEnabled || !canLogActivity },
         { label: "Case", icon: <LifeBuoy className="size-4" />, onSelect: () => setShowCaseDialog(true), hidden: !serviceDeskEnabled, separatorBefore: true },
         { label: "Internal ticket", icon: <TicketCheck className="size-4" />, onSelect: tickets.raise, hidden: !tickets.canRaise, separatorBefore: !serviceDeskEnabled },
+        { label: "Booking", icon: <CalendarClock className="size-4" />, onSelect: booking.book, hidden: !booking.canBook },
         { label: "Application", icon: <GraduationCap className="size-4" />, onSelect: () => setShowApplicationDialog(true), hidden: !catalogEnabled || !canUseApplications(user, "create") },
     ];
     const menuItems: DetailMenuItem[] = [
@@ -442,6 +445,7 @@ export default function OpportunityDetailPage() {
             {showApplicationDialog ? <CreateApplicationDialog open onClose={() => { setShowApplicationDialog(false); applications.reload(); }} defaults={{ leadId: opportunity.leadId, opportunityId: opportunity.id }} /> : null}
             {serviceDeskEnabled ? <CreateCaseButton open={showCaseDialog} onOpenChange={(next) => { setShowCaseDialog(next); if (!next) cases.reload(); }} relatedOpportunityId={opportunity.id} relatedLeadId={opportunity.leadId || undefined} requesterName={opportunity.leadName ?? undefined} requesterEmail={opportunity.email} requesterPhone={opportunity.phoneReviewReason ? null : opportunity.phone} /> : null}
             {tickets.element}
+            {booking.element}
             <ExternalPushDialog open={showPushDialog} onClose={() => setShowPushDialog(false)} leadId={opportunity.leadId} opportunityId={opportunity.id} onPushed={() => setPushRefreshKey((key) => key + 1)} />
             {telephonyEnabled && <LogCallOutcomeDialog open={showLogOutcomeDialog} onClose={() => setShowLogOutcomeDialog(false)} leadId={opportunity.leadId} opportunityId={opportunity.id} onLogged={() => { setFeedKey((key) => key + 1); loadData(); }} />}
             <CallWithVoiceBotDialog open={showVoiceBotDialog} onClose={() => setShowVoiceBotDialog(false)} count={1} noun={["opportunity", "opportunities"]} recordName={opportunity.title} resolveTargets={async () => [{ opportunityId: opportunity.id }]} />

@@ -10,6 +10,13 @@ You may not see everything here. Some parts are only for admins, and some depend
 
 ## Latest update
 
+### For everyone who makes calls
+
+- **Call new leads within seconds.** The CRM offers each new lead to somebody who is free, with a countdown. Press **Accept and call**. When nobody answers, it asks you again at the right time. Your admin has to set it up. See [Call new leads within seconds](calls/new-leads).
+- **Alerts on your phone or computer,** even when the CRM isn't open. See [Read and choose your notifications](my-work/notifications).
+- **Your own booking page.** Students choose a time for a call or an online meeting. You can also book one for them from the lead. See [Let students book a time with you](calls/my-booking-page).
+- **Call campaigns can go on by themselves.** Press **Start calling** once, and the next call starts after each outcome. See [Work through a call campaign](calls/my-call-campaigns).
+
 ### For everyone
 
 - **Internal tickets.** Ask a colleague or another team to do something, for example to correct a fee receipt, and see who works on it and by when. Every ticket has its own chat, and no email is sent. You can raise one from a student's page. Your admin has to switch it on. See [Raise an internal ticket](service/raise-internal-ticket).
@@ -38,6 +45,10 @@ You may not see everything here. Some parts are only for admins, and some depend
 
 ### For admins
 
+- **Rules for the first call.** Choose who calls a new lead, how fast, when to try again and what the student gets by WhatsApp or SMS. A missed call can start one too. See [Set up first calls](settings/first-calls).
+- **Booking pages for a team or a person.** See [Set up booking pages](settings/booking-pages).
+- **See how fast new leads are called.** The new report **First calls** shows it by rule and by person. See [Call and activity reports](reports/report-calls).
+- **Tell Google and Meta which leads did well,** so your ads bring more students like them. See [Tell Google and Meta which leads did well](connect/ad-results).
 - **Leads from Facebook, Instagram and Google ads** come into the CRM by themselves, and agencies can send theirs from their own system or as files. See [Get leads from ads and agencies](connect/lead-sources).
 - **Decide what may change when a person comes in again.** For each field: fill it only when it is empty, overwrite it, or leave it. Each kind of opportunity has rules of its own. See [Capture rules](connect/capture-rules).
 - **See what a lead and an enrolment cost.** The new report **Lead sources** reads the costs of your ads. **Return by lead source** shows spend and return now. See [What a lead source costs](connect/lead-source-costs).

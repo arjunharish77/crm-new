@@ -30,6 +30,7 @@ import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import { loadActiveLeadScoringRules, ruleScoreForLead } from "@/lib/server/lead-rule-score";
 import { isSystemSource, type ChangeSource } from "@/lib/change-source";
 import { notFirstCaptureSql } from "@/lib/capture/rules";
+import { noticeAdResult } from "@/lib/server/capture/results-notice";
 import { writeAuditRow, writeDeleteAuditRows } from "@/lib/server/audit-write";
 import { applySuppressedAddressToLead } from "@/lib/server/contact-flags";
 import { applyFlagIntakeToLead, type FlagIntake } from "@/lib/server/contact-flag-intake";
@@ -588,7 +589,10 @@ export async function queueEnquiryCall(tenantId: string, lead: { id: string; sou
 // a public form, inside its own transaction) and passes the lead with its owner. Never throws.
 export async function runLeadCreatedAfterCommit(user: TenantUser, lead: Record<string, any> & { id: string }, options: { enquiryCall: boolean }) {
   await runAutomationsForEvent(user, "LEAD_CREATED", "LEAD", lead.id, lead).catch(() => undefined);
-  if (options.enquiryCall && user.tenantId) await queueEnquiryCall(user.tenantId, lead);
+  // A first call rule goes first (docs/crm/FIRST_CONTACT_PLAN.md); the student isn't called twice.
+  const { startFirstCall, startOf } = await import("@/lib/server/first-call/start");
+  const calledFirst = await startFirstCall(user.tenantId, { start: startOf(user), leadId: lead.id });
+  if (!calledFirst && options.enquiryCall && user.tenantId) await queueEnquiryCall(user.tenantId, lead);
   await enqueueAppEvent(user.tenantId, "LEAD_CREATED", lead).catch(() => undefined);
   await refreshNextBestActionsForRecord(user, "LEAD", lead.id).catch(() => undefined);
   await invalidateReportRollupsForTenant(user.tenantId).catch(() => undefined);
@@ -857,6 +861,7 @@ export async function updateLeadForTenant(user: TenantUser, id: string, payload:
   const rawUpdated = unit ? await write(unit.tx) : await withTransaction(user as any, write);
   if (!rawUpdated) return null;
   const complete = async () => {
+    if (rawUpdated.status !== existing.status) await noticeAdResult(user.tenantId, "LEAD", rawUpdated.id);
     if (!options.quiet) {
       await runAutomationsForEvent(user, "LEAD_UPDATED", "LEAD", rawUpdated.id, rawUpdated).catch(() => undefined);
       await enqueueAppEvent(user.tenantId, "LEAD_UPDATED", rawUpdated).catch(() => undefined);

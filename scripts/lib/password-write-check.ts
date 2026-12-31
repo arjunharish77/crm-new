@@ -17,6 +17,8 @@ export async function checkPasswordWrites({ target, runtimeRole, a, b }: { targe
   // A new password also ends the person's AI app connections (0213 grants these tables to crm_app itself).
   await target.query(`grant select,delete on "McpSignInCode" to "${runtimeRole}"`);
   await target.query(`grant select,update on "McpConnection" to "${runtimeRole}"`);
+  // And the alerts on their devices (0232 grants the table to crm_app itself).
+  await target.query(`grant select,delete on "PushDevice" to "${runtimeRole}"`);
   await target.query(`revoke all on "PlatformAdmin" from "${runtimeRole}"`);
   const scoped = <T>(subject: Subject | null, work: () => Promise<T>) => runWithTenantContext({ tenantId: subject?.tenantId ?? null, userId: subject?.id ?? null, roleId: null }, work);
   const flag = process.env.ENFORCE_TENANT_RLS, jwtSecret = process.env.JWT_SECRET;

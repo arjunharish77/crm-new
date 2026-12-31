@@ -7,6 +7,7 @@ import { useAuth } from './auth-provider';
 import { toast } from "sonner";
 import { isChatNotification, isChatOnScreen, openChatFromNotification } from "@/lib/whatsapp/open-chat";
 import { isAboutSeveralTickets, isTicketMessageOnScreen, ticketAlertLink } from "@/components/internal-tickets/ticket-alert";
+import { isFirstCallOffer } from "@/lib/first-call/offer";
 import { REALTIME_RESYNC_EVENT, RECORD_INVALIDATED_EVENT } from "@/lib/realtime-events";
 
 interface Notification {
@@ -139,7 +140,8 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
             // Inbound calls get their own rich popup (InboundCallPopupProvider), driven off
             // this same `notifications` array -- the default toast is redundant for that type.
-            if (newNotification.data?.type !== "INBOUND_CALL" && !isChatOnScreen(newNotification.data) && !ticketOnScreen) {
+            // So does a first call that is offered (components/first-call/offer-window.tsx).
+            if (newNotification.data?.type !== "INBOUND_CALL" && !isFirstCallOffer(newNotification) && !isChatOnScreen(newNotification.data) && !ticketOnScreen) {
                 const ticket = ticketAlertLink(newNotification.data);
                 const run = runOf(newNotification);
                 toast(newNotification.title, {

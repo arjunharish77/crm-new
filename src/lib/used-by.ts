@@ -7,7 +7,7 @@ export type UseKind =
   | "journey" | "campaign" | "callCampaign" | "template" | "whatsappTemplate" | "whatsappNumber"
   | "stage" | "outcome" | "assignmentRule" | "scoringRule" | "recommendedAction" | "pointsRule" | "dependentField"
   | "permissionTemplate" | "role" | "salesGroup" | "team" | "person" | "agent"
-  | "exportRule" | "importTemplate" | "exportTemplate" | "integration" | "voiceBot" | "layout" | "ticketCategory" | "portal" | "captureRules" | "leadSource";
+  | "exportRule" | "importTemplate" | "exportTemplate" | "integration" | "voiceBot" | "layout" | "ticketCategory" | "portal" | "captureRules" | "leadSource" | "firstCallRule" | "bookingPage";
 
 /** One entry per kind. `names`: a few of them, without the ones only their owner may see. */
 export type UsedBy = Array<{ kind: UseKind; count: number; names: string[] }>;
@@ -57,6 +57,8 @@ const NOUNS: Record<UseKind, [string, string]> = {
   portal: ["portal", "portals"],
   captureRules: ["set of capture rules", "sets of capture rules"],
   leadSource: ["lead source", "lead sources"],
+  firstCallRule: ["first call rule", "first call rules"],
+  bookingPage: ["booking page", "booking pages"],
   layout: ["list of fields on screen", "lists of fields on screen"],
 };
 

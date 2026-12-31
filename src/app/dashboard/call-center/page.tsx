@@ -7,7 +7,7 @@ import { ErrorState } from "@/components/common/error-state";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { PhoneCall, PhoneMissed, PhoneOutgoing, CalendarClock, Users, RefreshCw, Circle, Coffee, CircleOff, ListOrdered } from "lucide-react";
+import { PhoneCall, PhoneForwarded, PhoneMissed, PhoneOutgoing, CalendarCheck, Clock, CalendarClock, Users, RefreshCw, Circle, Coffee, CircleOff, ListOrdered } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -60,10 +60,11 @@ type CallbackRow = {
 
 type RecordRow = { id: string; name?: string; title?: string; phone?: string; amount?: number; status?: string; stageName?: string };
 type DispositionRow = { id: string; leadId: string | null; opportunityId: string | null; leadName?: string | null; opportunityTitle?: string | null; outcomeName: string | null; parentOutcomeName?: string | null; groupName: string | null; createdAt: string; interestLevel: string | null };
-type AgentAvailabilityRow = { userId: string; name: string; status: "ONLINE" | "OFFLINE" | "BREAK"; callsToday: number; openTaskWorkload: number };
+type AgentAvailabilityRow = { userId: string; name: string; status: "ONLINE" | "OFFLINE" | "BREAK"; away?: boolean; callsToday: number; openTaskWorkload: number };
 
 type Workspace = {
     isSupervisor: boolean;
+    newLeadsWaiting?: number;
     myLiveCalls: CallRow[];
     myMissedCallsToday: CallRow[];
     myCallbacksDue: CallbackRow[];
@@ -102,6 +103,9 @@ const STATUS_META = {
     BREAK: { label: "On break", icon: Coffee, className: "text-status-warning-foreground" },
     OFFLINE: { label: "Offline", icon: CircleOff, className: "text-muted-foreground" },
 } as const;
+
+/** Online, but they stopped using the CRM: they aren't asked to call new leads. */
+const AWAY = { label: "Away", icon: Clock, className: "text-status-warning-foreground" } as const;
 
 function recordLabel(row: { leadId?: string | null; opportunityId?: string | null; leadName?: string | null; opportunityTitle?: string | null }) {
     // An outcome logged without a lead or opportunity (an unknown caller) says so plainly.
@@ -271,7 +275,7 @@ function AgentAvailabilityCard({ agents }: { agents: AgentAvailabilityRow[] }) {
             </CardHeader>
             <ul className="divide-y">
                 {pages.items.map((agent) => {
-                    const Meta = STATUS_META[agent.status] ?? STATUS_META.OFFLINE;
+                    const Meta = agent.away ? AWAY : STATUS_META[agent.status] ?? STATUS_META.OFFLINE;
                     const Icon = Meta.icon;
                     return (
                         <li key={agent.userId} className={cn(ROW, "justify-between")}>
@@ -279,7 +283,7 @@ function AgentAvailabilityCard({ agents }: { agents: AgentAvailabilityRow[] }) {
                             <div className="flex shrink-0 flex-wrap items-center gap-3 text-xs text-muted-foreground">
                                 <span className="tabular-nums">{agent.callsToday === 1 ? "1 call" : `${agent.callsToday} calls`} today · {agent.openTaskWorkload === 1 ? "1 open task" : `${agent.openTaskWorkload} open tasks`}</span>
                                 <span className={cn("flex w-20 items-center gap-1", Meta.className)}>
-                                    <Icon className="size-3 fill-current" aria-hidden />
+                                    <Icon className={cn("size-3", !agent.away && "fill-current")} aria-hidden />
                                     {Meta.label}
                                 </span>
                             </div>
@@ -570,11 +574,13 @@ function CallCenterWorkspacePageContent() {
 
     return (
         <div className={cn(PAGE_WIDE, "space-y-4 [overflow-wrap:anywhere]")}>
-            <PageHeader title="Call center" description="Calls, callbacks and assigned records. Refreshes every 20 seconds." actions={
+            <PageHeader title="Call center" description="Calls, callbacks and assigned records. Refreshes every 20 seconds." actions={<>
+                <Button variant="outline" size="sm" asChild><Link href="/dashboard/call-center/new-leads"><PhoneForwarded className="size-4" />New leads{workspace.newLeadsWaiting ? <Badge tone="warning">{formatCount(workspace.newLeadsWaiting)}</Badge> : null}</Link></Button>
+                <Button variant="outline" size="sm" asChild><Link href="/dashboard/call-center/bookings"><CalendarCheck className="size-4" />Bookings</Link></Button>
                 <Button variant="outline" size="sm" onClick={load} disabled={refreshing}>
                     <RefreshCw className={cn("size-4", refreshing && "animate-spin")} />Refresh
                 </Button>
-            } />
+            </>} />
             {fetchError && <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 p-3 text-sm"><p className="min-w-0 flex-1 basis-60">{fetchError}</p><Button variant="outline" size="sm" onClick={load} disabled={refreshing}>Try again</Button></div>}
 
             <section aria-labelledby="call-center-mine">

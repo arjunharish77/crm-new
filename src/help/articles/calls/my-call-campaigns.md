@@ -1,10 +1,10 @@
 ---
 title: Work through a call campaign
-summary: Take one call after another from a list your admin prepared.
+summary: Take one call after another from a list your admin prepared, also with calls that start by themselves.
 for: Everyone who makes calls
 order: 50
 screens: /dashboard/call-center/campaigns/[id]
-keywords: calling list, next call, get next call, start calling, skip, call plan, attempts, outbound
+keywords: dialler, auto dial, power dialler, pause calls, calling list, next call, get next call, start calling, skip, call plan, attempts, outbound
 related: calls/call-center, calls/call-outcomes, settings/call-campaigns
 module: Telephony
 ---
@@ -17,6 +17,20 @@ A call campaign is a list of people to call, for example all new enquiries of th
 4. Press **Call**, then **Yes**.
 5. After the call, press **Disposition** and save the outcome.
 6. Press **Get next call** again.
+
+## When the calls start by themselves
+
+Your admin can let the CRM go on to the next person for you. The campaign then shows **Start calling** instead of **Get next call**.
+
+1. Set **Calls** at the top to **Online**, then press **Start calling**.
+   ![A campaign that goes on by itself](calls-campaign-auto)
+2. In some campaigns your phone rings at once, then the student's. In others the student's details open first, and you press **Call**.
+3. After the call, save its outcome. The next one starts after a short pause.
+4. Need a break? Press **Pause**, or **Pause after this call** while you talk.
+
+Keep the page open. When you leave it, the calls stop. It is always one person at a time.
+
+## Skip somebody
 
 Press the student's name to open their page. **Skip to next** gives you another person; the one you skipped comes back later.
 
@@ -39,6 +53,10 @@ Everyone has been called, or is waiting for the next attempt. It also shows duri
 ### Why don't I see a campaign?
 
 A campaign can belong to one team. You see it if you are in that team. Paused campaigns, and those a voice bot calls, don't show.
+
+### The calls stopped by themselves. Why?
+
+They stop when you leave the page, when your computer sleeps, after 15 minutes of waiting, and when three calls in a row couldn't be put through. Press **Start calling** to go on. If it happens again, tell your admin.
 
 ### It says the call is with someone else
 

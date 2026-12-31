@@ -14,11 +14,14 @@ export function setGoogleHttpForTests(next: GoogleHttp | null) {
   http = next ?? safeOutboundFetch;
 }
 
+/** The same way out for the results (results-google.ts), so that one stand-in answers for all of Google. */
+export const askGoogle: GoogleHttp = (url, init, options) => http(url, init, options);
+
 type Json = Record<string, any>;
-class GoogleRefused extends Error { constructor(readonly words: string, readonly keysAreOver: boolean) { super("GOOGLE_ADS_REFUSED"); } }
+export class GoogleRefused extends Error { constructor(readonly words: string, readonly keysAreOver: boolean) { super("GOOGLE_ADS_REFUSED"); } }
 const parse = (text: string): any => { try { return JSON.parse(text); } catch { return null; } };
 
-async function accessToken(clientId: string, keys: GoogleKeys): Promise<string> {
+export async function accessToken(clientId: string, keys: GoogleKeys): Promise<string> {
   const response = await http(TOKENS, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", client_id: clientId, client_secret: keys.clientSecret, refresh_token: keys.refreshToken }).toString() }, { timeoutMs: 15_000, maxResponseBytes: 64 * 1024 });
   const json = parse(response.text) as Json | null;
   if (response.ok && typeof json?.access_token === "string") return json.access_token;
@@ -36,7 +39,7 @@ function refusal(status: number, text: string): GoogleRefused {
   if (status === 429 || /RESOURCE_EXHAUSTED/.test(text)) return new GoogleRefused("Google asks us to wait. It is tried again.", false);
   return new GoogleRefused("Google couldn't be reached. Try again in a few minutes.", false);
 }
-async function search(token: string, keys: GoogleKeys, managerId: string, customerId: string, gaql: string): Promise<Json[]> {
+export async function search(token: string, keys: GoogleKeys, managerId: string, customerId: string, gaql: string): Promise<Json[]> {
   const response = await http(`${API}/customers/${customerId}/googleAds:searchStream`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "developer-token": keys.developerToken, "login-customer-id": managerId, "Content-Type": "application/json" }, body: JSON.stringify({ query: gaql }) }, { timeoutMs: 30_000, maxResponseBytes: 8 * 1024 * 1024 });
   if (!response.ok) throw refusal(response.status, response.text);
   const parts = parse(response.text);

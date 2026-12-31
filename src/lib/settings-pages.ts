@@ -6,6 +6,7 @@ import { UserSearch } from "lucide-react"; // Access check (25 Dec 2026)
 import { BotMessageSquare } from "lucide-react"; // AI apps and agents (26 Dec 2026)
 import { Target } from "lucide-react"; // Targets (27 Dec 2026)
 import { Combine } from "lucide-react"; // Capture rules (31 Dec 2026)
+import { CalendarClock, PhoneForwarded } from "lucide-react"; // Booking pages, first calls (31 Dec 2026)
 import { CreditCard, TicketCheck } from "lucide-react"; // Portal payments (30 Dec 2026), internal tickets (29 Dec 2026)
 import {
     AudioLines, Bot, Boxes, Briefcase, Building2, ClipboardCheck, Compass, Copy, FileText, Fingerprint, GitBranch, GraduationCap, Handshake,
@@ -96,6 +97,8 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     { group: "calling", title: "Call campaigns", href: `${base}/calling/campaigns`, icon: Megaphone, description: "Outbound calling campaigns and their lists.", gate: { module: "TELEPHONY" } },
     { group: "calling", title: "Voice bots", href: "/dashboard/voice-bots", icon: AudioLines, description: "AI voice bots that call leads and answer calls: bots, numbers, holidays and AI/voice providers.", keywords: ["ai", "bot", "voice agent", "ivr", "claude", "groq"], gate: { module: "VOICE_BOT" } },
     { group: "calling", title: "Agent capacity", href: `${base}/calling/agent-capacity`, icon: UserCheck, description: "Availability and how many calls each agent takes.", keywords: ["availability"], gate: { module: "TELEPHONY" } },
+    { group: "calling", title: "First calls", href: `${base}/calling/first-call`, icon: PhoneForwarded, description: "Who calls a new lead, how fast, and what happens when nobody answers.", keywords: ["new lead", "speed to lead", "first contact", "countdown", "accept", "missed call", "call back", "ring", "away"], gate: { module: "TELEPHONY" } },
+    { group: "calling", title: "Booking pages", href: `${base}/calling/booking-pages`, icon: CalendarClock, description: "Pages where students book a phone call or an online meeting, for a person or a team.", keywords: ["booking", "appointment", "calendar", "meeting link", "days off", "free times"], gate: { module: "TELEPHONY" } },
 
     { group: "service", title: "Service desk", href: `${base}/service/desk`, icon: LifeBuoy, description: "Case types, statuses, queues, service levels, macros and the knowledge base.", keywords: ["cases", "queues", "macros", "knowledge base", "case sla"], gate: { module: "SERVICE_DESK" } },
     { group: "service", title: "Internal tickets", href: `${base}/service/internal-tickets`, icon: TicketCheck, description: "Categories of staff tickets: who works on them, who sees them, approval, deadlines, questions and working hours.", keywords: ["staff tickets", "ticket categories", "raise ticket", "ticket approval", "working hours", "holidays", "private tickets", "team notes"], gate: { module: "INTERNAL_TICKETS" } },

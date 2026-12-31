@@ -26,9 +26,11 @@ Every change is saved at once. There is no Save button.
 - When someone goes over one of your numbers, the count next to it turns red. When someone is outside their working hours, the row says **Outside hours**.
 - When the CRM chooses a person by itself, it passes over people who are outside their working hours or have reached one of their two limits.
 
-The CRM chooses by itself in five places: [assignment rules](settings/assignment-rules), auto-assign in a task queue, new cases in a case queue, incoming calls, and a voice bot's hand-over.
+The CRM chooses by itself in six places: [assignment rules](settings/assignment-rules), auto-assign in a task queue, new cases in a case queue, incoming calls, a voice bot's hand-over, and [first calls](settings/first-calls).
 
-> Note: people can still make calls, and be given work, by hand. If nobody is free, the limits are ignored, so no lead, task, case or call is left without a person.
+The working hours also decide which times a [booking page](settings/booking-pages) offers.
+
+> Note: people can still make calls, and be given work, by hand. If nobody is free, the limits are ignored, so no lead, task, case or call is left without a person. Only first calls wait until somebody is free.
 
 ## Common questions
 

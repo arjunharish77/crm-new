@@ -492,6 +492,12 @@ async function transferTargets(tenantId: string, config: PlivoConfig, call: Call
         const phone = plivoAgentPhoneForUser(config, ownerId, owner?.phone);
         if (phone) targets.push({ userId: ownerId, phone, name: owner?.name ?? null });
     }
+    // A first call rule with "connect to somebody free": its own people, in its own order.
+    const { freeForBotCall } = await import("@/lib/server/first-call/calls");
+    for (const agent of await freeForBotCall(tenantId, call.firstAttemptId ?? call.id)) {
+        const phone = plivoAgentPhoneForUser(config, agent.id, agent.phone);
+        if (phone && !targets.some((target) => target.phone === phone)) targets.push({ userId: agent.id, phone, name: agent.name });
+    }
     if (teamId) {
         const agents = await queryAsSystem<{ id: string; phone: string | null; name: string | null }>(
             `select u.id, u.phone, u.name from "User" u
@@ -923,7 +929,10 @@ async function processClaimedCall(claimed: CallRow) {
         [call.id, outcome, summary?.summary ?? null, JSON.stringify(merged), JSON.stringify(results), activityId, summary?.review ? JSON.stringify(summary.review) : null],
     );
     // The last attempt: an automation waiting on the call carries on, a campaign member is done.
-    if (!results.retry) await callChainEnded(tenantId, call.id, { status: finalStatus, outcome, blockedReason: null, stopListed: !!results.stopListed });
+    if (!results.retry) {
+        const callbackAt = callbackEvent && summary?.callbackAt ? parseInWorkspaceZone(summary.callbackAt, timeZone) : null;
+        await callChainEnded(tenantId, call.id, { status: finalStatus, outcome, blockedReason: null, stopListed: !!results.stopListed, summary: summary?.summary ?? null, connectedUserId: transferStatus === "CONNECTED" ? call.transfer.connectedUserId ?? null : null, callbackAt });
+    }
     return { outcome, activityId, results };
 }
 
@@ -1101,7 +1110,7 @@ export async function queueVoiceBotCallAsSystem(tenantId: string, botId: string,
 
 // A call and its retries are over: an automation step waiting for it carries on (its next steps
 // can branch on voiceBotCall.outcome), and a campaign member gets its final state.
-async function callChainEnded(tenantId: string, callId: string, result: { status: string; outcome: string; blockedReason: string | null; stopListed?: boolean }) {
+async function callChainEnded(tenantId: string, callId: string, result: { status: string; outcome: string; blockedReason: string | null; stopListed?: boolean; summary?: string | null; connectedUserId?: string | null; callbackAt?: Date | null }) {
     const links = await queryOneAsSystem<{ firstId: string; automationQueueId: string | null; campaignMemberId: string | null; botId: string }>(
         `select f.id as "firstId", f."automationQueueId", f."campaignMemberId", f."botId" from "VoiceBotCall" c join "VoiceBotCall" f on f.id = coalesce(c."firstAttemptId", c.id)
          where c."tenantId" = $1 and c.id = $2`, [tenantId, callId],
@@ -1119,6 +1128,9 @@ async function callChainEnded(tenantId: string, callId: string, result: { status
         const status = doNotCall ? "DO_NOT_CALL" : result.status === "COMPLETED" ? "COMPLETED" : "EXHAUSTED";
         await executeAsSystem(`update "CallCampaignMember" set status = $3, "updatedAt" = now() where id = $1 and "tenantId" = $2`, [links.campaignMemberId, tenantId, status]);
     }
+    // A first call that began with the bot goes on with people (docs/crm/FIRST_CONTACT_PLAN.md).
+    const { firstCallBotEnded } = await import("@/lib/server/first-call/calls");
+    await firstCallBotEnded(tenantId, links.firstId, result);
 }
 
 // New enquiries (plan §5): a lead from one of a live bot's chosen sources is called within about a

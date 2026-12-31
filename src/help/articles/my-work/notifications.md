@@ -4,7 +4,7 @@ summary: Where notifications wait, how to mark them as read, and how to choose w
 for: Everyone
 order: 80
 screens: /dashboard/notifications, /dashboard/account/notifications
-keywords: bell, alerts, unread, turn off notifications, reminders, mentions
+keywords: bell, push, phone alert, browser alert, lock screen, alerts, unread, turn off notifications, reminders, mentions
 related: start/preferences, my-work/tasks, settings/task-deadlines
 ---
 The bell at the top tells you when something needs you. For example: a task is due, or a lead was given to you.
@@ -38,11 +38,27 @@ You can choose, for example:
 
 Messages about the safety of your account always arrive.
 
+## Alerts when the CRM isn't open
+
+Hear about new leads and bookings on your phone or computer.
+
+1. Open the CRM on that phone or computer, then **My account**, then **Notifications**.
+2. Under **Alerts on this device**, press **Turn on alerts**. Say yes when the browser asks.
+   ![Alerts on this device](my-work-alerts)
+3. Tick what you want: **New leads to call**, **Bookings**, or **My other CRM notifications**.
+4. Press **Send me a test alert**.
+
+On an iPhone or iPad, first add the CRM to the home screen: press **Share**, then **Add to Home Screen**. Open the CRM from there.
+
 ## Common questions
 
 ### I missed a new lead. Which one do I need?
 
 Tick **Records reassigned to or from me**.
+
+### No alert came. What can I check?
+
+A phone on silent or saving power can hold alerts back. Send yourself a test alert. If the browser blocks alerts, allow them for the CRM in the browser's settings. Alerts end on a device when you sign out there.
 
 ### Can I turn off notifications for my whole team?
 

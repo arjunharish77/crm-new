@@ -394,11 +394,14 @@ async function main() {
       await q(`insert into "StageDefinition" (id, "tenantId", "opportunityTypeId", name, "order", "isClosed", "updatedAt") values ($1, $2, $3, 'Applied', 1, false, now())`, [volumeStage, T, volumeType]);
       const id = (kind: string) => `'${kind}-${n}-' || g`;
       await q(`insert into "Lead" (id, "tenantId", "objectId", name, "ownerId", "updatedAt") select ${id("l")}, $1, $2, 'Student ' || g, $3, now() from generate_series(1, 20000) g`, [T, objects[T].lead, keeper.id]);
-      await q(`insert into "Opportunity" (id, "tenantId", "objectId", "leadId", "opportunityTypeId", "stageId", title, "ownerId", "updatedAt") select ${id("o")}, $1, $2, ${id("l")}, $5, $6, 'Course ' || g, case when g % 50 = 0 then $3 else $4 end, now() from generate_series(1, 18000) g`, [T, objects[T].opportunity, vSeller.id, keeper.id, volumeType, volumeStage]);
-      await q(`insert into public."WhatsAppConversation" (id, "tenantId", "numberId", "contactPhone", "leadId", "lastMessageAt", "lastInboundAt", "lastReceivedAt", "waitingSince") select ${id("c")}, $1, $2, '+9170' || lpad(g::text, 8, '0'), ${id("l")}, now() - make_interval(secs => g), now() - make_interval(secs => g), now() - make_interval(secs => g), case when g % 3 = 0 then now() - make_interval(secs => g) end from generate_series(1, 20000) g`, [T, numberId]);
-      await q(`insert into public."WhatsAppMessage" (id, "tenantId", "conversationId", direction, kind, body, source, status, "occurredAt") select ${id("m")} || '-' || k, $1, ${id("c")}, 'IN', 'TEXT', 'Hello', 'CUSTOMER', 'RECEIVED', now() - make_interval(secs => g + k) from generate_series(1, 20000) g, generate_series(1, 3) k`, [T]);
       // By the tables' owner: the app's role may not refresh what the database knows about them.
       const direct = new Pool({ connectionString: d.directDatabaseUrl(), max: 1 });
+      // Counted before rows that point to them: with old figures ("no rows") each of the many new rows may read the whole table, for minutes.
+      await direct.query('analyze "Lead"');
+      await q(`insert into "Opportunity" (id, "tenantId", "objectId", "leadId", "opportunityTypeId", "stageId", title, "ownerId", "updatedAt") select ${id("o")}, $1, $2, ${id("l")}, $5, $6, 'Course ' || g, case when g % 50 = 0 then $3 else $4 end, now() from generate_series(1, 18000) g`, [T, objects[T].opportunity, vSeller.id, keeper.id, volumeType, volumeStage]);
+      await q(`insert into public."WhatsAppConversation" (id, "tenantId", "numberId", "contactPhone", "leadId", "lastMessageAt", "lastInboundAt", "lastReceivedAt", "waitingSince") select ${id("c")}, $1, $2, '+9170' || lpad(g::text, 8, '0'), ${id("l")}, now() - make_interval(secs => g), now() - make_interval(secs => g), now() - make_interval(secs => g), case when g % 3 = 0 then now() - make_interval(secs => g) end from generate_series(1, 20000) g`, [T, numberId]);
+      await direct.query('analyze "WhatsAppConversation"');
+      await q(`insert into public."WhatsAppMessage" (id, "tenantId", "conversationId", direction, kind, body, source, status, "occurredAt") select ${id("m")} || '-' || k, $1, ${id("c")}, 'IN', 'TEXT', 'Hello', 'CUSTOMER', 'RECEIVED', now() - make_interval(secs => g + k) from generate_series(1, 20000) g, generate_series(1, 3) k`, [T]);
       for (const table of ["Lead", "User", "Opportunity", "WhatsAppConversation", "WhatsAppMessage"]) await direct.query(`analyze "${table}"`);
       await direct.end();
       // Leads and Opportunities together: both rules are asked of every chat.

@@ -190,6 +190,8 @@ async function main() {
     // --- 20,000 submissions, with a real form in each ---
     const big = form("apply", "Application 2027", now.steps.map((one: any) => ({ ...one, fields: Array.from({ length: 12 }, (_, index) => ({ id: `${one.id}${index}`, key: `${one.id}${index}`, type: "text", label: `A question with some words ${index}`, help: randomUUID().repeat(3) })) })));
     await q(`insert into "PortalAccount" (id, "tenantId", "portalId", name, email, "emailVerifiedAt", "createdAt", source) select 'acc-' || $3 || n, $1, $2, 'Many', $3 || n || '@example.invalid', now(), now() - (n % 60) * interval '1 day', case when n % 3 = 0 then '{"campaign": {"utm_source": "google"}}'::jsonb else '{}' end from generate_series(1, 20000) n`, [tenantId, main, tenantId.slice(0, 8)]);
+    // Counted before rows that point to them: with old figures ("no rows") each of the many new rows may read the whole table, for minutes.
+    await counted("PortalAccount");
     await q(`insert into "PortalSubmission" (id, "tenantId", "portalId", "accountId", number, "packKey", "formId", "versionId", form, subject, answers, "lastStep", status, "submittedAt", "createdAt", "updatedAt")
       select 'sub-' || $3 || n, $1, $2, 'acc-' || $3 || n, 1000 + n, 'education', 'apply', $4, $5, jsonb_build_object('programId', $6::text), jsonb_build_object('works', case when n % 2 = 0 then 'yes' else 'no' end), (array[null, 'about', 'school', 'work', 'papers'])[1 + n % 5],
         case when n % 5 = 4 then 'SUBMITTED' else 'IN_PROGRESS' end, case when n % 5 = 4 then now() - (n % 60) * interval '1 day' end, now() - (n % 60) * interval '1 day', now() - (n % 60) * interval '1 day' from generate_series(1, 20000) n`, [tenantId, main, tenantId.slice(0, 8), v2, JSON.stringify(big), mba]);

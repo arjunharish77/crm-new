@@ -7,10 +7,8 @@ import { humanizeEnum } from "@/lib/display/status";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import Link from "next/link";
-import { CLOSED_LEAD, CLOSED_OPPORTUNITY } from "@/lib/closed-links";
 import { toast } from "sonner";
 import { PhoneCall, SkipForward } from "lucide-react";
 import { apiFetch } from "@/lib/api";
@@ -21,19 +19,11 @@ import { Badge } from "@/components/ui/badge";
 import { useClickToCall } from "@/hooks/use-click-to-call";
 import { LogCallOutcomeDialog } from "@/components/telephony/log-call-outcome-dialog";
 import { CallScriptPanel } from "@/components/telephony/call-script-panel";
-import { PhoneText } from "@/components/common/phone-text";
+import { CampaignPerson, type CampaignRecord } from "@/components/telephony/campaign-person";
+import { CampaignRun } from "@/components/telephony/campaign-run";
+import type { DiallerMode } from "@/lib/campaign-dialler";
 
-type CampaignRecord = {
-    id: string;
-    name?: string;
-    title?: string;
-    leadName?: string | null;
-    phone?: string | null;
-    phoneHidden?: boolean;
-    lead?: { phone?: string | null; phoneHidden?: boolean };
-    /** An opportunity whose lead this person can't open: it is called without showing the number. */
-    closedLead?: { canBeCalled: boolean };
-};
+type Campaign = { name: string; status: string; description?: string | null; dispositionGroupId: string | null; dialler?: DiallerMode; diallerPause?: number };
 
 type NextCall = {
     member: { id: string; leadId: string | null; opportunityId: string | null; attempts: number };
@@ -51,16 +41,19 @@ function CallCampaignWorkspacePageContent() {
     // Set when the server refuses this call's outcome: it is with someone else by now (another agent took
     // it after its retry time). The Disposition button goes, and the reason is shown in its place.
     const [refused, setRefused] = useState<string | null>(null);
-    const [dispositionGroupId, setDispositionGroupId] = useState<string | null>(null);
-    const [campaign, setCampaign] = useState<{ name: string; status: string; description?: string | null } | null>(null);
+    const [campaign, setCampaign] = useState<Campaign | null>(null);
+    // Until it is known how the calls start, neither way of starting is shown.
+    const [asked, setAsked] = useState(false);
+    const dispositionGroupId = campaign?.dispositionGroupId ?? null;
     const { call, calling } = useClickToCall();
 
-    useEffect(() => {
-        apiFetch<{ dispositionGroupId: string | null; name: string; status: string; description?: string | null }>(`/call-campaigns/${campaignId}`)
-            .then((data) => { setDispositionGroupId(data?.dispositionGroupId ?? null); setCampaign(data ?? null); })
-            .catch(() => undefined);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
+    const loadCampaign = useCallback(() => {
+        apiFetch<Campaign>(`/call-campaigns/${campaignId}`)
+            .then((data) => setCampaign(data ?? null))
+            .catch(() => undefined)
+            .finally(() => setAsked(true));
     }, [campaignId]);
+    useEffect(loadCampaign, [loadCampaign]);
 
     const getNext = async () => {
         setLoading(true);
@@ -86,15 +79,12 @@ function CallCampaignWorkspacePageContent() {
         call(phone, { leadId: current.member.leadId ?? undefined, opportunityId: current.member.opportunityId ?? undefined, label: current.record?.name || current.record?.title || null, track: false });
     };
 
-    const recordLabel = current?.record?.name || current?.record?.leadName || current?.record?.title || (current?.member.leadId ? CLOSED_LEAD : CLOSED_OPPORTUNITY);
-    const recordHref = current ? campaignRecordHref(campaignId, current.member) : null;
-
     return (
         <div className={cn(PAGE_NARROW, "space-y-4")}>
             {/* The campaign's name and status (UI/UX plan §5.14; the title was always "Call Campaign Workspace"). */}
             <PageHeader
                 title={campaign?.name ?? "Calling campaign"}
-                description={campaign?.description || "Get the next record due, call, then log the outcome."}
+                description={campaign?.description || (campaign?.dialler && campaign.dialler !== "MANUAL" ? "Start calling, then save the outcome of each call." : "Get the next record due, call, then log the outcome.")}
                 meta={campaign ? <Badge tone={campaign.status === "ACTIVE" ? "success" : "neutral"}>{humanizeEnum(campaign.status)}</Badge> : undefined}
                 backHref="/dashboard/call-center"
                 backLabel="Call center"
@@ -104,7 +94,11 @@ function CallCampaignWorkspacePageContent() {
             ) : null}
 
             {fetchError && <ErrorState description={fetchError} onRetry={getNext} />}
-            {!current ? (
+            {!asked ? (
+                <Card className="p-4 text-center text-sm text-muted-foreground">Loading…</Card>
+            ) : campaign?.dialler && campaign.dialler !== "MANUAL" ? (
+                <CampaignRun campaignId={campaignId} campaign={{ status: campaign.status, dialler: campaign.dialler, diallerPause: campaign.diallerPause ?? 0, dispositionGroupId }} onStopped={loadCampaign} />
+            ) : !current ? (
                 <Card className="p-4 text-center">
                     <p className="mb-3 text-sm text-muted-foreground">Get the next record that&apos;s due for a call in this campaign.</p>
                     <Button isLoading={loading} disabled={campaign?.status !== undefined && campaign.status !== "ACTIVE"} onClick={getNext}>
@@ -114,17 +108,7 @@ function CallCampaignWorkspacePageContent() {
                 </Card>
             ) : (
                 <Card className="p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        {recordHref ? (
-                            <Link href={recordHref} className="min-w-0 break-words text-lg font-semibold hover:underline">
-                                {recordLabel}
-                            </Link>
-                        ) : (
-                            <span className="min-w-0 break-words text-lg font-semibold">{recordLabel}</span>
-                        )}
-                        <Badge variant="outline">Attempt {current.member.attempts}</Badge>
-                    </div>
-                    <p className="text-sm text-muted-foreground">{(current.record?.phone || current.record?.lead?.phone) ? <PhoneText value={current.record?.phone || current.record?.lead?.phone} /> : (!current.record || current.record.phoneHidden || current.record.lead?.phoneHidden || current.record.closedLead?.canBeCalled) ? "Phone number hidden" : "No phone on record"}</p>
+                    <CampaignPerson next={current} href={campaignRecordHref(campaignId, current.member)} />
                     <div className="mt-3 flex flex-wrap gap-2">
                         <Button disabled={calling} onClick={placeCall}>
                             <PhoneCall className="size-4" />

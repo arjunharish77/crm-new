@@ -28,6 +28,7 @@ Public API v1 and API keys, SCIM, webhooks (outbound subscriptions and inbound),
   - A public form never changes the phone number or email of a lead that exists. "Do not contact" and consent are never loosened.
 - **Lead sources, how leads arrive:** a public address (`/api/public/capture/…`) checks the signature or key, stores what came (`CaptureEvent`, WAITING) and answers; the worker takes it in, usually within seconds, and tries again when it fails. Meta leads that were missed are fetched every hour. The same message sent twice counts once. Keys and tokens are sealed; the agency's key is sent in the header `X-Capture-Key`, never in the address.
 - **The agency's page** (`/agency/{source}`): sign-in by an emailed link that works once, for 30 minutes; no user of the CRM. It shows what the agency sent and, only for leads it brought, what the admin chose. For somebody who was here before it says "Already with us" and nothing more.
+- **Results back to Meta and Google** (31 Dec 2026, local; migration 0235): tab Results of a lead source — [first-contact.md](first-contact.md#results-for-meta-and-google). Existing Google connections need a new refresh token with the Data Manager right.
 - **Costs** (`CaptureSpend`): read from Meta or Google four times a day, typed in, or a fixed price per new lead. Used in the reports "Lead sources" and "Return by lead source".
 
 ## Owner decisions

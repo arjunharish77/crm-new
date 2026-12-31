@@ -9,7 +9,7 @@ import { emitRecordsChanged } from "@/lib/records-events";
 import { nextPollDelayMs, shouldPromptOutcome, type TrackedCall } from "@/lib/active-call";
 
 type OutcomeInput = { callLogId?: string | null; leadId?: string | null; opportunityId?: string | null; callStatus?: string | null };
-type ActiveCallApi = { trackCall: (call: Omit<TrackedCall, "startedAt">) => void; openOutcome: (input: OutcomeInput) => void };
+type ActiveCallApi = { trackCall: (call: Omit<TrackedCall, "startedAt">) => void; openOutcome: (input: OutcomeInput) => void; /** A call is watched here, or its outcome window is open: a campaign's next call waits. */ busy: boolean };
 
 // This provider is on every page, sign-in and public forms included. "Log outcome" (its form, the
 // follow-up task fields and their checks) is downloaded when a call first needs it.
@@ -17,7 +17,7 @@ type ActiveCallApi = { trackCall: (call: Omit<TrackedCall, "startedAt">) => void
 const loadLogCallOutcome = () => import("@/components/telephony/log-call-outcome-dialog").then((loaded) => loaded.LogCallOutcomeDialog);
 const LogCallOutcomeDialog = lazyWindow(loadLogCallOutcome);
 
-const ActiveCallContext = createContext<ActiveCallApi>({ trackCall: () => undefined, openOutcome: () => undefined });
+const ActiveCallContext = createContext<ActiveCallApi>({ trackCall: () => undefined, openOutcome: () => undefined, busy: false });
 export const useActiveCall = () => useContext(ActiveCallContext);
 
 // Watches the call a user just placed and opens "Log outcome" for it when it ends. Also the one
@@ -63,7 +63,7 @@ export function ActiveCallProvider({ children }: { children: React.ReactNode }) 
     }, [call]);
 
     return (
-        <ActiveCallContext.Provider value={{ trackCall, openOutcome }}>
+        <ActiveCallContext.Provider value={{ trackCall, openOutcome, busy: !!call || !!outcome }}>
             {children}
             {call ? (
                 <div role="status" className="fixed bottom-4 left-4 z-40 flex max-w-[calc(100vw-32px)] items-center gap-2 rounded-full border bg-card py-1.5 pl-3 pr-1.5 text-sm shadow-dialog">

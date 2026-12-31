@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // MSG91, Plivo and Twilio with made-up answers: nothing here reaches a provider. Keys are made at run time.
 vi.mock("server-only", () => ({}));
 const { query, queryOne, webApi } = vi.hoisted(() => ({ query: vi.fn(), queryOne: vi.fn(), webApi: vi.fn() }));
-vi.mock("@/lib/server/safe-fetch", () => ({ safeOutboundFetch: webApi }));
+vi.mock("@/lib/server/safe-fetch", () => ({ safeOutboundFetch: webApi, safeOutboundStream: vi.fn() }));
 vi.mock("@/lib/db/query", () => ({ query, queryOne, execute: vi.fn(), queryAsSystem: vi.fn(), queryOneAsSystem: vi.fn(), executeAsSystem: vi.fn(), jsonbParam: (value: unknown) => value }));
 
 import { codeText } from "@/lib/communication-copy/codes";

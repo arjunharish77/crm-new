@@ -9,6 +9,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ActiveCallProvider } from "./active-call-provider";
 import { AuthProvider } from "./auth-provider";
 import { ColorThemeProvider } from "./color-theme-provider";
+import { FirstCallGate } from "./first-call-gate";
 import { GeneralSettingsProvider } from "./general-settings-provider";
 import { InboundCallPopupGate } from "./inbound-call-popup-gate";
 import { NotificationProvider } from "./notification-provider";
@@ -35,6 +36,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
                   <ActiveCallProvider>
                     <InboundCallPopupGate>
                       {children}
+                      <FirstCallGate />
                       <Toaster />
                     </InboundCallPopupGate>
                   </ActiveCallProvider>

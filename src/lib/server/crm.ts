@@ -446,7 +446,7 @@ export async function listActivitiesForTenant(
   return pgActivities.listActivitiesForTenant(user, limit, filters, page, options);
 }
 
-export async function createActivityForTenant(user: TenantUser, payload: Record<string, unknown>, options: { system?: boolean } = {}) {
+export async function createActivityForTenant(user: TenantUser, payload: Record<string, unknown>, options: { system?: boolean; linksChecked?: boolean } = {}) {
   return pgActivities.createActivityForTenant(user, payload, options);
 }
 

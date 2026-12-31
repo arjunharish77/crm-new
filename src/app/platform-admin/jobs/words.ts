@@ -51,6 +51,7 @@ const AREA_WORDS: Record<string, string> = {
     tasks: "task reminders and deadlines",
     nba: "next best actions",
     voiceBots: "voice bots",
+    firstCalls: "first calls to new leads",
     notifications: "alerts to platform admins",
     applications: "application reminders",
     automation: "automations",
@@ -74,6 +75,8 @@ const AREA_WORDS: Record<string, string> = {
     exports: "exports",
     imports: "imports",
     leadSources: "leads and ad costs from Meta, Google and agencies",
+    bookings: "booking pages: reminders and booked calls",
+    adResults: "results told to Meta and Google",
     scoring: "lead scoring",
     targets: "progress on targets",
 };

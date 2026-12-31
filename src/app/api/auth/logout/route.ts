@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 import { getCurrentUserForSignOut } from "@/lib/server/auth";
+import { endAlerts } from "@/lib/server/push/sealed";
 import { revokeSession } from "@/lib/server/sessions";
+
+const alertsDevice = async (request: Request): Promise<string | null> => {
+  const id = await request.json().then((body) => body?.alertsDevice, () => null);
+  return typeof id === "string" && id.length <= 100 ? id : null;
+};
 
 // F06/F05 fix (WP05): this only ever cleared the browser's cookie -- the underlying UserSession
 // row (and the JWT's own validity, since it carries no other revocation check besides that row)
@@ -10,6 +16,8 @@ export async function POST(request: Request) {
   const user = await getCurrentUserForSignOut(request).catch(() => null);
   if (user?.sessionId) {
     await revokeSession(user.id, user.sessionId, user.id, "USER_LOGOUT").catch(() => undefined);
+    // This device gets no more alerts. The browser names it, because it may have been switched on from an earlier sign-in.
+    if (user.tenantId && !user.isImpersonating) await endAlerts(user.id, { session: user.sessionId, deviceId: await alertsDevice(request) });
   }
 
   const response = NextResponse.json({ success: true });

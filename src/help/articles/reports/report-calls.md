@@ -4,8 +4,8 @@ summary: Every call report explained: results, best times, missed calls, disposi
 for: Counsellors and managers
 order: 50
 screens: /dashboard/reports/standard/[key]
-keywords: call report, call log, connect rate, talk time, best time to call, missed calls, call back, disposition report, voice bot report, activities report
-related: reports/read-report, reports/report-team, calls/call-outcomes, calls/voice-bots
+keywords: first call, speed to lead, response time, bookings kept, call report, call log, connect rate, talk time, best time to call, missed calls, call back, disposition report, voice bot report, activities report
+related: calls/new-leads, reports/read-report, reports/report-team, calls/call-outcomes, calls/voice-bots
 ---
 These reports are about calls and what people wrote down after them. **Activities and calls** is there for everyone. The others need calling in your workspace.
 
@@ -40,6 +40,12 @@ On most of them you can narrow the calls down with **Direction** (made or receiv
 ### Missed incoming calls
 
 **Did somebody call back?** **Called back** and **Rang again and got through** are fine. **Still waiting** are the ones to call now. **Usual time to call back** is the middle one.
+
+### First calls
+
+**How soon do we reach a new student?** For managers. **Called within 5 minutes**, **Usual time to the call**, **Reached** and **Usual time to reach**, by rule and by what started it. **People** shows who was asked, who took it, and who didn't answer. **Booked calls** shows which ones took place. The time counts only inside your calling hours. See [Call new leads within seconds](calls/new-leads).
+
+![First calls](reports-first-calls)
 
 ## Dispositions
 

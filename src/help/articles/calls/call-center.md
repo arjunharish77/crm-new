@@ -5,7 +5,7 @@ for: Everyone who makes or takes calls
 order: 10
 screens: /dashboard/call-center
 keywords: call centre, calling, live calls, missed calls, callbacks due, call back, my calls, queue, calls waiting, team calls
-related: calls/make-a-call, calls/call-outcomes, calls/my-call-campaigns, calls/call-availability
+related: calls/new-leads, calls/bookings, calls/make-a-call, calls/call-outcomes, calls/my-call-campaigns, calls/call-availability
 module: Telephony
 ---
 The Call center shows who you have to call now. For example, a student asked you to call back at 6 pm: they are in your list when the time comes.
@@ -24,6 +24,8 @@ Only the parts with something in them show. The line next to **My work** names t
 - **My campaigns**: call plans you can work on. Press **Start calling**. See [Work through a call campaign](calls/my-call-campaigns).
 - **My open leads** and **My open opportunities**: the five that changed last.
 - **Recent outcomes**: what you chose after your latest calls.
+
+At the top, **New leads** opens the list of students who wait for their [first call](calls/new-leads), and **Bookings** the [times students booked](calls/bookings).
 
 Press **Disposition** next to a call or a callback to write down how it went. See [Record how a call went](calls/call-outcomes).
 

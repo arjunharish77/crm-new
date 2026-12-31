@@ -53,6 +53,7 @@ vi.mock("@/lib/server/module-entitlements", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/server/module-entitlements")>()),
   assertTenantModule: vi.fn(async () => undefined),
   assertModuleEnabled: vi.fn(async () => undefined),
+  isModuleEnabledForTenant: vi.fn(async () => true),
 }));
 
 
@@ -151,6 +152,46 @@ describe("call campaigns", () => {
       expect(updateParams[0]).toBe("Old Name");
       expect(updateParams[2]).toBe("script-1");
       expect(updateParams[7]).toBe("ACTIVE");
+    });
+  });
+
+  // Owner decision (31 Dec 2026): per campaign, how the calls start.
+  describe("how the calls start", () => {
+    const saved = () => { const [sql, values] = dbMocks.queryOne.mock.calls.at(-1)!; return { sql: String(sql), values: (values as unknown[]).slice(-2) }; };
+
+    it("stays one at a time unless it is chosen, with 10 seconds as the start value", async () => {
+      dbMocks.queryOne.mockResolvedValue({ id: "camp-1" });
+      await createCallCampaignForTenant(admin, { name: "Campaign" });
+      expect(saved()).toMatchObject({ sql: expect.stringContaining('dialler, "diallerPause"'), values: ["MANUAL", 10] });
+      await createCallCampaignForTenant(admin, { name: "Campaign", dialler: "AUTO", diallerPause: 0 });
+      expect(saved().values).toEqual(["AUTO", 0]);
+    });
+
+    it("another change keeps it, and the audit line has it before and after", async () => {
+      const before = { id: "camp-1", name: "Old", status: "ACTIVE", dialledBy: "PEOPLE", voiceBotId: null, dialler: "AUTO", diallerPause: 30 };
+      dbMocks.queryOne.mockResolvedValueOnce(before).mockResolvedValueOnce(before);
+      await updateCallCampaignForTenant(admin, "camp-1", { name: "New" });
+      expect(saved().values).toEqual(["AUTO", 30]);
+      const after = { ...before, dialler: "PREVIEW" };
+      dbMocks.queryOne.mockResolvedValueOnce(before).mockResolvedValueOnce(after);
+      await updateCallCampaignForTenant(admin, "camp-1", { dialler: "PREVIEW" });
+      expect(saved().values).toEqual(["PREVIEW", 30]);
+      expect(crmMocks.createAuditLog).toHaveBeenLastCalledWith(admin, "UPDATE", "CALL_CAMPAIGN", "camp-1", before, after, null);
+    });
+
+    it("refuses anything else, and saves nothing", async () => {
+      for (const wrong of [{ dialler: "FAST" }, { diallerPause: 301 }, { diallerPause: -1 }, { diallerPause: 1.5 }, { diallerPause: "10" }]) {
+        await expect(createCallCampaignForTenant(admin, { name: "Campaign", ...wrong })).rejects.toThrow("CAMPAIGN_DIALLER_INVALID");
+      }
+      expect(dbMocks.queryOne).not.toHaveBeenCalled();
+      expect(CAMPAIGN_DIALLING_MESSAGES.CAMPAIGN_DIALLER_INVALID).toMatch(/0 to 300/);
+    });
+
+    it("a voice bot's campaign has none", async () => {
+      const bot = { id: "camp-1", name: "Old", status: "PAUSED", dialledBy: "BOT", voiceBotId: "bot-1", dialler: "AUTO", diallerPause: 10 };
+      dbMocks.queryOne.mockResolvedValueOnce(bot).mockResolvedValueOnce({ status: "LIVE" }).mockResolvedValueOnce(bot);
+      await updateCallCampaignForTenant(admin, "camp-1", { name: "New" });
+      expect(saved()).toMatchObject({ sql: expect.stringContaining('update "CallCampaign"'), values: ["MANUAL", 10] });
     });
   });
 

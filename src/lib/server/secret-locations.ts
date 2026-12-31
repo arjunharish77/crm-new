@@ -28,6 +28,8 @@ export const SECRET_PURPOSES = [
   "whatsapp.connection",
   "portal_payment.keys",
   "capture_connection.keys",
+  "push.key",
+  "push.subscription",
   "key_check",
 ] as const;
 
@@ -138,6 +140,10 @@ export const SECRET_LOCATIONS: readonly SecretLocation[] = [
   // Lead sources (31 Dec 2026): a workspace's own Meta app (token, app secret, the word Meta checks the address with) or
   // Google Ads access. Write-only; the verify word is the CRM's own and is shown once when made.
   { location: "capture_connection", purpose: "capture_connection.keys", table: "CaptureConnection", columns: ["secrets"], shape: { kind: "json-envelope" }, idColumn: "id", tenantColumn: "tenantId", reveal: "once" },
+  // Alerts on phones and in browsers (31 Dec 2026): the private half of the CRM's own key pair (one for the installation), and
+  // the address and keys of each device somebody switched alerts on for. Neither is ever shown.
+  { location: "push_key", purpose: "push.key", table: "PushKey", columns: ["privateKey"], shape: { kind: "json-envelope" }, idColumn: "id", tenantColumn: null, reveal: "never" },
+  { location: "push_device", purpose: "push.subscription", table: "PushDevice", columns: ["subscription"], shape: { kind: "json-envelope" }, idColumn: "id", tenantColumn: "tenantId", reveal: "never" },
   { location: "user_mfa", purpose: "user.mfa_secret", table: "User", columns: ["mfaSecret"], shape: { kind: "scalar" }, idColumn: "id", tenantColumn: "tenantId", platformWhenNull: true, reveal: "never" },
   // Communications P1 WP-5: the rendered auth/system email of a platform intent, sealed until the
   // provider accepts it (then cleared). Platform scope only; never revealed; short-lived (at most the

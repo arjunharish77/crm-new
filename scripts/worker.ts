@@ -38,6 +38,7 @@ import { projectProviderEvents } from "@/lib/server/comm-projection";
 import { fetchReceivedFiles } from "@/lib/server/whatsapp/files";
 import { processWebhookEvents } from "@/lib/server/whatsapp/inbound";
 import { sendDueMessages } from "@/lib/server/whatsapp/messages";
+import { advanceDue } from "@/lib/server/first-call/engine";
 import { expireCommIntents, reconcileCommAttempts } from "@/lib/server/comm-intent-jobs";
 import { purgeAllExpiredCommNonces } from "@/lib/server/comm-internal-nonce";
 import { runCreditReconciliation } from "@/lib/server/comm-credit-reconcile";
@@ -60,6 +61,8 @@ import { sweepInternalTickets } from "@/lib/server/internal-tickets/jobs";
 import { sweepPortalPayments } from "@/lib/server/portals/payments";
 import { sweepPortals } from "@/lib/server/portals/watch";
 import { sweepLeadSources } from "@/lib/server/capture/sweep";
+import { sweepBookings } from "@/lib/server/booking/sweep";
+import { sweepAdResults } from "@/lib/server/capture/results-send";
 import { runMcpUpkeep } from "@/lib/server/mcp/daily";
 import { refreshDueKnowledge } from "@/lib/server/voice-bot-knowledge";
 import { dispatchVoiceBotCalls } from "@/lib/server/voice-bot-calls";
@@ -158,6 +161,7 @@ const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   "housekeeping.run": () => runHousekeeping(5000),
   "voiceBots.refreshKnowledge": () => refreshDueKnowledge(50),
   "voiceBots.dispatchCalls": () => dispatchVoiceBotCalls(),
+  "firstCalls.advance": () => advanceDue(),
   "transfers.recoverStale": () => recoverStaleTransfers(50),
   "communications.processSuppressionExpiry": async () => ({ legacy: await processDueSuppressionExpiry(100), tenant: await processDueTenantSuppressionExpiry(100), migration: await resolveLegacyMigrationIssues(100) }),
   "communications.reconcileAttempts": () => reconcileCommAttempts({ limit: 200 }),
@@ -188,6 +192,8 @@ const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   "internalTickets.sweep": () => sweepInternalTickets(),
   "portals.sweep": () => sweepPortals(),
   "leadSources.sweep": () => sweepLeadSources(),
+  "bookings.sweep": () => sweepBookings(),
+  "adResults.sweep": () => sweepAdResults(),
   "portalPayments.sweep": () => sweepPortalPayments(),
   "metrics.computeGrainSnapshots": () => computeDueMetricGrainSnapshots(200),
   // heavy: each is its own bounded scan across tenants, so the per-tenant fairness wrapper only

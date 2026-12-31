@@ -10641,5 +10641,349 @@
   },
   "opportunities": true,
   "stagesHidden": false
+ },
+ "first_calls": {
+  "reportKey": "first_calls",
+  "generatedAt": "2026-12-31T09:16:40.534Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-12-01",
+   "to": "2026-12-31",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "totals": {
+   "came": 49,
+   "called": 47,
+   "quick": 39,
+   "reached": 31,
+   "open": 5,
+   "callMinutes": 2.2,
+   "reachMinutes": 10
+  },
+  "rules": [
+   {
+    "rule": "Website and ads",
+    "came": 42,
+    "called": 41,
+    "quick": 34,
+    "reached": 27,
+    "open": 4,
+    "callMinutes": 2.2,
+    "reachMinutes": 4
+   },
+   {
+    "rule": "Missed calls",
+    "came": 7,
+    "called": 6,
+    "quick": 5,
+    "reached": 4,
+    "open": 1,
+    "callMinutes": 2.6,
+    "reachMinutes": 39.1
+   }
+  ],
+  "starts": [
+   {
+    "start": "NEW",
+    "came": 38,
+    "called": 37,
+    "quick": 30,
+    "reached": 24,
+    "open": 4,
+    "callMinutes": 2.2,
+    "reachMinutes": 11
+   },
+   {
+    "start": "MISSED_CALL",
+    "came": 7,
+    "called": 6,
+    "quick": 5,
+    "reached": 4,
+    "open": 1,
+    "callMinutes": 2.6,
+    "reachMinutes": 39.1
+   },
+   {
+    "start": "REPEAT",
+    "came": 4,
+    "called": 4,
+    "quick": 4,
+    "reached": 3,
+    "open": 0,
+    "callMinutes": 1,
+    "reachMinutes": 1.6
+   }
+  ],
+  "ends": [
+   {
+    "reason": "REACHED",
+    "count": 31
+   },
+   {
+    "reason": "NO_ANSWER",
+    "count": 5
+   },
+   {
+    "reason": "BOOKED",
+    "count": 4
+   },
+   {
+    "reason": "REPLIED",
+    "count": 4
+   }
+  ],
+  "tries": [
+   {
+    "call": 1,
+    "reached": 19
+   },
+   {
+    "call": 2,
+    "reached": 8
+   },
+   {
+    "call": 3,
+    "reached": 4
+   }
+  ],
+  "people": [
+   {
+    "personId": "00000000-0000-4000-a000-000000000001",
+    "person": "Demo Counsellor 3",
+    "team": "Admissions – South",
+    "asked": 19,
+    "taken": 16,
+    "declined": 1,
+    "missed": 2,
+    "answerMinutes": 0.6,
+    "reached": 11
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000002",
+    "person": "Demo Counsellor 1",
+    "team": "Admissions – South",
+    "asked": 16,
+    "taken": 16,
+    "declined": 0,
+    "missed": 0,
+    "answerMinutes": 0.4,
+    "reached": 10
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000003",
+    "person": "Demo Counsellor 2",
+    "team": "Admissions – South",
+    "asked": 22,
+    "taken": 15,
+    "declined": 3,
+    "missed": 4,
+    "answerMinutes": 0.8,
+    "reached": 10
+   }
+  ],
+  "bookings": [
+   {
+    "personId": "00000000-0000-4000-a000-000000000003",
+    "person": "Demo Counsellor 2",
+    "team": "Admissions – South",
+    "booked": 5,
+    "kept": 3,
+    "missed": 0,
+    "cancelled": 1,
+    "coming": 0,
+    "noResult": 1
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000002",
+    "person": "Demo Counsellor 1",
+    "team": "Admissions – South",
+    "booked": 4,
+    "kept": 2,
+    "missed": 2,
+    "cancelled": 0,
+    "coming": 0,
+    "noResult": 0
+   },
+   {
+    "personId": "00000000-0000-4000-a000-000000000001",
+    "person": "Demo Counsellor 3",
+    "team": "Admissions – South",
+    "booked": 4,
+    "kept": 3,
+    "missed": 0,
+    "cancelled": 1,
+    "coming": 0,
+    "noResult": 0
+   }
+  ],
+  "booked": {
+   "booked": 13,
+   "kept": 8,
+   "missed": 2,
+   "cancelled": 2,
+   "coming": 0,
+   "noResult": 1
+  },
+  "trend": {
+   "grain": "day",
+   "rows": [
+    {
+     "day": "2026-12-01",
+     "came": 0,
+     "reached": 0
+    },
+    {
+     "day": "2026-12-02",
+     "came": 0,
+     "reached": 0
+    },
+    {
+     "day": "2026-12-03",
+     "came": 0,
+     "reached": 0
+    },
+    {
+     "day": "2026-12-04",
+     "came": 0,
+     "reached": 0
+    },
+    {
+     "day": "2026-12-05",
+     "came": 0,
+     "reached": 0
+    },
+    {
+     "day": "2026-12-06",
+     "came": 0,
+     "reached": 0
+    },
+    {
+     "day": "2026-12-07",
+     "came": 0,
+     "reached": 0
+    },
+    {
+     "day": "2026-12-08",
+     "came": 0,
+     "reached": 0
+    },
+    {
+     "day": "2026-12-09",
+     "came": 0,
+     "reached": 0
+    },
+    {
+     "day": "2026-12-10",
+     "came": 0,
+     "reached": 0
+    },
+    {
+     "day": "2026-12-11",
+     "came": 0,
+     "reached": 0
+    },
+    {
+     "day": "2026-12-12",
+     "came": 0,
+     "reached": 0
+    },
+    {
+     "day": "2026-12-13",
+     "came": 0,
+     "reached": 0
+    },
+    {
+     "day": "2026-12-14",
+     "came": 0,
+     "reached": 0
+    },
+    {
+     "day": "2026-12-15",
+     "came": 0,
+     "reached": 0
+    },
+    {
+     "day": "2026-12-16",
+     "came": 0,
+     "reached": 0
+    },
+    {
+     "day": "2026-12-17",
+     "came": 3,
+     "reached": 2
+    },
+    {
+     "day": "2026-12-18",
+     "came": 3,
+     "reached": 2
+    },
+    {
+     "day": "2026-12-19",
+     "came": 3,
+     "reached": 3
+    },
+    {
+     "day": "2026-12-20",
+     "came": 3,
+     "reached": 2
+    },
+    {
+     "day": "2026-12-21",
+     "came": 3,
+     "reached": 2
+    },
+    {
+     "day": "2026-12-22",
+     "came": 3,
+     "reached": 1
+    },
+    {
+     "day": "2026-12-23",
+     "came": 3,
+     "reached": 3
+    },
+    {
+     "day": "2026-12-24",
+     "came": 3,
+     "reached": 2
+    },
+    {
+     "day": "2026-12-25",
+     "came": 3,
+     "reached": 2
+    },
+    {
+     "day": "2026-12-26",
+     "came": 3,
+     "reached": 2
+    },
+    {
+     "day": "2026-12-27",
+     "came": 3,
+     "reached": 2
+    },
+    {
+     "day": "2026-12-28",
+     "came": 3,
+     "reached": 2
+    },
+    {
+     "day": "2026-12-29",
+     "came": 4,
+     "reached": 3
+    },
+    {
+     "day": "2026-12-30",
+     "came": 4,
+     "reached": 3
+    },
+    {
+     "day": "2026-12-31",
+     "came": 5,
+     "reached": 0
+    }
+   ]
+  }
  }
 }

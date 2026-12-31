@@ -181,6 +181,10 @@ async function applyEvent(stored: StoredEvent, event: WhatsAppEvent) {
   // The message is stored: a problem here must not have it handled again.
   await backgroundStep("whatsapp-tell-writer", () => tellLastWriter(received.conversation, received.told), { tenantId }).catch(() => undefined);
   if (received.makeLead) await createLead(received.conversation);
+  else if (received.conversation.leadId) {
+    const { studentCameBack } = await import("@/lib/server/first-call/signals");
+    await studentCameBack(tenantId, received.conversation.leadId, "REPLIED");
+  }
 }
 
 /**

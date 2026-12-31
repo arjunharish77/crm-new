@@ -45,7 +45,7 @@ type DialledLead = { id: string; number: string | null };
  * to open it (a role without Leads, a colleague's lead). Its lead, with the number for the dialler only; null otherwise.
  */
 async function campaignLeadToDial(user: TenantUser, record: { leadId: string } | { opportunityId: string }): Promise<DialledLead | null> {
-  const [column, id] = "leadId" in record ? ["leadId", record.leadId] : ["opportunityId", record.opportunityId];
+  const [column, id] = "leadId" in record ? (["leadId", record.leadId] as const) : (["opportunityId", record.opportunityId] as const);
   const found = await query<DialledLead & { assignedTeamId: string | null }>(
     `select distinct c."assignedTeamId"::text as "assignedTeamId", l.id, case when l."phoneReviewReason" is null then nullif(btrim(l.phone), '') end as number
      from "CallCampaignMember" m
@@ -55,11 +55,22 @@ async function campaignLeadToDial(user: TenantUser, record: { leadId: string } |
      where m."tenantId" = $1 and m."${column}" = $2`,
     [user.tenantId, id],
   );
-  if (!found.length) return null;
+  if (!found.length) return firstCallToDial(user, column, id);
   // Loaded lazily: call-campaigns imports crm.ts, which imports this module.
   const { mayTakeCampaignCalls } = await import("@/lib/server/call-campaigns");
   for (const { assignedTeamId, ...lead } of found) if (await mayTakeCampaignCalls(user, user.tenantId!, assignedTeamId)) return lead;
-  return null;
+  return firstCallToDial(user, column, id);
+}
+
+/** The student whose first call this person has taken, or whose call their phone is about to ring for: only while it lasts. */
+async function firstCallToDial(user: TenantUser, column: "leadId" | "opportunityId", id: string): Promise<DialledLead | null> {
+  return queryOne<DialledLead>(
+    `select l.id, case when l."phoneReviewReason" is null then nullif(btrim(l.phone), '') end as number
+     from "FirstCall" f join "Lead" l on l."tenantId" = f."tenantId" and l.id = f."leadId" and l."deletedAt" is null
+     where f."tenantId" = $1 and f."${column}" = $2 and f."endedAt" is null and ((f.status = 'CALLING' and f."takenBy" = $3)
+       or (f.status = 'RINGING' and exists (select 1 from "FirstCallOffer" o where o."firstCallId" = f.id and o."userId" = $3 and o.kind = 'RING' and o.status = 'OPEN')))`,
+    [user.tenantId, id, user.id],
+  );
 }
 
 /**
@@ -144,6 +155,8 @@ async function prepareCall(user: TenantUser, settingRow: { id?: string; webhookT
   };
   return { phoneNumber, numberHidden, leadId, opportunityId, effectiveLeadId, kind, agent, callerId, apiKey, callbackToken, template, buildRequest };
 }
+
+const notDialledReason = (error: unknown) => (/^PLIVO_[A-Z_]+$/.test(String(error ?? "")) ? String(error) : "PLIVO_REQUEST_FAILED");
 
 export async function buildClickToCallPayloadForTenant(user: TenantUser, input: Record<string, unknown>, options: { test?: boolean } = {}) {
   await assertTenantModule(user, "TELEPHONY");
@@ -285,7 +298,8 @@ export async function buildClickToCallPayloadForTenant(user: TenantUser, input: 
         leadId: effectiveLeadId,
         opportunityId,
         agentId: user.id,
-        metadata: { source: "click-to-call", triggeredBy: user.id, requestUuid: providerCallId, agentPhone: agent.phone || null, ...testFlag },
+        // Why it never reached the phone system: a student wasn't called when the caller has no phone number.
+        metadata: { source: "click-to-call", triggeredBy: user.id, requestUuid: providerCallId, agentPhone: agent.phone || null, ...(executed && !success ? { outcomeReason: notDialledReason(providerResponse?.error) } : {}), ...testFlag },
       },
       user,
     );

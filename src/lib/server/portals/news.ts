@@ -18,18 +18,18 @@ import { addEvent, SYSTEM_ACTOR } from "./submission-row";
 // message of the workspace uses, so "Do not SMS", "Do not WhatsApp", blocked numbers, the pause for all messages and
 // the monthly limit hold. Never on staging: a test must not write to a real chat.
 
-type SmsRow = { id: string; name: string; body: string };
-type WhatsAppRow = { id: string; name: string; language: string; category: string; status: string; components: TemplateComponent[] | null; variables: unknown; numberIds: unknown; connectionId: string };
+export type SmsRow = { id: string; name: string; body: string };
+export type WhatsAppRow = { id: string; name: string; language: string; category: string; status: string; components: TemplateComponent[] | null; variables: unknown; numberIds: unknown; connectionId: string };
 export type NewsTemplate = { id: string; name: string; text: string; fields: Array<{ key: string; label: string }>; numbers?: Array<{ id: string; name: string }>; note?: string };
 
-const SMS_SQL = `select id, name, body from "CommunicationTemplate" where "tenantId" = $1 and channel = 'SMS' and "isActive"`;
-const WHATSAPP_SQL = `select t.id, t.name, t.language, t.category, t.status, t.components, t.variables, t."numberIds", t."connectionId" from "WhatsAppTemplate" t join "WhatsAppConnection" c on c."tenantId" = t."tenantId" and c.id = t."connectionId" and c.status = 'ACTIVE' where t."tenantId" = $1 and t.status = 'APPROVED' and not t."isHidden"`;
-const isCode = (row: SmsRow) => smsFields(row.body).includes("code");
+export const SMS_SQL = `select id, name, body from "CommunicationTemplate" where "tenantId" = $1 and channel = 'SMS' and "isActive"`;
+export const WHATSAPP_SQL = `select t.id, t.name, t.language, t.category, t.status, t.components, t.variables, t."numberIds", t."connectionId" from "WhatsAppTemplate" t join "WhatsAppConnection" c on c."tenantId" = t."tenantId" and c.id = t."connectionId" and c.status = 'ACTIVE' where t."tenantId" = $1 and t.status = 'APPROVED' and not t."isHidden"`;
+export const isCode = (row: SmsRow) => smsFields(row.body).includes("code");
 const settingsOf = (row: WhatsAppRow) => ({ components: row.components ?? [], category: row.category, variables: row.variables, legacyBlanks: false });
 /** A heading's picture or place and an offer's end are the template's own; the rest is filled in here. */
 const isOwn = (kind: string) => kind === "file" || kind === "location" || kind === "expiry";
-const wordFields = (row: WhatsAppRow) => blankRules(settingsOf(row)).filter((rule) => !isOwn(rule.kind)).map(({ key, label }) => ({ key, label }));
-const canSend = (row: WhatsAppRow) => !isLoginCodeTemplate({ category: row.category, components: row.components ?? [] }) && !templateBlockedReason({ status: row.status, category: row.category, components: row.components ?? [] }, "campaign");
+export const wordFields = (row: WhatsAppRow) => blankRules(settingsOf(row)).filter((rule) => !isOwn(rule.kind)).map(({ key, label }) => ({ key, label }));
+export const canSend = (row: WhatsAppRow) => !isLoginCodeTemplate({ category: row.category, components: row.components ?? [] }) && !templateBlockedReason({ status: row.status, category: row.category, components: row.components ?? [] }, "campaign");
 
 /** The templates the settings offer, with their text and their blanks. */
 export async function newsTemplates(tenantId: string): Promise<{ sms: NewsTemplate[]; whatsapp: NewsTemplate[] }> {
@@ -65,7 +65,7 @@ export async function assertNews(tenantId: string, before: PhoneNews, after: Pho
   }
 }
 
-const REFUSALS: Record<string, string> = {
+export const REFUSALS: Record<string, string> = {
   DO_NOT_SMS: "The lead is marked Do not SMS.", SUPPRESSED: "This number is blocked.", OPTED_OUT: "They don't want these messages.", MONTHLY_MESSAGE_LIMIT_REACHED: "The monthly message limit is reached.", COMMUNICATIONS_PAUSED: "Sending is paused.",
 };
 type Outcome = { sent: boolean; reason?: string };

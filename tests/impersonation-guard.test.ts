@@ -16,6 +16,8 @@ describe("impersonation is read-only for sign-in and access settings (round-2 pl
       ["DELETE", "/api/sessions/s1"],
       ["POST", "/api/sessions/revoke-others"],
       ["POST", "/api/settings/api-keys/k1/rotate"],
+      ["POST", "/api/account/alerts/devices"],
+      ["DELETE", "/api/account/alerts/devices/d1"],
     ]) expect(impersonationBlocksRequest(method, path)).toBe(true);
   });
 

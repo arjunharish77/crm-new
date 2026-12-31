@@ -35,9 +35,10 @@ const ACTIVE_INTERVIEWER = `from "PortalInterviewer" w join "User" u on u.id = w
 export const interviewHours = (tenantId: string, portalId: string, client?: Queryable) => query<InterviewTime>(
   `select t."userId", t.kind, t."fromDate"::text as "fromDate", t."untilDate"::text as "untilDate", t.weekday, t."startMinute", t."endMinute" from "PortalInterviewTime" t
     where t."tenantId" = $1 and t."portalId" = $2 and (t."untilDate" is null or t."untilDate" >= (now() at time zone 'Asia/Kolkata')::date) and exists (select 1 ${ACTIVE_INTERVIEWER} where w."tenantId" = $1 and w."portalId" = $2 and w."userId" = t."userId" and w."isActive")`, [tenantId, portalId], client);
-/** What they are booked for already, on any portal of the workspace. `but`: the one that is being moved. */
+/** What they are booked for already, on any portal of the workspace and on the booking pages. `but`: the one that is being moved. */
 const bookedTimes = (tenantId: string, isTest: boolean, but: string | null, client?: Queryable) => query<Busy>(
-  `select "interviewerId" as "userId", "startsAt", "endsAt" from "PortalInterview" where "tenantId" = $1 and "isTest" = $2 and status = 'BOOKED' and "endsAt" > now() - interval '1 day' and id is distinct from $3`, [tenantId, isTest, but], client);
+  `select "interviewerId" as "userId", "startsAt", "endsAt" from "PortalInterview" where "tenantId" = $1 and "isTest" = $2 and status = 'BOOKED' and "endsAt" > now() - interval '1 day' and id is distinct from $3
+    union all select "userId", "startsAt", "endsAt" from "Booking" where "tenantId" = $1 and not $2::boolean and status = 'BOOKED' and "endsAt" > now() - interval '1 day'`, [tenantId, isTest, but], client);
 
 export async function slotsFor(portal: { tenantId: string; portalId: string; isTest: boolean }, settings: InterviewSettings, but: string | null, client?: Queryable): Promise<{ slots: Slot[]; busy: Busy[] }> {
   // One after the other: inside a transaction both use the same connection.
@@ -55,7 +56,8 @@ export type NewTime = { interviewerId: string; startsAt: Date; endsAt: Date; mee
 export async function writeTime(tx: Queryable, submission: SubmissionRow, now: InterviewRow | null, time: NewTime, by: "PERSON" | "STAFF", options: { stageDue: boolean; requestKey?: string | null }): Promise<InterviewRow> {
   const { tenantId } = submission;
   await oneAtATime(tx, tenantId);
-  const clash = await queryOne(`select id from "PortalInterview" where "tenantId" = $1 and "isTest" = $2 and status = 'BOOKED' and "interviewerId" = $3 and "startsAt" < $5 and "endsAt" > $4 and id is distinct from $6 limit 1`, [tenantId, submission.isTest, time.interviewerId, time.startsAt, time.endsAt, now?.id ?? null], tx);
+  const clash = await queryOne(`select id from "PortalInterview" where "tenantId" = $1 and "isTest" = $2 and status = 'BOOKED' and "interviewerId" = $3 and "startsAt" < $5 and "endsAt" > $4 and id is distinct from $6
+    union all select id from "Booking" where "tenantId" = $1 and not $2::boolean and status = 'BOOKED' and "userId" = $3 and "startsAt" < $5 and "endsAt" > $4 limit 1`, [tenantId, submission.isTest, time.interviewerId, time.startsAt, time.endsAt, now?.id ?? null], tx);
   if (clash) throw taken();
   const id = now?.id ?? randomUUID();
   if (now) {

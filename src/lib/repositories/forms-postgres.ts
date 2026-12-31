@@ -2,6 +2,7 @@ import { createObjectDefinition } from "@/lib/repositories/object-definitions";
 import { redactForLog } from "@/lib/log-redaction";
 import { campaignTags, campaignWords, cleanUtmParams } from "@/lib/form-utm";
 import { loadActiveLeadScoringRules, refreshLeadRuleScore, ruleScoreForLead } from "@/lib/server/lead-rule-score";
+import { startFirstCall, startOf } from "@/lib/server/first-call/start";
 import { normalizeFormRedirectUrl, safeFormRedirectUrl } from "@/lib/forms/redirect-url";
 import { csvQuotedCell } from "@/lib/csv-safe";
 import { visitDevice, visitedFrom, type VisitDevice } from "@/lib/forms/submission-visit";
@@ -1182,6 +1183,7 @@ async function createOpportunityFromFormModule(input: {
   input.unit.afterCommit.push(async () => {
     await runAutomationsForEvent(actor, "OPPORTUNITY_CREATED", "OPPORTUNITY", opportunity.id, opportunityWithOwner).catch(() => undefined);
     await enqueueAppEvent(input.tenantId, "OPPORTUNITY_CREATED", opportunityWithOwner).catch(() => undefined);
+    await startFirstCall(input.tenantId, { start: startOf({ changeSource: input.source }), leadId: input.leadId, opportunityId: opportunity.id });
   });
 
   return { id: opportunity.id as string };

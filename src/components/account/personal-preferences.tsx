@@ -11,6 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ColorThemePicker } from "@/components/settings/color-theme-picker";
 import { ModeToggle } from "@/components/settings/mode-toggle";
+import { DeviceAlerts } from "@/components/alerts/device-alerts";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { Section } from "@/components/common/section";
 import { PageHeader } from "@/components/layout/page-header";
@@ -269,6 +270,7 @@ export function NotificationsPanel() {
                     ))}
                 </div>
             </Section>
+            <DeviceAlerts />
             <p className="text-sm text-muted-foreground">See everything you&apos;ve been sent on the <Link href="/dashboard/notifications" className="text-primary hover:underline">notifications page</Link>.</p>
         </div>
     );

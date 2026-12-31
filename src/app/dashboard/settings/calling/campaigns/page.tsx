@@ -23,6 +23,7 @@ import { StandardDialog } from "@/components/common/standard-dialog";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { useVoiceBotCalling } from "@/components/voice-bots/call-with-voice-bot";
 import { plainStatus } from "@/lib/display/labels";
+import { DIALLER_LABELS, DIALLER_MODES, DIALLER_PAUSE, type DiallerMode, type PhoneSystem } from "@/lib/campaign-dialler";
 
 type CallCampaign = {
     id: string;
@@ -39,6 +40,9 @@ type CallCampaign = {
     // People pull calls in the Call center, or a voice bot dials the members (voice bot plan wave F).
     dialledBy: "PEOPLE" | "BOT";
     voiceBotId: string | null;
+    // How the calls start when people dial: by hand, by themselves after a pause, or the next person opens.
+    dialler: DiallerMode;
+    diallerPause: number;
     memberCounts: Record<string, number>;
     // Only in the answer to a save that changed the audience.
     audienceChange?: { joined: number; left: number };
@@ -59,6 +63,8 @@ function emptyCampaign(): Partial<CallCampaign> {
         retryPolicy: { maxAttempts: 3, retryDelayMinutes: 60 },
         dialledBy: "PEOPLE",
         voiceBotId: null,
+        dialler: "MANUAL",
+        diallerPause: DIALLER_PAUSE.start,
     };
 }
 
@@ -241,8 +247,15 @@ function CampaignDialog({
     const [voiceBotId, setVoiceBotId] = useState(campaign.voiceBotId ?? "");
     const [voiceBots, setVoiceBots] = useState<Option[]>([]);
     const botDialled = dialledBy === "BOT";
+    const [dialler, setDialler] = useState<DiallerMode>(campaign.dialler ?? "MANUAL");
+    const [diallerPause, setDiallerPause] = useState(String(campaign.diallerPause ?? DIALLER_PAUSE.start));
+    const [phone, setPhone] = useState<PhoneSystem | null>(null);
     const dialledLocked = campaign.status === "ACTIVE";
     const hasPeople = totalMembers(campaign.memberCounts ?? {}) > 0;
+
+    useEffect(() => {
+        apiFetch<{ phone: PhoneSystem }>("/call-campaigns/phone-system").then((data) => setPhone(data?.phone ?? null)).catch(() => undefined);
+    }, []);
 
     useEffect(() => {
         if (!voiceBotCalling.canCall) return;
@@ -269,6 +282,12 @@ function CampaignDialog({
             toast.error(audienceType === "LEAD_LIST" ? "Choose a list" : "Choose a saved view");
             return;
         }
+        const pause = diallerPause.trim() === "" ? NaN : Number(diallerPause);
+        const pauseFits = Number.isInteger(pause) && pause >= DIALLER_PAUSE.least && pause <= DIALLER_PAUSE.most;
+        if (!botDialled && dialler === "AUTO" && !pauseFits) {
+            toast.error(`The pause is ${DIALLER_PAUSE.least} to ${DIALLER_PAUSE.most} whole seconds`);
+            return;
+        }
         setSaving(true);
         try {
             const audienceConfig =
@@ -287,6 +306,7 @@ function CampaignDialog({
                 dispositionGroupId: dispositionGroupId || null,
                 assignedTeamId: assignedTeamId || null,
                 retryPolicy: { maxAttempts: Number(maxAttempts) || 3, retryDelayMinutes: Number(retryDelayMinutes) || 60 },
+                ...(botDialled ? {} : { dialler, ...(pauseFits ? { diallerPause: pause } : {}) }),
                 ...(dialledLocked ? {} : { dialledBy, voiceBotId: botDialled ? voiceBotId || null : null }),
             };
             const saved = campaign.id
@@ -421,6 +441,32 @@ function CampaignDialog({
                         If you change the audience, saving updates the people in this campaign. People already called stay, with their result. People not called yet leave if they aren&apos;t in the new audience. New people join.
                         {hasPeople ? " The module can't change, because the campaign already has people in it." : ""}
                     </p>
+                ) : null}
+
+                {!botDialled ? (
+                    <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                            <Label htmlFor="campaign-dialler">How calls start</Label>
+                            <Select value={dialler} onValueChange={(value) => setDialler(value as DiallerMode)}>
+                                <SelectTrigger id="campaign-dialler" aria-describedby="campaign-dialler-help" className="w-full"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                    {DIALLER_MODES.map((mode) => <SelectItem key={mode} value={mode}>{DIALLER_LABELS[mode]}</SelectItem>)}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        {dialler === "AUTO" ? (
+                            <div className="space-y-1.5">
+                                <Label htmlFor="campaign-dialler-pause">Pause between calls (seconds)</Label>
+                                <Input id="campaign-dialler-pause" type="number" min={DIALLER_PAUSE.least} max={DIALLER_PAUSE.most} step={1} className="w-32" value={diallerPause} onChange={(e) => setDiallerPause(e.target.value)} />
+                            </div>
+                        ) : null}
+                        <p id="campaign-dialler-help" className="text-xs text-muted-foreground sm:col-span-2">
+                            {dialler === "MANUAL" ? "Agents ask for each call themselves."
+                                : dialler === "PREVIEW" ? "After Start calling, the next person's details open and the agent presses Call. One person at a time."
+                                    : "After Start calling, the next call starts once the outcome is saved and the pause is over. One person at a time."}
+                            {dialler === "AUTO" && phone && phone !== "DIALS" ? <span className="font-medium text-foreground">{phone === "OFF" ? " The phone system is switched off, so for now the next person's details open instead." : " No phone system here can start calls, so the next person's details open instead."}</span> : null}
+                        </p>
+                    </div>
                 ) : null}
 
                 {!botDialled ? (

@@ -804,6 +804,8 @@ async function main() {
         `insert into "Lead" (id, "tenantId", "objectId", name, phone, "phoneCountryCode", "phoneNational", "ownerId", "updatedAt")
          select gen_random_uuid()::text, $1, $2, 'Volume lead ' || g, '+9162' || lpad(g::text, 8, '0'), '91', '62' || lpad(g::text, 8, '0'), ($3::text[])[1 + g % 60], now() from generate_series(1, $4::int) g`,
         [volumeTenantId, objects[volumeTenantId], agents.map((row) => row.id), VOLUME]);
+      // Counted before rows that point to them: with old figures ("no rows") each of the many new rows may read the whole table, for minutes.
+      await bulk(`analyze "Lead"`);
       await bulk(
         `insert into public."WhatsAppConversation" (id, "tenantId", "numberId", "contactPhone", "leadId")
          select gen_random_uuid()::text, $1, $2, l.phone, l.id from "Lead" l where l."tenantId" = $1`, [volumeTenantId, V1]);

@@ -339,7 +339,7 @@ export async function dismissDedupeMatchForTenant(user: TenantUser, matchId: str
 // for exactly which tables were deliberately left untouched (append-only ledgers, AuditLog,
 // AssignmentLog, AutomationExecution/Queue). CustomFieldValue is handled below, conflict-aware
 // (voice bot plan, custom fields on leads and opportunities, 2026-10-27).
-const REPOINT_TARGETS: Record<EntityType, Array<{ table: string; column: string; entityTypeColumn?: string; entityTypeValue?: string; cast?: string }>> = {
+const REPOINT_TARGETS: Record<EntityType, Array<{ table: string; column: string; entityTypeColumn?: string; entityTypeValue?: string; cast?: string; /** Rows that stay with the record that goes: the kept one has its own. `$1` is the kept record. */ unless?: string }>> = {
   CASE: [
     { table: "CaseComment", column: "caseId" },
     { table: "CaseAssignmentLog", column: "caseId" },
@@ -365,6 +365,12 @@ const REPOINT_TARGETS: Record<EntityType, Array<{ table: string; column: string;
     { table: "PortalAccount", column: "leadId" },
     { table: "PortalSubmission", column: "leadId" },
     { table: "CaptureEvent", column: "leadId" },
+    { table: "Booking", column: "leadId" },
+    { table: "BookingLink", column: "leadId" },
+    // One lead waits for one first call: a second open one stays behind, and the worker ends it.
+    { table: "FirstCall", column: "leadId", unless: `t."endedAt" is null and exists (select 1 from "FirstCall" k where k."tenantId" = t."tenantId" and k."leadId" = $1 and k."endedAt" is null)` },
+    { table: "FirstCallOffer", column: "leadId", unless: `not exists (select 1 from "FirstCall" k where k.id = t."firstCallId" and k."leadId" = $1)` },
+    { table: "AdResult", column: "leadId", unless: `exists (select 1 from "AdResult" k where k."planId" = t."planId" and k."leadId" = $1 and k."resultKey" = t."resultKey")` },
   ],
   OPPORTUNITY: [
     { table: "Activity", column: "opportunityId" },
@@ -377,6 +383,10 @@ const REPOINT_TARGETS: Record<EntityType, Array<{ table: string; column: string;
     { table: "CallDisposition", column: "opportunityId" },
     { table: "PortalSubmission", column: "opportunityId" },
     { table: "CaptureEvent", column: "opportunityId" },
+    { table: "Booking", column: "opportunityId" },
+    { table: "BookingLink", column: "opportunityId" },
+    { table: "FirstCall", column: "opportunityId" },
+    { table: "AdResult", column: "opportunityId" },
   ],
 };
 
@@ -393,8 +403,8 @@ async function repointChildRows(tenantId: string, entityType: EntityType, surviv
       entityFilter = ` and "${target.entityTypeColumn}" = $${params.length}`;
     }
     const rows = await query<{ id: string }>(
-      `update "${target.table}" set "${target.column}" = ${castedSurvivor}
-       where "tenantId" = $3 and "${target.column}" = ${castedLoser}${entityFilter}
+      `update "${target.table}" t set "${target.column}" = ${castedSurvivor}
+       where "tenantId" = $3 and "${target.column}" = ${castedLoser}${entityFilter}${target.unless ? ` and not (${target.unless})` : ""}
        returning id`,
       params,
     );
@@ -529,7 +539,7 @@ const MERGE_NAME_TABLES: Record<string, { table: string; name: string }> = {
 };
 const LINKED_LABELS: Record<string, [one: string, many: string]> = {
   Opportunity: ["opportunity", "opportunities"], Activity: ["activity", "activities"], Task: ["task", "tasks"], FormSubmission: ["form submission", "form submissions"], Note: ["note", "notes"], FileObject: ["file", "files"],
-  EmailLog: ["email", "emails"], TelephonyCallLog: ["call", "calls"], WhatsAppConversation: ["WhatsApp chat", "WhatsApp chats"], PortalSubmission: ["portal submission", "portal submissions"], CaseComment: ["comment", "comments"], CaseAttachment: ["attachment", "attachments"],
+  EmailLog: ["email", "emails"], TelephonyCallLog: ["call", "calls"], WhatsAppConversation: ["WhatsApp chat", "WhatsApp chats"], Booking: ["booking", "bookings"], PortalSubmission: ["portal submission", "portal submissions"], CaseComment: ["comment", "comments"], CaseAttachment: ["attachment", "attachments"],
 };
 
 export type MergeComparison = {

@@ -257,6 +257,14 @@ const operationalEntries = makeRegistry({
     name: "leadSources.sweep", queueClass: "operational", isRecurring: true, repeatMs: 60_000, isTenantScoped: false,
     description: "Lead sources: makes leads of what came in and wasn't done at once, works off the files of agencies, looks for missed Meta leads once an hour, reads what the ads cost, and clears used sign-in links (lib/server/capture/sweep.ts).",
   },
+  "bookings.sweep": {
+    name: "bookings.sweep", queueClass: "operational", isRecurring: true, repeatMs: 60_000, isTenantScoped: false,
+    description: "Booking pages: sends reminders, offers a booked call when its time comes, closes bookings nobody closed after two days, and removes codes and links that ended (lib/server/booking/sweep.ts).",
+  },
+  "adResults.sweep": {
+    name: "adResults.sweep", queueClass: "operational", isRecurring: true, repeatMs: 60_000, isTenantScoped: false,
+    description: "Results of the ads: finds leads that reached a chosen status or stage, tells Meta and Google, tries again what failed and asks Google later what it counted (lib/server/capture/results-send.ts).",
+  },
   "housekeeping.run": {
     name: "housekeeping.run",
     queueClass: "operational",
@@ -264,6 +272,10 @@ const operationalEntries = makeRegistry({
     repeatMs: 6 * 60 * 60 * 1000,
     isTenantScoped: false,
     description: "Removes ended sessions, used reset links, old idempotency keys, old failed-job records, old webhook and app deliveries and month-old voice bot test calls and record history older than 400 days, clears the rows of imports that failed, were rejected or were cancelled 14 days ago, and closes voice bot conversations that were never reported (round-2 plan B14; rules in housekeeping.ts).",
+  },
+  "firstCalls.advance": {
+    name: "firstCalls.advance", queueClass: "realtime", isRecurring: true, repeatMs: 5_000, isTenantScoped: false,
+    description: "Moves first calls on: countdowns that ran out, the next person to ask, tries that are due and leads that waited for working time (docs/crm/FIRST_CONTACT_PLAN.md).",
   },
   "voiceBots.dispatchCalls": {
     name: "voiceBots.dispatchCalls",
