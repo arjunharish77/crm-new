@@ -1,3 +1,4 @@
+import { addSources } from "./demo-sources";
 import { randomUUID } from "crypto";
 import { createCallCampaignForTenant } from "../../src/lib/server/call-campaigns";
 import { createCallScriptForTenant } from "../../src/lib/server/call-scripts";
@@ -37,7 +38,7 @@ export async function addHelpExtras(people: DemoPeople) {
         ["voice bot", () => voiceBot(people)], ["AI apps", () => aiApps(people)], ["reports", () => reports(people)],
         ["work and records", () => workAndRecords(people)], ["points", () => pointsWaiting(people)],
         ["targets", () => addTargets(people)], ["adverts", adverts], ["blocked numbers", blockedNumbers],
-        ["internal tickets", () => addTickets(people)], ["portals", () => addPortals(people)],
+        ["internal tickets", () => addTickets(people)], ["portals", () => addPortals(people)], ["lead sources", () => addSources(people)],
     ];
     for (const [name, run] of steps) {
         try { await run(); } catch (error) { throw new Error(`Extra "${name}" failed: ${error instanceof Error ? error.stack : error}`); }

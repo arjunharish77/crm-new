@@ -60,6 +60,7 @@ const SETUPS: Array<[UseKind, string]> = [
   ["recommendedAction", `select t.name, to_jsonb(t)::text as text from "NextBestActionRule" t where t."tenantId" = $1 and t."deletedAt" is null`],
   ["pointsRule", `select t.name, to_jsonb(t)::text as text from "GamificationRule" t where t."tenantId" = $1 and t."deletedAt" is null`],
   ["voiceBot", `select t.name, concat_ws(' ', t."activityTypeId", t.config) as text from "VoiceBot" t where t."tenantId" = $1 and t."archivedAt" is null`],
+  ["leadSource", `select t.name, t.settings::text as text from "CaptureSource" t where t."tenantId" = $1 and t."archivedAt" is null`],
   ["ticketCategory", `select t.name, (select string_agg(x."targetId", ' ') from "InternalTicketCategoryTarget" x where x."tenantId" = t."tenantId" and x."categoryId" = t.id) as text from "InternalTicketCategory" t where t."tenantId" = $1`],
 ];
 

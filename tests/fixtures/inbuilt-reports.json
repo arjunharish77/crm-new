@@ -10394,5 +10394,252 @@
    "most": 100
   },
   "generatedAt": "2026-12-22T19:36:53.334Z"
+ },
+ "lead_sources": {
+  "reportKey": "lead_sources",
+  "generatedAt": "2026-07-20T06:00:00.000Z",
+  "period": {
+   "basis": "SELECTED_DATES",
+   "from": "2026-07-01",
+   "to": "2026-07-31",
+   "note": null,
+   "ignoredFilters": []
+  },
+  "totals": {
+   "received": 9,
+   "newLeads": 6,
+   "again": 1,
+   "refused": 1,
+   "waiting": 1,
+   "opportunities": 3,
+   "won": 2,
+   "wonValue": 110000,
+   "spend": 3080
+  },
+  "sources": [
+   {
+    "sourceId": "source-1",
+    "source": "MBA on Instagram",
+    "kind": "META",
+    "state": "On",
+    "received": 5,
+    "newLeads": 4,
+    "again": 0,
+    "refused": 0,
+    "waiting": 1,
+    "opportunities": 2,
+    "won": 1,
+    "wonValue": 60000,
+    "spend": 2700
+   },
+   {
+    "sourceId": "source-2",
+    "source": "Demo Agency",
+    "kind": "AGENCY",
+    "state": "On",
+    "received": 4,
+    "newLeads": 2,
+    "again": 1,
+    "refused": 1,
+    "waiting": 0,
+    "opportunities": 2,
+    "won": 2,
+    "wonValue": 110000,
+    "spend": 300
+   },
+   {
+    "sourceId": "source-3",
+    "source": "Quiet form",
+    "kind": "META",
+    "state": "On",
+    "received": 0,
+    "newLeads": 0,
+    "again": 0,
+    "refused": 0,
+    "waiting": 0,
+    "opportunities": 0,
+    "won": 0,
+    "wonValue": null,
+    "spend": null
+   },
+   {
+    "source": "Removed agency",
+    "kind": "AGENCY",
+    "state": "Removed",
+    "received": 0,
+    "newLeads": 0,
+    "again": 0,
+    "refused": 0,
+    "waiting": 0,
+    "opportunities": 0,
+    "won": 0,
+    "wonValue": null,
+    "spend": 80
+   }
+  ],
+  "campaigns": [
+   {
+    "source": "MBA on Instagram",
+    "received": 3,
+    "newLeads": 3,
+    "again": 0,
+    "refused": 0,
+    "waiting": 0,
+    "opportunities": 2,
+    "won": 1,
+    "wonValue": 60000,
+    "spend": 500,
+    "clicks": 40,
+    "campaign": "July intake"
+   },
+   {
+    "source": "MBA on Instagram",
+    "received": 1,
+    "newLeads": 1,
+    "again": 0,
+    "refused": 0,
+    "waiting": 0,
+    "opportunities": 0,
+    "won": 0,
+    "wonValue": null,
+    "spend": 200,
+    "clicks": 5,
+    "campaign": "Late intake"
+   }
+  ],
+  "campaignCount": 2,
+  "ways": [
+   {
+    "way": "META",
+    "received": 5,
+    "newLeads": 4,
+    "again": 0,
+    "refused": 0,
+    "waiting": 1
+   },
+   {
+    "way": "AGENCY",
+    "received": 4,
+    "newLeads": 2,
+    "again": 1,
+    "refused": 1,
+    "waiting": 0
+   },
+   {
+    "way": "FORM",
+    "received": 1,
+    "newLeads": 0,
+    "again": 1,
+    "refused": 0,
+    "waiting": 0
+   }
+  ],
+  "trend": {
+   "grain": "day",
+   "rows": [
+    {
+     "day": "2026-07-01",
+     "received": 2,
+     "newLeads": 2
+    },
+    {
+     "day": "2026-07-02",
+     "received": 0,
+     "newLeads": 0
+    },
+    {
+     "day": "2026-07-03",
+     "received": 2,
+     "newLeads": 2
+    },
+    {
+     "day": "2026-07-04",
+     "received": 1,
+     "newLeads": 0
+    },
+    {
+     "day": "2026-07-05",
+     "received": 1,
+     "newLeads": 0
+    },
+    {
+     "day": "2026-07-06",
+     "received": 0,
+     "newLeads": 0
+    },
+    {
+     "day": "2026-07-07",
+     "received": 0,
+     "newLeads": 0
+    },
+    {
+     "day": "2026-07-08",
+     "received": 0,
+     "newLeads": 0
+    },
+    {
+     "day": "2026-07-09",
+     "received": 0,
+     "newLeads": 0
+    },
+    {
+     "day": "2026-07-10",
+     "received": 2,
+     "newLeads": 2
+    },
+    {
+     "day": "2026-07-11",
+     "received": 0,
+     "newLeads": 0
+    },
+    {
+     "day": "2026-07-12",
+     "received": 1,
+     "newLeads": 0
+    },
+    {
+     "day": "2026-07-13",
+     "received": 0,
+     "newLeads": 0
+    },
+    {
+     "day": "2026-07-14",
+     "received": 1,
+     "newLeads": 0
+    },
+    {
+     "day": "2026-07-15",
+     "received": 0,
+     "newLeads": 0
+    },
+    {
+     "day": "2026-07-16",
+     "received": 0,
+     "newLeads": 0
+    },
+    {
+     "day": "2026-07-17",
+     "received": 0,
+     "newLeads": 0
+    },
+    {
+     "day": "2026-07-18",
+     "received": 0,
+     "newLeads": 0
+    },
+    {
+     "day": "2026-07-19",
+     "received": 0,
+     "newLeads": 0
+    },
+    {
+     "day": "2026-07-20",
+     "received": 0,
+     "newLeads": 0
+    }
+   ]
+  },
+  "opportunities": true,
+  "stagesHidden": false
  }
 }

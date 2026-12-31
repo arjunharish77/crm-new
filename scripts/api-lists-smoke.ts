@@ -5,7 +5,7 @@
  *   - `updatedSince` gives what changed, oldest change first, and refuses what isn't a time;
  *   - a status of the workspace's own is accepted by name, an unknown one refused, for a lead alone and with its opportunity;
  *   - custom fields come back with the names the reference explains;
- *   - the same Idempotency-Key gives the first record back, other data is refused, a duplicate rule refuses with 409;
+ *   - the same Idempotency-Key gives the first record back, other data is refused, somebody who is a lead already is found, with the answer the workspace chose;
  *   - a key without the right is refused, and another workspace's records never appear.
  * Temporary tenants, removed afterwards.
  * Run: tsx scripts/api-lists-smoke.ts
@@ -121,8 +121,11 @@ async function main() {
 
     // A duplicate rule.
     await q('insert into "DuplicateRule" (id,"tenantId",entity,name,fields,action) values ($1,$2,$3,$4,$5,$6)', [randomUUID(), a.tenantId, "Lead", "Same email", ["email"], "BLOCK"]);
+    const twice = await addLead({ name: "Twice", email: "demo.student1@example.com" });
+    same([twice.status, twice.body.id, twice.body.capture.matchedBy], [200, one.body.id, "the duplicate rule \"Same email\""], "somebody who is a lead already isn't made twice, and the answer names the rule");
+    await q('insert into "CaptureSetting" ("tenantId",settings) values ($1,$2)', [a.tenantId, JSON.stringify({ answer: "EXISTS_ERROR" })]);
     const refused = await addLead({ name: "Twice", email: "demo.student1@example.com" });
-    check(refused.status === 409 && /Same email/.test(refused.body.message), "a duplicate rule refuses with its name");
+    check(refused.status === 409 && /already exists/.test(refused.body.message), `with the answer “already exists, as an error” it is a 409: ${JSON.stringify(refused.body)}`);
 
     // What a key may do, and whose records it sees.
     const reader = await a.keyWith({ leads: { read: true } });

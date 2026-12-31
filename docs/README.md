@@ -32,7 +32,7 @@ This folder is the **single source of truth** for the Unnatify CRM, its Communic
 |---|---|
 | [core-records.md](crm/modules/core-records.md) | Leads, opportunities, activities, tasks, lists, views, custom fields, statuses, do-not-contact flags, phone standard |
 | [access-permissions.md](crm/modules/access-permissions.md) | Roles, permission templates, field rules, record scope, ownership, admins, sign-in security |
-| [telephony.md](crm/modules/telephony.md) | Click-to-call, hidden numbers, dispositions, call centre, recordings, custom connector (MCube), Plivo, inbound popup |
+| [telephony.md](crm/modules/telephony.md) | Click-to-call, hidden numbers, dispositions, call centre, recordings, custom connector (MCube), Plivo, inbound popup; [call transcripts and summaries](crm/CALL_TRANSCRIPTION_PLAN.md) (planned, models tested) |
 | [voice-bot.md](crm/modules/voice-bot.md) | Voice bots (live since 28 Oct 2026, off by default; quality test owed) |
 | [whatsapp.md](crm/modules/whatsapp.md) | WhatsApp chat, templates, automation step; [setup guide](crm/WHATSAPP_SETUP.md) |
 | [communications-email.md](crm/modules/communications-email.md) | Communications service, SES, send intent, senders, domains, routing, credits, templates/builder, campaigns, approvals, preferences, Send email |
@@ -44,7 +44,7 @@ This folder is the **single source of truth** for the Unnatify CRM, its Communic
 | [portals.md](crm/modules/portals.md) | Portals: builder, staging and live, own web addresses, sign-in of visitors, forms, files, fees and gateways, SMS providers; [plan and decisions](crm/PORTALS_PLAN.md) |
 | [reports-analytics.md](crm/modules/reports-analytics.md) | Reports, dashboards, schedules, email/campaign analytics |
 | [data-import-export.md](crm/modules/data-import-export.md) | CSV import and wizard, exports, privacy exports |
-| [integrations-api.md](crm/modules/integrations-api.md) | API v1, API keys, SCIM, webhooks, forms, external push, marketplace, website push |
+| [integrations-api.md](crm/modules/integrations-api.md) | API v1, API keys, SCIM, webhooks, forms, external push, marketplace, website push; [lead sources and capture rules](crm/LEAD_SOURCES_PLAN.md) (built locally 31 Dec 2026) |
 | [mcp.md](crm/modules/mcp.md) | MCP server for AI apps (Claude, ChatGPT) and automated agents: version 2 deployed 27 Dec 2026 (`sha-fa03a99`); on for the demo workspace only |
 | [platform-admin.md](crm/modules/platform-admin.md) | Tenants, modules, Super Admin, health, emergency suspension, demo workspace |
 | [security-secrets.md](crm/modules/security-secrets.md) | G5 keyring, DB roles, RLS, audits, scanning, privacy and legal (DPDP) |

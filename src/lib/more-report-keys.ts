@@ -1,6 +1,6 @@
 import type { ReportAudience } from "@/lib/report-access";
 
-// The built-in reports on tasks, forms, applications, partners, campaigns, rewards and payout
+// The built-in reports on tasks, forms, applications, lead sources, partners, campaigns, rewards and payout
 // disputes (docs/crm/modules/reports-analytics.md). Client-safe: the catalog, the access rules, the
 // filter bar, the screens and the server share this list.
 
@@ -18,6 +18,8 @@ export const MORE_REPORTS = {
   admissions_funnel: { audience: "EVERYONE", dates: true, owner: true },
   // Everyone: it covers the opportunities they can open, and leaves out those whose stage is hidden from them.
   close_reasons: { audience: "EVERYONE", dates: true, owner: true },
+  // Costs belong to a source, never to a person, so there is no person filter.
+  lead_sources: { audience: "ALL_RECORDS", dates: true, owner: false },
   partner_performance: { audience: "ALL_RECORDS", dates: true, owner: true },
   campaign_influence: { audience: "MANAGER", dates: true, owner: true },
   gamification_activity: { audience: "MANAGER", dates: true, owner: true },

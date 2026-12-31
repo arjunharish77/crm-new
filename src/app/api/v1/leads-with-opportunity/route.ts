@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
+import { captureAnswer, captureStatus } from "@/lib/server/capture/answer";
 import { buildApiKeyWriteActor, ApiKeyAuthenticationError, runApiKeyRequest, hasApiKeyPermission } from "@/lib/server/api-keys";
 import { combinedCreate, createApiRecords, validIdempotencyKey } from "@/lib/server/create-records";
 import { apiKeyAuthErrorResponse, badRequest, forbidden, serverError } from "@/lib/server/http";
+import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { apiKeyFlagAccess } from "@/lib/contact-flag-intake";
 import { prepareApiFlagIntake } from "@/lib/server/contact-flag-intake";
 export async function POST(request:Request) {
@@ -9,6 +11,7 @@ export async function POST(request:Request) {
   const rawBody=await request.text();
   return await runApiKeyRequest(request,{method:"POST",path:new URL(request.url).pathname,rawBody}, async ({ apiKey, tenantId }) => {
     if(!hasApiKeyPermission(apiKey.permissions,"leads","create") || !hasApiKeyPermission(apiKey.permissions,"opportunities","create"))return forbidden("This API key needs create permission for both Leads and Opportunities");
+    await assertFeatureEnabled(tenantId, "opportunityEnabled");
     const input=combinedCreate.safeParse(JSON.parse(rawBody));
     if(!input.success)return badRequest(input.error.issues[0].message);
     const key=request.headers.get("idempotency-key");
@@ -17,7 +20,10 @@ export async function POST(request:Request) {
     // P3 WP-3M: the lead's do-not-contact flags, scoped by the key (apiKeyFlagAccess).
     const flags=prepareApiFlagIntake(input.data.lead,apiKeyFlagAccess(apiKey.permissions),{source:"USER",actor:{kind:"USER",userId:actor.id},sourceRef:`api-key:${apiKey.id}`});
     if(!flags.ok)return badRequest(flags.message);
-    return NextResponse.json(await createApiRecords(actor,"combined",input.data,key,{leadContactFlags:flags}),{status:201});
+    const mayRead={leads:hasApiKeyPermission(apiKey.permissions,"leads","read"),opportunities:hasApiKeyPermission(apiKey.permissions,"opportunities","read")};
+    const made=await createApiRecords(actor,"combined",input.data,key,{leadContactFlags:flags,mayRead});
+    const status=captureStatus(made.lead,made.opportunity), lead=captureAnswer(made.lead), opportunity=captureAnswer(made.opportunity);
+    return NextResponse.json({...(status===409?{message:"Lead and opportunity already exist"}:{}),...made,lead,opportunity},{status});
   });
  }catch(error){
   if(error instanceof ApiKeyAuthenticationError)return apiKeyAuthErrorResponse(error.reason);

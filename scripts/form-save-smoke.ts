@@ -12,6 +12,7 @@ import { createRequire } from "module";
 import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
+import { runInWorkspace } from "../src/lib/db/tenant-context";
 import { createFormForTenant, getFormForTenant, updateFormForTenant } from "../src/lib/repositories/forms-postgres";
 
 const require = createRequire(import.meta.url);
@@ -26,7 +27,8 @@ async function main() {
 
   const tenantId = randomUUID();
   const user = { id: randomUUID(), tenantId, isPlatformAdmin: true };
-  try {
+  // In the workspace, as a signed-in request or the public form's address opens it.
+  try { await runInWorkspace(tenantId, async () => {
     await q(`insert into "Tenant" (id, name, "updatedAt") values ($1, 'Form save smoke', now())`, [tenantId]);
     const created: any = await createFormForTenant(user as any, { name: "Smoke form" });
     const opened: any = await updateFormForTenant(user as any, created.id, {
@@ -77,7 +79,7 @@ async function main() {
     checks++;
 
     console.log(`form-save-smoke: ${checks} checks passed`);
-  } finally {
+  }); } finally {
     const tables = (await q(`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'tenantId'`)).rows.map((row) => row.table_name as string);
     for (let pass = 0; pass < 4; pass++) for (const table of tables) await q(`delete from "${table.replaceAll('"', '""')}" where "tenantId" = $1`, [tenantId]).catch(() => undefined);
     await q(`delete from "Tenant" where id = $1`, [tenantId]);

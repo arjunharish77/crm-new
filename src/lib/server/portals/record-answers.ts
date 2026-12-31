@@ -2,8 +2,11 @@ import { createHash } from "node:crypto";
 import { execute, queryOne } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
 import { answersByTarget, newAnswers, type RecordAnswers } from "@/lib/portals/record-answers";
-import { customFieldsByRecord, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
-import { writeAuditRow } from "@/lib/server/audit-write";
+import { packOf } from "@/lib/portals/packs";
+import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
+import { backgroundStep } from "@/lib/server/background-step";
+import { recordCapture, saysNothingNew, updateOwnOpportunity, type CaptureOrigin } from "@/lib/server/capture/capture";
+import { loadCaptureSettings } from "@/lib/server/capture/settings";
 import type { StandIn } from "./people";
 import type { SubmissionRow } from "./submission-row";
 
@@ -38,18 +41,15 @@ export async function moveOnce(submission: SubmissionRow, move: () => Promise<bo
   await execute(`update "PortalSubmission" set subject = jsonb_set(subject, '{movedIn}', 'true') where "tenantId" = $1 and id = $2`, [submission.tenantId, submission.id]);
 }
 
-/** Written for the person, so without anybody's field rights; an answer the field can't hold stays with the submission only. */
-export async function answersToOpportunity(actor: StandIn, tenantId: string, opportunityId: string, custom: Record<string, unknown>) {
-  if (!Object.keys(custom).length) return;
+/** Later answers on the opportunity of a request, by the workspace's capture rules; what the person said themselves they may correct. */
+export async function answersToOpportunity(actor: StandIn, submission: Pick<SubmissionRow, "id" | "tenantId" | "number" | "packKey">, opportunityId: string, values: Record<string, unknown>, isStandIn: (title: string) => boolean) {
+  const { tenantId } = submission, afterCommit: CreateUnitOfWork["afterCommit"] = [];
   await withTransaction({ id: actor.id, tenantId }, async (tx) => {
-    const record = await queryOne<{ typeId: string }>(`select "opportunityTypeId" as "typeId" from "Opportunity" where "tenantId" = $1 and id = $2 and "deletedAt" is null for update`, [tenantId, opportunityId], tx);
-    if (!record) return;
-    const read = async () => (await customFieldsByRecord(tenantId, "OPPORTUNITY", [opportunityId], tx)).get(opportunityId)?.customFields ?? {};
-    const was = await read();
-    await saveCustomFieldValues(tenantId, "OPPORTUNITY", opportunityId, record.typeId, custom, tx, { skipInvalid: true, rules: { enforce: false } });
-    const now = await read(), diff = Object.fromEntries([...new Set([...Object.keys(was), ...Object.keys(now)])].filter((key) => JSON.stringify(was[key] ?? null) !== JSON.stringify(now[key] ?? null)).map((key) => [`customFields.${key}`, { before: was[key] ?? null, after: now[key] ?? null }]));
-    if (!Object.keys(diff).length) return;
-    await execute(`update "Opportunity" set "updatedAt" = now() where "tenantId" = $1 and id = $2`, [tenantId, opportunityId], tx);
-    await writeAuditRow({ ...actor } as never, { action: "UPDATE", entityType: "OPPORTUNITY", entityId: opportunityId, before: { customFields: was }, after: { customFields: now }, diff }, tx);
+    const origin: CaptureOrigin = { way: "PORTAL", externalId: `submission:${submission.id}`, lenient: true };
+    const opportunity = await updateOwnOpportunity({ actor, origin, settings: await loadCaptureSettings(tenantId, tx), unit: { tx, afterCommit }, opportunityId, values, isStandIn });
+    if (!opportunity || (await saysNothingNew(tx, tenantId, { opportunityId }, origin.externalId!, opportunity.fields))) return;
+    const lead = await queryOne<{ leadId: string | null }>(`select "leadId" from "Opportunity" where "tenantId" = $1 and id = $2`, [tenantId, opportunityId], tx);
+    await recordCapture(tx, { actor, tenantId, origin, leadId: lead?.leadId ?? null, opportunity, note: `Sent in the ${packOf(submission.packKey).words.one} no. ${submission.number}.` });
   });
+  for (const hook of afterCommit) await backgroundStep("portal_opportunity_after", async () => { await hook(); }).catch(() => undefined);
 }

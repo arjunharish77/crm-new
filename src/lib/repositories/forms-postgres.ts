@@ -30,7 +30,11 @@ import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/en
 import { recordAttributionTouch } from "@/lib/server/marketing-journeys";
 import { leadStatusKey, resolveLeadStatusForWrite } from "@/lib/repositories/lead-statuses-postgres";
 import { duplicateFieldSql, duplicateRuleKey, formLeadIdentity } from "@/lib/lead-identity";
-import { logFormSubmissionOnLead } from "@/lib/repositories/activities-postgres";
+import { newFields } from "@/lib/capture/rules";
+import type { CaptureSettings } from "@/lib/capture/settings";
+import { captureOpportunity, findLead, followUpRepeat, lockPerson, recordCapture, updateKnownLead, type CaptureActor, type CaptureOrigin, type LeadCapture, type OpportunityCapture } from "@/lib/server/capture/capture";
+import { cleanLead } from "@/lib/server/capture/incoming";
+import { loadCaptureSettings } from "@/lib/server/capture/settings";
 import { writeAuditRow } from "@/lib/server/audit-write";
 import type { ChangeSource } from "@/lib/change-source";
 import { isFieldHidden, maskFormAnswers, maskLinkedLead } from "@/lib/server/record-privacy";
@@ -679,7 +683,7 @@ type FormSubmissionWrite = {
   fallbackTaskOwnerId: string | null;
   // Signed-in fills only: whether the user may open a lead found by the answers' email. A lead they
   // can't open counts as no match. Public submissions leave it out (the form's own email match).
-  canOpenLead?: (leadId: string) => Promise<boolean>;
+  canOpenLead?: (leadId: string, client: Queryable) => Promise<boolean>;
   // Public submissions only: the kind of device, the page the person came from, and the campaign tags of the link.
   visit?: { device: VisitDevice | null; from: string | null; tags: Record<string, string> };
 };
@@ -758,7 +762,7 @@ export async function findFormDuplicateLead(
   tenantId: string,
   candidate: Record<string, unknown>,
   client: Queryable,
-  canOpenLead?: (leadId: string) => Promise<boolean>,
+  canOpenLead?: (leadId: string, client: Queryable) => Promise<boolean>,
 ): Promise<FormDuplicate | null> {
   const rules = await query<{ id: string; name: string; fields: string[]; action: string }>(
     `select id, name, fields, action from "DuplicateRule"
@@ -767,7 +771,7 @@ export async function findFormDuplicateLead(
     [tenantId],
     client,
   );
-  const visible = async (id: string | undefined) => !!id && (!canOpenLead || (await canOpenLead(id)));
+  const visible = async (id: string | undefined) => !!id && (!canOpenLead || (await canOpenLead(id, client)));
   const oldestMatch = async (conditions: string[], values: unknown[], extra = "") =>
     queryOne<{ id: string }>(
       `select t.id from "Lead" t /* form-duplicate-match */
@@ -823,23 +827,33 @@ async function writeFormSubmission(input: FormSubmissionWrite) {
   const mayCreateLead = !link.leadId && !link.opportunityId && !link.activityId;
   // When the answers match an existing lead:
   //   CREATE -- a new lead anyway; the submission is marked as a duplicate of the existing one.
-  //   UPDATE -- the existing lead gets this form's safe fields.
+  //   UPDATE -- the existing lead gets this form's answers, by the workspace's capture rules.
   //   SKIP   -- the existing lead is left exactly as it is; the submission and anything else the
   //             form creates (opportunity, activity, task) are attached to it.
-  // UPDATE and SKIP also note the submission on the existing lead's timeline.
+  // Every submission is on the lead's timeline as a "Lead capture".
   // The workspace's duplicate rules decide what "already a lead" means. They see the lead this
   // submission would create: the same values the lead_duplicate_rules trigger checks on insert
   // (source FORM, the first open status).
   const duplicateAction = formDuplicateAction(form.config?.duplicateAction ?? (form as Record<string, unknown>).duplicateAction);
   const newLeadName = text(leadData.name) ?? text(leadData.Name) ?? "Website Lead";
   const newLeadStatus = mayCreateLead ? await resolveLeadStatusForWrite(tenantId, null, null, client) : null;
+  // The answers as they would be stored, and one submission per person at a time.
+  const cleaned = mayCreateLead ? await cleanLead(tenantId, { name: text(leadData.name) ?? text(leadData.Name), email, phone: rawPhone, company: text(leadData.company), customFields: leadData }, { lenient: true }, client) : null;
+  if (cleaned) await lockPerson(client, tenantId, { email, phone: phoneParts.phone });
   const duplicate = mayCreateLead
-    ? await findFormDuplicateLead(tenantId, { name: newLeadName, email, phone: phoneParts.phone, company: text(leadData.company), source: "FORM", status: newLeadStatus }, client, input.canOpenLead)
+    ? await findLead(tenantId, { name: newLeadName, email, phone: phoneParts.phone, company: text(leadData.company), source: "FORM", status: newLeadStatus }, client, input.canOpenLead)
     : null;
   // "Create a new lead" can't create one that a BLOCK rule forbids (the trigger would refuse the
   // insert and lose the enquiry): the existing lead is kept instead, as with Skip.
   const createBlocked = duplicateAction === "CREATE" && duplicate?.blocking === true;
-  if (duplicate && (duplicateAction !== "CREATE" || createBlocked)) leadId = duplicate.id;
+  const known = duplicate && (duplicateAction !== "CREATE" || createBlocked) ? duplicate : null;
+  if (known) leadId = known.id;
+  // The CRM's records name somebody real (a public form's owner, or any active user).
+  const captureActor = input.actorId ? { ...actor, id: input.actorId } : null;
+  // A visitor hasn't proven who they are: whatever the rules say, their phone or email is never put on a lead that is
+  // there. It is on the timeline, for staff to save.
+  const origin: CaptureOrigin = { way: "FORM", ...(input.leadCreatedBy === null ? { unproven: ["phone", "email"] as const } : {}), lenient: true, childAlone: true };
+  const captureRules = cleaned ? await loadCaptureSettings(tenantId, client) : null;
 
   const now = new Date().toISOString();
   if (!leadId && mayCreateLead) {
@@ -877,71 +891,46 @@ async function writeFormSubmission(input: FormSubmissionWrite) {
     const leadWithOwner = { ...createdLead, ownerId };
     await bestEffort(client, "form_lead_webhook", (c) => enqueueWebhookEvent(tenantId, "LEAD_CREATED", leadWithOwner, c));
     afterCommit.push(() => runLeadCreatedAfterCommit(actor, leadWithOwner, { enquiryCall: true }));
-  } else if (duplicate && duplicateAction === "UPDATE") {
-    // The visitor hasn't proven they own this lead. Only this form's answers are written; status
-    // and source never; a phone the lead already has is never replaced (that would redirect the
-    // institution's calls and messages). The email is the match key, so it never changes.
-    const existing = await queryOne<{ name: string | null; email: string | null; phone: string | null; company: string | null }>(
-      'select name, email, phone, company from "Lead" where "tenantId" = $1 and id = $2 for update',
-      [tenantId, leadId],
-      client,
-    );
-    const updatePayload: Record<string, unknown> = { updatedAt: now };
-    const name = text(leadData.name) ?? text(leadData.Name);
-    if (name) updatePayload.name = name;
-    const company = text(leadData.company);
-    if (company) updatePayload.company = company;
-    if (phoneParts.phone && !text(existing?.phone)) {
-      updatePayload.phone = phoneParts.phone;
-      updatePayload.phoneCountryCode = phoneParts.phoneCountryCode;
-      updatePayload.phoneNational = phoneParts.phoneNational;
-      updatePayload.phoneReviewReason = null;
-    }
-    const customBefore = (await loadCustomFieldValues(tenantId, "LEAD", [duplicate.id], client)).get(duplicate.id) ?? {};
-    let updated = existing;
-    if (Object.keys(updatePayload).length > 1) {
-      // A BLOCK duplicate rule can refuse this update (it would make the lead a duplicate of
-      // another one); the lead then stays as it was and the submission is still saved.
-      const updateLeadId = leadId;
-      updated = (await bestEffort(client, "form_duplicate_update", (c) => updateReturning<any>("Lead", updatePayload, 'where "tenantId" = $1 and id = $2', [tenantId, updateLeadId], "name, email, phone, company", c))) ?? existing;
-    }
-    await saveCustomFieldValues(tenantId, "LEAD", duplicate.id, null, moduleData.lead, client, FORM_FIELD_WRITE);
-    // Scores are rules only, so a changed name, company or phone must re-score the lead.
-    await refreshLeadRuleScore(tenantId, duplicate.id, client);
-    const customAfter = (await loadCustomFieldValues(tenantId, "LEAD", [duplicate.id], client)).get(duplicate.id) ?? {};
-    const diff: Record<string, { before: unknown; after: unknown }> = {};
-    for (const key of ["name", "email", "phone", "company"] as const) {
-      if ((existing?.[key] ?? null) !== (updated?.[key] ?? null)) diff[key] = { before: existing?.[key] ?? null, after: updated?.[key] ?? null };
-    }
-    for (const key of new Set([...Object.keys(customBefore), ...Object.keys(customAfter)])) {
-      if (JSON.stringify(customBefore[key] ?? null) !== JSON.stringify(customAfter[key] ?? null)) diff[`customFields.${key}`] = { before: customBefore[key] ?? null, after: customAfter[key] ?? null };
-    }
-    if (Object.keys(diff).length) {
-      await createFormAuditLog(client, {
-        tenantId, actorId: input.actorId, action: "UPDATE", entityType: "LEAD", entityId: duplicate.id,
-        before: { ...existing, customFields: customBefore }, after: { ...updated, customFields: customAfter }, diff, source,
-      });
-    }
   }
-  if (duplicate && (duplicateAction !== "CREATE" || createBlocked)) {
-    // On the existing lead's timeline. Best effort: a failure never loses the submission.
-    const action = createBlocked ? "CREATE_BLOCKED" : (duplicateAction as "UPDATE" | "SKIP");
-    const note = { tenantId, leadId: duplicate.id, actorId: input.actorId, formName: String(form.name ?? "Form"), action, matchedBy: duplicate.matchedBy, source } as const;
-    await bestEffort(client, "form_duplicate_timeline", (c) => logFormSubmissionOnLead(note, c));
+  // A lead this form made or found: one capture, with the answers and what became of each (lib/server/capture). One it
+  // found is told to its owner and, unless the form keeps leads as they are, updated by the workspace's capture rules.
+  let captured: LeadCapture | null = null;
+  if (cleaned && leadId) {
+    if (!known) captured = { result: "CREATED", leadId, fields: newFields(cleaned.incoming), matchedBy: null, ownerId: null, lead: null };
+    else {
+      const updated = duplicateAction === "UPDATE" && captureActor
+        ? await bestEffort(client, "form_duplicate_update", () => updateKnownLead({ actor: captureActor, origin, settings: captureRules!, unit, lead: {}, leadId: known.id, matchedBy: known.matchedBy, cleaned }))
+        : null;
+      captured = updated ?? { result: "UNCHANGED", leadId: known.id, fields: cleaned.incoming.map(({ key, label, value, invalid }) => ({ key, label, value, outcome: invalid ? "INVALID" : "KEPT" })), matchedBy: known.matchedBy, ownerId: null, lead: null };
+    }
   }
 
+  // Only a form that updates leads looks for an opportunity the lead has already: one that keeps leads as they are
+  // leaves those alone too, and adds what was asked for.
   let opportunityId: string | null = link.opportunityId;
+  let formOpportunity: OpportunityCapture | null = null;
   if (!opportunityId) {
     const opportunityResult = input.opportunityModuleEnabled
-      ? await createOpportunityFromFormModule({ tenantId, leadId, actorId: input.actorId, createdBy: input.leadCreatedBy, data: moduleData.opportunity, unit, source })
+      ? await createOpportunityFromFormModule({ tenantId, leadId, actorId: input.actorId, createdBy: input.leadCreatedBy, data: moduleData.opportunity, unit, source,
+          ...(captureActor && captureRules ? { capture: { actor: captureActor, origin, settings: captureRules, alwaysNew: !known || duplicateAction !== "UPDATE" } } : {}) })
       : {
-          id: null as string | null,
+          id: null as string | null, captured: null as OpportunityCapture | null,
           warning: Object.keys(moduleData.opportunity).length
             ? "Opportunities is not enabled for this workspace, so the opportunity details on this form were not saved."
             : undefined,
         };
     opportunityId = opportunityResult.id;
+    formOpportunity = opportunityResult.captured ?? null;
     if (opportunityResult.warning) warnings.push(opportunityResult.warning);
+  }
+
+  if (captured) {
+    const kept = createBlocked ? "No second lead was created, because that duplicate rule blocks duplicates."
+      : known && duplicateAction === "SKIP" ? "This form keeps existing leads as they are."
+        : duplicate && !known ? `Somebody recognised by ${duplicate.matchedBy} is a lead already. This form makes a new one all the same.` : null;
+    const made = captured;
+    await bestEffort(client, "form_capture", () => recordCapture(client, { actor: captureActor, tenantId, origin, source, lead: made, opportunity: formOpportunity, note: kept }));
+    if (known && captureActor) followUpRepeat(unit, { actor: captureActor, origin, settings: captureRules!, leadId: known.id });
   }
 
   if (!link.activityId) {
@@ -1080,7 +1069,7 @@ export async function submitPublicForm(identifier: string, payload: Record<strin
 // A signed-in fill of a form shown on a record (contextual forms panel, POST /api/form-fills).
 // lib/server/form-fills.ts has already checked that the user may use this form there and can open
 // every linked record. The writes are attributed to the user.
-export async function submitContextualForm(user: { id: string; tenantId: string }, formId: string, payload: Record<string, unknown>, link: FormSubmissionLink, canOpenLead: (leadId: string) => Promise<boolean> = async () => false, onRecord?: FormAnswersOnRecord) {
+export async function submitContextualForm(user: { id: string; tenantId: string }, formId: string, payload: Record<string, unknown>, link: FormSubmissionLink, canOpenLead: (leadId: string, client: Queryable) => Promise<boolean> = async () => false, onRecord?: FormAnswersOnRecord) {
   await assertFeatureEnabled(user.tenantId, "formBuilderEnabled");
   const formRow = await queryOne<any>(
     `select ${FORM_COLUMNS}, "tenantId" from "Form" where id = $1 and "tenantId" = $2 and "deletedAt" is null limit 1`,
@@ -1125,7 +1114,9 @@ async function createOpportunityFromFormModule(input: {
   createdBy: string | null;
   data: Record<string, unknown>;
   unit: CreateUnitOfWork;
-}): Promise<{ id: string | null; warning?: string }> {
+  /** With a submission about somebody new or found: the capture rules decide whether the lead has this opportunity already. */
+  capture?: { actor: CaptureActor; origin: CaptureOrigin; settings: CaptureSettings; alwaysNew: boolean };
+}): Promise<{ id: string | null; captured?: OpportunityCapture | null; warning?: string }> {
   const client = input.unit.tx;
   if (!input.leadId || Object.keys(input.data).length === 0) return { id: null };
 
@@ -1149,6 +1140,17 @@ async function createOpportunityFromFormModule(input: {
   const selectedType = input.data.opportunityTypeId ? types.find((type: any) => type.id === input.data.opportunityTypeId) : types[0];
   if (!selectedType?.id) {
     return { id: null, warning: "The Lead was created, but no Opportunity could be added: the selected Opportunity Type is no longer active." };
+  }
+
+  if (input.capture) {
+    const { capture, unit } = input, leadId = input.leadId, { opportunityTypeId: _type, ...answers } = input.data;
+    const hooks = unit.afterCommit.length;
+    const captured = await bestEffort(client, "form_opportunity", () => captureOpportunity({
+      ...capture, unit, leadId, typeId: selectedType.id, standInTitle: "Form Opportunity", opportunity: { ...answers, title: answers.title ?? answers.name, customFields: input.data },
+    }));
+    if (captured) return { id: captured.opportunityId, captured };
+    unit.afterCommit.length = hooks;
+    return { id: null, warning: "The Lead was saved, but its Opportunity couldn't be. A duplicate rule may not allow it." };
   }
 
   const now = new Date().toISOString();

@@ -6,7 +6,7 @@ import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import type { MarketingTouch } from "@/lib/server/marketing-journeys";
 
-const CHANNELS: Record<string, string> = { FORM_SUBMISSION: "Sent a form", WEBSITE_VISIT: "Visited the website", JOURNEY_ENROLLMENT: "Joined a journey", COMMUNICATION_CLICK: "Clicked a link in a message", MANUAL: "Added by hand" };
+const CHANNELS: Record<string, string> = { FORM_SUBMISSION: "Sent a form", WEBSITE_VISIT: "Visited the website", JOURNEY_ENROLLMENT: "Joined a journey", COMMUNICATION_CLICK: "Clicked a link in a message", MANUAL: "Added by hand", LEAD_SOURCE: "Came through a lead source" };
 
 export function touchTitle(touch: Pick<MarketingTouch, "channel" | "touchType">) {
     return touch.touchType === "CONVERSION" ? "Opportunity created" : CHANNELS[touch.channel] ?? "Other";

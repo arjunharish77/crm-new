@@ -59,6 +59,7 @@ import { runHousekeeping } from "@/lib/server/housekeeping";
 import { sweepInternalTickets } from "@/lib/server/internal-tickets/jobs";
 import { sweepPortalPayments } from "@/lib/server/portals/payments";
 import { sweepPortals } from "@/lib/server/portals/watch";
+import { sweepLeadSources } from "@/lib/server/capture/sweep";
 import { runMcpUpkeep } from "@/lib/server/mcp/daily";
 import { refreshDueKnowledge } from "@/lib/server/voice-bot-knowledge";
 import { dispatchVoiceBotCalls } from "@/lib/server/voice-bot-calls";
@@ -186,6 +187,7 @@ const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   "cases.alertStaleUnassigned": () => alertStaleUnassignedCases(24),
   "internalTickets.sweep": () => sweepInternalTickets(),
   "portals.sweep": () => sweepPortals(),
+  "leadSources.sweep": () => sweepLeadSources(),
   "portalPayments.sweep": () => sweepPortalPayments(),
   "metrics.computeGrainSnapshots": () => computeDueMetricGrainSnapshots(200),
   // heavy: each is its own bounded scan across tenants, so the per-tenant fairness wrapper only

@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { MarketplaceAppAuthenticationError, authenticateMarketplaceAppRequest, buildAppScopedActor, hasAppPermission } from "@/lib/server/marketplace-inbound";
-import { createLeadForTenant, listLeadsForTenant } from "@/lib/server/crm";
+import { listLeadsForTenant } from "@/lib/server/crm";
+import { filterVisibleLeadIds, hashIdempotentRequestBody, LEAD_CREATE_IDEMPOTENCY_SOURCE } from "@/lib/repositories/leads-postgres";
+import { captureAnswer, captureStatus, leadBody } from "@/lib/server/capture/answer";
+import { runCapture } from "@/lib/server/capture/capture";
 import { prepareIncomingPayload } from "@/lib/server/marketplace-sync";
 import { badRequest, conflict, forbidden, marketplaceAppAuthErrorResponse, serverError } from "@/lib/server/http";
 
@@ -40,8 +43,16 @@ export async function POST(request: Request) {
     const body = await prepareIncomingPayload(auth.installId, "leads", rawParsed);
     if (!body?.name || typeof body.name !== "string" || !body.name.trim()) return badRequest("name is required");
     const idempotencyKey = request.headers.get("idempotency-key");
-    const lead = await createLeadForTenant(await buildAppScopedActor(auth), body, idempotencyKey);
-    return NextResponse.json(lead, { status: 201 });
+    const actor = await buildAppScopedActor(auth);
+    // Somebody who is a lead already is updated by the workspace's capture rules; a lead outside the app's records is
+    // left alone and its owner told (docs/crm/LEAD_SOURCES_PLAN.md).
+    const { answer } = await runCapture({
+      actor, origin: { way: "APP" }, lead: { values: body },
+      canOpenLead: async (id, tx) => (await filterVisibleLeadIds(actor as never, [id], tx)).has(id),
+      ...(idempotencyKey ? { once: { source: LEAD_CREATE_IDEMPOTENCY_SOURCE, key: idempotencyKey, hash: hashIdempotentRequestBody(body) } } : {}),
+      answer: ({ lead, settings }) => leadBody(lead!, settings, { connection: `APP:${auth.appId}`, mayRead: hasAppPermission(auth.permissions, "leads", "read") }),
+    });
+    return NextResponse.json(captureAnswer(answer), { status: captureStatus(answer) });
   } catch (error) {
     if (error instanceof Error && error.message === "LEAD_STATUS_UNKNOWN") {
       return badRequest("Unknown lead status. Use one of the workspace's lead statuses (key or label).");

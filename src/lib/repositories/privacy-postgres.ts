@@ -1,3 +1,5 @@
+import { personKeys } from "@/lib/server/capture/capture";
+import { eraseCaptures } from "@/lib/server/capture/gone";
 import { randomUUID } from "crypto";
 import { addressSpellings } from "@/lib/lead-identity";
 import { execute, query, queryOne } from "@/lib/db/query";
@@ -257,6 +259,12 @@ async function everythingAbout(tenantId: string, lead: Record<string, any>) {
     ? await query<any>(`select * from "CommunicationSuppression" where "tenantId" = $1 and address = any($2::text[])`, [tenantId, suppressionAddresses])
     : [];
 
+  // What was pushed into the CRM about this person: values and what became of them, and what was refused or waits.
+  const captures = await query<any>(
+    `select id, way, origin, campaign, status, reason, "leadResult", "leadFields", "opportunityResult", "opportunityFields", payload, "createdAt" from "CaptureEvent"
+      where "tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[]) or ("leadId" is null and "personKeys" && $4::text[])) order by "createdAt"`,
+    [tenantId, leadId, opportunityIds, personKeys(lead)]);
+
   const portals = await portalDataAbout(tenantId, leadId);
 
   return {
@@ -273,6 +281,7 @@ async function everythingAbout(tenantId: string, lead: Record<string, any>) {
     attachments: [...fileObjectsLead, ...fileObjectsOpps],
     whatsappChats,
     whatsappMessages,
+    ...(captures.length ? { captures } : {}),
     ...(portals ? { portals } : {}),
     // Deleted, but still kept for a restore, with the tasks and notes that went along.
     ...(deleted.items.length ? { recycleBin: deleted.items } : {}),
@@ -370,6 +379,7 @@ export async function runPrivacyDeleteForLead(user: TenantUser, leadId: string) 
       (await execute(`delete from "Note" where "tenantId" = $1 and "entityType" = 'OPPORTUNITY' and "entityId" = any($2::text[])`, [tenantId, opportunityIds]));
     deletedCounts.opportunityStageHistory = await execute(`delete from "OpportunityStageHistory" where "tenantId" = $1 and "opportunityId" = any($2::text[])`, [tenantId, opportunityIds]);
     deletedCounts.formSubmissions = await execute(`delete from "FormSubmission" where "tenantId" = $1 and ("leadId" = $2 or (id = any($3::text[]) and "leadId" is null))`, [tenantId, leadId, deleted.formSubmissionIds]);
+    deletedCounts.captures = await eraseCaptures(`"tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[]) or ("leadId" is null and "personKeys" && $4::text[]))`, [tenantId, leadId, opportunityIds, personKeys(lead)]);
     deletedCounts.internalTicketAnswers = await execute(clearLeadAnswersSql(`t."leadId" = $2 or t."opportunityId" = any($3::text[])`), [tenantId, leadId, opportunityIds]);
     deletedCounts.leadListMemberships = await execute(`delete from "LeadListMember" where "tenantId" = $1 and "leadId" = $2`, [tenantId, leadId]);
     deletedCounts.recordScores =

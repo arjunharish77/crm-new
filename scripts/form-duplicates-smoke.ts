@@ -12,6 +12,7 @@ import { createRequire } from "module";
 import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
+import { runInWorkspace } from "../src/lib/db/tenant-context";
 import { createFormForTenant, submitPublicForm, updateFormForTenant } from "../src/lib/repositories/forms-postgres";
 
 const require = createRequire(import.meta.url);
@@ -29,7 +30,8 @@ async function main() {
   const adminId = randomUUID();
   const admin = { id: adminId, tenantId, isPlatformAdmin: true };
   const tag = tenantId.slice(0, 6);
-  try {
+  // In the workspace, as a signed-in request or the public form's address opens it.
+  try { await runInWorkspace(tenantId, async () => {
     await q(`insert into "Tenant" (id, name, "updatedAt") values ($1, 'Form duplicates smoke', now())`, [tenantId]);
     await q(`insert into "Role" (id, "tenantId", name, permissions, "updatedAt") values ($1, $2, 'Smoke admin', '{"recordAccess":"ALL"}', now())`, [roleId, tenantId]);
     await q(`insert into "User" (id, "tenantId", email, name, password, "roleId", "updatedAt") values ($1, $2, $3, 'Smoke admin', 'x', $4, now())`, [adminId, tenantId, `dup.admin.${tag}@smoke.invalid`, roleId]);
@@ -62,8 +64,8 @@ async function main() {
     check(Number((await q(`select count(*) from "Task" where "tenantId" = $1 and "leadId" = $2`, [tenantId, first.leadId])).rows[0].count) === 1, "Skip: the form's task is still created on the lead");
     const sub = await submissionOf(first.leadId);
     check(sub.isDuplicate === true && sub.duplicateLeadId === first.leadId, "Skip: the submission is a duplicate of that lead");
-    const note = (await q(`select a.notes from "Activity" a join "ActivityType" t on t.id = a."typeId" where a."tenantId" = $1 and a."leadId" = $2 and t."systemKey" = 'FORM_SUBMISSION'`, [tenantId, first.leadId])).rows;
-    check(note.length === 1 && /wasn't changed/.test(note[0].notes), "Skip: the lead's timeline has a Form submission note");
+    const note = (await q(`select a.notes from "Activity" a join "ActivityType" t on t.id = a."typeId" where a."tenantId" = $1 and a."leadId" = $2 and t."systemKey" = 'LEAD_CAPTURE' order by a."createdAt"`, [tenantId, first.leadId])).rows;
+    check(note.length === 2 && /This lead was created/.test(note[0].notes) && /recognised by email/.test(note[1].notes) && /keeps existing leads as they are/.test(note[1].notes), "Skip: both submissions are on the lead's timeline, and what became of the second");
 
     await setAction("CREATE");
     const created = await submit({ "lead.name": "Asha again", "lead.email": email, "task.title": "Third" });
@@ -73,9 +75,12 @@ async function main() {
 
     await setAction("UPDATE");
     await q(`insert into "LeadScoringRule" (id, "tenantId", name, "fieldKey", operator, value, "scoreChange", "updatedAt") values ($1, $2, 'Named', 'name', 'EQUALS', 'Asha Rao', 40, now())`, [randomUUID(), tenantId]);
+    const keptName = await submit({ "lead.name": "Asha Rao", "lead.email": email, "task.title": "Fourth" });
+    check(keptName.leadId === first.leadId && (await q(`select name from "Lead" where id = $1`, [first.leadId])).rows[0].name === "Asha", "Update: a field that is filled in stays, as the capture rules say at first");
+    await q(`insert into "CaptureSetting" ("tenantId", settings) values ($1, $2)`, [tenantId, JSON.stringify({ lead: { rules: { name: "OVERWRITE", email: "OVERWRITE", phone: "OVERWRITE" } } })]);
     const updated = await submit({ "lead.name": "Asha Rao", "lead.email": email, "task.title": "Fourth" });
     check(updated.leadId === first.leadId, "Update: the oldest matching lead is used");
-    check((await q(`select name from "Lead" where id = $1`, [first.leadId])).rows[0].name === "Asha Rao", "Update: the lead's name is filled from the form");
+    check((await q(`select name from "Lead" where id = $1`, [first.leadId])).rows[0].name === "Asha Rao", "Update: with the rule Overwrite the lead's name comes from the form");
     check(Number((await q(`select score from "Lead" where id = $1`, [first.leadId])).rows[0].score) === 40, "Update: the lead's rule score is recomputed");
 
     // Phone-only submissions, no rules.
@@ -84,7 +89,7 @@ async function main() {
     const phoneAgain = await submit({ "lead.name": "Sibling", "lead.phone": "98765 43210", "task.title": "P2" });
     check(phoneAgain.leadId === phoneLead.leadId, "No rules, no email: the same phone is the same person");
     const withEmail = await submit({ "lead.name": "Sibling", "lead.email": `sibling.${tag}@smoke.invalid`, "lead.phone": "98765 43210", "task.title": "P3" });
-    check(withEmail.leadId !== phoneLead.leadId, "No rules, with an email: a shared phone alone doesn't merge people");
+    check(withEmail.leadId === phoneLead.leadId && (await q(`select email from "Lead" where id = $1`, [phoneLead.leadId])).rows[0].email === null, "No rules, with a new email: the phone recognises the person, and a form that keeps leads adds nothing");
 
     // A workspace rule takes over: same phone (BLOCK). The email is no longer a fallback.
     await q(`insert into "DuplicateRule" (id, "tenantId", entity, name, fields, action, enabled) values ($1, $2, 'Lead', 'Same phone', array['phone'], 'BLOCK', true)`, [randomUUID(), tenantId]);
@@ -96,11 +101,11 @@ async function main() {
     const blocked = await submit({ "lead.name": "Blocked", "lead.email": `blocked.${tag}@smoke.invalid`, "lead.phone": "98765 43210", "task.title": "R3" });
     check(blocked.leadId === phoneLead.leadId, "Create under a BLOCK rule keeps the existing lead instead of failing");
     check(Number((await q(`select count(*) from "Lead" where "tenantId" = $1 and email = $2`, [tenantId, `blocked.${tag}@smoke.invalid`])).rows[0].count) === 0, "Create under a BLOCK rule: no second lead");
-    const blockedNote = (await q(`select a.notes from "Activity" a join "ActivityType" t on t.id = a."typeId" where a."tenantId" = $1 and a."leadId" = $2 and t."systemKey" = 'FORM_SUBMISSION' and a.notes like '%No second lead%'`, [tenantId, phoneLead.leadId])).rows;
+    const blockedNote = (await q(`select a.notes from "Activity" a join "ActivityType" t on t.id = a."typeId" where a."tenantId" = $1 and a."leadId" = $2 and t."systemKey" = 'LEAD_CAPTURE' and a.notes like '%No second lead%'`, [tenantId, phoneLead.leadId])).rows;
     check(blockedNote.length === 1, "Create under a BLOCK rule: the timeline says why");
 
     console.log(`form-duplicates-smoke: ${checks} checks passed`);
-  } finally {
+  }); } finally {
     const tables = (await q(`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'tenantId'`)).rows.map((row) => row.table_name as string);
     for (let pass = 0; pass < 4; pass++) for (const table of tables) await q(`delete from "${table.replaceAll('"', '""')}" where "tenantId" = $1`, [tenantId]).catch(() => undefined);
     await q(`delete from "Tenant" where id = $1`, [tenantId]);

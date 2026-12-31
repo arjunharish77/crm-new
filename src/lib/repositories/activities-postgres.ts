@@ -116,6 +116,9 @@ export const SYSTEM_ACTIVITY_TYPES = {
   FORM_SUBMISSION: { name: "Form submission", icon: "FileCheck", color: "#22c55e" },
   // Every call outcome logged with the Disposition button (16 Dec 2026, migration 0206).
   CALL_DISPOSITION: { name: "Call Disposition", icon: "ClipboardCheck", color: "#0ea5e9" },
+  // A lead or opportunity pushed into the CRM (31 Dec 2026, migration 0230); the values are in "CaptureEvent".
+  LEAD_CAPTURE: { name: "Lead capture", icon: "UserPlus", color: "#14b8a6" },
+  OPPORTUNITY_CAPTURE: { name: "Opportunity capture", icon: "Briefcase", color: "#14b8a6" },
 } as const;
 export type SystemActivityKey = keyof typeof SYSTEM_ACTIVITY_TYPES;
 
@@ -866,34 +869,6 @@ export async function createMessageActivity(
   if (!activity) return null;
   await execute(`update "CommunicationOutbox" set "activityId" = $1 where id = $2 and "tenantId" = $3`, [activity.id, input.outboxId, input.tenantId], client);
   return activity.id;
-}
-
-// A form submitted again by someone who is already a lead, when the form updates or keeps that
-// lead (duplicate handling Update or Skip), is noted on the lead's timeline. It is "by" the form's
-// actor (its default owner or an active user); with nobody to attribute it to, nothing is logged.
-// No automations run for it: it is a note, like a page visit.
-export async function logFormSubmissionOnLead(
-  // matchedBy: "email", "phone" or `the duplicate rule "<name>"`.
-  input: { tenantId: string; leadId: string; actorId: string | null; formName: string; action: "UPDATE" | "SKIP" | "CREATE_BLOCKED"; matchedBy: string; source?: ChangeSource | null },
-  client?: Queryable,
-) {
-  if (!input.actorId) return null;
-  const actor = { id: input.actorId, tenantId: input.tenantId };
-  const typeId = await ensureSystemActivityType(actor, "FORM_SUBMISSION", client);
-  const outcome = input.action === "SKIP"
-    ? "The lead wasn't changed: this form keeps existing leads as they are."
-    : input.action === "CREATE_BLOCKED"
-      ? "No second lead was created, because that duplicate rule blocks duplicates; the submission was linked to this lead."
-      : "This form updates existing leads: its answers were saved to this lead (status, source and an existing phone never change).";
-  const notes = `Submitted the form "${input.formName}" again (matched by ${input.matchedBy}). ${outcome}`;
-  const activity = await queryOne<{ id: string }>(
-    `insert into "Activity" (id, "tenantId", "objectId", "typeId", "leadId", "opportunityId", outcome, notes, "dueAt", "completedAt", "slaStatus", "slaTarget", "isRecurring", "recurrenceRule", "seriesId", "createdBy", "createdAt", "updatedAt", "createdSource")
-     values ($1, $2, $3, $4, $5, null, 'SUCCESS', $6, null, now(), 'PENDING', null, false, null, null, $7, now(), now(), $8)
-     returning id`,
-    [randomUUID(), input.tenantId, await getObjectId(actor, client), typeId, input.leadId, notes, input.actorId, cleanSource(input.source ?? { kind: "WEB_FORM", label: input.formName })],
-    client,
-  );
-  return activity?.id ?? null;
 }
 
 // Moves a sent message's activity on with a delivery event. Provider webhooks don't know the

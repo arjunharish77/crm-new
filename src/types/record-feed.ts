@@ -44,6 +44,9 @@ export type FeedMessage = {
 // Absent for someone who may not read chats.
 export type FeedWhatsApp = { chatId: string; message: ChatMessage };
 
+// A lead or opportunity that was pushed into the CRM: each value that came along and what became of it.
+export type FeedCaptureField = { label: string; type: ChangeValueType; value: unknown; outcome: string };
+
 export type FeedItem = {
   id: string;
   kind: "activity" | "note" | "deleted" | "ticket";
@@ -56,6 +59,7 @@ export type FeedItem = {
   whatsapp?: FeedWhatsApp;
   // An answered call whose recording can be played: the speaker button on its card.
   recording?: { callId: string; incoming: boolean };
+  capture?: FeedCaptureField[];
   icon: string | null;
   color: string | null;
   title: string;

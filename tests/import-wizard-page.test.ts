@@ -14,6 +14,8 @@ vi.mock("@/components/imports/import-wizard", () => ({
     ImportWizard: ({ module }: { module: string }) => createElement("div", { "data-wizard": module }),
 }));
 
+vi.mock("@/components/capture/from-an-agency", () => ({ FromAnAgency: () => createElement("div", { "data-agency": true }) }));
+
 import NewImportPage from "@/app/dashboard/imports/new/page";
 
 const read = (path: string) => readFileSync(join(process.cwd(), path), "utf8");
@@ -35,6 +37,7 @@ describe("import wizard page", () => {
             const html = await renderPage(params);
             expect(html).toContain('data-wizard="LEAD"');
             expect(html).toContain("Import leads");
+            expect(html).toContain("data-agency");
         }
     });
 });

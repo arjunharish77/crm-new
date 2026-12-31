@@ -1,8 +1,10 @@
 import { z } from "zod";
 import {
-  assertRecordVisibleForUser, createActivityForTenant, createLeadForTenant, createNoteForTenant, createOpportunityForTenant,
+  assertRecordVisibleForUser, createActivityForTenant, createNoteForTenant,
   getLeadForTenant, getOpportunityForTenant, listOpportunityTypesForTenant, updateLeadForTenant, updateOpportunityForTenant,
 } from "@/lib/server/crm";
+import { runCapture } from "@/lib/server/capture/capture";
+import { canSeeLead, canSeeOpportunity } from "@/lib/server/capture/view";
 import { logCallDispositionForTenant } from "@/lib/server/dispositions";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import type { McpCaller } from "@/lib/server/mcp/access";
@@ -97,6 +99,10 @@ async function ownTask(user: User, id: string) {
 // or team's records, or it couldn't open what it made. Any other agent's go through the assignment rules.
 const creatorOwns = (caller: McpCaller) => caller.kind === "PERSON" || recordAccessLevel(caller.user as never) !== "ALL";
 
+async function mayDo(check: () => unknown) {
+  try { await check(); return true; } catch { return false; }
+}
+
 export const changesModule: McpModule = {
   key: "changes",
   label: "Create and change records",
@@ -104,7 +110,7 @@ export const changesModule: McpModule = {
     defineTool({
       name: "create_lead",
       title: "Create a lead",
-      description: "Creates one lead, owned by the signed-in person (for an agent, by the person whose records it works with, or as the workspace assigns new leads). Search first, so that nobody is entered twice.",
+      description: "Creates one lead, owned by the signed-in person (for an agent, by the person whose records it works with, or as the workspace assigns new leads). Somebody who is a lead already isn't entered twice: that lead is updated by the workspace's capture rules, and the answer says so.",
       version: 1, level: "everyday", callers: EVERYONE, permission: { module: "leads", need: "write" }, choices: ["status", "source"],
       input: z.strictObject({
         name: text(200), phone: text(40, "With the country code, e.g. +91…").optional(), email: z.email().max(254).optional(), company: text(200).optional(),
@@ -114,8 +120,15 @@ export const changesModule: McpModule = {
         const user = context.writer as User;
         assertLeadAction(user, "create");
         await assertCustomFields(user, "LEAD", input.customFields);
-        const lead = await createLeadForTenant(user, given(input, []), null, { creatorOwns: creatorOwns(context.caller) });
-        return leadAnswer(context, lead.id, "The lead was created.");
+        const { answer } = await runCapture({
+          actor: user, origin: { way: "AI_APP" }, lead: { values: given(input, []) }, creatorOwns: creatorOwns(context.caller),
+          canOpenLead: async (id, tx) => (await canSeeLead(user, id, tx)) && mayDo(() => assertLeadAction(user, "edit")),
+          answer: ({ lead }) => ({ id: lead!.leadId, result: lead!.result }),
+        });
+        if (answer.result !== "CREATED" && !(await canSeeLead(user, answer.id))) {
+          return { data: { done: "Nothing was created: this person is a lead already, one that isn't open to this account. Somebody else works on it." }, recordType: "LEAD", recordIds: [] };
+        }
+        return leadAnswer(context, answer.id, answer.result === "CREATED" ? "The lead was created." : `Nobody was entered twice: this person was a lead already. ${answer.result === "UPDATED" ? "That lead was updated by the workspace's capture rules." : "Nothing on that lead was changed."}`);
       },
     }),
     defineTool({
@@ -142,7 +155,7 @@ export const changesModule: McpModule = {
     defineTool({
       name: "create_opportunity",
       title: "Create an opportunity",
-      description: "Creates one opportunity on a lead, owned by the signed-in person.",
+      description: "Creates one opportunity on a lead, owned by the signed-in person. Where the workspace's capture rules say that the lead has this opportunity already, that one is updated instead, and the answer says so.",
       version: 1, level: "everyday", callers: EVERYONE, permission: { module: "opportunities", need: "write" }, choices: ["priority"],
       input: z.strictObject({
         leadId: recordId("lead"), typeId: plainId("From list_opportunity_types"), title: text(200), stageId: plainId("A stage of that type; left out, its first one").optional(),
@@ -157,8 +170,14 @@ export const changesModule: McpModule = {
         if (input.stageId && !type.stages.some((stage: any) => stage.id === input.stageId)) throw new ToolError("Nothing was changed: that stage doesn't belong to this opportunity type.");
         await assertCustomFields(user, "OPPORTUNITY", input.customFields, input.typeId);
         const { typeId, ...rest } = given(input, []) as any;
-        const row = await createOpportunityForTenant(user, { ...rest, opportunityTypeId: typeId }, { creatorOwns: creatorOwns(context.caller) });
-        return opportunityAnswer(context, row.id, "The opportunity was created.");
+        const { answer } = await runCapture({
+          actor: user, origin: { way: "AI_APP" }, opportunity: { leadId: input.leadId, typeId, values: rest }, creatorOwns: creatorOwns(context.caller),
+          canOpenOpportunity: async (id, tx) => (await canSeeOpportunity(user, id, tx)) && mayDo(() => assertOpportunityRecordsAction(user, "edit", [id], tx)),
+          answer: ({ opportunity }) => ({ id: opportunity!.opportunityId, result: opportunity!.result }),
+        });
+        const done = { CREATED: "The opportunity was created.", UPDATED: "The lead had this opportunity already. It was updated by the workspace's capture rules.", REOPENED: "The lead had this opportunity already. It was opened again.", UNCHANGED: "The lead had this opportunity already. Nothing on it was changed." }[answer.result];
+        if (answer.result !== "CREATED" && !(await getOpportunityForTenant(user, answer.id))) return { data: { done: "Nothing was created: the lead has this opportunity already, one that isn't open to this account." }, recordType: "OPPORTUNITY", recordIds: [] };
+        return opportunityAnswer(context, answer.id, done);
       },
     }),
     defineTool({

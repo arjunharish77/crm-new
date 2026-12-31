@@ -1,3 +1,4 @@
+import { notFirstCaptureSql } from "@/lib/capture/rules";
 import { createObjectDefinition } from "@/lib/repositories/object-definitions";
 import type { CreateUnitOfWork } from "./create-unit-of-work";
 import type { TransactionClient } from "@/lib/db/transaction";
@@ -104,7 +105,7 @@ const OPPORTUNITY_FILTER_COLUMNS = new Map<string, FilterColumnEntry>([
   ["stageSince", { column: "stageSince", kind: "date", expression: STAGE_SINCE_SQL }],
   ["stageOverdue", { column: "stageOverdue", kind: "select", expression: STAGE_OVERDUE_SQL }],
   ["nextTaskState", { column: "nextTaskState", kind: "select", expression: NEXT_TASK_STATE_SQL }],
-  ["lastActivityAt", { column: "lastActivityAt", kind: "date", expression: '(select max(a."createdAt") from "Activity" a where a."tenantId" = "Opportunity"."tenantId" and a."opportunityId" = "Opportunity".id)' }],
+  ["lastActivityAt", { column: "lastActivityAt", kind: "date", expression: `(select max(a."createdAt") from "Activity" a where a."tenantId" = "Opportunity"."tenantId" and a."opportunityId" = "Opportunity".id and ${notFirstCaptureSql("a.outcome")})` }],
   ["tags", { column: "tags", kind: "tags" }],
   ["predictiveScoreBand", { column: "scoreBand", kind: "select", subquery: OPPORTUNITY_RECORD_SCORE_SUBQUERY }],
   ["predictiveConfidence", { column: "confidence", kind: "number", subquery: OPPORTUNITY_RECORD_SCORE_SUBQUERY }],
@@ -203,22 +204,24 @@ async function getPendingNbaCountMap(tenantId: string | null, recordIds: string[
   return new Map(rows.map((row) => [row.recordId, row.count]));
 }
 
-async function getObjectId(user: TenantUser) {
+async function getObjectId(user: TenantUser, client?: Queryable) {
   const existing = await queryOne<{ id: string }>(
     `select id from "ObjectDefinition" where name = 'opportunity' and ${user.tenantId ? '"tenantId" = $1' : '"tenantId" is null'} limit 1`,
     user.tenantId ? [user.tenantId] : [],
+    client,
   );
   if (existing?.id) return existing.id;
-  return createObjectDefinition(user.tenantId, "opportunity", "Opportunity");
+  return createObjectDefinition(user.tenantId, "opportunity", "Opportunity", client);
 }
 
-export async function listOpportunityTypesForTenant(user: TenantUser) {
+export async function listOpportunityTypesForTenant(user: TenantUser, client?: Queryable) {
   const types = await query<any>(
     `select id, "tenantId", name, description, icon, color, "order", "isActive", "programId"
      from "OpportunityType"
      where ${user.tenantId ? '"tenantId" = $1' : '"tenantId" is null'}
      order by "order" asc`,
     user.tenantId ? [user.tenantId] : [],
+    client,
   );
   const stages = await query<any>(
     `select id, "tenantId", "opportunityTypeId", name, "order", probability, color, "isClosed", "isWon", "archivedAt", rules
@@ -226,6 +229,7 @@ export async function listOpportunityTypesForTenant(user: TenantUser) {
      where ${user.tenantId ? '"tenantId" = $1' : '"tenantId" is null'}
      order by "order" asc`,
     user.tenantId ? [user.tenantId] : [],
+    client,
   );
   // A stage's rules, less the names of fields hidden from this person.
   const rulesOf = (stage: any): StageRules => {
@@ -516,11 +520,17 @@ export async function getFunnelByStageAggregateForTenant(user: TenantUser, extra
 // the caller) and updateOpportunityForTenant (needs the TRUE current values as its merge/diff
 // baseline -- see leads-postgres.ts's fetchRawLead for why using an already-masked read there
 // would silently overwrite a hidden field's real value with null on every unrelated update).
-async function fetchRawOpportunity(user: TenantUser, id: string) {
+async function fetchRawOpportunity(user: TenantUser, id: string, client?: Queryable) {
   const where = buildWhere(user, null);
   const values = where.values.concat([id]);
-  const opportunity = await queryOne<any>(`select ${OPPORTUNITY_COLUMNS} from "Opportunity" ${where.sql} and id = $${values.length} limit 1`, values);
-  return opportunity ? withOpportunityCustomFields(user.tenantId, opportunity) : null;
+  const opportunity = await queryOne<any>(`select ${OPPORTUNITY_COLUMNS} from "Opportunity" ${where.sql} and id = $${values.length} limit 1`, values, client);
+  return opportunity ? withOpportunityCustomFields(user.tenantId, opportunity, client) : null;
+}
+
+/** The opportunity as this caller may see it, inside a transaction that may have just changed it (lib/server/capture). */
+export async function getOpportunityForCapture(user: TenantUser, id: string, client: Queryable) {
+  const opportunity = await fetchRawOpportunity(user, id, client);
+  return opportunity ? maskOpportunity(user, opportunity) : null;
 }
 
 export async function getOpportunityForTenant(user: TenantUser, id: string) {
@@ -575,10 +585,13 @@ function fieldDiff(before: Record<string, any>, after: Record<string, any>) {
 
 // `options.creatorOwns` (owner decision, 16 Dec 2026): created by a signed-in user in the CRM, so that
 // user owns it and assignment rules don't run. Without it (API keys) the rules assign as before.
-export async function createOpportunityForTenant(user: TenantUser, payload: Record<string, unknown>, unit?: CreateUnitOfWork, options: { creatorOwns?: boolean } = {}) {
-  await assertFeatureEnabled(user.tenantId, "opportunityEnabled", { isPlatformAdmin: user.isPlatformAdmin });
-  const objectId = await getObjectId(user);
-  const types = await listOpportunityTypesForTenant(user);
+// `options.ownerId`: the owner the caller decided on, as for a lead (LeadWriteOptions).
+// `options.childAlone`: a dependent dropdown without the one it depends on is saved (forms and portals).
+export async function createOpportunityForTenant(user: TenantUser, payload: Record<string, unknown>, unit?: CreateUnitOfWork, options: { creatorOwns?: boolean; ownerId?: string | null; childAlone?: boolean } = {}) {
+  await assertFeatureEnabled(user.tenantId, "opportunityEnabled", { isPlatformAdmin: user.isPlatformAdmin }, ...(unit ? [unit.tx] as const : []));
+  const givenOwner = options.creatorOwns ? user.id : options.ownerId ?? null;
+  const objectId = await getObjectId(user, unit?.tx);
+  const types = await listOpportunityTypesForTenant(user, unit?.tx);
   const selectedType = types.find((type) => type.id === payload.opportunityTypeId);
   const stageId = (payload.stageId as string | undefined) ?? selectedType?.stages?.[0]?.id;
   if (!selectedType || selectedType.isActive === false || !stageId || !selectedType.stages?.some((stage: {id:string}) => stage.id === stageId)) throw new Error("INVALID_OPPORTUNITY_REFERENCE");
@@ -608,12 +621,12 @@ export async function createOpportunityForTenant(user: TenantUser, payload: Reco
         [],
         user.id,
         now,
-        options.creatorOwns ? user.id : null,
+        givenOwner,
       ],
     );
     created = result.rows[0];
     if (user.tenantId) {
-      await saveCustomFieldValues(user.tenantId, "OPPORTUNITY", id, String(payload.opportunityTypeId), opportunityCustomFieldInput(user, payload, String(payload.opportunityTypeId)), tx, { rules: fieldRuleModeFor(user, "opportunities", String(payload.opportunityTypeId)) });
+      await saveCustomFieldValues(user.tenantId, "OPPORTUNITY", id, String(payload.opportunityTypeId), opportunityCustomFieldInput(user, payload, String(payload.opportunityTypeId)), tx, { rules: { ...fieldRuleModeFor(user, "opportunities", String(payload.opportunityTypeId)), ...(options.childAlone ? { parentsFromWriteOnly: true } : {}) } });
       created = await withOpportunityCustomFields(user.tenantId, created, tx);
     }
     await tx.query(
@@ -626,7 +639,7 @@ export async function createOpportunityForTenant(user: TenantUser, payload: Reco
   if (unit) await write(unit.tx); else await withTransaction(transactionContext(user), write);
 
   const complete = async () => {
-  const distribution = options.creatorOwns ? null : await distributeRecord(user, "OPPORTUNITY", created.id, created).catch(() => null);
+  const distribution = givenOwner ? null : await distributeRecord(user, "OPPORTUNITY", created.id, created).catch(() => null);
   const createdWithOwner = distribution?.assignedUserId ? { ...created, ownerId: distribution.assignedUserId } : created;
   await runAutomationsForEvent(user, "OPPORTUNITY_CREATED", "OPPORTUNITY", createdWithOwner.id, createdWithOwner).catch(() => undefined);
   await enqueueAppEvent(user.tenantId, "OPPORTUNITY_CREATED", createdWithOwner).catch(() => undefined);
@@ -675,9 +688,11 @@ async function takesBackOwnMove(user: TenantUser, id: string, fromStageId: strin
 // stage doesn't hold it. Every other move is held (lib/server/portals/payments/stage-move.ts).
 export type OpportunityWriteOptions = { holdPairs?: boolean; quiet?: boolean; stageRules?: boolean; feeHold?: boolean };
 
-export async function updateOpportunityForTenant(user: TenantUser, id: string, payload: Record<string, unknown>, options: OpportunityWriteOptions = {}) {
-  await assertFeatureEnabled(user.tenantId, "opportunityEnabled", { isPlatformAdmin: user.isPlatformAdmin });
-  const existing = await fetchRawOpportunity(user, id);
+// `unit`: inside the caller's transaction, with the audit entry and the webhooks in it; the rest runs from
+// `unit.afterCommit`.
+export async function updateOpportunityForTenant(user: TenantUser, id: string, payload: Record<string, unknown>, options: OpportunityWriteOptions = {}, unit?: CreateUnitOfWork) {
+  await assertFeatureEnabled(user.tenantId, "opportunityEnabled", { isPlatformAdmin: user.isPlatformAdmin }, ...(unit ? [unit.tx] as const : []));
+  const existing = await fetchRawOpportunity(user, id, unit?.tx);
   if (!existing) return null;
   // F03 fix: drop any field this user's permission template marks "readonly"/"hidden" for this
   // opportunity's type before it can influence the update (see field-permissions.ts).
@@ -695,7 +710,7 @@ export async function updateOpportunityForTenant(user: TenantUser, id: string, p
   const where = buildWhere(user, null);
   let before: any = null;
   let updated: any = null;
-  await withTransaction(transactionContext(user), async (tx) => {
+  const write = async (tx: TransactionClient) => {
     // The row as it is now, locked until commit: the stage history and the audit diff compare
     // against this, not against the read above.
     const lockValues = [...where.values, id];
@@ -738,34 +753,54 @@ export async function updateOpportunityForTenant(user: TenantUser, id: string, p
         [randomUUID(), user.tenantId, updated.id, before.stageId, updated.stageId, user.id, reason && note?.toLowerCase() === reason.toLowerCase() ? null : note, reason],
       );
     }
-  });
+  };
+  if (unit) await write(unit.tx); else await withTransaction(transactionContext(user), write);
   if (!updated) return null;
   const diff = fieldDiff(before, updated);
-  await createAuditLog(user, "UPDATE", updated.id, before, updated, Object.keys(diff).length ? diff : null);
-  if (!options.quiet) {
-    await runAutomationsForEvent(user, "OPPORTUNITY_UPDATED", "OPPORTUNITY", updated.id, updated).catch(() => undefined);
-    await enqueueWebhookEvent(user.tenantId, "OPPORTUNITY_UPDATED", updated).catch(() => undefined);
-    await enqueueAppEvent(user.tenantId, "OPPORTUNITY_UPDATED", updated).catch(() => undefined);
-  }
-  if (!options.quiet && updated.stageId && before.stageId !== updated.stageId) {
+  await createAuditLog(user, "UPDATE", updated.id, before, updated, Object.keys(diff).length ? diff : null, unit?.tx);
+  const stageChanged = !!updated.stageId && before.stageId !== updated.stageId;
+  let stageChangedPayload: Record<string, unknown> | null = null;
+  const nameStages = async () => {
+    if (stageChangedPayload || options.quiet || !stageChanged) return;
     const stageNames = await query<{ id: string; name: string }>(
       'select id, name from "StageDefinition" where id = any($1::text[])',
       [[before.stageId, updated.stageId]],
+      unit?.tx,
     );
     const stageNameById = new Map(stageNames.map((stage) => [stage.id, stage.name]));
-    const stageChangedPayload = {
+    stageChangedPayload = {
       ...updated,
       fromStageId: before.stageId,
       toStageId: updated.stageId,
       fromStageName: stageNameById.get(before.stageId) ?? null,
       toStageName: stageNameById.get(updated.stageId) ?? null,
     };
-    await runAutomationsForEvent(user, "STAGE_CHANGED", "OPPORTUNITY", updated.id, stageChangedPayload).catch(() => undefined);
-    await enqueueWebhookEvent(user.tenantId, "STAGE_CHANGED", stageChangedPayload).catch(() => undefined);
-    await enqueueAppEvent(user.tenantId, "STAGE_CHANGED", stageChangedPayload).catch(() => undefined);
+  };
+  if (unit && !options.quiet) {
+    await enqueueWebhookEvent(user.tenantId, "OPPORTUNITY_UPDATED", updated, unit.tx);
+    await nameStages();
+    if (stageChangedPayload) await enqueueWebhookEvent(user.tenantId, "STAGE_CHANGED", stageChangedPayload, unit.tx);
   }
-  await refreshNextBestActionsForRecord(user, "OPPORTUNITY", updated.id);
-  await invalidateReportRollupsForTenant(user.tenantId).catch(() => undefined);
+  const complete = async () => {
+    if (!options.quiet) {
+      await runAutomationsForEvent(user, "OPPORTUNITY_UPDATED", "OPPORTUNITY", updated.id, updated).catch(() => undefined);
+      if (!unit) await enqueueWebhookEvent(user.tenantId, "OPPORTUNITY_UPDATED", updated).catch(() => undefined);
+      await enqueueAppEvent(user.tenantId, "OPPORTUNITY_UPDATED", updated).catch(() => undefined);
+    }
+    await nameStages();
+    if (stageChangedPayload) {
+      await runAutomationsForEvent(user, "STAGE_CHANGED", "OPPORTUNITY", updated.id, stageChangedPayload).catch(() => undefined);
+      if (!unit) await enqueueWebhookEvent(user.tenantId, "STAGE_CHANGED", stageChangedPayload).catch(() => undefined);
+      await enqueueAppEvent(user.tenantId, "STAGE_CHANGED", stageChangedPayload).catch(() => undefined);
+    }
+    await refreshNextBestActionsForRecord(user, "OPPORTUNITY", updated.id);
+    await invalidateReportRollupsForTenant(user.tenantId).catch(() => undefined);
+  };
+  if (unit) {
+    unit.afterCommit.push(complete);
+    return maskOpportunity(user, updated);
+  }
+  await complete();
   const decoratedUpdated = (await decorateOpportunities(user, [updated]))[0] ?? updated;
   return maskOpportunity(user, decoratedUpdated);
 }

@@ -13,6 +13,7 @@ You may not see everything here. Some parts are only for admins, and some depend
 ### For everyone
 
 - **Internal tickets.** Ask a colleague or another team to do something, for example to correct a fee receipt, and see who works on it and by when. Every ticket has its own chat, and no email is sent. You can raise one from a student's page. Your admin has to switch it on. See [Raise an internal ticket](service/raise-internal-ticket).
+- **See every time a student comes in.** A form, an ad, WhatsApp, a call or another system adds a **Lead capture** line to the lead, with each field that came in. When a student asks again, the owner gets an alert. See [The lead page](sales/lead-page).
 - **A better case page.** The conversation is in the middle, with the box to write in always below it. Notes for colleagues have their own colour. Articles, files and history have their own tabs on the right. The button **Reassign** is now called **Assign**. See [Work on a case](service/work-on-case).
 - **Change many cases or tickets at once.** Tick them in the list, then assign them, change the status or the priority, add a note and more. A colleague who gets many gets one alert. See [The Cases page](service/cases) and [The Internal tickets page](service/internal-tickets).
 - **An alert about a case opens the case.** Before, pressing it did nothing.
@@ -37,6 +38,10 @@ You may not see everything here. Some parts are only for admins, and some depend
 
 ### For admins
 
+- **Leads from Facebook, Instagram and Google ads** come into the CRM by themselves, and agencies can send theirs from their own system or as files. See [Get leads from ads and agencies](connect/lead-sources).
+- **Decide what may change when a person comes in again.** For each field: fill it only when it is empty, overwrite it, or leave it. Each kind of opportunity has rules of its own. See [Capture rules](connect/capture-rules).
+- **See what a lead and an enrolment cost.** The new report **Lead sources** reads the costs of your ads. **Return by lead source** shows spend and return now. See [What a lead source costs](connect/lead-source-costs).
+- **The API answers differently for a lead that is there already.** It used to be the error 409. Now the lead is updated and the answer is 200, unless you choose the error. See [Read and add records with the API](connect/api-reference).
 - **Choose who works with portals.** Each role gets a level for Portals, and none has access until you choose one. See [Decide what each role can do](settings/roles).
 - **Your own fields for applications,** for all programs or for one. A stage can ask for them, imports fill them, and reports and targets can use them. See [Your own fields on applications](sales/application-fields).
 - **Reports about applications.** Choose **Applications** as the records of a report, a metric or a target. See [Build your own report](reports/build-report).

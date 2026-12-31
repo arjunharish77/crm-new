@@ -376,7 +376,7 @@ const REPORTS: Record<string, Present> = {
     lead_source_roi(report, context) {
         const rows = list(report.rows);
         const spend = report.spendAvailable === true || rows.some((row) => n(row.spend) > 0);
-        const totalSpend = sum(rows, "spend");
+        const totalSpend = sum(rows, "spend"), paid = rows.filter((row) => n(row.spend) > 0);
         const won = sum(rows, "wonValue");
         return {
             figures: [
@@ -384,11 +384,11 @@ const REPORTS: Record<string, Present> = {
                 figure("Won", sum(rows, "wonOpportunities")),
                 figure("Leads", sum(rows, "leads")),
                 spend ? figure("Spend", totalSpend, "money") : figure("Open value", sum(rows, "pipelineValue"), "money"),
-                ...(spend ? [figure("Return on spend", totalSpend > 0 ? (won - totalSpend) / totalSpend : null, "rate")] : []),
+                ...(spend ? [figure("Return on spend", totalSpend > 0 ? (sum(paid, "wonValue") - totalSpend) / totalSpend : null, "rate", paid.length < rows.length ? "Of the sources that have costs" : undefined)] : []),
             ],
             charts: bars("Won value by source", rows, "source", [{ key: "wonValue", label: "Won value" }], "money"),
             tables: [table("sources", "Sources", byLargest(rows, "wonValue"), [["source", "Source"], ...sourceColumns, ...(spend ? [["spend", "Spend", "money", "sum"], ["roi", "Return on spend", "rate"]] as ColumnSpec[] : [])], { link: (row) => sourceLink(context, row.source) })],
-            method: spend ? "Return on spend is won value less spend, divided by spend." : "Won value counts opportunities closed in these dates. Return on spend appears once marketing costs are recorded.",
+            method: spend ? "Won value counts opportunities closed in these dates. Spend is what the lead sources cost in these dates. Return on spend is won value less spend, divided by spend." : `Won value counts opportunities closed in these dates. ${report.spendLeftOut ? "Spend belongs to the whole workspace, so it is left out while a person or team is chosen." : "Return on spend appears once a lead source has costs, in Settings › Lead sources."}`,
         };
     },
 

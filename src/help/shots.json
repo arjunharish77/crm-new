@@ -89,6 +89,16 @@
   "height": 2232,
   "version": "2a5171f8"
  },
+ "connect-agency-page": {
+  "width": 2360,
+  "height": 1520,
+  "version": "a08f1be0"
+ },
+ "connect-agency-people": {
+  "width": 2560,
+  "height": 1800,
+  "version": "659909b2"
+ },
  "connect-agent-new": {
   "width": 1856,
   "height": 902,
@@ -97,12 +107,22 @@
  "connect-ai-people": {
   "width": 2560,
   "height": 1400,
-  "version": "1e5f47e0"
+  "version": "7ab43f9b"
+ },
+ "connect-capture-rules": {
+  "width": 2560,
+  "height": 1800,
+  "version": "0da19269"
+ },
+ "connect-google-setup": {
+  "width": 2560,
+  "height": 1800,
+  "version": "49d86853"
  },
  "connect-integrations": {
   "width": 2880,
   "height": 1120,
-  "version": "f84bc63d"
+  "version": "dfe0b83a"
  },
  "connect-lead-capture": {
   "width": 956,
@@ -114,10 +134,30 @@
   "height": 1742,
   "version": "dc0c285e"
  },
+ "connect-meta-connection": {
+  "width": 1256,
+  "height": 1050,
+  "version": "1c28710b"
+ },
  "connect-my-ai-apps": {
   "width": 1592,
   "height": 894,
   "version": "0cd087cf"
+ },
+ "connect-source-costs": {
+  "width": 2560,
+  "height": 1800,
+  "version": "92de4774"
+ },
+ "connect-source-fields": {
+  "width": 2560,
+  "height": 1800,
+  "version": "13a4ca5c"
+ },
+ "connect-source-new": {
+  "width": 1256,
+  "height": 680,
+  "version": "8f934e4f"
  },
  "connect-webhook-new": {
   "width": 1256,
@@ -589,6 +629,11 @@
   "height": 1800,
   "version": "0c8665cc"
  },
+ "reports-lead-sources": {
+  "width": 2880,
+  "height": 1800,
+  "version": "344d8ad9"
+ },
  "reports-list": {
   "width": 2560,
   "height": 1600,
@@ -754,7 +799,7 @@
  "sales-import": {
   "width": 2560,
   "height": 1600,
-  "version": "b6b3b088"
+  "version": "66d4ba04"
  },
  "sales-import-map": {
   "width": 2560,

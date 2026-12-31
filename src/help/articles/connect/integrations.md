@@ -5,7 +5,7 @@ for: Admins
 order: 10
 screens: /dashboard/settings/integrations
 keywords: integration, connect, external system, push, sync, zapier, erp, website, connection health
-related: connect/webhooks, connect/lead-capture, connect/api-keys, sales/import-leads
+related: connect/lead-sources, connect/webhooks, connect/lead-capture, connect/api-keys, sales/import-leads
 ---
 Your CRM can work together with other systems, such as your website or your fee software. Open Settings › Integrations › **Integrations**. Only admins can.
 
@@ -18,6 +18,8 @@ Your CRM can work together with other systems, such as your website or your fee 
 | Get leads from a form on my website | [Lead capture](connect/lead-capture), or a [form of the CRM](marketing/forms) |
 | Tell another system when something happens | [Webhooks](connect/webhooks) |
 | Send one lead to another system with a button | **External push**, see below |
+| Get leads from Facebook, Instagram or Google ads, or from an agency | [Lead sources](connect/lead-sources) |
+| Decide what happens when the same person comes in again | [Capture rules](connect/capture-rules) |
 | Bring in a list from a file | [Import](sales/import-leads) |
 | Let my developers read and add leads | [API keys](connect/api-keys) |
 | Ask questions in Claude or ChatGPT | [AI apps](connect/ai-apps) |

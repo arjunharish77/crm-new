@@ -173,6 +173,8 @@ export const messagesModule: McpModule = {
           const details = facts(item.details, written && held ? NOT_FACTS_HELD_BACK : NOT_FACTS, contactLabels);
           return compact({
             ...base, result: item.outcome?.label, text: written && held ? HELD_BACK : Object.keys(details).some((label) => ["Notes", "Message", "Subject"].includes(label)) || !item.excerpt ? null : withoutCustomerLinks(item.excerpt), details,
+            // A push into the CRM: what was passed and what became of it, without the fields hidden here.
+            passed: item.capture?.filter((field) => caller.showContacts || !["PHONE", "EMAIL"].includes(field.type)).map((field) => ({ field: field.label, value: typeof field.value === "string" ? cut(withoutCustomerLinks(String(hideForCaller(caller, field.value))), 500) : field.value, result: field.outcome })),
             messageId: item.message?.ref, chatId: item.whatsapp?.chatId, happened: item.message?.events.slice(-10).map((event) => ({ what: event.label, at: event.at })),
             about: item.links.map((link) => link.label),
           });

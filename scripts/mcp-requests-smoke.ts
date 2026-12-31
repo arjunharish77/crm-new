@@ -263,7 +263,7 @@ async function main() {
     await refused("update_records", { recordType: "lead", recordIds: [devi], field: "source", value: "One more" }, /already waiting/, "at most 20 waiting");
     const lists = await as(rep, () => listRequests(rep, "WAITING"));
     const past = await as(rep, () => listRequests(rep, "DECIDED"));
-    check(lists.requests.length === 20 && lists.requests.every((entry) => entry.from === "Claude") && past.requests.length > 8 && !/Devi|9811/.test(JSON.stringify([lists, past])), "the two lists");
+    check(lists.requests.length === 20 && lists.requests.every((entry) => entry.from === "Claude") && past.requests.length > 8 && !/Devi|98111\d{5}/.test(JSON.stringify([lists, past])), "the two lists");
     check((await as(colleague, () => listRequests(colleague, "WAITING"))).requests.length === 0, "a colleague's list has none of them");
     const last = lists.requests[0].id;
     const lastShown = (await look(last)).shown;
@@ -276,7 +276,7 @@ async function main() {
       check(!(await tool(looking, name, args)).ok, `a view-only role can't ask for ${name}`);
     }
     const log = (await q(`select "tool", "outcome", asked::text as asked from "McpActivity" where "tenantId" = $1 and "level" = 'SENSITIVE'`, [tenantId])).rows;
-    check(log.some((entry: any) => entry.tool === "send_email" && entry.outcome === "OK" && entry.asked.includes("confirmed")) && log.some((entry: any) => entry.asked.includes("rejected")) && !/Monday|Pune|devi@|9811/.test(JSON.stringify(log)), "asking, confirming and rejecting are in the log, without content");
+    check(log.some((entry: any) => entry.tool === "send_email" && entry.outcome === "OK" && entry.asked.includes("confirmed")) && log.some((entry: any) => entry.asked.includes("rejected")) && !/Monday|Pune|devi@|98111\d{5}/.test(JSON.stringify(log)), "asking, confirming and rejecting are in the log, without content");
     console.log(`mcp-requests-smoke: ${checks} checks passed`);
   } finally {
     setMetaHttpForTests(null);

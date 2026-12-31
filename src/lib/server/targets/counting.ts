@@ -103,8 +103,10 @@ export async function countedRowsSql(tenantId: string, definition: TargetDefinit
     const found = await workspaceRecordsSql(tenantId, definition, from, to, timeZone, now);
     const values = [...found.values, tenantId];
     const history = definition.records === "lead" ? "LEAD" : definition.records === "opportunity" ? "OPPORTUNITY" : definition.records === "application" ? "APPLICATION" : null;
+    // A lead or opportunity that came in by itself is written under a stand-in: no one's work (reports/activities.ts says the same).
+    const people = definition.records === "activity" ? ` where not exists (select 1 from "Activity" a join "ActivityType" t on t.id = a."typeId" and t."tenantId" = a."tenantId" where a.id::text = f.id::text and a."tenantId" = $${values.length} and t."systemKey" in ('LEAD_CAPTURE', 'OPPORTUNITY_CAPTURE'))` : "";
     const person = history && definition.credit === "THEN" ? ownerAt(`$${values.length}`, history, "f.id", "f.at", "f.owner_id") : "f.owner_id";
-    base = { sql: `select '${definition.records.toUpperCase()}' as record_type, f.id as record_id, f.at, f.value, ${person} as person_id from (${found.sql}) f`, values };
+    base = { sql: `select '${definition.records.toUpperCase()}' as record_type, f.id as record_id, f.at, f.value, ${person} as person_id from (${found.sql}) f${people}`, values };
   }
   const values = [...base.values, tenantId];
   return { sql: `select q.*, ${teamAt(`$${values.length}`, "q.person_id", "q.at")} as team_id from (${base.sql}) q`, values };

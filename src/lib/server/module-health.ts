@@ -199,6 +199,11 @@ export const MODULE_HEALTH_CHECKS: Record<string, Check[]> = {
       sql: `select count(*)::int as count from "PortalPaymentChange" where "tenantId" = $1 and "deliveredAt" is null and attempts < 20 and "nextTryAt" <= now() - ${GRACE}` },
   ],
   DATA_PLATFORM: [
+    // Mirrors what the lead sources' round takes (lib/server/capture/intake.ts).
+    { kind: "WORKER_BACKLOG", noun: ["lead from a source not yet in the CRM", "leads from a source not yet in the CRM"], job: "leadSources.sweep",
+      sql: `select count(*)::int as count from "CaptureEvent" where "tenantId" = $1 and status = 'WAITING' and "nextAttemptAt" <= now() - ${GRACE}` },
+    { kind: "FAILING_COUNT", message: (n) => `${n} lead ${n === 1 ? "source reports" : "sources report"} an error.`, action: { label: "Review lead sources", href: "/dashboard/settings/integrations/lead-sources" },
+      sql: `select count(*)::int as count from "CaptureSource" where "tenantId" = $1 and "archivedAt" is null and "isActive" and "lastError" is not null` },
     // Mirrors webhooks.processOutbox's claim condition.
     { kind: "WORKER_BACKLOG", noun: ["webhook delivery", "webhook deliveries"], job: "webhooks.processOutbox",
       sql: `select count(*)::int as count from "WebhookOutbox" where "tenantId" = $1

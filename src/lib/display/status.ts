@@ -130,6 +130,9 @@ const OUTCOME: Map = {
   NOT_INTERESTED: { label: "Not interested", tone: "danger" },
   BUSY: { label: "Busy", tone: "neutral" },
   WRONG_NUMBER: { label: "Wrong number", tone: "danger" },
+  // A lead or opportunity that was pushed into the CRM (lib/capture/rules.ts).
+  CAPTURE_NEW: { label: "New", tone: "success" },
+  CAPTURE_REPEAT: { label: "Came in again", tone: "info" },
 };
 
 const MAPS: Record<StatusKind, Map> = {

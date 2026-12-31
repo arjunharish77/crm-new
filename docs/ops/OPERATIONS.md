@@ -219,6 +219,24 @@ It prints counts and call IDs, never names or phone numbers. Take a backup first
 | **The incoming-call window** shows calls of the last five minutes only; closing it closes it in all tabs | Nothing; old unread calls stay in the notifications |
 | **A change to a setup list** (statuses, fields, types, branding) can take up to a minute to show for other people's newly opened tabs | Nothing |
 
+**The release with migrations 0220 to 0229** (portals, both builds, SMS providers, fields for applications; `96c24af`; all ten approved for production by the owner, 30 Dec 2026). Migration 0230 (lead sources) isn't in it.
+
+- **Lead sources may already be on `main` by then:** put the server on this commit by name, `git fetch origin && git reset --hard 96c24af`, not on `origin/main`.
+
+- The migrations make new tables and add empty columns; 0229 drops one unused index on `"CustomFieldValue"`. No existing record is changed.
+- *Before the deploy, after the pull:* check the new Caddyfile in a throwaway container with made-up domains (it must end with "Valid configuration"):
+
+  ```bash
+  sudo docker run --rm -v "$PWD/deploy/vps/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+    -e APP_DOMAIN=app.example.com -e API_DOMAIN=api.example.com -e UNNATIVIDYA_DOMAIN=www.example.com -e ACME_EMAIL=ops@example.com \
+    caddy:2.11.4-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+  ```
+- *After the deploy:* `deploy.sh` doesn't touch Caddy. Recreate it (`sudo $DC up -d --no-deps --no-build --pull never --force-recreate caddy`); the sites are away for a few seconds. Until then the CRM works as before, but a portal's payment windows and videos would be blocked.
+- `FILE_SCANNER` stays empty until the scanner is set up in AWS (section 4): live portals take no files until then.
+- New jobs: `portals.sweep` and `portalPayments.sweep`, every minute.
+- Portals are off for every workspace until the Super Admin switches them on.
+- *On a rollback* everything in the database can stay, and the older worker removes the two schedules by itself.
+
 ### Communications containers
 Deployed separately with `sudo deploy/vps/scripts/deploy-communications.sh <sha> --build` (built on the VPS from the same checkout; `--with-provisioner` includes the provisioner; `--allow-unready crm_ping` before the internal API is on). Running image: `unnatify-comm:sha-f99273c` (22 Dec 2026; previous `sha-f0458a2`). Settings in `deploy/vps/.env.communications` (from `communications.env.example`); secrets in `/opt/unnatify-secrets/comm/` (uid 10010, 0400) switched on by `COMM_*_HOST_FILE` lines in `.env`. Readiness: `readyz() { sudo $DC --profile comm exec -T "$1" node -e "fetch('http://127.0.0.1:8080/readyz').then(r=>r.text()).then(console.log)"; }`. Credential check: `apps/communications/src/ops/credential-check.ts` in the container. Kill switches (T1–T13 in the archived P2/P3 runbook) include `COMM_SES_SEND_MODE=off`, `COMM_TENANT_SEND_ENABLED=false`, `COMM_TENANT_DISPATCH_ENABLED=false`, platform route back to SMTP in the P1-4.7 console, per-workspace routing, the platform emergency stop.
 

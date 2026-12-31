@@ -1,7 +1,9 @@
 import { assertModuleEnabled, assertTenantModule } from "@/lib/server/module-entitlements";
 import { randomUUID, randomBytes, createHmac, timingSafeEqual } from "crypto";
 import { query, queryOne, queryOneAsSystem, execute, jsonbParam } from "@/lib/db/query";
-import { createAuditLog, createLeadForTenant } from "@/lib/server/crm";
+import { createAuditLog } from "@/lib/server/crm";
+import { captureAnswer, captureStatus, leadBody } from "@/lib/server/capture/answer";
+import { runCapture } from "@/lib/server/capture/capture";
 import { ALL_FLAGS_EDITABLE, parseApiFlagFields } from "@/lib/contact-flag-intake";
 import { prepareApiFlagIntake } from "@/lib/server/contact-flag-intake";
 import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context";
@@ -269,7 +271,8 @@ async function findDuplicateInboundEvent(tenantId: string, idempotencyKey: strin
 // read the raw body: schema validation -> idempotency-key dedupe -> create -> event log.
 // Centralized here (not left inline in the route) so the "test payload" console below can
 // exercise the exact same path a real external caller hits.
-export async function captureInboundLead(tenantId: string, body: any, idempotencyKey?: string | null) {
+type InboundLeadResult = { duplicate: true; leadId: string | null } | { duplicate: false; leadId: string; lead: Record<string, any>; refused?: true };
+export async function captureInboundLead(tenantId: string, body: any, idempotencyKey?: string | null): Promise<InboundLeadResult> {
   await assertModuleEnabled(tenantId, "DATA_PLATFORM");
   const validationError = validateInboundLeadPayload(body);
   if (validationError) {
@@ -298,11 +301,19 @@ export async function captureInboundLead(tenantId: string, body: any, idempotenc
     // P3 WP-3M: the signed inbound webhook is a workspace credential set up by an admin, so it may send the
     // four do-not-contact flags (validated above). History: USER (the webhook's actor), sourceRef inbound-webhook.
     const flags = prepareApiFlagIntake(body, ALL_FLAGS_EDITABLE, { source: "USER", actor: { kind: "USER", userId: owner.id }, sourceRef: "inbound-webhook" });
-    const created = await createLeadForTenant({ ...owner, changeSource: { kind: "INBOUND_WEBHOOK", label: "Inbound webhook" } } as any, { ...body, source: body.source ?? "Inbound Webhook" }, undefined, flags.ok && flags.intake ? { contactFlags: flags.intake } : undefined);
-    const contactFlagResults = flags.ok ? flags.results() : null;
-    const lead = contactFlagResults ? { ...created, contactFlagResults } : created;
+    // Somebody who is a lead already is updated by the workspace's capture rules (docs/crm/LEAD_SOURCES_PLAN.md). Of
+    // their record only its id goes back: the webhook is there to send leads, not to read them.
+    const { answer } = await runCapture({
+      actor: { ...owner, changeSource: { kind: "INBOUND_WEBHOOK", label: "Inbound webhook" } }, origin: { way: "WEBHOOK" },
+      lead: { values: { ...body, source: body.source ?? "Inbound Webhook" }, ...(flags.ok && flags.intake ? { contactFlags: flags.intake } : {}) },
+      answer: ({ lead, settings }) => {
+        const contactFlagResults = flags.ok ? flags.results() : null;
+        return leadBody(lead!, settings, { connection: "WEBHOOK", mayRead: false, extra: contactFlagResults ? { contactFlagResults } : null });
+      },
+    });
+    const refused = captureStatus(answer) === 409, lead = captureAnswer(answer);
     await recordInboundWebhookEvent({ tenantId, idempotencyKey, status: "ACCEPTED", payload: body, leadId: lead.id });
-    return { duplicate: false, leadId: lead.id, lead };
+    return { duplicate: false, leadId: lead.id as string, lead, ...(refused ? { refused } : {}) };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Lead creation failed";
     await recordInboundWebhookEvent({ tenantId, idempotencyKey, status: "FAILED", payload: body, errorMessage: message });

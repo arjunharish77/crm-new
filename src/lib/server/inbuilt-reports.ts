@@ -1,6 +1,8 @@
+import { notFirstCaptureSql } from "@/lib/capture/rules";
 import { redactForLog } from "@/lib/log-redaction";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import { phoneKey } from "@/lib/phone";
+import { cents, sourceCosts } from "@/lib/server/capture/costs";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { listOpportunityTypesForTenant } from "@/lib/server/crm";
@@ -329,6 +331,8 @@ export type LeadSourceRoiReport = {
   reportKey: "lead_source_roi";
   generatedAt: string;
   spendAvailable: boolean;
+  /** A person or team is chosen: costs belong to the whole workspace, so they are left out. */
+  spendLeftOut?: boolean;
   rows: LeadSourceRoiRow[];
 };
 
@@ -1659,8 +1663,9 @@ export async function getLeadSourceRoiReportForTenant(user: TenantUser, filters:
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   assertReportAccess(user, "lead_source_roi");
   filters = usableReportFilters(user, "lead_source_roi", filters);
-  const [leads, deals] = await Promise.all([loadReportLeads(user, filters), loadReportDeals(user, filters)]);
-  return { ...calculateLeadSourceRoiReport(leads, deals, new Date()), period: reportPeriod(filters) };
+  const now = new Date(), narrowed = !!(filters.ownerIds || filters.teamId);
+  const [leads, deals, costs] = await Promise.all([loadReportLeads(user, filters), loadReportDeals(user, filters), narrowed || !user.tenantId ? [] : getTenantTimeZone(user.tenantId).then((timeZone) => sourceCosts(user.tenantId!, filters, timeZone, now))]);
+  return { ...calculateLeadSourceRoiReport(leads, deals, now, costs), ...(narrowed ? { spendLeftOut: true } : {}), period: reportPeriod(filters) };
 }
 
 export async function getReassignmentImpactReportForTenant(
@@ -1867,7 +1872,7 @@ async function listLastActivityByLead(user: TenantUser) {
   return pgQuery<{ leadId: string; createdAt: Date | string }>(
     `select coalesce(a."leadId", o."leadId") as "leadId", max(a."createdAt") as "createdAt"
      from "Activity" a left join "Opportunity" o on o.id = a."opportunityId" and o."tenantId" = a."tenantId"
-     where a."tenantId" = $1 and a."deletedAt" is null and coalesce(a."leadId", o."leadId") is not null
+     where a."tenantId" = $1 and a."deletedAt" is null and coalesce(a."leadId", o."leadId") is not null and ${notFirstCaptureSql("a.outcome")}
      group by 1`,
     [user.tenantId],
   );
@@ -2539,16 +2544,20 @@ export function calculateFormDropOffReport(
   };
 }
 
-export function calculateLeadSourceRoiReport(leads: ReportLead[], deals: ReportDeal[], generatedAt: Date): LeadSourceRoiReport {
+const costOf = (spend: number | undefined, wonValue: number) => (spend === undefined ? {} : { spend: cents(spend), roi: spend > 0 ? (wonValue - spend) / spend : null });
+
+export function calculateLeadSourceRoiReport(leads: ReportLead[], deals: ReportDeal[], generatedAt: Date, costs: Array<{ leadSource: string; amount: number | null }> = []): LeadSourceRoiReport {
   const groups = groupDealResults(leads, deals, (lead) => normalizeDimension(lead.source), (deal) => normalizeDimension(deal.source));
+  // What Lead sources costs, under the Source its leads get. A source that cost money and brought nobody has a row too.
+  const spent = new Map<string, number>();
+  for (const { leadSource, amount } of costs) if (amount !== null) spent.set(normalizeDimension(leadSource), (spent.get(normalizeDimension(leadSource)) ?? 0) + amount);
+  for (const [source, amount] of spent) if (amount > 0 && !groups.has(source)) groups.set(source, emptyDealResults());
   return {
     reportKey: "lead_source_roi",
     generatedAt: generatedAt.toISOString(),
-    // Marketing spend is recorded per journey and channel, never per lead source, so there is no
-    // spend or return to show here and the rows leave them out.
-    spendAvailable: false,
+    spendAvailable: spent.size > 0,
     rows: [...groups.entries()]
-      .map(([source, result]) => ({ source, ...result, ...conversionRates(result) }))
+      .map(([source, result]) => ({ source, ...result, ...conversionRates(result), ...costOf(spent.get(source), result.wonValue) }))
       .sort((a, b) => b.leads - a.leads || b.wonValue - a.wonValue || a.source.localeCompare(b.source)),
   };
 }

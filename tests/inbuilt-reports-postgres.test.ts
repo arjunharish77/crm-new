@@ -540,6 +540,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
     });
 
     it("allows a tenant admin (recordAccess ALL) through", async () => {
+      pgQueryMock.mockResolvedValue([]);
       const { getLeadSourceRoiReportForTenant } = await import("@/lib/server/inbuilt-reports");
       await expect(
         getLeadSourceRoiReportForTenant({ id: "admin-1", tenantId: "tenant-1", role: { permissions: { modules: {}, recordAccess: "ALL" } } })
@@ -547,6 +548,7 @@ describe("direct Postgres inbuilt report helper lookups", () => {
     });
 
     it("allows a platform admin through regardless of role permissions", async () => {
+      pgQueryMock.mockResolvedValue([]);
       const { getLeadSourceRoiReportForTenant } = await import("@/lib/server/inbuilt-reports");
       await expect(getLeadSourceRoiReportForTenant({ id: "pa-1", tenantId: "tenant-1", isPlatformAdmin: true })).resolves.toBeTruthy();
     });

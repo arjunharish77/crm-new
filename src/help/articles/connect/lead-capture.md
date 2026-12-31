@@ -5,7 +5,7 @@ for: Admins, with a developer
 order: 30
 screens: /dashboard/settings/integrations
 keywords: lead capture, website form, elementor, typeform, inbound, landing page, signing secret
-related: marketing/forms, connect/webhooks, connect/integrations, sales/duplicate-leads
+related: connect/capture-rules, marketing/forms, connect/webhooks, connect/integrations, sales/duplicate-leads
 ---
 Does your website already have an enquiry form? With lead capture, each answer becomes a lead in the CRM within seconds. The person who looks after your website sets it up.
 
@@ -21,7 +21,11 @@ Does your website already have an enquiry form? With lead capture, each answer b
 5. The answer shows the exact address and the signed message. Your website person can copy them.
 6. Look for the test under **Recent events**, then delete the test lead.
 
+A person who is a lead already isn't added twice. Your [capture rules](connect/capture-rules) decide what changes on the lead.
+
 The form has to send at least a name. It can also send the email, phone, company, source and status.
+
+> Important: Can anybody fill in the form on your website? Then set **Email** and **Phone** to **Do not update** in the capture rules. Nobody can then put their own number on another student's lead.
 
 ## See what came in
 

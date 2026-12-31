@@ -1,45 +1,36 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ query: vi.fn(), queryOne: vi.fn(), execute: vi.fn() }));
-vi.mock("@/lib/db/query", () => ({ query: db.query, queryOne: db.queryOne, execute: db.execute, jsonbParam: (value: unknown) => JSON.stringify(value ?? null) }));
+// What a push says on the timeline. The values that were passed are in "CaptureEvent", never in the activity's words.
+vi.mock("@/lib/repositories/activities-postgres", () => ({ ensureSystemActivityType: vi.fn(async (_user: unknown, key: string) => `type-${key}`), getObjectId: vi.fn(async () => "object-activity") }));
 
-beforeEach(() => {
-  for (const mock of Object.values(db)) mock.mockReset();
-  db.queryOne.mockImplementation(async (sql: string) => {
-    const text = String(sql);
-    if (text.includes('"systemKey" = $2')) return { id: "type-form-submission" };
-    if (text.includes('from "ObjectDefinition"')) return { id: "object-activity" };
-    if (text.includes('insert into "Activity"')) return { id: "activity-log-1" };
-    return null;
-  });
-});
+const tx = { query: vi.fn() };
+const actor = { id: "owner-1", tenantId: "tenant-1", changeSource: { kind: "WEB_FORM", id: "form-1", label: "Admissions enquiry" } } as const;
+const fields = [{ key: "email", label: "Email", value: "asha@example.com", outcome: "KEPT" as const }];
+const inserts = (table: string) => tx.query.mock.calls.filter((call) => String(call[0]).includes(`insert into "${table}"`)).map((call) => call[1] as unknown[]);
 
-describe("logFormSubmissionOnLead (U05: a repeat submission on the existing lead's timeline)", () => {
-  it("adds a completed 'Form submission' activity to the lead, by the form's actor", async () => {
-    const { logFormSubmissionOnLead } = await import("@/lib/repositories/activities-postgres");
-    const id = await logFormSubmissionOnLead({ tenantId: "tenant-1", leadId: "lead-7", actorId: "owner-1", formName: "Admissions enquiry", action: "SKIP", matchedBy: "email" });
-    expect(id).toBe("activity-log-1");
-    const lookup = db.queryOne.mock.calls.find((call) => String(call[0]).includes('"systemKey" = $2'))!;
-    expect(lookup[1]).toEqual(["tenant-1", "FORM_SUBMISSION"]);
-    const insert = db.queryOne.mock.calls.find((call) => String(call[0]).includes('insert into "Activity"'))!;
-    expect(insert[1]).toEqual(expect.arrayContaining(["tenant-1", "type-form-submission", "lead-7", "owner-1"]));
-    expect(insert[1].find((value: unknown) => typeof value === "string" && value.startsWith("Submitted"))).toBe(
-      'Submitted the form "Admissions enquiry" again (matched by email). The lead wasn\'t changed: this form keeps existing leads as they are.',
-    );
+beforeEach(() => { tx.query.mockReset().mockResolvedValue({ rows: [] }); });
+
+describe("a form's submission on the timeline of its lead", () => {
+  it("a repeat: a completed 'Lead capture' by the form's actor, without the answers", async () => {
+    const { recordCapture } = await import("@/lib/server/capture/capture");
+    await recordCapture(tx as never, { actor, tenantId: "tenant-1", origin: { way: "FORM" }, lead: { result: "UNCHANGED", leadId: "lead-7", fields, matchedBy: "email" }, note: "This form keeps existing leads as they are." });
+    const [activity] = inserts("Activity");
+    expect(activity).toEqual(expect.arrayContaining(["tenant-1", "type-LEAD_CAPTURE", "lead-7", "owner-1", "CAPTURE_REPEAT"]));
+    expect(activity).toContain("Came in through the form “Admissions enquiry”. Already a lead, recognised by email. Nothing on it was changed.\nThis form keeps existing leads as they are.");
+    expect(JSON.stringify(activity)).not.toContain("asha@example.com");
+    expect(JSON.stringify(inserts("CaptureEvent")[0])).toContain("asha@example.com");
   });
 
-  it("says when a duplicate rule stopped a second lead (amended after owner A8 decision 2)", async () => {
-    const { logFormSubmissionOnLead } = await import("@/lib/repositories/activities-postgres");
-    await logFormSubmissionOnLead({ tenantId: "tenant-1", leadId: "lead-7", actorId: "owner-1", formName: "Admissions enquiry", action: "CREATE_BLOCKED", matchedBy: 'the duplicate rule "Same email"' });
-    const insert = db.queryOne.mock.calls.find((call) => String(call[0]).includes('insert into "Activity"'))!;
-    expect(insert[1].find((value: unknown) => typeof value === "string" && value.startsWith("Submitted"))).toBe(
-      'Submitted the form "Admissions enquiry" again (matched by the duplicate rule "Same email"). No second lead was created, because that duplicate rule blocks duplicates; the submission was linked to this lead.',
-    );
+  it("the first one, and its opportunity, each have their own", async () => {
+    const { recordCapture } = await import("@/lib/server/capture/capture");
+    await recordCapture(tx as never, { actor, tenantId: "tenant-1", origin: { way: "FORM" }, lead: { result: "CREATED", leadId: "lead-7", fields: [], matchedBy: null }, opportunity: { result: "CREATED", opportunityId: "opp-1", typeId: "type-1", fields: [] } });
+    expect(inserts("Activity").map((row) => [row[3], row[5], row[6]])).toEqual([["type-LEAD_CAPTURE", null, "CAPTURE_NEW"], ["type-OPPORTUNITY_CAPTURE", "opp-1", "CAPTURE_NEW"]]);
   });
 
-  it("logs nothing when there is nobody to attribute it to", async () => {
-    const { logFormSubmissionOnLead } = await import("@/lib/repositories/activities-postgres");
-    await expect(logFormSubmissionOnLead({ tenantId: "tenant-1", leadId: "lead-7", actorId: null, formName: "F", action: "UPDATE", matchedBy: "phone" })).resolves.toBeNull();
-    expect(db.queryOne).not.toHaveBeenCalled();
+  it("with nobody to write it under there is no activity, and the capture is kept", async () => {
+    const { recordCapture } = await import("@/lib/server/capture/capture");
+    await recordCapture(tx as never, { actor: null, tenantId: "tenant-1", origin: { way: "FORM" }, lead: { result: "CREATED", leadId: "lead-7", fields, matchedBy: null } });
+    expect(inserts("Activity")).toHaveLength(0);
+    expect(inserts("CaptureEvent")).toHaveLength(1);
   });
 });

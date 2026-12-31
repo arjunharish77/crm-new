@@ -1,5 +1,6 @@
 import { apiOpportunityCreate, createApiRecords, validIdempotencyKey } from "@/lib/server/create-records";
 import { NextResponse } from "next/server";
+import { captureAnswer, captureStatus } from "@/lib/server/capture/answer";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { buildApiKeyWriteActor, ApiKeyAuthenticationError, runApiKeyRequest, hasApiKeyPermission } from "@/lib/server/api-keys";
 import { opportunityListQuery } from "@/lib/server/api-list-query";
@@ -37,14 +38,15 @@ export async function POST(request: Request) {
       if (!hasApiKeyPermission(apiKey.permissions, "opportunities", "create")) {
         return forbidden("This API key does not have permission to create opportunities");
       }
+      await assertFeatureEnabled(tenantId, "opportunityEnabled");
       const body = rawBody ? JSON.parse(rawBody) : {};
       if (!body?.title || typeof body.title !== "string" || !body.title.trim()) return badRequest("title is required");
       const parsed = apiOpportunityCreate.safeParse(body);
       if (!parsed.success) return badRequest(parsed.error.issues[0].message);
       const key = request.headers.get("idempotency-key");
       if (!validIdempotencyKey(key)) return badRequest("Invalid Idempotency-Key (maximum 200 printable characters)");
-      const opportunity = await createApiRecords(await buildApiKeyWriteActor(apiKey,tenantId), "opportunity", parsed.data, key);
-      return NextResponse.json(opportunity, { status: 201 });
+      const opportunity = await createApiRecords(await buildApiKeyWriteActor(apiKey,tenantId), "opportunity", parsed.data, key, { mayRead: { opportunities: hasApiKeyPermission(apiKey.permissions, "opportunities", "read") } });
+      return NextResponse.json(captureAnswer(opportunity), { status: captureStatus(opportunity) });
     });
   } catch (error) {
     if (error instanceof ApiKeyAuthenticationError) return apiKeyAuthErrorResponse(error.reason);

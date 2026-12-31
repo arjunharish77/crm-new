@@ -64,8 +64,8 @@ describe("who may open them", () => {
     expect(db.query).not.toHaveBeenCalled();
   });
 
-  // Targets belong to no module.
-  it.each(MORE_REPORT_KEYS.filter((key) => key !== "targets"))("%s is refused when its module is off", async (key) => {
+  // Targets and lead sources belong to no module.
+  it.each(MORE_REPORT_KEYS.filter((key) => key !== "targets" && key !== "lead_sources"))("%s is refused when its module is off", async (key) => {
     modules.assertTenantModule.mockRejectedValue(new Error("MODULE_DISABLED"));
     await expect(getMoreReportForTenant(people.admin, key)).rejects.toThrow("MODULE_DISABLED");
     expect(db.query).not.toHaveBeenCalled();
@@ -75,7 +75,7 @@ describe("who may open them", () => {
     for (const user of Object.values(people)) expect(openInbuiltReports(user).map((option) => option.value).filter(isMoreReportKey).sort()).toEqual([...allowed(user)].sort());
     for (const key of MORE_REPORT_KEYS) {
       expect(INBUILT_REPORT_OPTIONS.filter((option) => option.value === key).map((option) => option.endpoint)).toEqual([`/reports/inbuilt/more/${key}`]);
-      expect(REPORT_FILTER_SUPPORT[key]).toEqual({ dates: true, owner: key !== "payout_disputes" });
+      expect(REPORT_FILTER_SUPPORT[key]).toEqual({ dates: true, owner: key !== "payout_disputes" && key !== "lead_sources" });
       expect(presentReport(key, MORE_REPORT_SAMPLES[key]).method).toBe(show(key).method);
     }
   });
@@ -224,6 +224,21 @@ describe("what they show", () => {
     expect(show("admissions_funnel").notes.join(" ")).toMatch(/Offers, fees and decisions aren't recorded/);
     expect(show("partner_performance").notes.join(" ")).toMatch(/doesn't record which partner first brought a lead/);
     expect(show("payout_disputes").notes.join(" ")).toMatch(/can't be grouped by reason/);
+  });
+
+  it("works out what a lead, an opportunity and an enrolment cost from the sources that have costs", () => {
+    const shown = show("lead_sources"), figureOf = (label: string) => shown.figures.find((item: any) => item.label === label);
+    // 100 for the 5 new leads of the source with costs; the agency's 3 free ones don't make it cheaper.
+    expect(tableOf(shown, "sources").rows[0].cells).toMatchObject({ perLead: 20, perWon: 100 });
+    expect(tableOf(shown, "sources").rows[1].cells.perLead).toBeUndefined();
+    expect(tableOf(shown, "sources").totals).toMatchObject({ newLeads: 8, opportunities: 4, perLead: 20, perWon: 100 });
+    expect(figureOf("Cost per new lead")).toMatchObject({ hint: "Of the sources that have costs" });
+    expect(tableOf(shown, "sources").rows[0].href).toBe("/dashboard/settings/integrations/lead-sources/source-1");
+    const { sources, totals, ...rest } = MORE_REPORT_SAMPLES.lead_sources;
+    const free = show("lead_sources", { ...rest, campaigns: [], totals: { ...totals, spend: null }, sources: sources.map((row: any) => ({ ...row, sourceId: undefined, spend: null })) });
+    expect(tableOf(free, "sources").columns.map((column: any) => column.key)).not.toContain("spend");
+    expect(tableOf(free, "sources").rows[0].href).toBeUndefined();
+    expect(free.notes.join(" ")).toMatch(/No costs yet/);
   });
 
   it("leaves commission out for people without payouts access", () => {

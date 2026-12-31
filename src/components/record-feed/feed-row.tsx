@@ -7,7 +7,7 @@ import { NamedIcon } from "@/components/common/named-icon";
 import { formatWorkspaceDateTime, formatWorkspaceTime } from "@/lib/date-format";
 import { formatChangeValue } from "@/lib/display/change-value";
 import type { ChangeActor } from "@/lib/change-source";
-import type { ChangeEntry, FeedField, FieldChange } from "@/types/record-feed";
+import type { ChangeEntry, FeedCaptureField, FeedField, FieldChange } from "@/types/record-feed";
 import { cn } from "@/lib/utils";
 
 // One compact, expandable line of the Activity or History tab.
@@ -93,6 +93,32 @@ export function ChangeList({ changes }: { changes: FieldChange[] }) {
                 {change.beforeUnknown ? <span className="italic">Not recorded</span> : formatChangeValue(change.type, change.before)}
               </td>
               <td className={cn("px-2.5 py-1.5 break-words [overflow-wrap:anywhere]", change.type === "LONG_TEXT" && "whitespace-pre-wrap")}>{formatChangeValue(change.type, change.after)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// What came along when a lead or opportunity was pushed into the CRM.
+export function CapturedValues({ fields }: { fields: FeedCaptureField[] }) {
+  return (
+    <div className="overflow-x-auto rounded-md border">
+      <table className="w-full min-w-[28rem] border-collapse text-sm">
+        <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
+          <tr>
+            <th scope="col" className="w-1/4 px-2.5 py-1.5 font-medium">Field</th>
+            <th scope="col" className="px-2.5 py-1.5 font-medium">Value received</th>
+            <th scope="col" className="w-1/4 px-2.5 py-1.5 font-medium">What happened</th>
+          </tr>
+        </thead>
+        <tbody>
+          {fields.map((field, index) => (
+            <tr key={`${index}:${field.label}`} className="border-t align-top">
+              <th scope="row" className="px-2.5 py-1.5 text-left font-normal text-muted-foreground">{field.label}</th>
+              <td className={cn("px-2.5 py-1.5 break-words [overflow-wrap:anywhere]", field.type === "LONG_TEXT" && "whitespace-pre-wrap")}>{formatChangeValue(field.type, field.value)}</td>
+              <td className="px-2.5 py-1.5 text-muted-foreground">{field.outcome}</td>
             </tr>
           ))}
         </tbody>

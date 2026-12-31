@@ -104,6 +104,7 @@ Pictures come from a made-up workspace, "Demo Institute", in the throwaway datab
 
 - 27 Dec 2026, locally tested (results in the [LEDGER](../../LEDGER.md)): the pages, the search, the link on the sign-in page, the demo workspace, the picture tool, the check for affected pages and the tests. Icon and share picture: a neutral "?".
 - 27 Dec 2026, second design, locally tested: cards, frames and numbers on every page; "On this page"; links to a step; print or save as PDF; the help panel beside the screen; What's new; the Super Admin switch, tried off and on in a browser (sign-in page, header, account menu, search engines). 159 pages and 209 pictures, all taken again from the final code. The demo workspace no longer has records from later the same day.
+- 31 Dec 2026, locally tested: seven pages for lead sources and capture rules (section Connect), nine pictures (`scripts/help/shots/sources.cjs`, made-up sources in `scripts/help/demo-sources.ts`), corrections in ten older pages.
 
 ## Pending
 

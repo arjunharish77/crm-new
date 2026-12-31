@@ -29,8 +29,10 @@ export async function loadReportActivities(user: ReportUser, filters: ReportFilt
   // in the lead owner's name, also on a day with only incoming or automatic messages. It isn't
   // something the owner did, so it is no one's activity here; first-response.ts reads the messages
   // themselves. A WhatsApp activity someone logged by hand has no message and still counts.
+  // Nor is a lead or opportunity that came in by itself (lib/server/capture): it is written under a stand-in.
   // "not in" reads the linked ids once, whatever the statistics say.
-  const notChatLine = `id not in (select message."activityId" from "WhatsAppMessage" message where message."tenantId" = $${values.length} and message."activityId" is not null)`;
+  const notChatLine = `id not in (select message."activityId" from "WhatsAppMessage" message where message."tenantId" = $${values.length} and message."activityId" is not null)
+         and "typeId" not in (select id from "ActivityType" where "tenantId" = $${values.length} and "systemKey" in ('LEAD_CAPTURE', 'OPPORTUNITY_CAPTURE'))`;
   let day = "";
   if (options.byDay) {
     values.push(await getTenantTimeZone(user.tenantId));

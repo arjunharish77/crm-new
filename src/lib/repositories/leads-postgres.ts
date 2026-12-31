@@ -29,6 +29,7 @@ import { resolveLeadStatusForWrite } from "@/lib/repositories/lead-statuses-post
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import { loadActiveLeadScoringRules, ruleScoreForLead } from "@/lib/server/lead-rule-score";
 import { isSystemSource, type ChangeSource } from "@/lib/change-source";
+import { notFirstCaptureSql } from "@/lib/capture/rules";
 import { writeAuditRow, writeDeleteAuditRows } from "@/lib/server/audit-write";
 import { applySuppressedAddressToLead } from "@/lib/server/contact-flags";
 import { applyFlagIntakeToLead, type FlagIntake } from "@/lib/server/contact-flag-intake";
@@ -87,6 +88,9 @@ export type LeadWriteOptions = {
   // event to connected apps. The rule score, next-best-actions and report figures still follow.
   holdPairs?: boolean;
   quiet?: boolean;
+  // Creation only: who owns the new lead, decided by the caller (a source that gives its leads to one person or
+  // team). Assignment rules don't run then.
+  ownerId?: string | null;
 };
 
 export const LEAD_COLUMNS = '"duplicateWarnings", "phoneReviewReason", "phoneCountryCode", "phoneNational", id, name, email, phone, company, source, status, score, tags, "createdBy", "createdAt", "updatedAt", "ownerId", "doNotEmail", "doNotCall", "doNotSms", "doNotWhatsapp"';
@@ -117,7 +121,7 @@ const LEAD_FILTER_COLUMNS = new Map<string, FilterColumnEntry>([
   ["createdAt", { column: "createdAt", kind: "date" }],
   ["updatedAt", { column: "updatedAt", kind: "date" }],
   // As the list's "Last activity" column and its sort.
-  ["lastActivityAt", { column: "lastActivityAt", kind: "date", expression: '(select max(a."createdAt") from "Activity" a where a."tenantId" = "Lead"."tenantId" and a."leadId" = "Lead".id)' }],
+  ["lastActivityAt", { column: "lastActivityAt", kind: "date", expression: `(select max(a."createdAt") from "Activity" a where a."tenantId" = "Lead"."tenantId" and a."leadId" = "Lead".id and ${notFirstCaptureSql("a.outcome")})` }],
   ["nextTaskState", { column: "nextTaskState", kind: "select", expression: NEXT_TASK_STATE_SQL }],
   ["tags", { column: "tags", kind: "tags" }],
   ["predictiveScoreBand", { column: "scoreBand", kind: "select", subquery: RECORD_SCORE_SUBQUERY }],
@@ -197,7 +201,7 @@ export async function leadListWhere(user: TenantUser, filters: LeadFilterInput[]
   return buildLeadWhere(user, resolvedFilters, customColumns, await filterTimeZone(user.tenantId, resolvedFilters, columns));
 }
 
-async function getPredictiveScoreMap(tenantId: string | null, recordIds: string[]) {
+async function getPredictiveScoreMap(tenantId: string | null, recordIds: string[], client?: Queryable) {
   // Stored model scores are kept but not shown while model scoring is off.
   if (!recordIds.length || !isModelScoringEnabled()) return new Map<string, any>();
   const rows = await query<any>(
@@ -213,6 +217,7 @@ async function getPredictiveScoreMap(tenantId: string | null, recordIds: string[
        and "recordId" = any($1::text[])
        and ${tenantId ? '"tenantId" = $2' : '"tenantId" is null'}`,
     tenantId ? [recordIds, tenantId] : [recordIds],
+    client,
   );
   return new Map(rows.map((score) => [score.recordId, score]));
 }
@@ -271,13 +276,14 @@ function formatLead(user: TenantUser, lead: any, predictiveScore: any = null, pe
   });
 }
 
-async function getObjectId(user: TenantUser) {
+async function getObjectId(user: TenantUser, client?: Queryable) {
   const existing = await queryOne<{ id: string }>(
     `select id from "ObjectDefinition" where name = 'lead' and ${user.tenantId ? '"tenantId" = $1' : '"tenantId" is null'} limit 1`,
     user.tenantId ? [user.tenantId] : [],
+    client,
   );
   if (existing?.id) return existing.id;
-  return createObjectDefinition(user.tenantId, "lead", "Lead");
+  return createObjectDefinition(user.tenantId, "lead", "Lead", client);
 }
 
 export async function createAuditLog(
@@ -401,7 +407,7 @@ const LEAD_SORTS: Record<string, string> = {
   createdAt: '"createdAt"',
   updatedAt: '"updatedAt"',
   owner: '(select lower(coalesce(u.name, u.email)) from "User" u where u.id = "Lead"."ownerId")',
-  lastActivityAt: '(select max(a."createdAt") from "Activity" a where a."leadId" = "Lead".id)',
+  lastActivityAt: `(select max(a."createdAt") from "Activity" a where a."leadId" = "Lead".id and ${notFirstCaptureSql("a.outcome")})`,
 };
 function leadOrderBy(user: TenantUser, sort?: LeadListOptions["sort"]) {
   const expression = sort?.id && !isFieldHidden(user, "leads", sort.id === "owner" ? "ownerId" : sort.id) ? (sort.id === "name" ? `lower(${searchableName(user, "name")})` : LEAD_SORTS[sort.id]) : undefined;
@@ -421,7 +427,7 @@ async function getLeadRowDetails(user: TenantUser, leads: Array<{ id: string; ow
   const [owners, activities, tasks, taskStates] = await Promise.all([
     ownerIds.length ? query<{ id: string; name: string | null; email: string }>('select id, name, email from "User" where id = any($1::text[])', [ownerIds]) : Promise.resolve([]),
     query<{ leadId: string; at: string }>(
-      `select "leadId", max("createdAt") as at from "Activity" where "tenantId" ${user.tenantId ? "= $2" : "is null"} and "leadId" = any($1::text[]) group by "leadId"`,
+      `select "leadId", max("createdAt") as at from "Activity" where "tenantId" ${user.tenantId ? "= $2" : "is null"} and "leadId" = any($1::text[]) and ${notFirstCaptureSql("outcome")} group by "leadId"`,
       user.tenantId ? [ids, user.tenantId] : [ids],
     ),
     query<{ leadId: string; id: string; title: string; dueAt: string | null; leadName: string | null }>(
@@ -545,9 +551,9 @@ export async function getLeadPeriodCountsForTenant(
   return { current: row?.current ?? 0, previous: row?.previous ?? 0 };
 }
 
-const LEAD_CREATE_IDEMPOTENCY_SOURCE = "LEAD_CREATE";
+export const LEAD_CREATE_IDEMPOTENCY_SOURCE = "LEAD_CREATE";
 
-function hashIdempotentRequestBody(payload: Record<string, unknown>) {
+export function hashIdempotentRequestBody(payload: Record<string, unknown>) {
   return createHash("sha256").update(JSON.stringify(payload)).digest("hex");
 }
 
@@ -607,12 +613,13 @@ export async function createLeadForTenant(user: TenantUser, payload: Record<stri
     }
   }
 
-  const objectId = await getObjectId(user);
+  const objectId = await getObjectId(user, unit?.tx);
   const phone = await tenantPhoneColumns(user.tenantId, payload.phone, unit?.tx);
   const now = new Date().toISOString();
   const id = randomUUID();
   // The tenant's first Open status when none is given (was a fixed "NEW").
-  const status = await resolveLeadStatusForWrite(user.tenantId, payload.status);
+  const status = await resolveLeadStatusForWrite(user.tenantId, payload.status, null, unit?.tx);
+  const givenOwner = options.creatorOwns ? user.id : options.ownerId ?? null;
 
   const insertLeadAndReplayRow = async () => {
     const write = async (client: Queryable) => {
@@ -641,7 +648,7 @@ export async function createLeadForTenant(user: TenantUser, payload: Record<stri
           score,
           [],
           now,
-          options.creatorOwns ? user.id : null,
+          givenOwner,
         ],
         client,
       );
@@ -700,8 +707,8 @@ export async function createLeadForTenant(user: TenantUser, payload: Record<stri
   }
 
   const complete = async () => {
-    // The creator already owns it (creatorOwns): assignment rules don't run for it.
-    const distribution = options.creatorOwns ? null : await distributeRecord(user, "LEAD", raw.id, raw).catch(() => null);
+    // It has its owner already (creatorOwns, ownerId): assignment rules don't run for it.
+    const distribution = givenOwner ? null : await distributeRecord(user, "LEAD", raw.id, raw, undefined, { unlessTaken: true }).catch(() => null);
     const rawWithOwner = distribution?.assignedUserId ? { ...raw, ownerId: distribution.assignedUserId, assignedUserId: distribution.assignedUserId } : raw;
     await runLeadCreatedAfterCommit(user, rawWithOwner, { enquiryCall: !user.bulkCreate });
     return maskLead(user, rawWithOwner);
@@ -715,13 +722,20 @@ export async function createLeadForTenant(user: TenantUser, payload: Record<stri
 // using the masked version there would silently overwrite a "hidden" field's real value with
 // null on every update that doesn't explicitly touch it, since a masked field always reads as
 // null regardless of what's actually stored).
-async function fetchRawLead(user: TenantUser, id: string) {
+async function fetchRawLead(user: TenantUser, id: string, client?: Queryable) {
   const where = buildLeadWhere(user, null);
   const values = where.values.concat([id]);
-  const lead = await queryOne<any>(`select ${LEAD_COLUMNS} from "Lead" ${where.sql} and id = $${values.length} limit 1`, values);
+  const lead = await queryOne<any>(`select ${LEAD_COLUMNS} from "Lead" ${where.sql} and id = $${values.length} limit 1`, values, client);
   if (!lead) return null;
-  const [scoreMap, withFields] = await Promise.all([getPredictiveScoreMap(user.tenantId, [lead.id]), withLeadCustomFields(user.tenantId, lead)]);
+  const scoreMap = await getPredictiveScoreMap(user.tenantId, [lead.id], client);
+  const withFields = await withLeadCustomFields(user.tenantId, lead, client);
   return { ...withFields, assignedUserId: lead.ownerId ?? null, predictiveScore: scoreMap.get(lead.id) ?? null, pendingNbaCount: 0 };
+}
+
+/** The lead as this caller may see it, inside a transaction that may have just changed it (lib/server/capture). */
+export async function getLeadForCapture(user: TenantUser, id: string, client: Queryable) {
+  const raw = await fetchRawLead(user, id, client);
+  return raw ? maskLead(user, raw) : null;
 }
 
 export async function getLeadForTenant(user: TenantUser, id: string) {
@@ -747,8 +761,9 @@ export async function getLeadDialNumberForTenant(user: TenantUser, id: string): 
 
 // `options.contactFlags` (P3 WP-3M): flags sent with the update; only ever turned ON here (see
 // contact-flag-intake.ts). The generic payload's flag keys are still ignored.
-export async function updateLeadForTenant(user: TenantUser, id: string, payload: Record<string, unknown>, options: LeadWriteOptions = {}) {
-  const existing = await fetchRawLead(user, id);
+// `unit`: inside the caller's transaction; what follows the save runs from `unit.afterCommit`.
+export async function updateLeadForTenant(user: TenantUser, id: string, payload: Record<string, unknown>, options: LeadWriteOptions = {}, unit?: CreateUnitOfWork) {
+  const existing = await fetchRawLead(user, id, unit?.tx);
   if (!existing) return null;
 
   // F03 fix: a field this user's permission template marks "readonly" or "hidden" is dropped
@@ -757,11 +772,11 @@ export async function updateLeadForTenant(user: TenantUser, id: string, payload:
   const { sanitized } = sanitizeWritePayload(user, "leads", payload);
 
   // Validated before the transaction starts, so an invalid phone is refused without a lock.
-  const phoneChange = sanitized.phone !== undefined ? await tenantPhoneColumns(user.tenantId, sanitized.phone) : null;
+  const phoneChange = sanitized.phone !== undefined ? await tenantPhoneColumns(user.tenantId, sanitized.phone, unit?.tx) : null;
   // Tenant-configurable statuses (UI/UX plan decision 6): stored as the status key; an unknown
   // status is refused (LEAD_STATUS_UNKNOWN) unless it is the lead's current one.
   const status = sanitized.status !== undefined
-    ? await resolveLeadStatusForWrite(user.tenantId, sanitized.status, existing.status)
+    ? await resolveLeadStatusForWrite(user.tenantId, sanitized.status, existing.status, unit?.tx)
     : undefined;
 
   // Only the fields this request sends are written, so a concurrent edit to another field is
@@ -786,7 +801,7 @@ export async function updateLeadForTenant(user: TenantUser, id: string, payload:
 
   // WP08 (F13): atomic core -- the update, its mandatory audit row, and durable WebhookOutbox
   // rows commit together or none do (same reasoning as createLeadForTenant's atomic core above).
-  const rawUpdated = await withTransaction(user as any, async (client) => {
+  const write = async (client: Queryable) => {
     // The row as it is now, locked until commit: the audit diff compares against this, not
     // against the read above.
     const where = buildLeadWhere(user, null);
@@ -838,14 +853,18 @@ export async function updateLeadForTenant(user: TenantUser, id: string, payload:
     await createAuditLog(user, "UPDATE", "LEAD", updated.id, before, updated, Object.keys(diff).length ? diff : null, client);
     if (!options.quiet) await enqueueWebhookEvent(user.tenantId, "LEAD_UPDATED", updated, client);
     return updated;
-  });
+  };
+  const rawUpdated = unit ? await write(unit.tx) : await withTransaction(user as any, write);
   if (!rawUpdated) return null;
-  if (!options.quiet) {
-    await runAutomationsForEvent(user, "LEAD_UPDATED", "LEAD", rawUpdated.id, rawUpdated).catch(() => undefined);
-    await enqueueAppEvent(user.tenantId, "LEAD_UPDATED", rawUpdated).catch(() => undefined);
-  }
-  await refreshNextBestActionsForRecord(user, "LEAD", rawUpdated.id);
-  await invalidateReportRollupsForTenant(user.tenantId).catch(() => undefined);
+  const complete = async () => {
+    if (!options.quiet) {
+      await runAutomationsForEvent(user, "LEAD_UPDATED", "LEAD", rawUpdated.id, rawUpdated).catch(() => undefined);
+      await enqueueAppEvent(user.tenantId, "LEAD_UPDATED", rawUpdated).catch(() => undefined);
+    }
+    await refreshNextBestActionsForRecord(user, "LEAD", rawUpdated.id);
+    await invalidateReportRollupsForTenant(user.tenantId).catch(() => undefined);
+  };
+  if (unit) unit.afterCommit.push(complete); else await complete();
   return maskLead(user, rawUpdated);
 }
 

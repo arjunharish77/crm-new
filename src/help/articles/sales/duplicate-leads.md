@@ -5,7 +5,7 @@ for: Everyone; merging is for admins
 order: 80
 screens: /dashboard/leads/[id], /dashboard/leads
 keywords: merge, same person, double, dedupe, duplicate, two leads, combine
-related: settings/duplicates, sales/add-lead, sales/import-leads
+related: settings/duplicates, connect/capture-rules, sales/add-lead, sales/import-leads
 ---
 A duplicate is one person who is in the CRM twice. Two counsellors may then call the same student. So the CRM looks for a match whenever a lead is added.
 
@@ -21,6 +21,10 @@ What you can do depends on the rules of your workspace:
 - You can't save it. Open the lead that is there and work on that one.
 
 An admin sets these rules in [duplicates](settings/duplicates).
+
+## When the person comes in by itself
+
+A student who is a lead already may fill in a form or answer an ad. Then no second lead is made. The lead shows a **Lead capture** line with what came in, and its owner can get an alert. An admin decides which fields may change in the [capture rules](connect/capture-rules).
 
 ## Join two leads into one
 

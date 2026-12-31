@@ -91,7 +91,7 @@ Workspaces connect one phone provider under **Settings › Integrations › Phon
 - More Indian providers: MH-8 Exotel plus one of Knowlarity, Ozonetel or MCube native with everything Plivo gets (phase C) (product readiness audit §7.1).
 - UI: phone list cards view-only and phone Call button skipping click-to-call logging (UX-66/UX-12), lead bottom-bar Call using a `tel:` anchor (U10), manual call-outcome logging policy (UX-11/U11) — re-check after 16 Dec changes (UI review 14 Dec, UI-06).
 - Call-recording disclosure (phase B B4-7, decision D10 A: mandatory recording notice, 90-day default retention) — not built; see [security-secrets.md](security-secrets.md) and BACKLOG phase B.
-- AI summaries of human calls (transcription pipeline exists, `TelephonyCallLog.transcript` waiting) — good-to-have (audit §6, §7.3).
+- **Transcripts and summaries of calls between people** (`TelephonyCallLog.transcript` waiting) — planned; models tested on five calls 30 Dec 2026, building not approved: [CALL_TRANSCRIPTION_PLAN](../CALL_TRANSCRIPTION_PLAN.md) (audit §6, §7.3).
 - Power/progressive dialler for call campaigns (audit §7.3).
 - Run the curl IP check from the phase A plan before any customer enables the sign-in IP allowlist (phase-a HANDOFF §5) — see [access-permissions.md](access-permissions.md).
 

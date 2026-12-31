@@ -225,8 +225,9 @@ describe("wiring", () => {
   it("the creator owns leads and opportunities made in the CRM, and the API keeps assignment rules", () => {
     expect(read("src/app/api/leads/route.ts")).toContain("creatorOwns: true");
     expect(read("src/app/api/opportunities/route.ts")).toContain("{ creatorOwns: true }");
-    expect(read("src/lib/repositories/leads-postgres.ts")).toContain('options.creatorOwns ? null : await distributeRecord(user, "LEAD"');
-    expect(read("src/lib/repositories/opportunities-postgres.ts")).toContain('options.creatorOwns ? null : await distributeRecord(user, "OPPORTUNITY"');
+    expect(read("src/lib/repositories/leads-postgres.ts")).toContain('givenOwner ? null : await distributeRecord(user, "LEAD"');
+    expect(read("src/lib/repositories/opportunities-postgres.ts")).toContain('givenOwner ? null : await distributeRecord(user, "OPPORTUNITY"');
+    for (const file of ["leads", "opportunities"]) expect(read(`src/lib/repositories/${file}-postgres.ts`)).toContain("const givenOwner = options.creatorOwns ? user.id : options.ownerId ?? null;");
     expect(read("src/lib/server/create-records.ts")).not.toContain("creatorOwns");
   });
 });

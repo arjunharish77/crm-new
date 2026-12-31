@@ -35,7 +35,7 @@ The large buttons at the top are for the things you do most: [email](messages/se
 
 | Tab | What you find |
 |---|---|
-| **Activity** | Calls, messages, notes and visits, newest first, and when an internal ticket was raised or closed. Press a line to read all of it |
+| **Activity** | Calls, messages, notes and visits, newest first, and when an internal ticket was raised or closed. **Lead capture** shows what came in through a form, an ad or another system. Press a line to read all of it |
 | **Details** | Every field of this lead |
 | **Opportunities** | What this person may buy. See [opportunities](sales/opportunities) |
 | **Tasks** | What still has to be done |

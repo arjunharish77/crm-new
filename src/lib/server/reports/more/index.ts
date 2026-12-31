@@ -10,6 +10,7 @@ import { closeReasons } from "@/lib/server/reports/more/close-reasons";
 import { loadMoreEnv, type MoreEnv, type ReportUser, type Row } from "@/lib/server/reports/more/env";
 import { formResults } from "@/lib/server/reports/more/forms";
 import { gamificationActivity } from "@/lib/server/reports/more/gamification";
+import { leadSourcesReport } from "@/lib/server/reports/more/lead-sources";
 import { partnerPerformance } from "@/lib/server/reports/more/partners";
 import { payoutDisputes } from "@/lib/server/reports/more/payouts";
 import { targetsReport } from "@/lib/server/reports/more/targets";
@@ -23,6 +24,7 @@ const REPORTS: Record<MoreReportKey, { modules: string[]; build: (env: MoreEnv) 
   form_results: { modules: ["FORMS"], build: formResults },
   admissions_funnel: { modules: ["PRODUCT_CATALOG"], build: admissionsFunnel },
   close_reasons: { modules: ["OPPORTUNITIES"], build: closeReasons },
+  lead_sources: { modules: [], build: leadSourcesReport },
   partner_performance: { modules: ["PARTNERS"], build: partnerPerformance },
   campaign_influence: { modules: ["MARKETING", "OPPORTUNITIES"], build: campaignInfluence },
   gamification_activity: { modules: ["GAMIFICATION"], build: gamificationActivity },

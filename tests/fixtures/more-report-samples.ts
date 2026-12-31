@@ -28,6 +28,17 @@ export const MORE_REPORT_SAMPLES: Record<MoreReportKey, any> = {
     documents: [{ document: "Marksheet", applications: 2, waiting: 2, missing: 1, toCheck: 1, rejected: 0, expired: 0, verified: 0 }],
     waiting: [{ applicationId: "app-1", number: "A-1", applicant: null, program: "BBA", stage: "Applied", ...person, days: 9, limitDays: null }],
   },
+  lead_sources: {
+    opportunities: true,
+    totals: { received: 12, newLeads: 8, again: 3, refused: 1, waiting: 0, opportunities: 4, won: 1, wonValue: 500, spend: 100 },
+    sources: [
+      { sourceId: "source-1", source: "MBA on Instagram", state: "On", received: 7, newLeads: 5, again: 2, refused: 0, waiting: 0, opportunities: 3, won: 1, wonValue: 500, spend: 100 },
+      { sourceId: "source-2", source: "Demo Agency", state: "On", received: 5, newLeads: 3, again: 1, refused: 1, waiting: 0, opportunities: 1, won: 0, wonValue: null, spend: null },
+    ],
+    campaigns: [{ campaign: "MBA July", source: "MBA on Instagram", received: 7, newLeads: 5, again: 2, refused: 0, waiting: 0, opportunities: 3, won: 1, wonValue: 500, spend: 100, clicks: 40 }], campaignCount: 1,
+    ways: [{ way: "META", received: 7, newLeads: 5, again: 2, refused: 0, waiting: 0 }, { way: "AGENCY", received: 5, newLeads: 3, again: 1, refused: 1, waiting: 0 }],
+    trend: { grain: "day", rows: [{ day: "2026-12-19", received: 4, newLeads: 3 }, { day: "2026-12-20", received: 8, newLeads: 5 }] }, stagesHidden: false,
+  },
   partner_performance: {
     opportunities: true, money: false, firstResponseMinutes: 60, firstResponse: { basis: "CLOCK_HOURS" },
     totals: { partners: 1, withLeads: 1, leads: 3, convertedLeads: 1, won: 1, wonValue: 500 }, organisations: [],

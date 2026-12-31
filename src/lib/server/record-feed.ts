@@ -1,3 +1,4 @@
+import { capturedUserIds, loadCapturedValues, showCapturedValues } from "@/lib/server/capture/view";
 import { plainInterestLevel } from "@/lib/call-disposition-fields";
 import { aboutClosedLead, historyWithoutClosedNumbers } from "@/lib/server/closed-numbers";
 import { stripCallNumberLines } from "@/lib/server/field-permissions";
@@ -200,7 +201,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
   const tombstoneIds = ids("deleted");
   const ticketIds = [...ids("ticket_raised"), ...ids("ticket_closed")].map((id) => id.split(":")[0]);
 
-  const [activities, notes, deletedRows, audits, calls, messages, customValues, types, ticketRows] = await Promise.all([
+  const [activities, notes, deletedRows, audits, calls, messages, customValues, types, ticketRows, captures] = await Promise.all([
     query<any>(`select ${ACTIVITY_COLUMNS}, "latestEventAt", "latestEventType", "activitySortAt" from "Activity" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, activityIds]),
     query<any>(`select ${NOTE_COLUMNS} from "Note" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, noteIds]),
     query<AuditRowLike>(`select id, action, "entityType", "entityId", before, after, diff, metadata, "userId", "createdAt" from "AuditLog" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, tombstoneIds]),
@@ -219,6 +220,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
     tickets
       ? query<TicketLine>(`select id, "number", subject, "raiserId", "writtenById", "closedBy", "createdAt", "closedAt" from "InternalTicket" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, ticketIds])
       : [],
+    loadCapturedValues(tenantId, activityIds),
   ]);
 
   const tombstones = await withReadableHistory(user as any, deletedRows);
@@ -245,6 +247,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
     ...tombstones.flatMap((row: any) => [row.before?.createdBy, row.before?.authorId]),
     ...calls.map((row) => row.agentId),
     ...ticketRows.flatMap((row) => [row.raiserId, row.closedBy]),
+    ...capturedUserIds(captures.values()),
   ].filter(Boolean);
   const recordIds = activities.flatMap((row) => [row.leadId, row.opportunityId]).filter(Boolean);
   const ctx = await loadHistoryContext(user, [...audits, ...tombstones], { userIds, recordIds });
@@ -334,6 +337,8 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
     });
     const sla = activity.slaStatus && activity.slaStatus !== "PENDING" ? statusDisplay("sla", activity.slaStatus).label : null;
     const links = recordLinks(activity);
+    const captured = captures.get(activity.id);
+    const passed = captured ? showCapturedValues(captured, ctx, { leadClosed }) : [];
     return {
       id: activity.id,
       kind: "activity",
@@ -359,6 +364,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
         },
       } : {}),
       ...(call?.recorded && isConnectedCall(call) ? { recording: { callId: String(call.id), incoming: String(call.direction ?? "").toUpperCase() === "INBOUND" } } : {}),
+      ...(passed.length ? { capture: passed } : {}),
       details: [
         ...field("Notes", "LONG_TEXT", notes),
         ...(comm ? commMessageFields(comm, activity, leadClosed) : message ? [

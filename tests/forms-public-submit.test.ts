@@ -35,8 +35,17 @@ vi.mock("@/lib/repositories/automations-postgres", () => ({ runAutomationsForEve
 vi.mock("@/lib/server/webhook-outbox", () => ({ enqueueWebhookEvent: mocks.enqueueWebhookEvent }));
 vi.mock("@/lib/server/marketplace-events", () => ({ enqueueAppEvent: mocks.enqueueAppEvent }));
 vi.mock("@/lib/repositories/leads-postgres", () => ({ runLeadCreatedAfterCommit: mocks.runLeadCreatedAfterCommit }));
-const timeline = vi.hoisted(() => ({ logFormSubmissionOnLead: vi.fn() }));
-vi.mock("@/lib/repositories/activities-postgres", () => ({ logFormSubmissionOnLead: timeline.logFormSubmissionOnLead }));
+// The capture step (what changes on a lead that is there, the opportunity, the timeline) is checked on a database:
+// scripts/capture-rules-smoke.ts and scripts/form-duplicates-smoke.ts. Here: what a form asks of it.
+const capture = vi.hoisted(() => ({ updateKnownLead: vi.fn(), captureOpportunity: vi.fn(), recordCapture: vi.fn(), followUpRepeat: vi.fn(), lockPerson: vi.fn() }));
+vi.mock("@/lib/server/capture/capture", () => ({
+  ...capture,
+  findLead: async (...args: any[]) => ((await import("@/lib/repositories/forms-postgres")) as any).findFormDuplicateLead(...args),
+}));
+vi.mock("@/lib/server/capture/incoming", () => ({
+  cleanLead: async (_tenantId: string, lead: Record<string, unknown>) => ({ payload: lead, incoming: ["name", "email", "phone"].filter((key) => lead[key]).map((key) => ({ key, label: key, value: lead[key] })) }),
+}));
+vi.mock("@/lib/server/capture/settings", () => ({ loadCaptureSettings: async () => ({ lead: { rules: {} }, opportunity: {}, answer: "UPDATED", answers: {}, tellOwner: true }) }));
 vi.mock("@/lib/server/marketing-journeys", () => ({ recordAttributionTouch: mocks.recordAttributionTouch }));
 vi.mock("@/lib/server/entitlements", () => ({
   assertFeatureEnabled: vi.fn(async () => undefined),
@@ -129,6 +138,13 @@ beforeEach(() => {
     events.push("attribution");
   });
   mocks.checkRateLimit.mockReset().mockResolvedValue({ allowed: true, remaining: 9, resetSeconds: 3600 });
+  for (const mock of Object.values(capture)) mock.mockReset();
+  capture.updateKnownLead.mockImplementation(async ({ leadId, matchedBy }: any) => ({ result: "UPDATED", leadId, matchedBy, fields: [], ownerId: null, lead: {} }));
+  capture.captureOpportunity.mockImplementation(async ({ typeId, unit }: any) => {
+    events.push("captureOpportunity");
+    unit.afterCommit.push(async () => { events.push("opportunityFollowUp"); });
+    return { result: "CREATED", opportunityId: "opp-1", typeId, fields: [], opportunity: {} };
+  });
   routeDb();
 });
 
@@ -160,18 +176,18 @@ describe("submitPublicForm: transaction boundaries", () => {
 
     expect(result).toMatchObject({ success: true, leadId: "lead-1", opportunityId: "opp-1" });
     expect(mocks.distributeRecord).toHaveBeenCalledWith(expect.objectContaining({ tenantId: "tenant-1" }), "LEAD", "lead-1", expect.anything(), expect.objectContaining({ tx: fakeClient }));
-    expect(mocks.distributeRecord).toHaveBeenCalledWith(expect.objectContaining({ tenantId: "tenant-1" }), "OPPORTUNITY", "opp-1", expect.anything(), expect.objectContaining({ tx: fakeClient }));
+    expect(capture.captureOpportunity).toHaveBeenCalledWith(expect.objectContaining({ leadId: "lead-1", typeId: "type-1", alwaysNew: true, unit: expect.objectContaining({ tx: fakeClient }), opportunity: expect.objectContaining({ title: "MBA" }) }));
+    expect(capture.recordCapture).toHaveBeenCalledWith(fakeClient, expect.objectContaining({ lead: expect.objectContaining({ result: "CREATED", leadId: "lead-1" }), opportunity: expect.objectContaining({ opportunityId: "opp-1" }) }));
 
     const commit = events.indexOf("commit");
     expect(commit).toBeGreaterThan(-1);
-    for (const inside of ["distribute:LEAD", "webhook:LEAD_CREATED", "distribute:OPPORTUNITY", "webhook:OPPORTUNITY_CREATED"]) {
+    for (const inside of ["distribute:LEAD", "webhook:LEAD_CREATED", "captureOpportunity"]) {
       expect(events.indexOf(inside), inside).toBeGreaterThan(-1);
       expect(events.indexOf(inside), inside).toBeLessThan(commit);
     }
     for (const after of [
       "leadCreatedAfterCommit",
-      "automation:OPPORTUNITY_CREATED",
-      "appEvent:OPPORTUNITY_CREATED",
+      "opportunityFollowUp",
       "automation:ACTIVITY_CREATED",
       "automation:ACTIVITY_CREATED_ON_OPPORTUNITY",
       "automation:TASK_CREATED_ON_OPPORTUNITY",
@@ -272,39 +288,19 @@ describe("submitPublicForm: only the form's own answers are used", () => {
     ],
   };
 
-  function withExistingPhone(phone: string | null) {
+  it("UPDATE mode: the capture rules get this form's answers only, and never a phone or email to replace", async () => {
     routeDb({ form: UPDATE_FORM, existingLead: { id: "lead-existing" } });
-    const base = db.queryOne.getMockImplementation()!;
-    db.queryOne.mockImplementation(async (sql: string, values?: unknown[]) =>
-      String(sql).includes('select name, email, phone, company from "Lead"') ? { name: null, email: null, phone, company: null } : base(sql, values),
-    );
-  }
-
-  it("UPDATE mode: changes only answered form fields, never status/source, and never replaces an existing phone", async () => {
-    withExistingPhone("+919800000001");
     const { submitPublicForm } = await import("@/lib/repositories/forms-postgres");
     const result = await submitPublicForm("form-1", { "lead.name": "Asha R", "lead.email": "student@example.com", "lead.phone": "+919999999999", status: "WON", source: "Hacked" });
 
     expect(result.leadId).toBe("lead-existing");
     expect(sqlCalls('insert into "Lead"')).toHaveLength(0);
-    const updates = sqlCalls('update "Lead"');
-    expect(updates).toHaveLength(1);
-    expect(String(updates[0][0])).toContain('"name" =');
-    expect(String(updates[0][0])).not.toMatch(/"phone" =|"status" =|"source" =|"email" =/);
-    expect(updates[0][1]).toContain("Asha R");
-  });
-
-  it("UPDATE mode fills in a phone the existing lead doesn't have yet, and clears the review flag", async () => {
-    withExistingPhone(null);
-    const { submitPublicForm } = await import("@/lib/repositories/forms-postgres");
-    await submitPublicForm("form-1", { "lead.email": "student@example.com", "lead.phone": "+919999999999" });
-
-    const updates = sqlCalls('update "Lead"');
-    expect(updates).toHaveLength(1);
-    expect(String(updates[0][0])).toContain('"phone" =');
-    expect(String(updates[0][0])).toContain('"phoneReviewReason" =');
-    expect(String(updates[0][0])).not.toMatch(/"status" =|"source" =/);
-    expect(updates[0][1]).toContain("+919999999999");
+    expect(sqlCalls('update "Lead"')).toHaveLength(0);
+    expect(capture.updateKnownLead).toHaveBeenCalledTimes(1);
+    const asked = capture.updateKnownLead.mock.calls[0][0];
+    expect(asked).toMatchObject({ leadId: "lead-existing", matchedBy: "email", origin: { way: "FORM", unproven: ["phone", "email"], lenient: true } });
+    expect(asked.cleaned.incoming.map((field: any) => [field.key, field.value])).toEqual([["name", "Asha R"], ["email", "student@example.com"], ["phone", "+919999999999"]]);
+    expect(JSON.stringify(asked)).not.toMatch(/WON|Hacked/);
   });
 });
 
@@ -363,13 +359,13 @@ describe("submitContextualForm (signed-in fill, records already checked by the c
     });
 
     it("Skip on a lead the user can't open creates a new lead and notes nothing on the other lead", async () => {
-      timeline.logFormSubmissionOnLead.mockReset().mockResolvedValue("activity-log-1");
       routeDb({ form: { ...dupForm, config: { duplicateAction: "SKIP" }, duplicateAction: "SKIP" }, existingLead: { id: "other-counsellors-lead" } });
       const { submitContextualForm } = await import("@/lib/repositories/forms-postgres");
       const result = await submitContextualForm(user, "form-1", answers, none, async () => false);
       expect(result.leadId).toBe("lead-1");
       expect(sql('insert into "Lead"')).toHaveLength(1);
-      expect(timeline.logFormSubmissionOnLead).not.toHaveBeenCalled();
+      expect(capture.recordCapture).toHaveBeenCalledTimes(1);
+      expect(capture.recordCapture.mock.calls[0][1].lead).toMatchObject({ result: "CREATED", leadId: "lead-1" });
       const submission = sql('insert into "FormSubmission"')[0];
       expect(submission[1]).not.toContain("other-counsellors-lead");
     });
@@ -383,7 +379,8 @@ describe("submitContextualForm (signed-in fill, records already checked by the c
       expect(checked).toEqual(["my-lead"]);
       expect(result.leadId).toBe("my-lead");
       expect(sql('insert into "Lead"')).toHaveLength(0);
-      expect(sql('update "Lead"')).toHaveLength(1);
+      expect(capture.updateKnownLead).toHaveBeenCalledWith(expect.objectContaining({ leadId: "my-lead" }));
+      expect(capture.updateKnownLead.mock.calls[0][0].origin.unproven).toBeUndefined();
       expect(sql('insert into "Task"')[0][1]).toContain("my-lead");
     });
   });
@@ -551,7 +548,8 @@ describe("duplicate handling does what the builder says", () => {
     const columns = String(call[0]).match(/\(([^)]*)\) values/)![1].split(",").map((column) => column.trim().replace(/"/g, ""));
     return Object.fromEntries(columns.map((column, index) => [column, (call[1] as unknown[])[index]]));
   };
-  const leadUpdates = () => db.queryOne.mock.calls.filter((call) => String(call[0]).startsWith('update "Lead"'));
+  const leadUpdates = () => capture.updateKnownLead.mock.calls;
+  const noted = () => capture.recordCapture.mock.calls.map((call) => call[1]);
   const duplicateLookups = () => db.queryOne.mock.calls.filter((call) => String(call[0]).includes("form-duplicate-match"));
   const formWith = (duplicateAction: string, extraFields: unknown[] = []) => ({
     ...FORM,
@@ -560,10 +558,6 @@ describe("duplicate handling does what the builder says", () => {
     fields: [...FORM.fields, { id: "name", label: "Name", mapping: "lead.name" }, ...extraFields],
   });
   const answers = { "lead.email": " Student@Example.COM ", "lead.name": "Asha R", "opportunity.title": "MBA", "activity.notes": "Asked about fees", "task.title": "Call back" };
-
-  beforeEach(() => {
-    timeline.logFormSubmissionOnLead.mockReset().mockResolvedValue("activity-log-1");
-  });
 
   it("no duplicate rules in the workspace: matches by the normalised email", async () => {
     routeDb({ form: formWith("CREATE"), existingLead: null });
@@ -606,22 +600,17 @@ describe("duplicate handling does what the builder says", () => {
     expect(insertedRow("Lead")).toBeNull();
     expect(leadUpdates()).toHaveLength(0);
     expect(insertedRow("FormSubmission")).toMatchObject({ leadId: "lead-existing", isDuplicate: true, duplicateLeadId: "lead-existing" });
-    expect(timeline.logFormSubmissionOnLead).toHaveBeenCalledWith(
-      expect.objectContaining({ action: "CREATE_BLOCKED", matchedBy: 'the duplicate rule "Same email"' }),
-      fakeClient,
-    );
+    expect(noted()).toEqual([expect.objectContaining({ lead: expect.objectContaining({ result: "UNCHANGED", matchedBy: 'the duplicate rule "Same email"' }), note: expect.stringContaining("No second lead was created") })]);
   });
 
-  it("Update: a BLOCK rule refusing the lead update skips that update but keeps the submission", async () => {
+  it("Update: a lead that can't be updated keeps the submission, and says that nothing was changed", async () => {
     routeDb({ form: formWith("UPDATE"), existingLead: { id: "lead-existing" } });
-    const base = db.queryOne.getMockImplementation()!;
-    db.queryOne.mockImplementation(async (sql: string, values?: unknown[]) =>
-      String(sql).startsWith('update "Lead"') ? Promise.reject(new Error("DUPLICATE_RULE_BLOCK: Same name")) : base(sql, values),
-    );
+    capture.updateKnownLead.mockRejectedValue(new Error("DUPLICATE_RULE_BLOCK: Same name"));
     const { submitPublicForm } = await import("@/lib/repositories/forms-postgres");
     await expect(submitPublicForm("form-1", answers)).resolves.toMatchObject({ leadId: "lead-existing" });
     expect(fakeClient.query.mock.calls.map((call) => String(call[0])).some((sql) => sql.startsWith("rollback to savepoint"))).toBe(true);
     expect(insertedRow("FormSubmission")).toMatchObject({ isDuplicate: true });
+    expect(noted()[0].lead).toMatchObject({ result: "UNCHANGED" });
   });
 
   it("Create: makes a new lead anyway and marks the submission as a duplicate of the existing one", async () => {
@@ -632,7 +621,7 @@ describe("duplicate handling does what the builder says", () => {
     expect(insertedRow("Lead")).not.toBeNull();
     expect(leadUpdates()).toHaveLength(0);
     expect(insertedRow("FormSubmission")).toMatchObject({ leadId: "lead-1", isDuplicate: true, duplicateLeadId: "lead-existing" });
-    expect(timeline.logFormSubmissionOnLead).not.toHaveBeenCalled();
+    expect(noted()).toEqual([expect.objectContaining({ lead: expect.objectContaining({ result: "CREATED", leadId: "lead-1" }), note: expect.stringContaining("recognised by email") })]);
   });
 
   it("Skip: leaves the lead alone, but still creates the form's opportunity, activity and task on it", async () => {
@@ -642,28 +631,26 @@ describe("duplicate handling does what the builder says", () => {
     expect(result.leadId).toBe("lead-existing");
     expect(insertedRow("Lead")).toBeNull();
     expect(leadUpdates()).toHaveLength(0);
-    expect(insertedRow("Opportunity")).toMatchObject({ leadId: "lead-existing" });
+    expect(capture.captureOpportunity).toHaveBeenCalledWith(expect.objectContaining({ leadId: "lead-existing", alwaysNew: true }));
     expect(insertedRow("Activity")).toMatchObject({ leadId: "lead-existing" });
     expect(insertedRow("Task")).toMatchObject({ leadId: "lead-existing" });
     expect(insertedRow("FormSubmission")).toMatchObject({ leadId: "lead-existing", isDuplicate: true, duplicateLeadId: "lead-existing" });
-    expect(timeline.logFormSubmissionOnLead).toHaveBeenCalledWith(
-      expect.objectContaining({ tenantId: "tenant-1", leadId: "lead-existing", formName: "Admissions enquiry", action: "SKIP", matchedBy: "email" }),
-      fakeClient,
-    );
+    expect(noted()).toEqual([expect.objectContaining({ tenantId: "tenant-1", lead: expect.objectContaining({ leadId: "lead-existing", result: "UNCHANGED", matchedBy: "email" }), note: "This form keeps existing leads as they are." })]);
+    expect(capture.followUpRepeat).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ leadId: "lead-existing" }));
   });
 
-  it("Update: the safe-fields update, marked as a duplicate and noted on the lead", async () => {
+  it("Update: by the capture rules, marked as a duplicate and noted on the lead", async () => {
     routeDb({ form: formWith("UPDATE"), existingLead: { id: "lead-existing" } });
     const { submitPublicForm } = await import("@/lib/repositories/forms-postgres");
     const result = await submitPublicForm("form-1", answers);
     expect(result.leadId).toBe("lead-existing");
     expect(leadUpdates()).toHaveLength(1);
     expect(insertedRow("FormSubmission")).toMatchObject({ isDuplicate: true, duplicateLeadId: "lead-existing" });
-    expect(timeline.logFormSubmissionOnLead).toHaveBeenCalledWith(expect.objectContaining({ action: "UPDATE" }), fakeClient);
+    expect(noted()[0].lead).toMatchObject({ result: "UPDATED" });
   });
 
   it("a timeline note that fails never loses the submission", async () => {
-    timeline.logFormSubmissionOnLead.mockRejectedValue(new Error("activity type insert failed"));
+    capture.recordCapture.mockRejectedValue(new Error("activity type insert failed"));
     routeDb({ form: formWith("SKIP"), existingLead: { id: "lead-existing" } });
     const { submitPublicForm } = await import("@/lib/repositories/forms-postgres");
     await expect(submitPublicForm("form-1", answers)).resolves.toMatchObject({ leadId: "lead-existing" });
@@ -701,25 +688,5 @@ describe("form writes say which form made them", () => {
     const activityInsert = db.queryOne.mock.calls.find((call) => String(call[0]).includes('insert into "Activity"'))!;
     expect(String(activityInsert[0])).toContain('"createdSource"');
     expect(activityInsert[1]).toContainEqual({ kind: "WEB_FORM", id: "form-1", label: "Admissions enquiry" });
-  });
-
-  it("audits the update of an existing lead with old and new values", async () => {
-    routeDb({
-      existingLead: { id: "lead-existing" },
-      form: { ...FORM, fields: [...FORM.fields, { id: "name", label: "Name", mapping: "lead.name" }], config: { duplicateAction: "UPDATE" }, duplicateAction: "UPDATE" },
-    });
-    const route = db.queryOne.getMockImplementation()!;
-    db.queryOne.mockImplementation(async (sql: string, values?: unknown[]) => {
-      const text = String(sql);
-      if (text.includes('from "Lead"') && text.includes("for update")) return { name: "Website Lead", email: "student@example.com", phone: null, company: null };
-      if (text.includes('update "Lead"')) return { name: "Asha Rao", email: "student@example.com", phone: null, company: null };
-      return route(text, values);
-    });
-    const { submitPublicForm } = await import("@/lib/repositories/forms-postgres");
-    await submitPublicForm("form-1", { "lead.email": "student@example.com", "lead.name": "Asha Rao" });
-    const update = auditRows().find((call) => call[1][3] === "UPDATE" && call[1][4] === "LEAD");
-    expect(update).toBeDefined();
-    expect(update![1][8]).toEqual({ name: { before: "Website Lead", after: "Asha Rao" } });
-    expect(update![1][9]).toEqual({ source: { kind: "WEB_FORM", id: "form-1", label: "Admissions enquiry" } });
   });
 });

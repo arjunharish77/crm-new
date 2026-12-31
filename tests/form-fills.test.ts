@@ -96,7 +96,7 @@ describe("submitContextualFormForUser (signed-in contextual form fills)", () => 
     const canOpenLead = mocks.submitContextualForm.mock.calls[0][4];
     expect(await canOpenLead("lead-1")).toBe(true);
     expect(await canOpenLead("lead-2")).toBe(false);
-    expect(mocks.filterVisibleLeadIds).toHaveBeenCalledWith(rep, ["lead-2"]);
+    expect(mocks.filterVisibleLeadIds).toHaveBeenCalledWith(rep, ["lead-2"], undefined);
   });
 
   it("applies the user's own record scoping: a partner is checked against their own visible leads", async () => {

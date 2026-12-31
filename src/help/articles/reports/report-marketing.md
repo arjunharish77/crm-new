@@ -13,7 +13,13 @@ These reports show which marketing brings students, and what it costs. They are 
 
 ### Return by lead source
 
-**Which source is worth its money?** **Spend** is what you recorded for the source. **Return on spend** compares the won value with it: 100% means you earned your money back and the same again. It needs [marketing costs](marketing/marketing-costs) first.
+**Which source is worth its money?** **Spend** is what your [lead sources](connect/lead-source-costs) cost in these dates. **Return on spend** compares the won value with it: 100% means you earned your money back and the same again. Spend belongs to the whole workspace, so it is left out while you choose a person or a team.
+
+### Lead sources
+
+**What does one lead or one enrolment cost?** For each ad form and agency you see what it sent, how many were new, how many were leads already, the opportunities, and how many enrolled. With [costs](connect/lead-source-costs) you also see **Per new lead**, **Per opportunity** and **Per enrolment**. More tables show each campaign, and every way people came in, forms and WhatsApp too.
+
+![The Lead sources report](reports-lead-sources)
 
 ### Return by journey
 

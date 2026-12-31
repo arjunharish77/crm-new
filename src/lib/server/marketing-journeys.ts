@@ -706,7 +706,7 @@ export type MarketingTouch = { id: string; source: string | null; medium: string
 export async function listAttributionTouchesForRecord(user: TenantUser, recordType: JourneyModule, recordId: string) {
   if (!user.tenantId || isFieldHidden(user as any, "leads", "source")) return [];
   return query<MarketingTouch>(
-    `select t.id, t.source, t.medium, t.campaign, t.channel, t."touchType", j.name as "journeyName", c.name as "campaignName", f.name as "formName", t."occurredAt",
+    `select t.id, t.source, t.medium, t.campaign, case when t.metadata ? 'sourceId' then 'LEAD_SOURCE' else t.channel end as channel, t."touchType", j.name as "journeyName", c.name as "campaignName", f.name as "formName", t."occurredAt",
             not exists (select 1 from "MarketingAttributionTouch" o where o."tenantId" = t."tenantId" and o."recordType" = t."recordType" and o."recordId" = t."recordId" and (o."occurredAt", o.id) < (t."occurredAt", t.id)) as first
      from "MarketingAttributionTouch" t
      left join "MarketingJourney" j on j.id = t."journeyId" and j."tenantId" = t."tenantId"

@@ -7,7 +7,7 @@ import { sharedGet } from "@/lib/shared-lists";
 import { formatWorkspaceDate, parseWorkspaceDate } from "@/lib/date-format";
 import type { ActivityType } from "@/types/activities";
 import type { FeedItem, FeedWhatsApp } from "@/types/record-feed";
-import { FeedRow, useOpenSet, type FeedRowModel } from "@/components/record-feed/feed-row";
+import { CapturedValues, FeedRow, useOpenSet, type FeedRowModel } from "@/components/record-feed/feed-row";
 import { latestActivityText, MessageHistoryDialog, MessageTimelinePanel } from "@/components/record-feed/message-timeline";
 import { WhatsAppMessageDialog, WhatsAppMessagePanel } from "@/components/record-feed/whatsapp-message";
 import { RecordingButton } from "@/components/telephony/recording-button";
@@ -40,7 +40,8 @@ export function feedItemToRow(item: FeedItem, options: { onOpenMessage?: (ref: s
     details: item.details, links: item.links, history: item.history,
     action: item.recording && options.recordings ? <RecordingButton callId={item.recording.callId} incoming={item.recording.incoming} at={item.at} /> : undefined,
     extra: message && options.onOpenMessage ? <MessageTimelinePanel message={message} onOpen={() => options.onOpenMessage!(message.ref)} />
-      : whatsapp && options.onOpenWhatsApp ? <WhatsAppMessagePanel onOpen={() => options.onOpenWhatsApp!(whatsapp)} /> : options.extra,
+      : whatsapp && options.onOpenWhatsApp ? <WhatsAppMessagePanel onOpen={() => options.onOpenWhatsApp!(whatsapp)} />
+        : item.capture ? <CapturedValues fields={item.capture} /> : options.extra,
   };
 }
 

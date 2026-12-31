@@ -2,7 +2,10 @@ import { apiLeadCreate, validIdempotencyKey } from "@/lib/server/create-records"
 import { NextResponse } from "next/server";
 import { leadListQuery } from "@/lib/server/api-list-query";
 import { buildApiKeyWriteActor, ApiKeyAuthenticationError, runApiKeyRequest, hasApiKeyPermission } from "@/lib/server/api-keys";
-import { createLeadForTenant, listLeadsForTenant } from "@/lib/server/crm";
+import { listLeadsForTenant } from "@/lib/server/crm";
+import { hashIdempotentRequestBody, LEAD_CREATE_IDEMPOTENCY_SOURCE } from "@/lib/repositories/leads-postgres";
+import { captureAnswer, captureStatus, leadBody } from "@/lib/server/capture/answer";
+import { runCapture } from "@/lib/server/capture/capture";
 import { apiKeyAuthErrorResponse, badRequest, conflict, forbidden, serverError } from "@/lib/server/http";
 import { apiKeyFlagAccess } from "@/lib/contact-flag-intake";
 import { prepareApiFlagIntake } from "@/lib/server/contact-flag-intake";
@@ -55,9 +58,17 @@ export async function POST(request: Request) {
       // P3 WP-3M: the key's own scope decides whether it may set the do-not-contact flags (apiKeyFlagAccess).
       const flags = prepareApiFlagIntake(parsed.data, apiKeyFlagAccess(apiKey.permissions), { source: "USER", actor: { kind: "USER", userId: actor.id }, sourceRef: `api-key:${apiKey.id}` });
       if (!flags.ok) return badRequest(flags.message);
-      const lead = await createLeadForTenant(actor, parsed.data, idempotencyKey, flags.intake ? { contactFlags: flags.intake } : undefined);
-      const contactFlagResults = flags.results();
-      return NextResponse.json(contactFlagResults ? { ...lead, contactFlagResults } : lead, { status: 201 });
+      // Somebody who is a lead already is updated by the workspace's capture rules (docs/crm/LEAD_SOURCES_PLAN.md).
+      const mayRead = hasApiKeyPermission(apiKey.permissions, "leads", "read");
+      const { answer } = await runCapture({
+        actor, origin: { way: "API" }, lead: { values: parsed.data, ...(flags.intake ? { contactFlags: flags.intake } : {}) },
+        ...(idempotencyKey ? { once: { source: LEAD_CREATE_IDEMPOTENCY_SOURCE, key: idempotencyKey, hash: hashIdempotentRequestBody(parsed.data) } } : {}),
+        answer: ({ lead, settings }) => {
+          const contactFlagResults = flags.results();
+          return leadBody(lead!, settings, { connection: `API:${apiKey.id}`, mayRead, extra: contactFlagResults ? { contactFlagResults } : null });
+        },
+      });
+      return NextResponse.json(captureAnswer(answer), { status: captureStatus(answer) });
     });
   } catch (error) {
     if (error instanceof Error && error.message === "LEAD_STATUS_UNKNOWN") {

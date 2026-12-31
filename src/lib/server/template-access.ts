@@ -1,4 +1,4 @@
-import { query, queryOne } from "@/lib/db/query";
+import { query, queryOne, type Queryable } from "@/lib/db/query";
 import { canUseModule } from "@/lib/module-access";
 import { fieldPermissionMap } from "@/lib/server/field-permissions";
 import { AccessDeniedError } from "@/lib/server/module-access-error";
@@ -25,34 +25,34 @@ export function assertLeadAction(user: AccessUser, action: TemplateAction) {
   if (!templateAllows(user, "leads", action)) throw new AccessDeniedError(templateDeniedMessage("leads", action), "TEMPLATE_ACTION_DENIED");
 }
 
-async function typeLabel(module: "opportunities" | "activities", tenantId: string | null, typeId: string) {
+async function typeLabel(module: "opportunities" | "activities", tenantId: string | null, typeId: string, client?: Queryable) {
   const row = await queryOne<{ name: string | null }>(
     module === "opportunities" ? `select name from "OpportunityType" where id::text = $1 and "tenantId" = $2 limit 1` : `select name from "ActivityType" where id::text = $1 and "tenantId" = $2 limit 1`,
-    [typeId, tenantId],
+    [typeId, tenantId], client,
   ).catch(() => null);
   return row?.name ?? null;
 }
 
 /** The action on records of these types (an opportunity or activity type id each). */
-export async function assertTypedAction(user: AccessUser, module: "opportunities" | "activities", action: TemplateAction, typeIds: Array<string | null | undefined>) {
+export async function assertTypedAction(user: AccessUser, module: "opportunities" | "activities", action: TemplateAction, typeIds: Array<string | null | undefined>, client?: Queryable) {
   if (!hasTemplateActions(user)) return;
   for (const typeId of new Set(typeIds.filter((id): id is string => !!id).map(String))) {
     if (!templateAllows(user, module, action, typeId)) {
-      throw new AccessDeniedError(templateDeniedMessage(module, action, await typeLabel(module, user.tenantId, typeId)), "TEMPLATE_ACTION_DENIED");
+      throw new AccessDeniedError(templateDeniedMessage(module, action, await typeLabel(module, user.tenantId, typeId, client)), "TEMPLATE_ACTION_DENIED");
     }
   }
 }
 
-async function opportunityTypeIds(user: AccessUser, ids: string[]) {
+async function opportunityTypeIds(user: AccessUser, ids: string[], client?: Queryable) {
   if (!ids.length) return [];
-  const rows = await query<{ typeId: string | null }>(`select distinct "opportunityTypeId"::text as "typeId" from "Opportunity" where "tenantId" = $1 and id = any($2::text[])`, [user.tenantId, ids]);
+  const rows = await query<{ typeId: string | null }>(`select distinct "opportunityTypeId"::text as "typeId" from "Opportunity" where "tenantId" = $1 and id = any($2::text[])`, [user.tenantId, ids], client);
   return rows.map((row) => row.typeId);
 }
 
-/** The action on these existing opportunities (checked against each one's type). */
-export async function assertOpportunityRecordsAction(user: AccessUser, action: TemplateAction, ids: string[]) {
+/** The action on these existing opportunities (checked against each one's type). `client`: inside a transaction. */
+export async function assertOpportunityRecordsAction(user: AccessUser, action: TemplateAction, ids: string[], client?: Queryable) {
   if (!hasTemplateActions(user) || !ids.length) return;
-  await assertTypedAction(user, "opportunities", action, await opportunityTypeIds(user, ids));
+  await assertTypedAction(user, "opportunities", action, await opportunityTypeIds(user, ids, client), client);
 }
 
 /** The action on an existing activity (checked against its type). */

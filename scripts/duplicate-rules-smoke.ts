@@ -40,6 +40,9 @@ async function main(){
   const key=randomUUID();const result=await createApiRecords(actor,'combined',input,key);
   check(result.opportunity.leadId===result.lead.id);check((await createApiRecords(actor,'combined',input,key)).lead.id===result.lead.id);
   await assert.rejects(()=>createApiRecords(actor,'combined',{...input,lead:{...input.lead,name:'Changed'}},key),/IDEMPOTENCY_KEY_CONFLICT/);checks++;
+  // The capture rules find the lead's opportunity of this type first; where they are told to make a new one each time, the duplicate rule still refuses.
+  const again=await createApiRecords(actor,'opportunity',{title:'Duplicate',leadId:result.lead.id,opportunityTypeId:type},randomUUID());check(again.id===result.opportunity.id&&again.capture.result==='EXISTS'&&(await q('select title from "Opportunity" where id=$1',[again.id])).rows[0].title==='Atomic opportunity');
+  await q('insert into "CaptureSetting" ("tenantId",settings) values ($1,$2)',[tenant,JSON.stringify({opportunity:{[type]:{match:{onMatch:'NEW'}}}})]);
   await assert.rejects(()=>createApiRecords(actor,'opportunity',{title:'Duplicate',leadId:result.lead.id,opportunityTypeId:type},randomUUID()),/DUPLICATE_RULE_BLOCK/);checks++;
   await assert.rejects(()=>createApiRecords(actor,'combined',{lead:{name:'Rollback',email:'rollback@example.invalid'},opportunity:{title:'Invalid',opportunityTypeId:'missing'}},randomUUID()),/INVALID_OPPORTUNITY_REFERENCE/);checks++;
   check((await q('select id from "Lead" where "tenantId"=$1 and email=$2',[tenant,'rollback@example.invalid'])).rowCount===0);
@@ -55,7 +58,7 @@ async function main(){
    const leadKey=randomUUID();const leadBody={name:'HTTP lead',email:'http@example.invalid'};
    const leadResponse=await post('leads',leadBody,leadKey);assert.equal(leadResponse.status,201,JSON.stringify(await leadResponse.clone().json()));checks++;
    const httpLead=await leadResponse.json();check((await (await post('leads',leadBody,leadKey)).json()).id===httpLead.id);
-   check((await post('leads',leadBody)).status===409);
+   const repeated=await post('leads',leadBody);check(repeated.status===200&&(await repeated.json()).id===httpLead.id);
    check((await post('leads',{name:'Bad',unknownField:true})).status===400);
    const opBody={title:'HTTP opportunity',leadId:httpLead.id,opportunityTypeId:type,amount:0};const opKey=randomUUID();
    const opResponse=await post('opportunities',opBody,opKey);assert.equal(opResponse.status,201,JSON.stringify(await opResponse.clone().json()));checks++;

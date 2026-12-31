@@ -43,9 +43,10 @@ describe("rule settings use the workspace's statuses", () => {
   });
 
   it("no screen keeps its own list of lead statuses", async () => {
+    // The agency page's CONTACTED is one of its columns ("Contacted: yes or no"), no status.
     // spawnSync, not execFileSync: grep exits 1 when nothing matches, which is the passing case.
     const { spawnSync } = await import("node:child_process");
-    const result = spawnSync("/usr/bin/grep", ["-rlE", `"(QUALIFIED|CONTACTED)"`, "src/app", "src/components"], { cwd: process.cwd(), encoding: "utf8" });
+    const result = spawnSync("/usr/bin/grep", ["-rlE", "--exclude=agency-app.tsx", `"(QUALIFIED|CONTACTED)"`, "src/app", "src/components"], { cwd: process.cwd(), encoding: "utf8" });
     expect(result.stdout.trim()).toBe("");
   });
 });

@@ -373,7 +373,9 @@ async function main() {
     equal(await count(`"Lead" where "tenantId" = $1 and email = 'degree@smoke.invalid'`, [tenantId]), 0, "and writes nothing for that one");
     // A form that updates the lead it recognises: the parent alone is accepted and the stored child is kept.
     const updateFormId = await formOf("Rules smoke form: updates the lead", [...nameAndEmail, universityQuestion, courseQuestion], { duplicateAction: "UPDATE" });
-    equal(await formError({ "lead.email": "picker@smoke.invalid", "lead.university": "Jain" }, updateFormId), null, "a form that updates an existing lead with the parent alone is still accepted");
+    equal([await formError({ "lead.email": "picker@smoke.invalid", "lead.university": "Jain" }, updateFormId), (await custom(pickLead.id)).university], [null, "Manipal"], "a form that updates an existing lead leaves a field that is filled in, as the capture rules say at first");
+    await q(`insert into "CaptureSetting" ("tenantId", settings) values ($1, $2)`, [tenantId, JSON.stringify({ lead: { rules: { "custom:university": "OVERWRITE", "custom:course": "OVERWRITE" } } })]);
+    equal(await formError({ "lead.email": "picker@smoke.invalid", "lead.university": "Jain" }, updateFormId), null, "with the rule Overwrite the parent alone is still accepted");
     equal([await custom(pickLead.id), await count(`"Lead" where "tenantId" = $1 and email = 'picker@smoke.invalid'`, [tenantId])], [{ university: "Jain", course: "BCA" }, 1], "the lead's parent is changed and its stored child is left as it was");
     equal(await formError({ "lead.email": "picker@smoke.invalid", "lead.course": "MBA" }, updateFormId), chooseFirst("MBA"), "the child alone on that form is refused: the parent's question is there to answer");
     equal((await custom(pickLead.id)).course, "BCA", "and the lead keeps its choice");

@@ -5,10 +5,11 @@ import { FileDown, LogIn } from "lucide-react"; // Sign-in activity, Export acti
 import { UserSearch } from "lucide-react"; // Access check (25 Dec 2026)
 import { BotMessageSquare } from "lucide-react"; // AI apps and agents (26 Dec 2026)
 import { Target } from "lucide-react"; // Targets (27 Dec 2026)
+import { Combine } from "lucide-react"; // Capture rules (31 Dec 2026)
 import { CreditCard, TicketCheck } from "lucide-react"; // Portal payments (30 Dec 2026), internal tickets (29 Dec 2026)
 import {
     AudioLines, Bot, Boxes, Briefcase, Building2, ClipboardCheck, Compass, Copy, FileText, Fingerprint, GitBranch, GraduationCap, Handshake,
-    ImageUp, KeyRound, Layers, LayoutTemplate, LifeBuoy, ListChecks, Megaphone, Network, Palette, Percent, PhoneCall, PlugZap, ScrollText, ShieldAlert,
+    ImageUp, KeyRound, Layers, LayoutTemplate, LifeBuoy, ListChecks, Magnet, Megaphone, Network, Palette, Percent, PhoneCall, PlugZap, ScrollText, ShieldAlert,
     ShieldCheck, Sparkles, Store, Headset, Gauge, TextQuote, MessagesSquare, StickyNote, BookOpen, FileLock, Table2, Tags, TimerReset, Trophy, UserCheck, UserCog, Users, UsersRound, Wallet,
 } from "lucide-react";
 
@@ -116,6 +117,8 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     { group: "messaging", title: "Email templates", href: "/dashboard/communications/templates", homeHref: "/dashboard/communications/templates", icon: LayoutTemplate, description: "In Communications: design email templates with drag-and-drop blocks, rich text or custom HTML, with a safe preview.", keywords: ["email builder", "drag and drop", "template", "newsletter", "html email", "rich text", "design"] },
 
     { group: "integrations", title: "Integrations", href: `${base}/integrations`, icon: PlugZap, description: "Webhooks, lead capture, imports, external push and connection health.", keywords: ["webhooks", "import", "csv", "lead capture", "external push", "health"] },
+    { group: "integrations", title: "Lead sources", href: `${base}/integrations/lead-sources`, icon: Magnet, description: "Leads from Facebook, Instagram, Google Ads and agencies: what each one sends and what it costs.", keywords: ["meta", "facebook", "instagram", "google ads", "lead ads", "lead form", "agency", "campaign", "cost per lead", "spend", "upload leads", "lead capture"] },
+    { group: "integrations", title: "Capture rules", href: `${base}/integrations/capture-rules`, icon: Combine, description: "What happens when a lead or opportunity comes in again: update, overwrite or keep each field.", keywords: ["lead capture", "duplicate", "overwrite", "update if empty", "field rules", "api answer", "already exists", "opportunity capture"] },
     { group: "integrations", title: "Marketplace", href: `${base}/integrations/marketplace`, icon: Store, description: "Apps you can install, and apps you build.", keywords: ["apps"], gate: { module: "MARKETPLACE" } },
     { group: "integrations", title: "AI apps and agents", href: `${base}/integrations/ai-apps`, icon: BotMessageSquare, description: "Who may use the CRM from Claude or ChatGPT, which apps, and what they did.", keywords: ["claude", "chatgpt", "ai", "mcp", "assistant", "openai", "anthropic", "agent", "connections"], gate: { module: "MCP" } },
 

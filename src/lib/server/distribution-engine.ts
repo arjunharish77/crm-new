@@ -1,3 +1,4 @@
+import { notFirstCaptureSql } from "@/lib/capture/rules";
 import { backgroundStep } from "@/lib/server/background-step";
 import { workingDayNumbers } from "@/lib/working-days";
 import { assertTenantModule, isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
@@ -820,15 +821,34 @@ async function resolveDistribution(
 // connection can't see it, so the owner update would match no row while the round-robin cursor
 // still advanced. The `*_DISTRIBUTION_SUCCESS/FAILED` automation is pushed to `unit.afterCommit`
 // (automations open their own transactions and must see the committed record).
+/**
+ * Who of a team gets the next lead of a source that names the team: the one who waited longest, of those who are
+ * available and below their limit. When nobody is, anybody active in it: the admin chose this team.
+ */
+export async function nextOfTeam(tenantId: string, teamId: string, client?: Queryable): Promise<string | null> {
+  const members = await query<Candidate>(
+    `select u.id, u.name, u.email, u."isAvailableForAssignment", u."teamId" from "User" u
+      where u."tenantId" = $1 and u.status = 'ACTIVE' and u."deletedAt" is null
+        and (u."teamId"::text = $2 or exists (select 1 from "TeamMember" m where m."tenantId"::text = $1 and m."teamId"::text = $2 and m."userId" = u.id))
+      order by (select max(l."assignedAt") from "AssignmentLog" l where l."tenantId" = $1 and l."entityType" = 'LEAD' and l."assignedToId" = u.id) nulls first, u.id`, [tenantId, teamId], client);
+  const available = filterByAvailability(members), limits = await loadAgentLimits(tenantId, available.map((user) => user.id), client, new Date());
+  return (limits.free(available, (user) => user.id)[0] ?? available[0] ?? members[0])?.id ?? null;
+}
+/** Kept like any other sharing out, so that the next one goes to somebody else and the reports know of it. */
+export const logSourceAssignment = (tenantId: string, leadId: string, userId: string, source: ChangeSource, reason: string, client: Queryable) =>
+  writeAssignmentLog({ tenantId, ruleId: null, entityType: "LEAD", entityId: leadId, assignedUserId: userId, strategy: null, reason, source }, client);
+
 export async function distributeRecord(
   user: TenantUser,
   entityTypeInput: string,
   entityId: string,
   record: Record<string, unknown>,
   unit?: CreateUnitOfWork,
+  /** `unlessTaken`: somebody else may have shared it out since `record` was read; then it stays with whoever got it. */
+  options: { unlessTaken?: boolean } = {},
 ): Promise<DistributionResult> {
-  if (unit) return assignOwner(user, entityTypeInput, entityId, record, unit);
-  return backgroundStep("find an owner", () => assignOwner(user, entityTypeInput, entityId, record), { entityType: entityTypeInput, entityId });
+  if (unit) return assignOwner(user, entityTypeInput, entityId, record, unit, options);
+  return backgroundStep("find an owner", () => assignOwner(user, entityTypeInput, entityId, record, undefined, options), { entityType: entityTypeInput, entityId });
 }
 
 async function assignOwner(
@@ -837,6 +857,7 @@ async function assignOwner(
   entityId: string,
   record: Record<string, unknown>,
   unit?: CreateUnitOfWork,
+  options: { unlessTaken?: boolean } = {},
 ): Promise<DistributionResult> {
   const tenantId = tenantIdFor(user);
   const entityType = normalizeEntityType(entityTypeInput);
@@ -845,11 +866,16 @@ async function assignOwner(
     return { assignedUserId: null, ruleId: null, strategy: null, reason: "Distribution module disabled for tenant" };
   }
 
-  const assign = async (client: TransactionClient) => {
+  let taken = false;
+  const assign = async (client: TransactionClient): Promise<DistributionResult> => {
     // Lock the record before the rule lock taken in resolveDistribution: automation runs already
     // hold the lead lock when they reach a rule, so both paths must take record then rule.
     const table = entityType === "OPPORTUNITY" ? '"Opportunity"' : '"Lead"';
     const previous = await queryOne<{ ownerId: string | null }>(`select "ownerId" from ${table} where "tenantId" = $1 and id = $2 for update`, [tenantId, entityId], client);
+    if (options.unlessTaken && previous?.ownerId && previous.ownerId !== (record.ownerId ?? null)) {
+      taken = true;
+      return { assignedUserId: previous.ownerId, ruleId: null, strategy: null, reason: "It has an owner already" };
+    }
     const resolved = await resolveDistribution(tenantId, entityType, record, false, client);
 
     if (resolved.result.assignedUserId) {
@@ -880,6 +906,7 @@ async function assignOwner(
     return resolved.result;
   };
   const result = unit ? await assign(unit.tx) : await withTransaction(user, assign);
+  if (taken) return result;
 
   const eventSuffix = result.assignedUserId ? "DISTRIBUTION_SUCCESS" : "DISTRIBUTION_FAILED";
   const fireAutomation = () =>
@@ -1150,7 +1177,7 @@ export async function previewReassignmentImpact(
 
   const lastActivity = await queryOne<{ createdAt: string }>(
     `select "createdAt" from "Activity"
-     where "tenantId" = $1 and ${entityType === "OPPORTUNITY" ? '"opportunityId"' : '"leadId"'} = $2 and "deletedAt" is null
+     where "tenantId" = $1 and ${entityType === "OPPORTUNITY" ? '"opportunityId"' : '"leadId"'} = $2 and "deletedAt" is null and ${notFirstCaptureSql("outcome")}
      order by "createdAt" desc limit 1`,
     [tenantId, entityId],
   );

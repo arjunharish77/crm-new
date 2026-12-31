@@ -11,7 +11,9 @@ export type ChangeSourceKind =
   // MCP (26 Dec 2026). AI_APP: a person, through Claude or ChatGPT. AI_AGENT: an automated agent.
   | "AI_APP" | "AI_AGENT"
   // A person or partner on one of the workspace's portals (30 Dec 2026).
-  | "PORTAL";
+  | "PORTAL"
+  // A lead source: a Meta or Google lead form, or an agency (31 Dec 2026).
+  | "LEAD_SOURCE";
 
 export type ChangeSource = {
   kind: ChangeSourceKind;
@@ -29,7 +31,7 @@ export type ChangeActor = { text: string; href: string | null; kind: ChangeSourc
 const KINDS = new Set<ChangeSourceKind>([
   "USER", "AUTOMATION", "JOURNEY", "CAMPAIGN", "WEB_FORM", "IMPORT", "TELEPHONY", "MESSAGE_PROVIDER",
   "VOICE_BOT", "API_KEY", "APP", "INBOUND_WEBHOOK", "SCIM", "ASSIGNMENT_RULE", "WEBSITE_TRACKING",
-  "RETENTION", "DEMO_DATA", "SYSTEM", "AI_APP", "AI_AGENT", "PORTAL",
+  "RETENTION", "DEMO_DATA", "SYSTEM", "AI_APP", "AI_AGENT", "PORTAL", "LEAD_SOURCE",
 ]);
 
 // Ids the code uses for writes with no signed-in person: never a "User" row.
@@ -107,7 +109,7 @@ export function messageProviderSource(channel: string | null | undefined): Chang
 
 type Person = { name?: string | null; email?: string | null } | null | undefined;
 
-const ADMIN_ONLY_KINDS = new Set<ChangeSourceKind>(["API_KEY", "APP", "INBOUND_WEBHOOK", "SCIM", "ASSIGNMENT_RULE", "IMPORT", "AI_AGENT"]);
+const ADMIN_ONLY_KINDS = new Set<ChangeSourceKind>(["API_KEY", "APP", "INBOUND_WEBHOOK", "SCIM", "ASSIGNMENT_RULE", "IMPORT", "AI_AGENT", "LEAD_SOURCE"]);
 
 function named(prefix: string, label: string | null | undefined) {
   return label ? `${prefix}: ${label}` : `${prefix} (deleted)`;
@@ -127,6 +129,7 @@ function hrefFor(source: ChangeSource): string | null {
     case "API_KEY": return "/dashboard/settings/security/api-keys";
     case "APP": return "/dashboard/settings/integrations/marketplace";
     case "SCIM": return "/dashboard/settings/access/provisioning";
+    case "LEAD_SOURCE": return "/dashboard/settings/integrations/lead-sources";
     case "ASSIGNMENT_RULE": return "/dashboard/settings/automation/assignment-rules";
     case "AI_AGENT": return "/dashboard/settings/integrations/ai-apps?section=agents";
     default: return null;
@@ -139,6 +142,7 @@ function sourceText(source: ChangeSource): string {
     case "JOURNEY": return named("Journey", source.label);
     case "CAMPAIGN": return named("Campaign", source.label);
     case "WEB_FORM": return source.label ? `Web form: ${source.label}` : "Web form";
+    case "LEAD_SOURCE": return named("Lead source", source.label);
     case "PORTAL": return source.label ? `Portal: ${source.label}` : "Portal";
     case "IMPORT": return source.label ? `Import: ${source.label}` : "Import";
     case "VOICE_BOT": return named("Voice bot", source.label);

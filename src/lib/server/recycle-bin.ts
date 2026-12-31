@@ -4,6 +4,7 @@ import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
 import { RECYCLE_BIN_DAYS, RECYCLE_BIN_MAX_IDS, type RecycleBinEntry, type RecycleBinType, type RestoreResult } from "@/lib/recycle-bin";
 import { invalidateReportRollupsForTenant } from "@/lib/server/report-rollups";
 import { writeAuditRow, type AuditWriter } from "@/lib/server/audit-write";
+import { makeRoomForCaptures, markCapturesOfLeads } from "@/lib/server/capture/gone";
 import { clearLeadAnswersSql } from "@/lib/server/internal-tickets/lead-answers";
 import { assertNotImpersonating } from "@/lib/server/sessions";
 import { deletePrivateFile } from "@/lib/storage/file-storage";
@@ -98,6 +99,7 @@ export async function moveToRecycleBin(tx: TransactionClient, user: BinUser, typ
      on conflict ("tenantId", "recordType", "recordId") do update
        set name = excluded.name, snapshot = excluded.snapshot, "deletedBy" = excluded."deletedBy", "deletedAt" = excluded."deletedAt", "expiresAt" = excluded."expiresAt"`,
     [ids, type, user.id, RECYCLE_BIN_DAYS]);
+  if (type === "LEAD") await markCapturesOfLeads(tx, ids);
   for (const link of carriedLinks(links)) await tx.query(`delete from ${link.sql} where ${quote(link.column)} = any($1::text[])`, [ids]);
   await tx.query(`delete from ${quote(table)} where id = any($1::text[])`, [ids]);
 }
@@ -213,6 +215,7 @@ async function restoreItem(user: BinUser, tenantId: string, id: string): Promise
     // Writing the row sets the closing date to today for a closed stage; put the real one back.
     if (item.recordType === "OPPORTUNITY") await tx.query(`update "Opportunity" set "closedAt" = $2 where id = $1`, [item.recordId, record.closedAt ?? null]);
 
+    if (item.recordType === "LEAD") await makeRoomForCaptures(tx, item.snapshot.rows?.["CaptureEvent.leadId"] ?? []);
     // A duplicate that had been merged into this record came back to the lists when it was deleted.
     // If someone has worked on it since, it stays; otherwise it is merged again.
     await bringBackLinked(tx, table, item.recordId, item.snapshot, item.deletedAt);

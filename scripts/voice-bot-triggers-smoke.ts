@@ -262,7 +262,7 @@ async function main() {
         equal([newLead?.name, newLead?.phone, newLead?.source], ["Kiran Mehta", "+919876512345", "Voice bot (inbound)"], "an unknown caller becomes a lead, named from the call");
         check(processed.activityId && (await q(`select "leadId" from "Activity" where id = $1`, [processed.activityId])).rows[0].leadId === newLead.id, "with the bot's activity on it");
         equal(Number((await q(`select count(*) from "VoiceBotCall" where "leadId" = $1 and trigger = 'ENQUIRY'`, [newLead.id])).rows[0].count), 0, "and no enquiry call back to them");
-        equal(Number((await q(`select count(*) from "Activity" a join "ActivityType" t on t.id = a."typeId" where a."leadId" = $1 and t."systemKey" is distinct from 'VOICE_BOT'`, [newLead.id])).rows[0].count), 0, "and no generic Call activity");
+        equal(Number((await q(`select count(*) from "Activity" a join "ActivityType" t on t.id = a."typeId" where a."leadId" = $1 and t."systemKey" is distinct from 'VOICE_BOT' and t."systemKey" is distinct from 'LEAD_CAPTURE'`, [newLead.id])).rows[0].count), 0, "and no generic Call activity");
 
         // Two calls already running: people's routing instead.
         await q(`insert into "VoiceBotCall" (id, "tenantId", "botId", trigger, status, phone) values ($1, $3, $4, 'MANUAL', 'IN_PROGRESS', '+911'), ($2, $3, $4, 'MANUAL', 'IN_PROGRESS', '+912')`, [randomUUID(), randomUUID(), tenantId, bot.id]);

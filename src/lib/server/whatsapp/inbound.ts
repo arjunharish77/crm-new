@@ -299,13 +299,16 @@ async function applyStatus(tx: Queryable, tenantId: string, event: Extract<Whats
 /** W4, when the workspace chose it: a message from an unknown number becomes a lead, once per chat. */
 async function createLead(conversation: Conversation) {
   const { tenantId } = conversation;
-  const [{ loadActor }, { createLeadForTenant }] = await Promise.all([import("@/lib/server/voice-bot-calls"), import("@/lib/repositories/leads-postgres")]);
+  const [{ loadActor }, { hashIdempotentRequestBody, LEAD_CREATE_IDEMPOTENCY_SOURCE }, { runCapture }] = await Promise.all([import("@/lib/server/voice-bot-calls"), import("@/lib/repositories/leads-postgres"), import("@/lib/server/capture/capture")]);
   const actor = await loadActor(tenantId, []);
   if (!actor) return;
   try {
-    const lead = (await asWorkspace(tenantId, () => createLeadForTenant(
-      { ...actor, changeSource: { kind: "MESSAGE_PROVIDER", channel: "WHATSAPP", label: "WhatsApp message" } } as never,
-      { name: conversation.contactName ?? conversation.contactPhone, phone: conversation.contactPhone, source: "WhatsApp" }, `whatsapp-inbound:${conversation.id}`))) as { id: string };
+    const { answer: lead } = await asWorkspace(tenantId, () => runCapture({
+      actor: { ...actor, tenantId, changeSource: { kind: "MESSAGE_PROVIDER", channel: "WHATSAPP", label: "WhatsApp message" } } as never, origin: { way: "WHATSAPP", lenient: true },
+      lead: { values: { name: conversation.contactName, phone: conversation.contactPhone, source: "WhatsApp" }, standInName: conversation.contactPhone ?? undefined },
+      once: { source: LEAD_CREATE_IDEMPOTENCY_SOURCE, key: `whatsapp-inbound:${conversation.id}`, hash: hashIdempotentRequestBody({ conversation: conversation.id }) },
+      answer: (outcome) => ({ id: outcome.lead!.leadId }),
+    }));
     await inWorkspace(tenantId, async (tx) => {
       const current = await loadConversation(tx, tenantId, conversation.id, true);
       if (current && !current.leadId) await signalChat(tx, await linkLead(tx, current, lead.id), await chatRecipients(tx, tenantId, lead.id));

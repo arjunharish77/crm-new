@@ -59,7 +59,7 @@ export function reportAudience(reportKey: string): ReportAudience {
 // person and day, the totals would say it (owner, 27 Dec 2026; AI apps already worked this way).
 const MADE_OF: Record<string, ["leads" | "opportunities", string]> = {
   funnel_conversion_by_stage: ["opportunities", "stageId"], funnel_explorer: ["opportunities", "stageId"], cohort_funnel_progression: ["opportunities", "stageId"],
-  lead_coverage: ["leads", "status"],
+  lead_coverage: ["leads", "status"], lead_sources: ["leads", "source"],
 };
 export const isReportOfHiddenField = (viewer: Pick<Viewer, "role" | "permissionTemplates">, reportKey: string) => Object.hasOwn(MADE_OF, reportKey) && isFieldHidden(viewer, ...MADE_OF[reportKey]);
 

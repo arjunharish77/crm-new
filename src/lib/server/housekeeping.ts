@@ -23,6 +23,8 @@ export const HOUSEKEEPING_RULES: ReadonlyArray<{ table: string; where: string; l
   { table: "TelephonyWebhookNonce", label: "used Plivo callback nonces", where: `"createdAt" < now() - interval '2 days'` },
   // Who owned a record and which status it had, for counting targets (0216). A closed week or month keeps its result.
   { table: "RecordHistory", label: "record history", where: `at < now() - interval '400 days'` },
+  // What was sent to the CRM and made no lead (refused, failed, a test): what was sent is kept for a while to look into.
+  { table: "CaptureEvent", label: "captures that made no lead", where: `"leadId" is null and status <> 'WAITING' and "createdAt" < now() - interval '90 days'` },
   // Voice bot test calls (wave C) are for checking a bot while building it; a month is plenty.
   { table: "VoiceBotSession", label: "voice bot test calls", where: `kind = 'TEST' and "createdAt" < now() - interval '30 days'` },
 ];

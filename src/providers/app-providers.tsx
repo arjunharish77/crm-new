@@ -20,6 +20,8 @@ const PORTAL_SEGMENTS = new Set(["portal-site", "portal-preview"]);
 export function AppProviders({ children }: { children: ReactNode }) {
   const segment = useSelectedLayoutSegment();
   if (segment && PORTAL_SEGMENTS.has(segment)) return children;
+  // An agency's own page: its people are no users of the CRM either, but it uses the CRM's windows and messages.
+  if (segment === "agency") return <ThemeRegistry><TooltipProvider><DialogsProvider>{children}</DialogsProvider><Toaster /></TooltipProvider></ThemeRegistry>;
   return (
     <ThemeRegistry>
       <TooltipProvider>

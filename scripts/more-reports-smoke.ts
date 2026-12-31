@@ -474,8 +474,8 @@ async function main() {
       const { sheets } = await inContext(users.admin, () => reportExportSheets(users.admin as any, key, { from, to }, ZONE, "data"));
       const view = presentReport(key, await report(users.admin, key, { from, to, ownerIds: null, teamId: null }));
       assert.deepEqual(sheets.map((sheet) => [sheet.title, sheet.rows.length]), view.tables.map((table) => [table.title, table.rows.length]), `${key}: the file has the screen's tables`);
-      // This workspace has no targets, so theirs has no table (targets-smoke checks a filled one).
-      check(key === "targets" ? sheets.length === 0 : sheets.length > 0, `${key}: the file isn't empty`);
+      // This workspace has no targets and no lead sources, so theirs have no table (targets-smoke and lead-source-reports-smoke check filled ones).
+      check(key === "targets" || key === "lead_sources" ? sheets.length === 0 : sheets.length > 0, `${key}: the file isn't empty`);
       await assert.rejects(inContext(users.partner, () => reportExportSheets(users.partner as any, key, { from, to }, ZONE, "data")), /REPORT_ACCESS_DENIED/).then(() => { checks++; });
     }
 

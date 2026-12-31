@@ -76,6 +76,7 @@ export const INBUILT_REPORT_OPTIONS: InbuiltReportOption[] = [
     report("internal_tickets", "Internal tickets", "Service", "internal-tickets", "Tickets staff raise to each other: how many are solved, how many are late, and how long they take.", { module: "INTERNAL_TICKETS" }),
 
     report("lead_source_roi", "Return by lead source", "Marketing", "lead-source-roi", "What each lead source costs and what it brings in."),
+    report("lead_sources", "Lead sources", "Marketing", "more/lead_sources", "What each ad form and agency sent, how many were new, and what a lead, an opportunity and an enrolment cost."),
     report("campaign_roi", "Return by journey", "Marketing", "campaign-roi", "What each marketing journey costs and the won value credited to it.", { module: "MARKETING" }),
     report("journey_performance", "Journeys", "Marketing", "journey-performance", "How many people are in each marketing journey, and how many converted or left.", { module: "MARKETING" }),
     report("marketing_attribution_summary", "Credit by source", "Marketing", "marketing-attribution-summary", "Which sources get the credit for conversions.", { module: "MARKETING" }),

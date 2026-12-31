@@ -364,6 +364,7 @@ const REPOINT_TARGETS: Record<EntityType, Array<{ table: string; column: string;
     { table: "WhatsAppConversation", column: "leadId" },
     { table: "PortalAccount", column: "leadId" },
     { table: "PortalSubmission", column: "leadId" },
+    { table: "CaptureEvent", column: "leadId" },
   ],
   OPPORTUNITY: [
     { table: "Activity", column: "opportunityId" },
@@ -375,6 +376,7 @@ const REPOINT_TARGETS: Record<EntityType, Array<{ table: string; column: string;
     { table: "TelephonyCallLog", column: "opportunityId", cast: "uuid" },
     { table: "CallDisposition", column: "opportunityId" },
     { table: "PortalSubmission", column: "opportunityId" },
+    { table: "CaptureEvent", column: "opportunityId" },
   ],
 };
 

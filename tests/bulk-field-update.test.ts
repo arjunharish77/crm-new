@@ -213,8 +213,10 @@ describe("\"Don't run automations and webhooks for this change\" (owner's answer
     expect(leads).toMatch(/if \(!options\.quiet\) await enqueueWebhookEvent\(user\.tenantId, "LEAD_UPDATED", updated, client\);/);
     expect(leads).toMatch(/if \(!options\.quiet\) \{\s+await runAutomationsForEvent\(user, "LEAD_UPDATED", "LEAD", rawUpdated\.id, rawUpdated\)[^\n]+\s+await enqueueAppEvent\(user\.tenantId, "LEAD_UPDATED", rawUpdated\)[^\n]+\s+\}\s+await refreshNextBestActionsForRecord\(user, "LEAD", rawUpdated\.id\);\s+await invalidateReportRollupsForTenant/);
     const opportunities = read("src/lib/repositories/opportunities-postgres.ts");
-    expect(opportunities).toMatch(/await createAuditLog\(user, "UPDATE", updated\.id, before, updated, [^\n]+\n  if \(!options\.quiet\) \{/);
-    expect(opportunities).toMatch(/if \(!options\.quiet && updated\.stageId && before\.stageId !== updated\.stageId\) \{/);
+    expect(opportunities).toMatch(/\n  await createAuditLog\(user, "UPDATE", updated\.id, before, updated, /);
+    expect(opportunities).toMatch(/if \(stageChangedPayload \|\| options\.quiet \|\| !stageChanged\) return;/);
+    expect(opportunities).toMatch(/if \(unit && !options\.quiet\) \{\s+await enqueueWebhookEvent\(user\.tenantId, "OPPORTUNITY_UPDATED"/);
+    expect(opportunities).toMatch(/const complete = async \(\) => \{\s+if \(!options\.quiet\) \{\s+await runAutomationsForEvent\(user, "OPPORTUNITY_UPDATED"[\s\S]+?\n    \}\n[\s\S]+?await refreshNextBestActionsForRecord\(user, "OPPORTUNITY", updated\.id\);/);
   });
   it("only an admin's request counts, the run and its undo say so, and a run is quiet all the way or not at all", () => {
     const source = read("src/lib/server/bulk-field-update.ts");

@@ -422,10 +422,70 @@ function payoutDisputes(report: Row): Parts {
     };
 }
 
+// ---------------------------------------------------------------------------------------------
+// Lead sources
+// ---------------------------------------------------------------------------------------------
+const WAY_NAMES: Record<string, string> = {
+    META: "Facebook and Instagram", GOOGLE_ADS: "Google Ads", AGENCY: "Agencies", FORM: "Forms", PORTAL: "Portals", WHATSAPP: "WhatsApp", VOICE_BOT: "Calls", AI_APP: "AI apps", APP: "Connected apps", API: "API", WEBHOOK: "Incoming webhook",
+};
+
+function leadSources(report: Row): Parts {
+    const totals: Row = report.totals ?? {};
+    const each = (row: Row): Row => ({ ...row, ...(row.spend === null || row.spend === undefined ? {} : { perLead: ratio(n(row.spend), n(row.newLeads)), perOpportunity: ratio(n(row.spend), n(row.opportunities)), perWon: ratio(n(row.spend), n(row.won)) }) });
+    const rows = list(report.sources), sources = rows.map(each);
+    const campaigns = list(report.campaigns).map(each), ways = list(report.ways).map((row): Row => ({ ...row, way: WAY_NAMES[row.way] ?? row.way }));
+    // Only what has a cost counts in "cost per", or free leads would make the others look cheap.
+    const paid = rows.filter((row) => row.spend !== null && row.spend !== undefined), add = (key: string) => paid.reduce((all, row) => all + n(row[key]), 0);
+    const whole = paid.length ? each({ spend: totals.spend, newLeads: add("newLeads"), opportunities: add("opportunities"), won: add("won") }) : {};
+    const hint = paid.length < rows.length ? "Of the sources that have costs" : undefined;
+    const spends = (list: Row[]) => has(list, "spend"), costs = (list: Row[]): ColumnSpec[] => (spends(list) ? [["spend", "Cost", "money"], ["perLead", "Per new lead", "money"], ...(deals ? [["perOpportunity", "Per opportunity", "money"], ["perWon", "Per enrolment", "money"]] as ColumnSpec[] : [])] : []);
+    const cameIn: ColumnSpec[] = [["received", "Received", "count", "sum"], ["newLeads", "New", "count", "sum"], ["again", "Already leads", "count", "sum"], ["refused", "Refused", "count", "sum"]];
+    const deals = report.opportunities !== false;
+    const became: ColumnSpec[] = !deals ? [] : [["opportunities", "Opportunities", "count"], ["won", "Enrolled", "count"], ...(has(rows, "wonValue") ? [["wonValue", "Won value", "money"] as ColumnSpec] : [])];
+    const wholeRow = { opportunities: totals.opportunities, won: totals.won, wonValue: totals.wonValue ?? null, spend: totals.spend ?? null, perLead: whole.perLead ?? null, perOpportunity: whole.perOpportunity ?? null, perWon: whole.perWon ?? null };
+    const grain = report.trend?.grain ?? "day";
+    const twice = sources.reduce((all, row) => all + n(row.opportunities), 0) > n(totals.opportunities);
+    return {
+        figures: [
+            figure("New leads", totals.newLeads, "count", `${count(totals.received)} received, ${count(totals.again)} already leads`),
+            ...(deals ? [figure("Opportunities", totals.opportunities), figure("Enrolled", totals.won, "count", totals.wonValue ? formatReportValue(totals.wonValue, "money") : undefined)] : []),
+            ...(paid.length ? [figure("Cost", totals.spend, "money"), figure("Cost per new lead", whole.perLead, "money", hint), ...(deals ? [figure("Cost per enrolment", whole.perWon, "money", hint)] : [])] : [figure("Refused", totals.refused)]),
+        ],
+        charts: [
+            ...bars("New leads by source", rows, "source", [{ key: "newLeads", label: "New leads" }]),
+            ...lines(`Received and new leads by ${grain}, every way in`, list(report.trend?.rows), "day", [{ key: "received", label: "Received" }, { key: "newLeads", label: "New leads" }]),
+        ],
+        tables: [
+            table("sources", "Sources", sources, [["source", "Source"], ...(rows.some((row) => row.state !== "On") ? [["state", "State"] as ColumnSpec] : []), ...cameIn, ...became, ...costs(rows)], {
+                link: (row) => (row.sourceId ? `/dashboard/settings/integrations/lead-sources/${encodeURIComponent(row.sourceId)}` : undefined),
+                linkLabel: (row) => `Open ${row.source}`,
+                totals: wholeRow,
+            }),
+            ...(campaigns.length ? [table("campaigns", "Campaigns", campaigns, [["campaign", "Campaign"], ["source", "Source"], ["newLeads", "New", "count"], ["again", "Already leads", "count"], ...became.slice(0, 2), ...(has(campaigns, "clicks") ? [["clicks", "Clicks", "count"] as ColumnSpec] : []), ...costs(campaigns).filter(([key]) => key !== "perOpportunity")])] : []),
+            table("ways", "Every way in", ways, [["way", "Came in by"], ...cameIn], { emptyText: "Nothing came in during these dates." }),
+        ],
+        empty: !rows.length && !ways.length,
+        method: `Received counts what each source sent in the dates; test leads and leads in the recycle bin are left out.${deals ? " Opportunities are those of a source's new leads, and those the source made itself. Enrolled means the opportunity is won now." : ""}`,
+        notes: [
+            ...cut(campaigns, report.campaignCount, "campaigns"),
+            ...(n(totals.refused) ? [`${plural(totals.refused, "lead was", "leads were")} refused. Each source's Leads tab says why.`] : []),
+            ...(n(totals.waiting) ? [`${plural(totals.waiting, "lead")} not in the CRM yet. They are tried again by themselves.`] : []),
+            ...(twice ? ["An opportunity that two sources had a part in counts for both of them, and once in the total."] : []),
+            ...(report.stagesHidden ? ["Your role can't see the stage of some opportunities, so those aren't counted as enrolled."] : []),
+            ...(rows.length && !paid.length ? ["No costs yet. Add them on a source's Costs tab to see what a lead and an enrolment cost."] : []),
+        ],
+        definitions: [
+            { label: "Already leads", text: "The person was in the CRM before. The first source keeps the credit, and the lead isn't new for this one." },
+            ...(paid.length ? [{ label: "Cost", text: "What the ad account says, what was typed in, and the price per new lead. A cost for several days is spread evenly over them, up to today." }] : []),
+        ],
+    };
+}
+
 export const MORE_PRESENTATIONS: Record<MoreReportKey, (report: Row, context: ReportContext) => Parts> = {
     task_productivity: taskProductivity,
     form_results: formResults,
     admissions_funnel: admissionsFunnel,
+    lead_sources: leadSources,
     partner_performance: partnerPerformance,
     campaign_influence: campaignInfluence,
     gamification_activity: gamificationActivity,

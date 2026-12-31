@@ -5,7 +5,7 @@ import { notFound, serverError, unauthorized } from "@/lib/server/http";
 import { parseReportFilters } from "@/lib/server/report-scope";
 import { getMoreReportForTenant } from "@/lib/server/reports/more";
 
-// Reports on tasks, forms, applications, partners, campaigns, rewards and payout disputes. Who sees
+// Reports on tasks, forms, applications, lead sources, partners, campaigns, rewards and payout disputes. Who sees
 // whose numbers is decided in lib/server/reports/more.
 export async function GET(request: Request, { params }: { params: Promise<{ key: string }> }) {
   try {

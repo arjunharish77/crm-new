@@ -87,6 +87,7 @@ describe("JOB_REGISTRY", () => {
         "internalTickets.sweep",
         "portalPayments.sweep",
         "portals.sweep",
+        "leadSources.sweep",
       ].sort(),
     );
   });
@@ -131,10 +132,10 @@ describe("JOB_REGISTRY", () => {
     expect(queueNames.size).toBe(4);
   });
 
-  it("totals 72 distinct job names across all four classes (68 recurring + 4 dynamic)", () => {
-    expect(Object.keys(JOB_REGISTRY)).toHaveLength(72);
+  it("totals 73 distinct job names across all four classes (69 recurring + 4 dynamic)", () => {
+    expect(Object.keys(JOB_REGISTRY)).toHaveLength(73);
     const recurringCount = Object.values(JOB_REGISTRY).filter((entry) => entry.isRecurring).length;
-    expect(recurringCount).toBe(68);
+    expect(recurringCount).toBe(69);
   });
 });
 

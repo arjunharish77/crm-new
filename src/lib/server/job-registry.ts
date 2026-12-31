@@ -253,6 +253,10 @@ const operationalEntries = makeRegistry({
     name: "portalPayments.sweep", queueClass: "operational", isRecurring: true, repeatMs: 60_000, isTenantScoped: false,
     description: "Portal payments: asks the gateways about payments that are still open, sends and follows refunds, says that a fee is late, compares with the gateways once a day and passes on news that wasn't told yet (lib/server/portals/payments/sweep.ts).",
   },
+  "leadSources.sweep": {
+    name: "leadSources.sweep", queueClass: "operational", isRecurring: true, repeatMs: 60_000, isTenantScoped: false,
+    description: "Lead sources: makes leads of what came in and wasn't done at once, works off the files of agencies, looks for missed Meta leads once an hour, reads what the ads cost, and clears used sign-in links (lib/server/capture/sweep.ts).",
+  },
   "housekeeping.run": {
     name: "housekeeping.run",
     queueClass: "operational",

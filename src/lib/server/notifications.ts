@@ -24,6 +24,8 @@ export type NotificationCategory =
   | "APPLICATIONS"
   // What people send, ask and pay on a portal.
   | "PORTALS"
+  // A lead came in again (lib/server/capture).
+  | "CAPTURES"
   | "NBA"
   // A target was reached.
   | "TARGETS"

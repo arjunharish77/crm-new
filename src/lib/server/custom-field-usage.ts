@@ -51,6 +51,10 @@ const SOURCES: Source[] = [
   // Questions whose answers go to it (the draft and the live and test versions), and the fields people see.
   { kind: "portal", sql: `select t.name, null as record, concat_ws(' ', t.draft, t.settings, v.documents) as text from "Portal" t
       left join lateral (select string_agg(v.document::text, ' ') as documents from "PortalVersion" v where v."tenantId" = t."tenantId" and v.id in (t."liveVersionId", t."stagingVersionId")) v on true where t."tenantId" = $1 and t.status <> 'ARCHIVED'` },
+  { kind: "captureRules", sql: `select 'Leads' as name, 'LEAD' as record, (t.settings -> 'lead')::text as text from "CaptureSetting" t where t."tenantId" = $1
+      union all select ot.name, 'OPPORTUNITY', o.value::text from "CaptureSetting" t cross join lateral jsonb_each(coalesce(t.settings -> 'opportunity', '{}'::jsonb)) o
+        join "OpportunityType" ot on ot."tenantId" = t."tenantId" and ot.id = o.key where t."tenantId" = $1` },
+  { kind: "leadSource", sql: `select t.name, null as record, t.settings::text as text from "CaptureSource" t where t."tenantId" = $1 and t."archivedAt" is null` },
   // The details of a lead a ticket shows, and the ones its questions start with.
   { kind: "ticketCategory", bare: true, sql: `select t.name, 'LEAD' as record, concat_ws(' ', jsonb_path_query_array(t.config, '$.leadCardFields'), jsonb_path_query_array(t.config, '$.questions[*].leadField')) as text from "InternalTicketCategory" t where t."tenantId" = $1` },
 ];

@@ -104,6 +104,18 @@ curl -X POST "https://crm.example.com/api/v1/leads" \
 
 Your workspace's rules for duplicates and for [who gets new leads](settings/assignment-rules) work here too.
 
+### When the person is a lead already
+
+No second lead is added. The lead is updated by your workspace's [capture rules](connect/capture-rules), and `capture` in the answer says what happened.
+
+| Number | `capture.result` | What it means |
+|---|---|---|
+| `201` | `CREATED` | A new lead |
+| `200` | `UPDATED` | The lead was there and was updated |
+| `200` | `EXISTS` | The lead was there and nothing changed |
+
+An admin can choose to answer "Lead already exists" every time, also as the error `409`. A key that may only add gets just the `id` of a lead that was there. Opportunities work the same way.
+
 ## Add an opportunity
 
 | Field | What to send |
@@ -145,7 +157,7 @@ The answer has a `message` that says what is wrong.
 | `400` | Something in the request isn't right |
 | `401` | The key is missing, wrong or expired |
 | `403` | The key may not do this, was revoked, or isn't allowed from this address |
-| `409` | Not added. A duplicate rule refused it, or the `Idempotency-Key` was used before with other data |
+| `409` | It exists already and your workspace answers that with an error, or the `Idempotency-Key` was used before with other data |
 | `429` | Too many requests. Wait a minute and try again |
 | `500` | A fault on our side. Try again later with the same `Idempotency-Key` |
 

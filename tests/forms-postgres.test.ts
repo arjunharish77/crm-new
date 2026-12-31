@@ -11,6 +11,9 @@ vi.mock("@/lib/db/query", () => ({
   jsonbParam: (value: unknown) => JSON.stringify(value),
 }));
 
+// The opportunity itself is made by the capture step (scripts/capture-rules-smoke.ts).
+const captureOpportunity = vi.hoisted(() => vi.fn(async ({ typeId }: any) => ({ result: "CREATED", opportunityId: "opp-1", typeId, fields: [], opportunity: {} })));
+vi.mock("@/lib/server/capture/capture", async (actual) => ({ ...(await actual<typeof import("@/lib/server/capture/capture")>()), captureOpportunity }));
 vi.mock("@/lib/db/transaction", () => ({
   withTransaction: vi.fn(async (_user, callback) => callback({ query: vi.fn().mockResolvedValue({ rows: [] }) })),
 }));
@@ -179,7 +182,7 @@ describe("direct Postgres forms repository", () => {
 
       expect(result).toEqual({ success: true, leadId: "lead-1", opportunityId: "opp-1", warnings: [] });
       expect(queryOneMock.mock.calls.some((call) => String(call[0]).includes('insert into "Lead"'))).toBe(true);
-      expect(queryOneMock.mock.calls.some((call) => String(call[0]).includes('insert into "Opportunity"'))).toBe(true);
+      expect(captureOpportunity).toHaveBeenCalledWith(expect.objectContaining({ leadId: "lead-1", typeId: "type-1", opportunity: expect.objectContaining({ title: "MBA Application" }) }));
       expect(queryOneMock.mock.calls.some((call) => String(call[0]).includes('insert into "Activity"'))).toBe(true);
       expect(queryOneMock.mock.calls.some((call) => String(call[0]).includes('insert into "Task"'))).toBe(true);
 
@@ -223,15 +226,9 @@ describe("direct Postgres forms repository", () => {
         "opportunity.amount": "5000",
       });
 
-      const opportunityInsertCall = queryOneMock.mock.calls.find((call) => String(call[0]).includes('insert into "Opportunity"'));
-      expect(opportunityInsertCall).toBeTruthy();
-      const columns = String(opportunityInsertCall![0]).match(/insert into "Opportunity" \(([^)]+)\)/)?.[1] ?? "";
-      const columnNames = columns.split(",").map((c) => c.trim().replace(/"/g, ""));
-      const typeIdIndex = columnNames.indexOf("opportunityTypeId");
-      expect(typeIdIndex).toBeGreaterThanOrEqual(0);
       // Must match what the end user actually picked ("type-b"), not "type-a" (which would win
       // under the old bug purely because it happens to appear earlier in form.config.fields).
-      expect(opportunityInsertCall![1][typeIdIndex]).toBe("type-b");
+      expect(captureOpportunity).toHaveBeenCalledWith(expect.objectContaining({ typeId: "type-b", opportunity: expect.objectContaining({ amount: "5000" }) }));
     });
 
     it("skips creating an Opportunity and returns a warning when the tenant has no active Opportunity Type", async () => {

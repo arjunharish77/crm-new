@@ -772,13 +772,14 @@ function transcriptText(transcript: Array<{ role: string; text: string; at?: num
 async function createInboundLead(tenantId: string, bot: { id: string; name: string }, call: CallRow, callerName: string | null) {
     const actor = await loadActor(tenantId, []);
     if (!actor) return { leadId: null, error: "No active admin to create the lead as" };
-    const { createLeadForTenant } = await import("@/lib/repositories/leads-postgres");
+    const [{ hashIdempotentRequestBody, LEAD_CREATE_IDEMPOTENCY_SOURCE }, { runCapture }] = await Promise.all([import("@/lib/repositories/leads-postgres"), import("@/lib/server/capture/capture")]);
     try {
-        const lead: any = await createLeadForTenant(
-            { ...actor, changeSource: { kind: "VOICE_BOT", label: bot.name, botId: bot.id, callId: call.id } } as any,
-            { name: callerName ?? call.phone, phone: call.phone, source: "Voice bot (inbound)" },
-            `voice-bot-inbound:${call.id}`,
-        );
+        const { answer: lead } = await runCapture({
+            actor: { ...actor, tenantId, changeSource: { kind: "VOICE_BOT", label: bot.name, botId: bot.id, callId: call.id } } as any, origin: { way: "VOICE_BOT", lenient: true },
+            lead: { values: { name: callerName, phone: call.phone, source: "Voice bot (inbound)" }, standInName: call.phone },
+            once: { source: LEAD_CREATE_IDEMPOTENCY_SOURCE, key: `voice-bot-inbound:${call.id}`, hash: hashIdempotentRequestBody({ call: call.id }) },
+            answer: (outcome) => ({ id: outcome.lead!.leadId }),
+        });
         await executeAsSystem(`update "VoiceBotCall" set "leadId" = $2, "updatedAt" = now() where id = $1`, [call.id, lead.id]);
         if (call.callLogId) await executeAsSystem(`update "TelephonyCallLog" set "leadId" = coalesce("leadId", $2) where id = $1`, [call.callLogId, lead.id]);
         return { leadId: lead.id as string, error: null };

@@ -57,6 +57,9 @@ The owner's brief, in short (23 and 24 Dec 2026): compact, little scrolling, not
 | A record that is a conversation (an internal ticket, a case) | `ConversationPage`, `ConversationShell`, `ConversationHeading`, `DetailBlock`, `DetailRow`; `ConversationMessage`, `ConversationEvent`, `ConversationDay` | `src/components/conversation/record-frame.tsx`, `message.tsx` | One panel as tall as the screen: heading with the actions, the chat with its writing box always in sight, details at the right (320 to 352 px, a switch when narrow). Details looked at now and then go behind tabs there. What only colleagues see is a note: yellow, a line around it and its own words. |
 | Somebody's initials | `PersonAvatar` | `src/components/conversation/person-avatar.tsx` | 28 px beside messages, 20 px in a line of facts. Always with the name next to it. |
 | A short message with bold, lists, links and @names | `TicketEditor` | `src/components/internal-tickets/ticket-editor.tsx` | Loads the editor when shown. Sends JSON that the server checks again (`src/lib/internal-tickets/message-doc.ts`), never HTML. What only the team may read has the yellow box and its own words on the button. |
+| A rule per field (update if empty, overwrite, do not update) | `FieldRulesTable` | `src/components/capture/field-rules-table.tsx` | One row per field with a pick list. With `workspace` it also offers "As in the workspace" and names that rule; `fixed` shows the reason instead of a list for fields that are never updated there. |
+| An address or key to copy into another system | `CopyValue`, `copyText` | `src/components/capture/copy-value.tsx` | A read-only box with a copy button. A key is shown once, never again. |
+| A file of leads from an agency | `LeadFileWindow` | `src/components/capture/lead-file-window.tsx` | Reads Excel and CSV in the browser and sends the rows in parts; used by staff and on the agency's own page. |
 | A module or permission check in a screen | `ModuleGate`, `useModuleAccess`, `useRecordAccess` | `src/components/common/module-gate.tsx`, `src/hooks/` | Hide what the person cannot use. The server decides; the screen only reflects it. |
 
 ## 3. Sizes, spacing and colour
@@ -129,6 +132,7 @@ All settings pages follow one layout, so a person who has learned one has learne
 - A request that every page makes must be worth it. Answers that do not change during a visit are kept per person and dropped on sign-out and impersonation (see `src/lib/session-cache-registry.ts`); never keep one person's answer for another.
 - Lists that rarely change (statuses, fields, types, branding, display settings) are read with `sharedGet` (`src/lib/shared-lists.ts`): this person's tabs share the answer for one minute, and any change sent from the browser drops it. Never for records, and never for what a person may do: every tab asks for that itself (28 Dec 2026).
 - A saved personal choice (row height, theme, open groups) is read before the first paint, not after it.
+- When a filter can change while an answer is on its way, only the answer to the latest question is shown (`wanted` in `src/components/capture/agency/agency-app.tsx`).
 
 ## 9. Phone, dark mode and access for everyone
 

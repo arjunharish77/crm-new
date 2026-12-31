@@ -3,21 +3,26 @@ import { execute, query, queryOne, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
 import { bestEffort } from "@/lib/db/transaction-safety";
 import { cleanSource, type ChangeSource } from "@/lib/change-source";
+import { changedSomething, customCaptureKey, newFields, ruleOf, sameValue, type CapturedField, type IncomingField } from "@/lib/capture/rules";
+import type { CaptureSettings } from "@/lib/capture/settings";
 import type { PortalSettings } from "@/lib/portals/settings";
-import { customFieldsByRecord, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
+import { saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
 import { ensureSystemActivityType } from "@/lib/repositories/activities-postgres";
 import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
-import { findFormDuplicateLead, getObjectId, insertReturning, updateReturning } from "@/lib/repositories/forms-postgres";
+import { getObjectId, insertReturning } from "@/lib/repositories/forms-postgres";
 import { resolveLeadStatusForWrite } from "@/lib/repositories/lead-statuses-postgres";
 import { runLeadCreatedAfterCommit } from "@/lib/repositories/leads-postgres";
 import { writeAuditRow } from "@/lib/server/audit-write";
 import { backgroundStep } from "@/lib/server/background-step";
+import { findLead, followUpRepeat, lockPerson, mayCorrect, recordCapture, saidBefore, saysNothingNew, updateKnownLead, type CaptureOrigin, type LeadCapture } from "@/lib/server/capture/capture";
+import { cleanLead } from "@/lib/server/capture/incoming";
+import { loadCaptureSettings } from "@/lib/server/capture/settings";
 import { distributeRecord } from "@/lib/server/distribution-engine";
-import { loadActiveLeadScoringRules, refreshLeadRuleScore, ruleScoreForLead } from "@/lib/server/lead-rule-score";
+import { loadActiveLeadScoringRules, ruleScoreForLead } from "@/lib/server/lead-rule-score";
 import { recordAttributionTouch } from "@/lib/server/marketing-journeys";
 import { tenantPhoneColumns } from "@/lib/server/phone";
 import { enqueueWebhookEvent } from "@/lib/server/webhook-outbox";
-import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
+import { activeStandIn } from "@/lib/server/stand-in";
 
 // The people of a portal in the CRM: which lead an account belongs to, and under whose name the CRM's own records are
 // written. A visitor is never a CRM user, so what they cause is written by a stand-in (the lead's owner, or an
@@ -33,12 +38,9 @@ export async function phoneFor(tenantId: string, value: unknown, client?: Querya
 }
 
 export async function standIn(tenantId: string, portal: PortalRef, preferred: Array<string | null | undefined>, client?: Queryable): Promise<StandIn> {
-  const wanted = preferred.filter((id): id is string => !!id);
-  const row = await queryOne<{ id: string }>(
-    `select u.id from "User" u left join "Role" r on r.id = u."roleId" where u."tenantId" = $1 and u.status = 'ACTIVE' and u."deletedAt" is null and coalesce(r.permissions->>'isPartnerRole', 'false') <> 'true'
-      order by array_position($2::text[], u.id) nulls last, ${TENANT_ADMIN_ROLE_SQL} desc nulls last, u."createdAt" limit 1`, [tenantId, wanted], client);
-  if (!row) throw new Error("PORTAL_NOBODY_ACTIVE");
-  return { id: row.id, tenantId, isTenantAdmin: true, changeSource: portalSource(portal) };
+  const id = await activeStandIn(tenantId, preferred, client);
+  if (!id) throw new Error("PORTAL_NOBODY_ACTIVE");
+  return { id, tenantId, isTenantAdmin: true, changeSource: portalSource(portal) };
 }
 
 /** The lead an id stands for now: merged ones followed; null when it was deleted. */
@@ -95,38 +97,27 @@ export async function ownLeadId(tenantId: string, account: Whose, leadId: string
 }
 export const NOT_CONFIRMED = "The email address or phone number typed here wasn't confirmed as this person's, so nothing on this lead was changed.";
 /**
- * Only for the person whose lead it is: they proved the lead's own email or phone, or signing up made this lead. Anybody
- * can type somebody else's address, so without that nothing changes. Then: name, email, phone and company are filled
- * in where the lead has none, and their answers go into the lead fields they belong to. Status, source and owner are
- * never touched. False when it isn't their lead.
+ * What the person said, on a lead that is there, by the workspace's capture rules. Only for the person whose lead it is:
+ * they proved the lead's own email or phone, or signing up made this lead. Anybody can type somebody else's address, so
+ * without that nothing changes and it is only noted. An address or number that wasn't proven never replaces one, and an
+ * unproven address is never filled in. Status, source and owner are never touched.
  */
-async function fillLead(tx: Queryable, actor: StandIn, leadId: string, person: Newcomer, accountId?: string): Promise<boolean> {
-  const before = await queryOne<{ name: string | null; email: string | null; phone: string | null; company: string | null }>(`select name, email, phone, company from "Lead" where "tenantId" = $1 and id = $2 for update`, [actor.tenantId, leadId], tx);
-  if (!before) return false;
-  if (!(await isTheirs(actor.tenantId, { id: leadId, ...before }, person, accountId, tx))) return false;
-  const patch: Record<string, unknown> = {};
-  if (!cut(before.name) && cut(person.name)) patch.name = cut(person.name);
-  if (!cut(before.email) && person.email && person.emailProven) patch.email = person.email;
-  if (!cut(before.company) && cut(person.company)) patch.company = cut(person.company);
-  if (!cut(before.phone) && person.phone) {
-    const parts = await tenantPhoneColumns(actor.tenantId, person.phone, tx).catch(() => null);
-    if (parts?.phone) Object.assign(patch, parts, { phoneReviewReason: null });
-  }
-  let after: Record<string, unknown> | null = null;
-  // A duplicate rule may refuse it (the lead would match another one): the lead then stays as it was.
-  if (Object.keys(patch).length) after = await bestEffort(tx, "portal_lead_fill", (client) => updateReturning<Record<string, unknown>>("Lead", { ...patch, updatedAt: new Date().toISOString() }, 'where "tenantId" = $1 and id = $2', [actor.tenantId, leadId], "name, email, phone, company", client)) ?? null;
-  const fields = async () => (await customFieldsByRecord(actor.tenantId, "LEAD", [leadId], tx)).get(leadId)?.customFields ?? {};
-  const said = !!person.custom && Object.keys(person.custom).length > 0, had = said ? await fields() : {};
-  if (said) await bestEffort(tx, "portal_lead_fields", (client) => saveCustomFieldValues(actor.tenantId, "LEAD", leadId, null, person.custom, client, SKIP_WRONG));
-  const has = said ? await fields() : {}, diff: Record<string, { before: unknown; after: unknown }> = {};
-  const compare = (key: string, was: unknown, is: unknown) => { if (JSON.stringify(was ?? null) !== JSON.stringify(is ?? null)) diff[key] = { before: was ?? null, after: is ?? null }; };
-  if (after) for (const key of ["name", "email", "phone", "company"] as const) compare(key, before[key], after[key]);
-  for (const key of new Set([...Object.keys(had), ...Object.keys(has)])) compare(`customFields.${key}`, had[key], has[key]);
-  if (Object.keys(diff).length) {
-    await writeAuditRow({ ...actor } as never, { action: "UPDATE", entityType: "LEAD", entityId: leadId, before: { ...before, customFields: had }, after: { ...before, ...after, customFields: has }, diff }, tx);
-    await bestEffort(tx, "portal_lead_score", (client) => refreshLeadRuleScore(actor.tenantId, leadId, client));
-  }
-  return true;
+async function captureOnLead(unit: CreateUnitOfWork, actor: StandIn, settings: CaptureSettings, leadId: string, person: Newcomer, matchedBy: string | null, options: { accountId?: string; externalId?: string } = {}): Promise<{ capture: LeadCapture; origin: CaptureOrigin; theirs: boolean } | null> {
+  const { tx } = unit, { tenantId } = actor;
+  const before = await queryOne<{ name: string | null; email: string | null; phone: string | null; company: string | null }>(`select name, email, phone, company from "Lead" where "tenantId" = $1 and id = $2 for no key update`, [tenantId, leadId], tx);
+  if (!before) return null;
+  const theirs = await isTheirs(tenantId, { id: leadId, ...before }, person, options.accountId, tx);
+  const cleaned = await cleanLead(tenantId, { name: cut(person.name), email: person.email, phone: person.phone, company: cut(person.company), customFields: person.custom }, { lenient: true, mode: { parentsFromWriteOnly: true } }, tx);
+  const origin: CaptureOrigin = { way: "PORTAL", externalId: options.externalId ?? null, lenient: true };
+  const kept = (fields: IncomingField[]): CapturedField[] => fields.map(({ key, label, value, invalid }) => ({ key, label, value, outcome: invalid ? "INVALID" : "KEPT" }));
+  if (!theirs) return { capture: { result: "UNCHANGED", leadId, fields: kept(cleaned.incoming), matchedBy, ownerId: null, lead: null }, origin, theirs };
+  const loose = person.emailProven ? [] : cleaned.incoming.filter((field) => field.key === "email" && !sameValue("email", field.value, before.email));
+  // The custom answers are only the changed ones; a name or number comes along each time, so there the rules decide.
+  const said = new Map([...(options.externalId ? await saidBefore(tx, tenantId, { leadId }, options.externalId) : [])].filter(([key]) => customCaptureKey(key)));
+  // It is their own lead: a number they didn't prove may be its first one, but never takes the place of another.
+  origin.own = { lead: { ...mayCorrect(said), ...(!person.phoneProven && ruleOf("phone", settings.lead.rules) === "OVERWRITE" ? { phone: "IF_EMPTY" as const } : {}) } };
+  const capture = await updateKnownLead({ actor, origin, settings, unit, said, lead: {}, leadId, matchedBy, cleaned: { ...cleaned, incoming: cleaned.incoming.filter((field) => !loose.includes(field)) } });
+  return { capture: { ...capture, fields: [...capture.fields, ...kept(loose)] }, origin, theirs };
 }
 
 /**
@@ -137,7 +128,7 @@ export async function leadFor(tenantId: string, portal: PortalRef, settings: Por
   const actor = await standIn(tenantId, portal, [settings.lead.ownerId]);
   const hooks: Array<() => Promise<unknown>> = [];
   const result = await withTransaction({ id: actor.id, tenantId }, async (tx) => {
-    const unit: CreateUnitOfWork = { tx, afterCommit: hooks };
+    const unit: CreateUnitOfWork = { tx, afterCommit: hooks }, rules = await loadCaptureSettings(tenantId, tx);
     // Two sign-ups of one person at once make one lead.
     await query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`portal-lead:${tenantId}:${person.email ?? person.phone ?? person.name}`], tx);
     // Asked twice for one account at once: the second gets the first one's lead.
@@ -146,6 +137,7 @@ export async function leadFor(tenantId: string, portal: PortalRef, settings: Por
       const known = await currentLead(tenantId, account?.leadId ?? null, tx);
       if (known) return { leadId: known.id, ownerId: known.ownerId, isNew: false };
     }
+    await lockPerson(tx, tenantId, person);
     const keep = async (leadId: string, made = false) => { if (accountId) await execute(`update "PortalAccount" set "leadId" = $3, source = case when $4 then source || jsonb_build_object('madeLeadId', $3::text) else source end, "updatedAt" = now() where "tenantId" = $1 and id = $2`, [tenantId, accountId, leadId, made], tx); };
     const source = settings.lead.source.trim() || "Portal";
     const statusKey = settings.lead.statusId ? (await queryOne<{ key: string }>(`select key from "LeadStatusDefinition" where "tenantId" = $1 and id = $2 and "isActive"`, [tenantId, settings.lead.statusId], tx))?.key : null;
@@ -154,13 +146,17 @@ export async function leadFor(tenantId: string, portal: PortalRef, settings: Por
     const name = cut(person.name) ?? person.email ?? parts.phone ?? "Portal visitor";
     const full = { name, email: person.email, phone: parts.phone, company: cut(person.company), source, status };
     const proven = { ...full, email: person.emailProven ? person.email : null, phone: person.phoneProven ? parts.phone : null };
-    let found = proven.email || proven.phone ? await findFormDuplicateLead(tenantId, proven, tx) : null;
+    let found = proven.email || proven.phone ? await findLead(tenantId, proven, tx) : null;
     // A rule of the workspace that forbids a second lead also counts for what isn't proven: the insert would be refused.
-    if (!found) { const said = await findFormDuplicateLead(tenantId, full, tx); if (said && (said.blocking || person.matchSaid)) found = said; }
+    if (!found) { const said = await findLead(tenantId, full, tx); if (said && (said.blocking || person.matchSaid)) found = said; }
     if (found) {
-      if (!(await fillLead(tx, actor, found.id, person, accountId))) words = `${words}\n${NOT_CONFIRMED}`;
+      const came = await captureOnLead(unit, actor, rules, found.id, person, found.matchedBy, { accountId });
+      if (came) {
+        await recordCapture(tx, { actor, tenantId, origin: came.origin, lead: came.capture, note: came.theirs ? words : `${words}\n${NOT_CONFIRMED}` });
+        // Whoever works on it hears of an enquiry or a submission itself; here only a lead nobody has is shared out again.
+        followUpRepeat(unit, { actor, origin: came.origin, settings: rules, leadId: found.id, told: true });
+      }
       const lead = await currentLead(tenantId, found.id, tx);
-      await bestEffort(tx, "portal_timeline", (client) => note(client!, actor, found!.id, null, words));
       await keep(lead?.id ?? found.id);
       return { leadId: lead?.id ?? found.id, ownerId: lead?.ownerId ?? null, isNew: false };
     }
@@ -174,7 +170,8 @@ export async function leadFor(tenantId: string, portal: PortalRef, settings: Por
     await writeAuditRow(actor as never, { action: "CREATE", entityType: "LEAD", entityId: id, after: created }, tx);
     const assigned = owner ? null : await bestEffort(tx, "portal_lead_distribution", () => distributeRecord(actor as never, "LEAD", id, created, unit));
     const lead = { ...created, ownerId: assigned?.assignedUserId ?? created.ownerId ?? null };
-    await bestEffort(tx, "portal_timeline", (client) => note(client!, actor, id, null, words));
+    const { incoming } = await cleanLead(tenantId, { ...full, source: null, status: null, name: cut(person.name), customFields: person.custom }, { lenient: true, mode: { parentsFromWriteOnly: true } }, tx);
+    await recordCapture(tx, { actor, tenantId, origin: { way: "PORTAL" }, lead: { result: "CREATED", leadId: id, fields: newFields(incoming), matchedBy: null }, note: words });
     await bestEffort(tx, "portal_lead_webhook", (client) => enqueueWebhookEvent(tenantId, "LEAD_CREATED", lead, client));
     await keep(id, true);
     hooks.push(() => runLeadCreatedAfterCommit(actor as never, lead, { enquiryCall: true }));
@@ -188,8 +185,15 @@ export async function leadFor(tenantId: string, portal: PortalRef, settings: Por
   return result;
 }
 
-/** Answers that belong to the lead, on the lead it already has, when it is this account's own; false when it isn't. */
-export async function updateLeadFrom(tenantId: string, portal: PortalRef, leadId: string, person: Newcomer, accountId: string): Promise<boolean> {
-  const actor = await standIn(tenantId, portal, []);
-  return withTransaction({ id: actor.id, tenantId }, (tx) => fillLead(tx, actor, leadId, person, accountId));
+/** Answers of something that was sent in, on the lead it already has, when it is this account's own; false when it isn't. */
+export async function updateLeadFrom(tenantId: string, portal: PortalRef, leadId: string, person: Newcomer, accountId: string, sent: { id: string; words: string }): Promise<boolean> {
+  const actor = await standIn(tenantId, portal, []), afterCommit: CreateUnitOfWork["afterCommit"] = [];
+  const theirs = await withTransaction({ id: actor.id, tenantId }, async (tx) => {
+    const externalId = `submission:${sent.id}`, came = await captureOnLead({ tx, afterCommit }, actor, await loadCaptureSettings(tenantId, tx), leadId, person, null, { accountId, externalId });
+    const fields = came?.capture.fields ?? [], news = changedSomething(fields) || fields.some((field) => customCaptureKey(field.key));
+    if (came && news && !(await saysNothingNew(tx, tenantId, { leadId }, externalId, fields))) await recordCapture(tx, { actor, tenantId, origin: came.origin, lead: came.capture, note: sent.words });
+    return !!came?.theirs;
+  });
+  for (const hook of afterCommit) await backgroundStep("portal_lead_after", async () => { await hook(); }).catch(() => undefined);
+  return theirs;
 }

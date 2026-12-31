@@ -1,6 +1,7 @@
 import { PageHeader } from "@/components/layout/page-header";
 import { RoleGuard } from "@/components/auth/role-guard";
 import { ErrorState } from "@/components/common/error-state";
+import { FromAnAgency } from "@/components/capture/from-an-agency";
 import { ImportWizard } from "@/components/imports/import-wizard";
 import { MODULE_NOUN, parseWizardModule } from "@/components/imports/import-mapping";
 
@@ -19,6 +20,7 @@ export default async function NewImportPage({ searchParams }: { searchParams: Pr
           description={`Add or update ${noun.many} from a CSV file in five steps. No records change until the last step.`}
           backHref={noun.listHref}
           backLabel={noun.listLabel}
+          secondaryActions={importModule === "LEAD" ? <FromAnAgency /> : undefined}
         />
         <ImportWizard key={importModule} module={importModule} />
       </div>

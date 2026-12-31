@@ -202,7 +202,9 @@ export async function closeSubmission(user: PortalUser, id: string, raw: unknown
 }
 /** Somebody who shouldn't get in any more: signed out everywhere at once; what they sent stays. */
 export async function blockAccount(user: PortalUser, accountId: string, raw: unknown) {
-  const { blocked } = z.object({ blocked: z.boolean() }).parse(raw), tenantId = await assertPortals(user, "full");
+  const said = z.object({ blocked: z.boolean() }).safeParse(raw);
+  if (!said.success) throw new PortalError("Say whether the account is blocked or not.");
+  const { blocked } = said.data, tenantId = await assertPortals(user, "full");
   await withTransaction({ id: user.id, tenantId }, async (tx) => {
     const changed = await execute(`update "PortalAccount" set status = $3, "updatedAt" = now() where "tenantId" = $1 and id = $2 and status = $4`, [tenantId, accountId, blocked ? "BLOCKED" : "ACTIVE", blocked ? "ACTIVE" : "BLOCKED"], tx);
     if (!changed) throw new PortalError("This person isn't here, or that is done already.", 404);

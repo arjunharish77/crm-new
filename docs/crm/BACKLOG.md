@@ -162,7 +162,11 @@ What was built: [LEDGER](../LEDGER.md), entry of 26 Dec 2026. One migration, **0
 
 ### Phase C (sell to the first segment) — from the product readiness audit §8
 - ~~MH-1 WhatsApp two-way~~ (deployed 25 Dec 2026, completed 26 Dec; journeys send it through their automation's WhatsApp steps) and ~~MH-2 SMS with DLT~~ (30 Dec 2026, local, see Portals) — [communications-email](modules/communications-email.md) (WhatsApp = Communications P4/P5).
-- MH-3 lead-source connectors (Shiksha, CollegeDunia, CollegeDekho, Careers360, Meta/Google/LinkedIn lead ads, IndiaMART, JustDial, Sulekha, email parser) on the connector framework — [integrations-api](modules/integrations-api.md).
+- ~~Meta, Google and agency leads, with one set of capture rules for every push~~ (31 Dec 2026, locally tested; migration 0230 approved for production 31 Dec 2026) — [LEAD_SOURCES_PLAN](LEAD_SOURCES_PLAN.md). Open:
+  - Owner: a Meta app with a page and a lead form to try it for real; a Google Ads manager account with an approved developer token (only for reading costs); an example of what each agency's system sends.
+  - Not tried against the real services: how long Meta keeps leads, tokens of a system user, an app in live mode.
+  - Later: the button "Connect with Facebook", once Meta has approved the CRM's own app.
+- MH-3 lead-source connectors, the rest (Shiksha, CollegeDunia, CollegeDekho, Careers360, LinkedIn lead ads, IndiaMART, JustDial, Sulekha, email parser) on the connector framework — [integrations-api](modules/integrations-api.md).
 - MH-6 form builder upgrade (file upload, OTP phone, CAPTCHA, versioned consent, ~~dependent dropdowns~~ (26 Dec 2026, local; pickers driven by the catalogue still open), ~~UTM/gclid/fbclid~~ (27 Dec 2026, local)) — [integrations-api](modules/integrations-api.md).
 - MH-8 more Indian telephony providers (Exotel; Knowlarity/Ozonetel/MCube native) — [telephony](modules/telephony.md).
 - MH-10 trust hygiene (sandbox sink + banner H3/PA-7, whitepaper, ISO 27001 readiness) — [security-secrets](modules/security-secrets.md).
@@ -203,7 +207,7 @@ What was built: [LEDGER](../LEDGER.md), entry of 26 Dec 2026. One migration, **0
 - MH-13 Google/Microsoft sign-in then SAML; MH-15 calendar and email sync + `.ics` invites (G3); MH-19 ~~targets~~ (27 Dec 2026, local), quotas, forecasting; MH-21 products/quotes/invoices (CPQ-lite) — [access-permissions](modules/access-permissions.md), [reports-analytics](modules/reports-analytics.md).
 - P1 must-haves: MH-11 counsellor Android app with SIM call logging; MH-16 email/push/digest notifications (G2, H2; @mentions in notes with an in-app notification are built, 23 Dec 2026); MH-17 partner lead registration and performance (G6) — [rewards](modules/rewards.md); MH-18 ~~dependent picklists, validation rules~~ (built 25 Dec 2026, local), education starter pack; MH-20 ~~OpenAPI reference (G7)~~ (built 27 Dec 2026, local), Zapier/Pabbly/Make apps — [integrations-api](modules/integrations-api.md).
 - P2 must-haves: Hindi interface, multi-currency, custom objects, landing pages, ISO 27001, entrance test and interview scheduling.
-- Delighters (audit §7.3): WhatsApp-first counsellor inbox; AI summaries of human calls; speed-to-lead autopilot + missed-call number; AI chat widget / WhatsApp bot from the knowledge base (G10); counselling booking links; power/progressive dialler; ROI to enrolment with conversions back to Google/Meta; publisher scorecard; student referral programme; per-rep email sequences.
+- Delighters (audit §7.3): WhatsApp-first counsellor inbox; AI summaries of human calls (planned, models tested 30 Dec 2026, building not approved: [CALL_TRANSCRIPTION_PLAN](CALL_TRANSCRIPTION_PLAN.md)); speed-to-lead autopilot + missed-call number; AI chat widget / WhatsApp bot from the knowledge base (G10); counselling booking links; power/progressive dialler; ROI to enrolment with conversions back to Google/Meta; publisher scorecard; student referral programme; per-rep email sequences.
 - Not this round (round-2 §7.7): G4 Counseling workspace, G8 languages, G9 offline/installable app, H5 unused ReportDefinition table.
 - Marketplace connectors beyond lead sources (round-2 wave 8 catalogue) — [integrations-api](modules/integrations-api.md).
 

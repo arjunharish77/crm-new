@@ -4,7 +4,12 @@ import { allFields } from "@/lib/portals/forms";
 import { withTransaction } from "@/lib/db/transaction";
 import { writeAuditRow } from "@/lib/server/audit-write";
 import { logEvent } from "@/lib/server/logger";
-import { createOpportunityForTenant, updateOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
+import { answersByTarget, newAnswers } from "@/lib/portals/record-answers";
+import { packOf } from "@/lib/portals/packs";
+import { updateOpportunityForTenant } from "@/lib/repositories/opportunities-postgres";
+import { captureOpportunity, recordCapture, type CaptureOrigin } from "@/lib/server/capture/capture";
+import { loadCaptureSettings } from "@/lib/server/capture/settings";
+import { ownLeadId } from "../people";
 import { answersToOpportunity, answersToRecord, moveOnce, onlyChanged } from "../record-answers";
 import type { SubmissionRow } from "../submission-row";
 import type { PackServer, PackSite } from "./types";
@@ -26,6 +31,8 @@ const titleAndAmount = (submission: SubmissionRow): { title?: string; amount?: n
   return { ...(mapped(submission, "opportunity.title") ? { title: requestTitle(submission) } : {}), ...(typeof amount === "number" && amount >= 0 ? { amount } : {}) };
 };
 
+const saidCustom = (submission: SubmissionRow) => Object.fromEntries(Object.entries(newAnswers(answersByTarget(submission.packKey, submission.form, submission.answers), {}, JSON.stringify).values.custom).filter(([, value]) => value !== null));
+
 async function opportunityType(site: PackSite) {
   // The chosen type, or the workspace's first one, so that a new portal works before anybody opened its settings.
   return queryOne<{ id: string; stageId: string | null }>(
@@ -39,10 +46,6 @@ export const request: PackServer = {
   async ensureRecord(actor, site, submission, leadId) {
     if (submission.opportunityId) {
       const record = await queryOne<{ id: string }>(`select id from "Opportunity" where "tenantId" = $1 and id = $2 and "deletedAt" is null`, [site.tenantId, submission.opportunityId]);
-      if (record && submission.status === "SUBMITTED") {
-        // Only what the person changed since the last time: staff may have put the title or the amount right.
-        await onlyChanged(submission, "sentToRequest", titleAndAmount(submission), async (values) => { if (Object.keys(values).length) await updateOpportunityForTenant(actor as never, record.id, values, { stageRules: false }); });
-      }
       return record ? { opportunityId: record.id } : null;
     }
     // The opportunity has no key of its own for this, so the one an earlier try made is found by its audit entry.
@@ -50,22 +53,40 @@ export const request: PackServer = {
     if (made) return { opportunityId: made.id };
     const type = await opportunityType(site);
     if (!type?.stageId) throw new Error("The workspace has no active opportunity type with an open stage. Choose one in the portal's settings.");
+    const account = (await queryOne<Parameters<typeof ownLeadId>[1]>(`select id, email, "emailVerifiedAt", phone, "phoneVerifiedAt" from "PortalAccount" where "tenantId" = $1 and id = $2`, [site.tenantId, submission.accountId]))!;
+    const taken = await query<{ id: string }>(`select distinct s."opportunityId" as id from "PortalSubmission" s where s."tenantId" = $1 and s.id <> $2 and s."opportunityId" in (select o.id from "Opportunity" o where o."tenantId" = $1 and o."leadId" = $3)`, [site.tenantId, submission.id, leadId]);
     const lead = await queryOne<{ name: string | null }>(`select name from "Lead" where "tenantId" = $1 and id = $2`, [site.tenantId, leadId]);
     // Both or neither: without the entry a later try would make a second opportunity.
     const afterCommit: Array<() => Promise<unknown>> = [];
     const created = await withTransaction({ id: actor.id, tenantId: site.tenantId }, async (tx) => {
-      const opportunity = await createOpportunityForTenant(actor as never, { opportunityTypeId: type.id, stageId: type.stageId, leadId, title: requestTitle(submission, lead?.name ?? ""), amount: titleAndAmount(submission).amount ?? null }, { tx, afterCommit } as never);
-      await writeAuditRow(actor as never, { action: "PORTAL_REQUEST", entityType: "OPPORTUNITY", entityId: opportunity.id, after: { submissionId: submission.id } }, tx);
+      const settings = await loadCaptureSettings(site.tenantId, tx), origin: CaptureOrigin = { way: "PORTAL", externalId: `submission:${submission.id}`, lenient: true, childAlone: true };
+      const opportunity = await captureOpportunity({
+        actor, origin, settings, unit: { tx, afterCommit }, leadId, typeId: type.id, newStageId: type.stageId, standInTitle: requestTitle(submission, lead?.name ?? ""),
+        opportunity: { ...titleAndAmount(submission), ...(submission.status === "SUBMITTED" ? { customFields: saidCustom(submission) } : {}) },
+        // One that was there is only for the person whose lead it is, and never one that another request already has.
+        alwaysNew: !(await ownLeadId(site.tenantId, account, leadId, tx)), skip: new Set(taken.map((row) => row.id)),
+      });
+      await recordCapture(tx, { actor, tenantId: site.tenantId, origin, leadId, opportunity, note: `The ${packOf(submission.packKey).words.one} no. ${submission.number} on the portal.` });
+      await writeAuditRow(actor as never, { action: "PORTAL_REQUEST", entityType: "OPPORTUNITY", entityId: opportunity.opportunityId, after: { submissionId: submission.id } }, tx);
       return opportunity;
     });
     for (const step of afterCommit) await step().catch((error) => logEvent("warn", "portal_request_after_commit", { tenantId: site.tenantId, error: error instanceof Error ? error.message.slice(0, 160) : "" }));
-    if (submission.status === "SUBMITTED") await onlyChanged(submission, "sentToRequest", titleAndAmount(submission), async () => undefined);
-    return { opportunityId: created.id };
+    if (submission.status === "SUBMITTED") {
+      await onlyChanged(submission, "sentToRequest", titleAndAmount(submission), async () => undefined);
+      await answersToRecord(submission, async () => undefined);
+    }
+    return { opportunityId: created.opportunityId };
   },
   async sentIn(actor, site, submission) {
     const wanted = site.settings.pack.submittedStageId, { opportunityId } = submission;
     if (!opportunityId) return;
-    await answersToRecord(submission, (values) => answersToOpportunity(actor, site.tenantId, opportunityId, values.custom));
+    // Only what the person changed since the last time: staff may have put the rest right.
+    const save = (values: Record<string, unknown>) => answersToOpportunity(actor, submission, opportunityId, values, (title) => title === submission.form.name || title.startsWith(`${submission.form.name} - `));
+    await onlyChanged(submission, "sentToRequest", titleAndAmount(submission), async (values) => {
+      let sent = false;
+      await answersToRecord(submission, async ({ custom }) => { sent = true; await save({ ...values, customFields: custom }); });
+      if (!sent && Object.keys(values).length) await save(values);
+    });
     if (wanted) await moveOnce(submission, () => request.moveTo(actor, site.tenantId, submission, wanted, "Sent in on the portal", true));
   },
   async moveTo(actor, tenantId, { opportunityId }, wanted, _reason, onlyForward = false) {

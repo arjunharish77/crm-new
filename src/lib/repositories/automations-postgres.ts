@@ -1,3 +1,4 @@
+import { notFirstCaptureSql } from "@/lib/capture/rules";
 import { backgroundStep } from "@/lib/server/background-step";
 import { createObjectDefinition } from "@/lib/repositories/object-definitions";
 import { redactForLog } from "@/lib/log-redaction";
@@ -1689,7 +1690,7 @@ async function attachLatestLeadActivity(user: TenantUser, entityType: string, en
   const leadId = entityType === "LEAD" ? entityId : String(record.leadId ?? "");
   if (!leadId || !user.tenantId) return record;
   const latest = await queryOne<any>(
-    'select * from "Activity" where "tenantId" = $1 and "leadId" = $2 order by "createdAt" desc limit 1',
+    `select * from "Activity" where "tenantId" = $1 and "leadId" = $2 and ${notFirstCaptureSql("outcome")} order by "createdAt" desc limit 1`,
     [user.tenantId, leadId],
     client,
   );

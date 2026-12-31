@@ -86,7 +86,7 @@ export async function syncSubmission(tenantId: string, id: string): Promise<bool
     let isTheirs = true;
     if (submission.status === "SUBMITTED") {
       // Only now do the answers count as said; half-typed ones never reach the lead.
-      await onlyChanged(submission, "sentToLead", said.custom, async (custom) => (isTheirs = await updateLeadFrom(tenantId, portal, lead.leadId, { name: said.name ?? account.name, email: account.email ?? said.email, emailProven: !!account.emailVerifiedAt && !!account.email, phone: account.phone ?? said.phone, phoneProven: !!account.phoneVerifiedAt && !!account.phone, company: said.company, custom }, account.id)));
+      await onlyChanged(submission, "sentToLead", said.custom, async (custom) => (isTheirs = await updateLeadFrom(tenantId, portal, lead.leadId, { name: said.name ?? account.name, email: account.email ?? said.email, emailProven: !!account.emailVerifiedAt && !!account.email, phone: account.phone ?? said.phone, phoneProven: !!account.phoneVerifiedAt && !!account.phone, company: said.company, custom }, account.id, { id, words: `Sent in the ${words} no. ${submission.number}${about}.` })));
       await pack.sentIn(actor, site, submission);
     }
     await fileToRecord(actor, submission);

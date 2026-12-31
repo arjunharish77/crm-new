@@ -28,7 +28,7 @@ Under **Properties**, open **Settings**. There you find:
 
 - **Submit button text** and **Success message**.
 - **Redirect URL**: the page a student goes to afterwards.
-- **When the person is already a lead**: create a new lead, update the old one, or keep it as it is.
+- **When the person is already a lead**: create a new lead, update the old one, or keep it as it is. **Update** follows your [capture rules](connect/capture-rules): they say for each field whether an old value may change.
 - **Accepting responses**: turn the form on or off.
 
 ## Use the form inside the CRM
@@ -53,4 +53,4 @@ Choose the field and use **Conditional logic** under **Properties**. For example
 
 ### How does the CRM know that someone is already a lead?
 
-It uses your [duplicate rules](settings/duplicates).
+It uses your [duplicate rules](settings/duplicates). Without any, the same email or phone means the same person.

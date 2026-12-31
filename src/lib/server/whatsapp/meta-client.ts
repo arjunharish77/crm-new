@@ -43,8 +43,9 @@ function send(credentials: MetaCredentials, method: "GET" | "POST", path: string
   }, { timeoutMs, maxResponseBytes: 2 * 1024 * 1024 });
 }
 
-async function call(credentials: MetaCredentials, method: "GET" | "POST", path: string, params?: Record<string, string>): Promise<Json> {
-  const response = await send(credentials, method, path, params);
+// Also used for lead forms and ad costs (capture/meta.ts): `body` for what mustn't stand in an address.
+export async function call(credentials: MetaCredentials, method: "GET" | "POST", path: string, params?: Record<string, string>, body?: unknown): Promise<Json> {
+  const response = await send(credentials, method, path, params, body);
   const json = parse(response.text);
   if (!response.ok || !json || json.error) {
     const error = object(json?.error);
@@ -54,7 +55,7 @@ async function call(credentials: MetaCredentials, method: "GET" | "POST", path: 
   return json;
 }
 
-async function pages(credentials: MetaCredentials, path: string, params: Record<string, string>): Promise<Json[]> {
+export async function pages(credentials: MetaCredentials, path: string, params: Record<string, string>): Promise<Json[]> {
   const rows: Json[] = [];
   let after: string | null = null;
   // 50 pages of 100 is far more than an account may hold; it only stops an endless loop.

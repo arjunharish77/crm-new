@@ -18,6 +18,13 @@ const db = vi.hoisted(() => ({ query: vi.fn(async () => []), queryOne: vi.fn(), 
 vi.mock("@/lib/db/query", () => db);
 vi.mock("@/lib/server/module-entitlements", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/server/module-entitlements")>()), assertModuleEnabled: vi.fn(async () => undefined), assertTenantModule: vi.fn(async () => undefined) }));
 vi.mock("@/lib/server/crm", () => crm);
+// The capture step itself is checked on a database (scripts/capture-rules-smoke.ts).
+vi.mock("@/lib/server/capture/capture", () => ({
+  runCapture: async ({ actor, lead, answer }: any) => {
+    const made = await crm.createLeadForTenant(actor, lead.values, null, lead.contactFlags ? { contactFlags: lead.contactFlags } : {});
+    return { answer: answer({ lead: { result: "CREATED", leadId: made.id, lead: made, fields: [], matchedBy: null }, settings: { answer: "UPDATED", answers: {} } }), outcome: null };
+  },
+}));
 vi.mock("@/lib/server/auth", () => auth);
 vi.mock("@/lib/server/api-keys", async () => {
   class ApiKeyAuthenticationError extends Error { constructor(readonly reason: string) { super(reason); } }

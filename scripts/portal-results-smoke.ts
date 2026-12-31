@@ -219,6 +219,8 @@ async function main() {
     same(repeated, [], "no table is read from end to end for every submission");
     console.log(`portal-results-smoke: ${checks} checks passed (${times.join(", ")})`);
   } finally {
+    // Deleting thousands of accounts looks each one up again: without fresh statistics now and then from end to end.
+    await counted("PortalAccount", "PortalSubmission", "PortalCharge").catch(() => undefined);
     for (const table of ["PortalCharge", "PortalFee", "PortalSubmissionEvent", "PortalSubmission", "PortalAccount", "PortalDailyCount", "PortalVersion", "Portal", "Program", "University", "ProductCatalog", "PartnerProfile", "TenantConfig"]) await q(`delete from "${table}" where "tenantId" = any($1)`, [make.tenants]);
     await make.cleanUp();
     await pool.end();

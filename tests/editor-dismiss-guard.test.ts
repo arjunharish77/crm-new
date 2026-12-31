@@ -64,7 +64,8 @@ describe("the close guard of an editor", () => {
 });
 
 describe("the root layout", () => {
-  const layout = readFileSync("src/providers/app-providers.tsx", "utf8");
+  // The CRM's own part: the page of an agency before it has its own, without calls.
+  const source = readFileSync("src/providers/app-providers.tsx", "utf8"), layout = source.slice(source.indexOf("<ColorThemeProvider>"));
 
   it("puts DialogsProvider above every provider that opens a window", () => {
     const dialogs = layout.indexOf("<DialogsProvider>");

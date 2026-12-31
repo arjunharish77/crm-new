@@ -27,7 +27,7 @@ export async function POST(request: Request, { params }: Params) {
       try {
         const result = await captureInboundLead(tenantId, body, idempotencyKey);
         if (result.duplicate) return NextResponse.json({ duplicate: true, leadId: result.leadId });
-        return NextResponse.json(result.lead);
+        return NextResponse.json(result.lead, result.refused ? { status: 409 } : undefined);
       } catch (error) {
         const message = error instanceof Error ? error.message : "Failed to capture inbound lead";
         if (message.startsWith("VALIDATION:")) return badRequest(message.slice("VALIDATION:".length));

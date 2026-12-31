@@ -5,9 +5,11 @@ for: Admins
 order: 90
 screens: /dashboard/imports/new
 keywords: ai import, clean a list, check rows, undo import, wrong file, import, csv, excel, google sheets, upload, bulk add, mapping, import history, opportunities import
-related: sales/add-lead, sales/duplicate-leads, settings/assignment-rules
+related: connect/agency-leads, sales/add-lead, sales/duplicate-leads, settings/assignment-rules
 ---
 You come back from an education fair with 200 names in a sheet. Import the sheet instead of typing them. Nothing changes in the CRM until the last step.
+
+> Tip: a file from an agency you work with? Choose the agency under **From an agency** at the top right. Its columns are matched as last time, and its leads are counted for the agency. See [leads from an agency](connect/agency-leads).
 
 ## Before you start
 

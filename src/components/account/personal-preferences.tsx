@@ -44,6 +44,7 @@ export const MUTABLE_NOTIFICATION_CATEGORIES: Array<{ value: string; label: stri
     { value: "TICKETS", label: "Internal ticket updates" },
     { value: "APPLICATIONS", label: "Application document reminders" },
     { value: "PORTALS", label: "Portals: what people send, ask and pay" },
+    { value: "CAPTURES", label: "Leads that come in again" },
     { value: "VIEWS", label: "Activity on shared views" },
     { value: "NBA", label: "Recommended actions waiting for approval" },
     { value: "TARGETS", label: "Targets I reached" },

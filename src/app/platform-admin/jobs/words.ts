@@ -73,6 +73,7 @@ const AREA_WORDS: Record<string, string> = {
     reports: "scheduled reports",
     exports: "exports",
     imports: "imports",
+    leadSources: "leads and ad costs from Meta, Google and agencies",
     scoring: "lead scoring",
     targets: "progress on targets",
 };

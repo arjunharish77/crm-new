@@ -142,7 +142,7 @@ export async function submitContextualFormForUser(
     if (!canUseModule(user as any, MODULE_PERMISSION[record], "write")) throw new Error(`FORM_FILL_MODULE_WRITE:${MODULE_PERMISSION[record]}`);
   }
 
-  const saved = await submitContextualForm({ id: user.id, tenantId: user.tenantId }, form.id, input.answers, link, async (leadId) => (await filterVisibleLeadIds(user as any, [leadId])).has(leadId), onRecord);
+  const saved = await submitContextualForm({ id: user.id, tenantId: user.tenantId }, form.id, input.answers, link, async (leadId, client) => (await filterVisibleLeadIds(user as any, [leadId], client)).has(leadId), onRecord);
   // An answer to a question that isn't asked for the record as it is now (a colleague changed it): said, not lost in silence.
   const lost = onRecord.questions.size ? dropped.filter((field) => !onRecord.questions.has(field.id)) : [];
   return lost.length ? { ...saved, warnings: [...(saved.warnings ?? []), ...lost.map((field) => `“${field.label || "An answer"}” wasn't saved: the question isn't asked for the record as it is now.`)] } : saved;

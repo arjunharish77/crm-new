@@ -10,6 +10,13 @@ vi.mock("@/lib/db/query", () => dbMocks);
 // G5: the one-time display after a rotation writes a REVEAL access row; not under test here.
 vi.mock("@/lib/server/secret-access", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/server/secret-access")>()), recordSecretReveal: vi.fn() }));
 vi.mock("@/lib/server/crm", () => crmMocks);
+// The capture step itself is checked on a database (scripts/capture-rules-smoke.ts).
+vi.mock("@/lib/server/capture/capture", () => ({
+  runCapture: async ({ actor, lead, answer }: any) => {
+    const made = await crmMocks.createLeadForTenant(actor, lead.values, null, lead.contactFlags ? { contactFlags: lead.contactFlags } : {});
+    return { answer: answer({ lead: { result: "CREATED", leadId: made.id, lead: made, fields: [], matchedBy: null }, settings: { answer: "UPDATED", answers: {} } }), outcome: null };
+  },
+}));
 
 import {
   captureInboundLead,
