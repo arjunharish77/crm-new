@@ -26,6 +26,8 @@ export type Field = {
   sql: string;
   join?: Join;
   names?: Names;
+  /** A lead's source: its spellings count as one (lib/source-match.ts). */
+  source?: true;
   codes?: readonly string[];
   uses: readonly Use[];
   rules: ReadonlyArray<readonly [FieldPermissionModule, string]>;
@@ -69,7 +71,7 @@ const owner = (table: string, module: FieldPermissionModule | null, column = '"o
 const ofLead: Field[] = [
   { key: "lead", label: "Lead", type: "lead", sql: "lk_lead.name", join: "lead", uses: SHOW, rules: [["leads", "name"]] },
   { key: "leadStatus", label: "Lead's status", type: "choice", sql: "crm_lead_status_key(lk_lead.status)", join: "lead", names: "leadStatus", uses: PICK, rules: [["leads", "status"]], none: "Not known" },
-  { key: "leadSource", label: "Lead's source", type: "choice", sql: "nullif(btrim(lk_lead.source), '')", join: "lead", uses: PICK, rules: [["leads", "source"]], typed: {}, none: "No source" },
+  { key: "leadSource", label: "Lead's source", type: "choice", sql: "nullif(btrim(lk_lead.source), '')", source: true, join: "lead", uses: PICK, rules: [["leads", "source"]], typed: {}, none: "No source" },
 ];
 /** An opportunity has its student's name, phone and email as its own, read from the lead at that moment. */
 const contact = (column: "phone" | "email") => `(select person.${column} from "Lead" person where person.id = "Opportunity"."leadId" and person."tenantId" = "Opportunity"."tenantId" and person."deletedAt" is null)`;
@@ -97,7 +99,7 @@ const STANDARD: Record<DesignRecords, Field[]> = {
     { key: "phone", label: "Phone", type: "text", sql: "phone", uses: SHOW, rules: [["leads", "phone"]] },
     { key: "email", label: "Email", type: "text", sql: "email", uses: SHOW, rules: [["leads", "email"]] },
     { key: "company", label: "Company", type: "text", sql: "nullif(btrim(company), '')", uses: PICK, rules: [["leads", "company"]], typed: {}, none: "No company" },
-    { key: "source", label: "Source", type: "choice", sql: "nullif(btrim(source), '')", uses: PICK, rules: [["leads", "source"]], typed: {}, none: "No source" },
+    { key: "source", label: "Source", type: "choice", sql: "nullif(btrim(source), '')", source: true, uses: PICK, rules: [["leads", "source"]], typed: {}, none: "No source" },
     { key: "status", label: "Status", type: "choice", sql: "crm_lead_status_key(status)", names: "leadStatus", uses: PICK, rules: [["leads", "status"]], none: "No status" },
     { key: "statusCategory", label: "Open, converted or lost", type: "choice", sql: 'crm_lead_status_category("tenantId", status)', codes: ["OPEN", "CONVERTED", "LOST"], uses: PICK, rules: [["leads", "status"]] },
     { key: "score", label: "Score", type: "number", sql: "score", uses: NUMBER, rules: [["leads", "score"]] },

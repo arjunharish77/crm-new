@@ -9,14 +9,17 @@ export const FAILURE_WINDOW = `interval '24 hours'`;
 /** Fixed again: the last calls all started, whatever happened before them. */
 const RECOVERED_AFTER = 3;
 
-export type RecentFailures = { failed: number; total: number; refused: number };
+/** `unclear`: how many of the failed are messages whose provider never said whether it took them (SVC-01). */
+export type RecentFailures = { failed: number; total: number; refused: number; unclear: number };
+/** What happened to the messages, in words. */
+export const failedWords = ({ unclear }: RecentFailures) => (unclear ? "failed or got no answer" : "failed");
 
 /** The row of a failure query, when it is bad enough to tell somebody; null otherwise. */
 export function recentFailures(row: Record<string, unknown> | null | undefined): RecentFailures | null {
   const failed = Number(row?.failed ?? 0);
   const total = failed + Number(row?.succeeded ?? 0);
   if (failed < FAILURE_MIN_COUNT || failed / total < FAILURE_MIN_RATE) return null;
-  return { failed, total, refused: Number(row?.refused ?? 0) };
+  return { failed, total, refused: Number(row?.refused ?? 0), unclear: Number(row?.unclear ?? 0) };
 }
 
 /**

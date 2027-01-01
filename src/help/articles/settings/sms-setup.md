@@ -67,6 +67,10 @@ Plivo uses an international route, so students may see another number. For Twili
 
 On **Provider**, press **Recent deliveries**.
 
+### What does "Waiting for the provider's answer" mean?
+
+The provider didn't say whether it took the message. The CRM doesn't send it again by itself, so nobody gets it twice. Often the answer still comes, and the status changes. To send it once more, press **Send again** next to it. Look in the provider's own account first: the person may get the message twice.
+
 ### Must someone approve a template?
 
 Only if **Send only approved templates** is on. You find it in [Email setup](settings/email-setup), and it also holds for SMS. A rejected template can never be sent, whatever this setting says. Correct it and save it again to use it.

@@ -14,7 +14,7 @@ import { PortalError } from "./errors";
 import { accountPageLink, tellPerson } from "./mail";
 import { packServer } from "./packs";
 import { INCOMING_FOLDER, scanAnswer, scannerReady } from "./scan";
-import { siteForPortal, type AccountRow, type SiteContext } from "./site";
+import { siteForPortal, todayOf, type AccountRow, type SiteContext } from "./site";
 import { chargesForSubmission } from "./payments/charges";
 import { actorOfAccount, addEvent, fileCounts, ownSubmission, sideOf, submissionById, SYSTEM_ACTOR, type SubmissionRow } from "./submission-row";
 import { lockedKeys } from "@/lib/portals/staff-access";
@@ -47,11 +47,11 @@ export function fileTypeOf(bytes: Buffer): keyof typeof UPLOAD_TYPES | null {
 }
 
 /** While it is being filled in: the form may wait for a fee, and the step for a fee or another step. Files wait with them. */
-async function assertPlaceOpen(row: SubmissionRow, stepId: string | null) {
+async function assertPlaceOpen(site: Pick<SiteContext, "timeZone">, row: SubmissionRow, stepId: string | null) {
   if (!["IN_PROGRESS", "WAITING_CONFIRM", "REOPENED"].includes(row.status)) return;
   const charges = await chargesForSubmission(null, row.tenantId, row.id);
   assertFeeFirst(charges);
-  if (stepId) assertStepOpen(row.form, stepId, row.answers, await fileCounts(row.tenantId, row.id), charges);
+  if (stepId) assertStepOpen(row.form, stepId, row.answers, await fileCounts(row.tenantId, row.id), charges, todayOf(site));
 }
 /** A question staff can't answer for the person takes no file from them either. */
 function assertTheirs(site: SiteContext, account: AccountRow, row: SubmissionRow, fieldKey: string) {
@@ -67,20 +67,20 @@ async function placeFor(site: SiteContext, account: AccountRow, row: SubmissionR
     const refused = await queryOne(`select id from "PortalFile" where "tenantId" = $1 and "submissionId" = $2 and "fieldKey" = $3 and "deletedAt" is null and ("reviewStatus" = 'REFUSED' or "scanStatus" in ('INFECTED', 'FAILED')) limit 1`, [site.tenantId, row.id, fieldKey]);
     // A file that was turned down can be sent again without anything being reopened.
     if (!open.has(step.id) && !refused) throw new PortalError(row.status === "WAITING_PAYMENT" ? "This waits for the payment. Choose \"Change my answers\" first to change something." : "This was sent in and can't be changed any more.", 409, { code: "LOCKED" });
-    await assertPlaceOpen(row, refused ? null : step.id);
+    await assertPlaceOpen(site, row, refused ? null : step.id);
     const counts = (await packServer(row.packKey).requirements(site.tenantId, row)).find((entry) => entry.fieldKey === field.key);
     return { accept: field.accept ?? (["pdf", "jpg", "png"] as const), maxFiles: field.maxFiles ?? 1, documentTypeId: counts?.key ?? null, maxMb: counts ? Math.min(counts.maxMb, site.settings.uploads.maxMb) : site.settings.uploads.maxMb };
   }
   const paper = (await packServer(row.packKey).requirements(site.tenantId, row)).find((entry) => `doc:${entry.key}` === fieldKey);
   if (!paper) throw new PortalError("This paper isn't asked for here.", 404);
   if (paper.state === "ACCEPTED") throw new PortalError("This paper was accepted already.", 409);
-  await assertPlaceOpen(row, null);
+  await assertPlaceOpen(site, row, null);
   return { accept: ["pdf", "jpg", "png"] as const, maxFiles: 3, documentTypeId: paper.key, maxMb: Math.min(paper.maxMb, site.settings.uploads.maxMb) };
 }
 
 /** How far along somebody is counts the files too, also when they are sent without going through the form. */
-async function noteProgress(tx: TransactionClient, row: SubmissionRow) {
-  if (row.status === "IN_PROGRESS") await execute(`update "PortalSubmission" set progress = $3, "updatedAt" = now() where "tenantId" = $1 and id = $2`, [row.tenantId, row.id, formProgress(row.form, row.answers, await fileCounts(row.tenantId, row.id, tx))], tx);
+async function noteProgress(tx: TransactionClient, site: Pick<SiteContext, "timeZone">, row: SubmissionRow) {
+  if (row.status === "IN_PROGRESS") await execute(`update "PortalSubmission" set progress = $3, "updatedAt" = now() where "tenantId" = $1 and id = $2`, [row.tenantId, row.id, formProgress(row.form, row.answers, await fileCounts(row.tenantId, row.id, tx), todayOf(site))], tx);
 }
 export async function uploadFile(site: SiteContext, account: AccountRow, submissionId: string, input: { fieldKey: string | null; requestKey: string | null; fileName: string; bytes: Buffer }): Promise<SiteFile> {
   if (!uploadsOpen(site)) throw new PortalError("Files can't be uploaded here yet.", 503, { code: "UPLOADS_CLOSED" });
@@ -107,7 +107,7 @@ export async function uploadFile(site: SiteContext, account: AccountRow, submiss
       await execute(`insert into "PortalFile" (id, "tenantId", "portalId", "accountId", "submissionId", "fieldKey", "documentTypeId", "fileName", "contentType", "byteSize", "fileObjectId", "scanStatus", "scanStartedAt", "requestKey") values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now(), $13)`,
         [id, site.tenantId, site.portalId, account.id, row.id, input.fieldKey, place.documentTypeId, fileName, contentType, input.bytes.length, objectId, waits ? "WAITING" : "NOT_SCANNED", input.requestKey], tx);
       await addEvent(tx, row, "FILE_UPLOADED", actorOfAccount(account), false, { fileName, fieldKey: input.fieldKey });
-      await noteProgress(tx, now);
+      await noteProgress(tx, site, now);
     });
   } catch (error) {
     await deletePrivateFile(file.storageKey).catch(() => undefined);
@@ -129,11 +129,11 @@ export async function removeFile(site: SiteContext, account: AccountRow, submiss
     if (file.reviewStatus === "ACCEPTED") throw new PortalError("This file was accepted already.", 409);
     const bad = file.reviewStatus === "REFUSED" || file.scanStatus === "INFECTED" || file.scanStatus === "FAILED", step = row.form.steps.find((entry) => entry.fields.some((part) => part.key === file.fieldKey));
     if (!bad && step && !editableSteps(row, sideOf(account)).has(step.id)) throw new PortalError(row.status === "WAITING_PAYMENT" ? "This waits for the payment. Choose \"Change my answers\" first to change something." : "This was sent in and can't be changed any more.", 409, { code: "LOCKED" });
-    if (!bad) await assertPlaceOpen(row, step?.id ?? null);
+    if (!bad) await assertPlaceOpen(site, row, step?.id ?? null);
     if (!bad && file.applicationDocumentId) throw new PortalError("We are looking at this file already. Upload a newer one instead.", 409);
     await execute(`update "PortalFile" set "deletedAt" = now() where "tenantId" = $1 and id = $2`, [site.tenantId, fileId], tx);
     await addEvent(tx, row, "FILE_REMOVED", actorOfAccount(account), false, { fileName: file.fileName });
-    await noteProgress(tx, row);
+    await noteProgress(tx, site, row);
     return { ok: true };
   });
 }

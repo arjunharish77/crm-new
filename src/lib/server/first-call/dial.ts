@@ -24,7 +24,7 @@ export async function dialFor(tenantId: string, userId: string, firstCallId: str
     if (!call || !user || (user as { tenantId?: string }).tenantId !== tenantId) return failed("The call couldn't be started.");
     const number = await bookedPhone(call);
     const { buildClickToCallPayloadForTenant } = await import("@/lib/server/telephony-click-to-call");
-    const result = await buildClickToCallPayloadForTenant(user as never, { ...(number ? { phoneNumber: number } : {}), leadId: call.leadId, ...(call.opportunityId ? { opportunityId: call.opportunityId } : {}) });
+    const result = await buildClickToCallPayloadForTenant(user as never, { ...(number ? { phoneNumber: number } : {}), leadId: call.leadId, ...(call.opportunityId ? { opportunityId: call.opportunityId } : {}) }, { automatic: true });
     const callLogId = result.callLogId ? String(result.callLogId) : null;
     if (result.blocked) return { outcome: BLOCKED[String(result.blockReason)] ?? "CANNOT", callLogId, words: WORDS[String(result.blockReason)] ?? "They can't be called." };
     if (!result.executed) return { outcome: "BY_HAND", callLogId, words: "Call them from your phone." };

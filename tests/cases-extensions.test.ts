@@ -167,7 +167,7 @@ vi.mock("@/lib/db/query", () => {
       return Object.fromEntries(selected.map((column) => [column, row[column]]));
     }
     if (sql.includes('select id, name, email from "User"')) return state.users.find((u) => u.id === params[1]) ?? null;
-    if (sql.includes('select "managerId" from "User"')) return state.users.find((u) => u.id === params[0]) ?? null;
+    if (sql.includes('select "managerId" from "User"')) return state.users.find((u) => u.tenantId === params[0] && u.id === params[1]) ?? null;
     if (sql.includes('from "CaseMacro" where "tenantId" = $1 and id = $2')) return state.macros.find((m) => m.tenantId === params[0] && m.id === params[1]) ?? null;
     if (sql.includes('select "bodyTemplate", channel from "CaseMacro"')) return state.macros.find((m) => m.id === params[1]) ?? null;
     if (sql.includes('select "caseNumber", subject from "Case"')) return state.cases.find((c) => c.id === params[1]);

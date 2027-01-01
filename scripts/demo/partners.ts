@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { createCommissionRuleForTenant, writeCommissionLedgerEntry } from "../../src/lib/server/commission";
 import { approvePayout, computePayoutsForCycle, generateNextPayoutCycle, markPayoutPaid, upsertPartnerPayoutSettingsForTenant } from "../../src/lib/server/payouts";
+import { formatTenantDate } from "../../src/lib/server/date-format";
 import { generatePartnerInvoiceForPayout } from "../../src/lib/server/partner-invoices";
 import { createGamificationRuleForTenant, upsertGamificationSettingsForTenant } from "../../src/lib/server/gamification";
 import { createBadgeForTenant, evaluateBadgesForEvent } from "../../src/lib/server/badges";
@@ -53,9 +54,9 @@ export async function seedPartnersAndPayouts(people: DemoPeople, setup: DemoSetu
         companyLegalName: "Unnati Demo University", companyGstin: "29AAACU1234B1Z2", companyAddress: { line1: "Electronic City Phase 1", city: "Bengaluru", state: "Karnataka", pincode: "560100" }, companyState: "Karnataka",
         gstRatePercent: 18, minimumPayoutAmount: 1000, approvalMode: "MANUAL", requireInvoiceBeforePayment: true, allowPartnerSelfInvoice: true,
     } as any);
-    // The previous cycle, 60 to 30 days ago (generateNextPayoutCycle only starts "now").
+    // A cycle that is paid already, 60 to 30 days ago.
     const start = istAt(60, 0), end = istAt(30, 0);
-    const label = new Date(start).toLocaleString("en-IN", { month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+    const label = `${formatTenantDate(start, "Asia/Kolkata")} to ${formatTenantDate(new Date(new Date(end).getTime() - 1), "Asia/Kolkata")}`;
     const [past] = await sql<{ id: string }>(`insert into "PayoutCycle" (id, "tenantId", "cycleLabel", "startDate", "endDate", status, "generatedAt", "createdBy", "createdAt") values ($1, $2, $3, $4, $5, 'OPEN', $5, $6, $5) returning id`, [randomUUID(), admin.tenantId, label, start, end, admin.id]);
     await computePayoutsForCycle(admin, past.id);
     let invoices = 0;
@@ -76,8 +77,12 @@ export async function seedPartnersAndPayouts(people: DemoPeople, setup: DemoSetu
         invoices++;
     }
     await sql(`update "PayoutCycle" set status = 'CLOSED' where id = $1`, [past.id]);
-    const current: any = await generateNextPayoutCycle(admin);
-    await computePayoutsForCycle(admin, current.id);
+    // Then up to today: one that has ended, whose payouts can be approved, and the one that runs, with a preview.
+    for (let end = 0; end <= Date.now();) {
+        const cycle: any = await generateNextPayoutCycle(admin);
+        await computePayoutsForCycle(admin, cycle.id);
+        end = new Date(cycle.endDate).getTime();
+    }
     const payouts = Number((await sql(`select count(*)::int as n from "Payout" where "tenantId" = $1`, [admin.tenantId]))[0].n);
     return { partnerOpportunities: won.length, ledgerEntries: plan.length, payouts, invoices };
 }

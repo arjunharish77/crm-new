@@ -3,7 +3,10 @@ import { randomUUID } from "crypto";
 import { execute, query, queryOne, jsonbParam, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
 import { writeAuditRow, type AuditWriter } from "@/lib/server/audit-write";
+import { mergeTenantFlags } from "@/lib/repositories/tenant-flags";
+import { isValidTimeZone } from "@/lib/server/date-format";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { UserError } from "@/lib/user-error";
 
 type TenantUser = {
   id: string;
@@ -351,47 +354,28 @@ export async function getGeneralSettingsForTenant(user: TenantUser): Promise<Gen
   return { companyName: tenant?.name ?? "", ...getGeneralSettingsFromFeatureFlags(config?.featureFlags) };
 }
 
+/** Writes what was sent and nothing else: a setting that isn't in `input` stays as it is (INT-18). */
 export async function updateGeneralSettingsForTenant(user: TenantUser, input: Record<string, unknown>) {
   const tenantId = requireTenantId(user);
   const now = new Date().toISOString();
   const tenantName = String(input.companyName ?? "").trim();
-  const existingConfig = await queryOne<{ id: string; featureFlags: Record<string, unknown> | null }>(
-    'select id, "featureFlags" from "TenantConfig" where "tenantId" = $1 limit 1',
-    [tenantId],
-  );
-  const featureFlags =
-    existingConfig?.featureFlags && typeof existingConfig.featureFlags === "object" && !Array.isArray(existingConfig.featureFlags)
-      ? { ...existingConfig.featureFlags }
-      : {};
   if (input.defaultPhoneCountry !== undefined && !isPhoneCountry(input.defaultPhoneCountry)) throw new PhoneValidationError("Select a valid default phone country.");
   if (input.phoneDisplayFormat !== undefined && !isPhoneDisplayFormat(input.phoneDisplayFormat)) throw new PhoneValidationError("Select a valid phone display format.");
-  const previousGeneral = getGeneralSettingsFromFeatureFlags(featureFlags);
-  featureFlags.generalSettings = {
-    timezone: typeof input.timezone === "string" && input.timezone.trim() ? input.timezone : "Asia/Kolkata",
-    currency: String(input.currency ?? "INR"),
-    language: "en",
-    dateFormat: "dd/MM/yyyy",
-    defaultPhoneCountry: input.defaultPhoneCountry ?? previousGeneral.defaultPhoneCountry,
-    phoneDisplayFormat: input.phoneDisplayFormat ?? previousGeneral.phoneDisplayFormat,
+  const timezone = typeof input.timezone === "string" ? input.timezone.trim() : "";
+  if (timezone && !isValidTimeZone(timezone)) throw new UserError("TIME_ZONE_INVALID", "Select a valid time zone.");
+  const currency = typeof input.currency === "string" ? input.currency.trim() : "";
+  const changed = {
+    ...(timezone ? { timezone } : {}),
+    ...(currency ? { currency } : {}),
+    ...(input.defaultPhoneCountry !== undefined ? { defaultPhoneCountry: input.defaultPhoneCountry } : {}),
+    ...(input.phoneDisplayFormat !== undefined ? { phoneDisplayFormat: input.phoneDisplayFormat } : {}),
   };
 
   await withTransaction(user, async (tx) => {
     if (tenantName) {
       await tx.query('update "Tenant" set name = $1, "updatedAt" = $2 where id = $3', [tenantName, now, tenantId]);
     }
-    if (existingConfig?.id) {
-      await tx.query('update "TenantConfig" set "featureFlags" = $1 where "tenantId" = $2 and id = $3', [
-        featureFlags,
-        tenantId,
-        existingConfig.id,
-      ]);
-    } else {
-      await tx.query('insert into "TenantConfig" (id, "tenantId", "featureFlags") values ($1, $2, $3)', [
-        randomUUID(),
-        tenantId,
-        featureFlags,
-      ]);
-    }
+    if (Object.keys(changed).length) await mergeTenantFlags(tx, tenantId, "generalSettings", changed);
   });
 
   return getGeneralSettingsForTenant(user);

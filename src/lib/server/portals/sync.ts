@@ -4,6 +4,7 @@ import { withTransaction } from "@/lib/db/transaction";
 import { allFields } from "@/lib/portals/forms";
 import { packOf } from "@/lib/portals/packs";
 import { readPortalSettings, type PortalSettings } from "@/lib/portals/settings";
+import { timeZoneFromFeatureFlags } from "@/lib/server/date-format";
 import { createUserNotification } from "@/lib/server/notifications";
 import { logEvent } from "@/lib/server/logger";
 import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
@@ -19,10 +20,10 @@ import { addEvent, submissionById, SYSTEM_ACTOR, type SubmissionRow } from "./su
 // person's own save has gone through and never holds that up; what fails is tried again by the worker, and after a day
 // of failing the workspace's admins are told. Every step finds what an earlier try made. Test ones never get here.
 
-type PortalInfo = PortalRef & { settings: PortalSettings };
+type PortalInfo = PortalRef & { settings: PortalSettings; timeZone: string };
 export async function portalInfo(tenantId: string, portalId: string, client?: Queryable): Promise<PortalInfo | null> {
-  const row = await queryOne<{ id: string; name: string; settings: unknown }>(`select id, name, settings from "Portal" where "tenantId" = $1 and id = $2`, [tenantId, portalId], client);
-  return row ? { id: row.id, name: row.name, settings: readPortalSettings(row.settings) } : null;
+  const row = await queryOne<{ id: string; name: string; settings: unknown; general: unknown }>(`select p.id, p.name, p.settings, (select c."featureFlags"->'generalSettings' from "TenantConfig" c where c."tenantId" = p."tenantId" limit 1) as general from "Portal" p where p."tenantId" = $1 and p.id = $2`, [tenantId, portalId], client);
+  return row ? { id: row.id, name: row.name, settings: readPortalSettings(row.settings), timeZone: timeZoneFromFeatureFlags({ generalSettings: row.general }) } : null;
 }
 const ACCOUNT_COLS = `id, "tenantId", "portalId", "isTest", kind, "partnerId", name, email, "emailVerifiedAt", phone, "phoneVerifiedAt", locale, "leadId", source, status, "createdAt"`;
 export const accountById = (tenantId: string, id: string, client?: Queryable) => queryOne<AccountRow>(`select ${ACCOUNT_COLS} from "PortalAccount" where "tenantId" = $1 and id = $2`, [tenantId, id], client);
@@ -68,7 +69,7 @@ export async function syncSubmission(tenantId: string, id: string): Promise<bool
     const done = (status = "DONE") => execute(`update "PortalSubmission" set "syncStatus" = $4, "syncError" = null, "syncAttempts" = 0, "nextSyncAt" = null where "tenantId" = $1 and id = $2 and revision = $3 and status = $5 and "syncWanted" = $6`, [tenantId, id, submission.revision, status, submission.status, submission.syncWanted]);
     const portal = await portalInfo(tenantId, submission.portalId), account = await accountById(tenantId, submission.accountId);
     if (submission.isTest || !portal || !account || account.status === "ERASED") { await done(); return true; }
-    const pack = packServer(submission.packKey), site = { tenantId, settings: portal.settings }, said = leadAnswers(submission);
+    const pack = packServer(submission.packKey), site = { tenantId, settings: portal.settings, timeZone: portal.timeZone }, said = leadAnswers(submission);
     const lead = await ensureLead(account, portal, { name: said.name ?? undefined, phone: said.phone, company: said.company, custom: said.custom });
     if (!lead) { await done(); return true; }
     const actor = await standIn(tenantId, portal, [lead.ownerId, portal.settings.lead.ownerId]);

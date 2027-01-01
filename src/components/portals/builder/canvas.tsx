@@ -9,6 +9,7 @@ import type { PortalNode } from "@/lib/portals/blocks";
 import type { PortalDocument } from "@/lib/portals/document";
 import { findNode } from "@/lib/portals/edit";
 import { packOf } from "@/lib/portals/packs";
+import { getDisplaySettings } from "@/lib/date-format";
 import type { SiteAccount, SitePage } from "@/lib/portals/site-types";
 import { cn } from "@/lib/utils";
 import { useBuilder, useBuilderBase, useBuilderExtras, useBuilderUi } from "./builder-context";
@@ -37,7 +38,7 @@ export function Canvas({ actions }: { actions: NodeActions }) {
     if (settled !== stable) setStable(settled);
     const page = document.pages.find((entry) => entry.id === (place.pageId ?? "")) ?? document.pages[0], signedIn = ui.signedIn || page.kind === "SIGNED_IN";
     const sitePage = useMemo<SitePage>(() => ({
-        mode: "builder", portalId, pack: { key: packKey, words: packOf(packKey).words }, document: settled, pageId: page.id, param: null, language: ui.language ?? settled.languages.main, account: signedIn ? SAMPLE : null,
+        mode: "builder", portalId, timeZone: getDisplaySettings().timezone, pack: { key: packKey, words: packOf(packKey).words }, document: settled, pageId: page.id, param: null, language: ui.language ?? settled.languages.main, account: signedIn ? SAMPLE : null,
         signIn: { mode: settings.signIn.mode, phoneChannel: settings.signIn.phoneChannel, consentText: settings.privacy.consentText, marketingText: settings.privacy.marketingText ?? null, guardianAge: settings.privacy.guardianAge, guardianText: settings.privacy.guardianText },
         uploads: { open: true, maxMb: settings.uploads.maxMb }, questions: settings.questions.mode !== "OFF", partner: { mode: "OFF" },
     }), [portalId, packKey, settled, page.id, ui.language, signedIn, settings]);

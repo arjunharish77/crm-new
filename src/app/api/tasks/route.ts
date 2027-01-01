@@ -48,7 +48,7 @@ export async function GET(request: Request) {
 
 export const POST = route(
   {
-    guard: requireCurrentUser, body: taskCreate, maxBytes: 1024 * 1024, failed: "Failed to create task",
+    guard: requireCurrentUser, body: taskCreate, maxBytes: 1024 * 1024, once: "TASK_CREATE", failed: "Failed to create task",
     onError: (error) => (error instanceof Error && error.message === "TASK_TITLE_REQUIRED" ? badRequest("Task title is required") : null),
   },
   async ({ user, body: sent }) => {

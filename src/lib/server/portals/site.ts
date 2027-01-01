@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { query, queryOne } from "@/lib/db/query";
 import { beginRequestContext, enterTenantContext } from "@/lib/db/tenant-context";
 import { documentSchema, type PortalDocument } from "@/lib/portals/document";
+import { dayIn } from "@/lib/booking/times";
+import { timeZoneFromFeatureFlags } from "@/lib/server/date-format";
 import { readPortalSettings, type PortalSettings } from "@/lib/portals/settings";
 import type { SiteAccount } from "@/lib/portals/site-types";
 import { PORTALS_MODULE_KEY } from "@/lib/module-availability";
@@ -18,6 +20,8 @@ export type SitePortal = { id: string; name: string; packKey: string; status: "A
 export type SiteContext = {
   tenantId: string; portalId: string; environment: "STAGING" | "LIVE"; isTest: boolean;
   portal: SitePortal; version: { id: string; number: number }; document: PortalDocument; settings: PortalSettings;
+  /** The workspace's own clock: what "today" is, and the hours of interviews. */
+  timeZone: string;
   /** "https://apply.example.com": where links in messages and payment returns go. */
   origin: string; hostname: string;
   /** For a request: a staff member looking at somebody's part or filling in for them. Left out: not looked at yet. */
@@ -56,10 +60,13 @@ export async function versionDocument(tenantId: string, portalId: string, versio
 
 export const siteClosed = (text?: string) => new PortalError(text || "This page is closed at the moment. Please come back later.", 503, { code: "CLOSED" });
 
+/** The day it is for the workspace now: what a form, an intake and a date count with. */
+export const todayOf = (site: Pick<SiteContext, "timeZone">) => dayIn(Date.now(), site.timeZone);
+
 /** For an address that is known to be a portal's; the caller already runs as its workspace. */
 export async function siteForHost(host: PortalHost, options: { allowPaused?: boolean } = {}): Promise<SiteContext> {
-  const row = await queryOne<{ name: string; packKey: string; status: "ACTIVE" | "PAUSED"; settings: unknown; versionId: string | null; number: number | null }>(
-    `select p.name, p."packKey", p.status, p.settings, v.id as "versionId", v.number from "Portal" p
+  const row = await queryOne<{ name: string; packKey: string; status: "ACTIVE" | "PAUSED"; settings: unknown; general: unknown; versionId: string | null; number: number | null }>(
+    `select p.name, p."packKey", p.status, p.settings, (select c."featureFlags"->'generalSettings' from "TenantConfig" c where c."tenantId" = p."tenantId" limit 1) as general, v.id as "versionId", v.number from "Portal" p
        left join "PortalVersion" v on v."tenantId" = p."tenantId" and v."portalId" = p.id and v.id = ${host.environment === "LIVE" ? `p."liveVersionId"` : `p."stagingVersionId"`}
       where p."tenantId" = $1 and p.id = $2 and p.status <> 'ARCHIVED'`, [host.tenantId, host.portalId]);
   if (!row) throw new PortalError("This page isn't available.", 404);
@@ -68,7 +75,7 @@ export async function siteForHost(host: PortalHost, options: { allowPaused?: boo
   return {
     tenantId: host.tenantId, portalId: host.portalId, environment: host.environment, isTest: host.environment === "STAGING",
     portal: { id: host.portalId, name: row.name, packKey: row.packKey, status: row.status }, version: { id: row.versionId, number: row.number! },
-    document: await versionDocument(host.tenantId, host.portalId, row.versionId), settings, origin: siteOrigin(host.hostname), hostname: host.hostname,
+    document: await versionDocument(host.tenantId, host.portalId, row.versionId), settings, timeZone: timeZoneFromFeatureFlags({ generalSettings: row.general }), origin: siteOrigin(host.hostname), hostname: host.hostname,
   };
 }
 

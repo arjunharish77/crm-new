@@ -180,6 +180,8 @@ async function work(event: EventRow, setups: Map<string, Promise<Setup | null>>)
       }
     }
     const { request } = await prepare(setup, sent);
+    // A real one, not a try: a new value of a dropdown may become an option (lib/server/new-options.ts).
+    request.actor.newOptions = [];
     const { outcome } = await runCapture<null>({
       ...request, eventId: event.id, answer: () => null,
       // Two workers with the same row, after a lease ran out: the second finds it done.

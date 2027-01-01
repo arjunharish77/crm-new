@@ -1,5 +1,7 @@
 import { execute, query, queryAsSystem, queryOne } from "@/lib/db/query";
+import { withTransaction } from "@/lib/db/transaction";
 import { createAuditLog } from "@/lib/repositories/leads-postgres";
+import { lockDefaultOf } from "@/lib/server/one-default";
 
 // Archive model for configuration items (decision 31; extended 2026-10-03 to Smart Views, custom
 // reports, routing, scoring, recommended-action, commission and rewards rules, and import and
@@ -25,6 +27,9 @@ type ArchiveKind = {
   personal?: string;
   // Fixed SQL; true when something still points at the item and it must not be removed for good.
   inUse?: string;
+  // Fixed SQL for a list with one default (the alias `o` is the other row): an item that was the default comes back
+  // without that mark, and paused, when another has taken its place.
+  otherDefault?: string;
 };
 
 export const ARCHIVE_KINDS = {
@@ -33,7 +38,7 @@ export const ARCHIVE_KINDS = {
     personal: `coalesce(t.config->>'scope', case when t."isPublic" then 'SHARED' else 'PRIVATE' end) = 'PRIVATE'`,
   },
   "custom-report": { table: "CustomReport", entityType: "CUSTOM_REPORT", noun: "report", scope: `"chartType" is distinct from 'SAVED_VIEW'`, access: "owner" },
-  "assignment-rule": { table: "AssignmentRule", entityType: "ASSIGNMENT_RULE", noun: "assignment rule", access: "admin" },
+  "assignment-rule": { table: "AssignmentRule", entityType: "ASSIGNMENT_RULE", noun: "assignment rule", access: "admin", otherDefault: `o."entityType" = t."entityType"` },
   "assignment-rule-set": { table: "DistributionRuleSet", entityType: "DISTRIBUTION_RULE_SET", noun: "rule set", access: "admin" },
   "lead-scoring-rule": { table: "LeadScoringRule", entityType: "LEAD_SCORING_RULE", noun: "scoring rule", access: "admin" },
   "recommended-action-rule": { table: "NextBestActionRule", entityType: "NEXT_BEST_ACTION_RULE", noun: "recommended-action rule", access: "admin" },
@@ -99,15 +104,26 @@ export async function restoreItemForTenant(user: TenantUser, kindKey: ArchiveKin
   const kind: ArchiveKind = ARCHIVE_KINDS[kindKey];
   const values: unknown[] = [id];
   const where = kindWhere(user, kind, values);
-  const row = await queryOne<{ id: string; name: string | null }>(
-    `update "${kind.table}" t set "deletedAt" = null, "deletedBy" = null
-     where t.id = $1 and ${where} and t."deletedAt" is not null
-     returning t.id, t.name`,
-    values,
-  );
+  const { row, paused } = await withTransaction({ id: user.id, tenantId: user.tenantId }, async (tx) => {
+    let paused = false;
+    if (kind.otherDefault) {
+      await lockDefaultOf(tx, "assignment-rule", user.tenantId);
+      paused = (await tx.query(
+        `update "${kind.table}" t set "isDefault" = false, "isActive" = false
+         where t.id = $1 and ${where} and t."deletedAt" is not null and t."isDefault"
+           and exists (select 1 from "${kind.table}" o where o."tenantId" = t."tenantId" and ${kind.otherDefault} and o."isDefault" and o."deletedAt" is null)
+         returning t.id`, values)).rows.length > 0;
+    }
+    return { paused, row: await queryOne<{ id: string; name: string | null }>(
+      `update "${kind.table}" t set "deletedAt" = null, "deletedBy" = null
+       where t.id = $1 and ${where} and t."deletedAt" is not null
+       returning t.id, t.name`,
+      values, tx,
+    ) };
+  });
   if (!row) throw new Error("ARCHIVE_ITEM_NOT_FOUND");
   await createAuditLog(user as any, "RESTORE", kind.entityType, id, null, { name: row.name }, null).catch(() => undefined);
-  return row;
+  return paused ? { ...row, notice: `It's paused, because there is another default ${kind.noun} now. Give it conditions before you turn it on.` } : row;
 }
 
 // Permanent delete, only for an archived item.

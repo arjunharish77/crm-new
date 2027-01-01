@@ -35,3 +35,24 @@ export function matchOptionValue(options: FieldOption[] | null | undefined, valu
 export function matchOptionValues(options: FieldOption[] | null | undefined, values: unknown[]): string[] {
   return [...new Set(values.map((value) => matchOptionValue(options, value) ?? String(value)))];
 }
+
+// ---- Dropdowns that add new values by themselves (owner, 1 Jan 2027) ------------------------------------------------
+
+/** More than this and nothing is added by itself any more; the admins are told once. */
+export const MOST_OPTIONS = 500;
+/** A longer text is a remark, not a choice: it is saved with the record and not added. */
+export const MOST_OPTION_LENGTH = 200;
+const CHOICE_TYPES = new Set(["DROPDOWN", "SELECT", "MULTI_SELECT", "MULTISELECT"]);
+export const isChoiceType = (type: unknown) => CHOICE_TYPES.has(String(type ?? "").toUpperCase());
+
+/** Whether this field takes new values by itself: a dropdown or multi-select with the switch on. */
+export const addsNewValues = (field: { type: unknown; addNewValues?: unknown }) => field.addNewValues === true && isChoiceType(field.type);
+
+/** A value as it goes into the list: one line, no spaces around it. */
+export const cleanOption = (value: unknown) => String(value ?? "").trim().replace(/\s+/g, " ");
+
+/** Whether the list has this value, whatever the capitals and spaces (also when two options fit it). */
+export function isListed(options: FieldOption[] | null | undefined, value: unknown): boolean {
+  const key = loose(value);
+  return (Array.isArray(options) ? options : []).some((option) => loose(optionValueOf(option)) === key || loose(optionLabelOf(option)) === key);
+}

@@ -1,6 +1,7 @@
 "use client";
 import { PhoneFormatSelect } from "@/components/common/phone-format-select";
 import { afterDayNote } from "@/lib/after-day-note";
+import { SourceValue, SourceValues } from "@/components/leads/source-values";
 import { humanizeEnum } from "@/lib/display/status";
 import { PhoneTokenHelp } from "@/components/common/phone-token-help";
 
@@ -62,7 +63,7 @@ function WebhookStepSample({ url, method, phoneFormat }: { url: string; method: 
 
 // The dialog that configures a step, moved here from page.tsx unchanged.
 export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
-    const { automationId, selectedNode, configDialogOpen, setConfigDialogOpen, description, triggerType, fieldMetaForValue, getAvailableTriggerTypes, activityTypes, opportunityTypes, users, teams, otherAutomations, taskPlaybooks, leadLists, availableAppActions, voiceBots, emailTemplates, nodes, nodeConfig, setNodeConfig, updateNodeConfig, closeStepDialog, updateMultiBranch, addMultiBranch, removeMultiBranch, updateCondition, addCondition, removeCondition, updateFieldUpdate, addFieldUpdate, removeFieldUpdate, updateSplitVariant, addSplitVariant, removeSplitVariant, stageOptions, allConditionFields, defaultConditionField, fieldOptionsForValue, fieldOptionsForNode, applicationStageNames, applicationOwnFields, currentValues, triggerScope } = s;
+    const { automationId, selectedNode, configDialogOpen, setConfigDialogOpen, description, triggerType, fieldMetaForValue, getAvailableTriggerTypes, activityTypes, opportunityTypes, users, teams, otherAutomations, taskPlaybooks, leadLists, availableAppActions, voiceBots, emailTemplates, nodes, nodeConfig, setNodeConfig, updateNodeConfig, closeStepDialog, updateMultiBranch, addMultiBranch, removeMultiBranch, updateCondition, addCondition, removeCondition, updateFieldUpdate, addFieldUpdate, removeFieldUpdate, updateSplitVariant, addSplitVariant, removeSplitVariant, stageOptions, allConditionFields, defaultConditionField, fieldOptionsForValue, isLeadSource, fieldOptionsForNode, applicationStageNames, applicationOwnFields, currentValues, triggerScope } = s;
     // P3 WP-3N: a send step that sends an approved template version (email only), and a wait step's events.
     const templateMode = selectedNode?.data?.type === 'send_email' && (nodeConfig.channel || 'EMAIL') === 'EMAIL' && (nodeConfig.contentMode === 'TEMPLATE' || (!nodeConfig.contentMode && !!nodeConfig.templateId));
     const waitEvents: string[] = Array.isArray(nodeConfig.events) && nodeConfig.events.length ? nodeConfig.events.map((value: unknown) => String(value)) : ['CLICKED'];
@@ -169,7 +170,9 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                                     <SelectItem value="after">After</SelectItem>
                                                 </SelectContent>
                                             </Select>
-                                            {valueOptions.length > 0 && !valueDisabled ? (
+                                            {isLeadSource(condition.field) && !valueDisabled && condition.operator !== 'contains' ? (
+                                                <SourceValues size="sm" ariaLabel="Value" value={condition.value} onChange={(value) => updateCondition(index, { value })} />
+                                            ) : valueOptions.length > 0 && !valueDisabled ? (
                                                 <MultiValueDropdown
                                                     options={valueOptions}
                                                     value={condition.value}
@@ -264,7 +267,9 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                                                         <SelectItem value="after">After</SelectItem>
                                                                     </SelectContent>
                                                                 </Select>
-                                                                {valueOptions.length > 0 && !valueDisabled ? (
+                                                                {isLeadSource(condition.field) && !valueDisabled && condition.operator !== 'contains' ? (
+                                                                    <SourceValues size="sm" ariaLabel="Value" value={condition.value} onChange={(value) => updateBranchCondition({ value })} />
+                                                                ) : valueOptions.length > 0 && !valueDisabled ? (
                                                                     <MultiValueDropdown
                                                                         options={valueOptions}
                                                                         value={condition.value}
@@ -342,6 +347,8 @@ export function StepSettingsDialog({ s }: { s: AutomationBuilder }) {
                                             </Select>
                                             {selectedNode.data?.type === 'update_application' ? (
                                                 <FieldValueInput type={fieldMetaForValue(update.field, fieldOptionsForNode)?.type} options={valueOptions} value={update.value} onChange={(value) => updateFieldUpdate(index, { value })} />
+                                            ) : isLeadSource(update.field, fieldOptionsForNode) ? (
+                                                <SourceValue ariaLabel="New value" value={update.value || ''} placeholder="New value" onChange={(value) => updateFieldUpdate(index, { value })} />
                                             ) : valueOptions.length > 0 ? (
                                                 <Select value={update.value || ''} onValueChange={(value) => updateFieldUpdate(index, { value })}>
                                                     <SelectTrigger aria-label="New value"><SelectValue placeholder="New value" /></SelectTrigger>

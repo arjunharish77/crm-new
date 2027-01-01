@@ -33,6 +33,7 @@ describe("direct Postgres gamification", () => {
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({ id: "settings-1", antiGamingRules: { maxPointsPerUserPerDay: 100 } })
+      .mockResolvedValueOnce({ featureFlags: null }) // the workspace's time zone, for "today"
       .mockResolvedValueOnce({
         id: "ledger-1",
         userId: "rep-1",
@@ -56,6 +57,7 @@ describe("direct Postgres gamification", () => {
       "LEAD",
       { id: "lead-1", ownerId: "rep-1" },
       "LEAD_CREATED",
+      { client: { query: vi.fn(async () => ({ rows: [] })) } as any },
     );
 
     expect(entries).toHaveLength(1);

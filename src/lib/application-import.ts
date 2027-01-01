@@ -1,3 +1,6 @@
+import type { PlannedOptions } from "@/lib/new-options";
+import { addsNewValues } from "@/lib/option-match";
+
 // Applications from a CSV file: what the window and the server share. No server code here.
 
 export type ApplicationImportCells = { phone: string; email: string; program: string; university: string; stage: string; course: string; intake: string; owner: string; number: string; created: string };
@@ -7,7 +10,8 @@ export type ApplicationImportField = { key: string; label: string };
 export type ApplicationImportRow = {
     row: number; contact: string; applicant: string | null; program: string; stage: string; intake: string; owner: string; number: string | null; created: string | null; opportunity: string | null; fields: number; problem: string | null;
 };
-export type ApplicationImportCheck = { rows: ApplicationImportRow[]; ready: number; problems: number };
+/** `newOptions`: what dropdowns that take new values would get, by field. */
+export type ApplicationImportCheck = { rows: ApplicationImportRow[]; ready: number; problems: number; newOptions: PlannedOptions[] };
 export type RecentApplicationImport = { id: string; fileName: string | null; by: string | null; at: string; created: number; canUndo: number };
 
 export const APPLICATION_IMPORT_ROWS = 2000;
@@ -62,7 +66,7 @@ export function readImportDay(text: string): string | null {
 
 const choicesOf = (options: unknown) => (Array.isArray(options) ? options : []).map((option) => (option && typeof option === "object" ? option.value ?? option.label : option)).filter((option) => option !== null && option !== undefined).map(String);
 /** What a cell of the file means for a field of this type, or what is wrong with it. Several choices are parted by commas or semicolons. */
-export function readImportField(field: { label: string; type: string; options?: unknown }, cell: string): { value: unknown } | { problem: string } {
+export function readImportField(field: { label: string; type: string; options?: unknown; addNewValues?: boolean }, cell: string): { value: unknown } | { problem: string } {
     const text = cell.trim(), type = field.type.toUpperCase();
     const no = (problem: string) => ({ problem: `${field.label}: ${problem}` });
     if (!text) return { value: null };
@@ -78,11 +82,11 @@ export function readImportField(field: { label: string; type: string; options?: 
     }
     if (["SELECT", "DROPDOWN", "PICKLIST", "MULTI_SELECT", "MULTISELECT"].includes(type)) {
         const choices = choicesOf(field.options), find = (name: string) => choices.find((choice) => plain(choice) === plain(name));
-        const whole = find(text);
-        if (!type.startsWith("MULTI")) return whole === undefined ? no(`"${text.slice(0, 60)}" isn't one of the choices`) : { value: whole };
+        const whole = find(text), open = addsNewValues(field);
+        if (!type.startsWith("MULTI")) return whole === undefined && !open ? no(`"${text.slice(0, 60)}" isn't one of the choices`) : { value: whole ?? text };
         const parts = whole !== undefined ? [whole] : text.split(/[;,]/).map((part) => part.trim()).filter(Boolean);
         const wrong = parts.find((part) => find(part) === undefined);
-        return wrong !== undefined ? no(`"${wrong.slice(0, 60)}" isn't one of the choices`) : { value: [...new Set(parts.map((part) => find(part)!))] };
+        return wrong !== undefined && !open ? no(`"${wrong.slice(0, 60)}" isn't one of the choices`) : { value: [...new Set(parts.map((part) => find(part) ?? part))] };
     }
     return { value: text };
 }

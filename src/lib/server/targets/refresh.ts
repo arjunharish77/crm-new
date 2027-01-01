@@ -126,7 +126,7 @@ async function giveBadge(tx: TransactionClient, target: TargetRow, type: TargetP
  * Gives what a result has earned and takes back what it no longer has. Points come at once and go when the
  * number drops below what was needed; a number raised later takes nothing back.
  */
-async function settleRewards(tx: TransactionClient, target: TargetRow, type: TargetPeriodType, start: string, steps: TargetStep[], timeZone: string, takesPart: (userId: string) => Promise<boolean>) {
+async function settleRewards(tx: TransactionClient, target: TargetRow, type: TargetPeriodType, start: string, steps: TargetStep[], timeZone: string, takesPart: (userId: string, tx: TransactionClient) => Promise<boolean>) {
   const results = (await tx.query<{ userId: string; value: string; goal: string | null }>(
     `select "subjectId" as "userId", value::text as value, goal::text as goal from "TargetResult" where "targetId" = $1 and "periodType" = $2 and "periodStart" = $3::date and "subjectType" = 'PERSON'`, [target.id, type, start])).rows;
   const given = (await tx.query<Given>(
@@ -146,7 +146,7 @@ async function settleRewards(tx: TransactionClient, target: TargetRow, type: Tar
     if (!goal) continue;
     for (const step of steps) {
       const needs = stepNeeds(goal, step.percent);
-      if (Number(row.value) < needs || !(await takesPart(row.userId))) continue;
+      if (Number(row.value) < needs || !(await takesPart(row.userId, tx))) continue;
       const earlier = known.get(`${row.userId}:${step.percent}`);
       if (earlier) {
         // Taken back before and earned again. (One taken back a moment ago is below what it needed, so it isn't here unless the number was lowered.)
@@ -181,9 +181,9 @@ export async function refreshTarget(tenantId: string, targetId: string, now = ne
     const [timeZone, rewardsAllowed] = await Promise.all([getTenantTimeZone(tenantId), isFeatureEnabledForTenant(tenantId, "gamificationEnabled")]);
     const system = { id: "system", tenantId } as any;
     const partOf = new Map<string, Promise<boolean>>();
-    const takesPart = (userId: string) => {
+    const takesPart = (userId: string, tx: TransactionClient) => {
       let answer = partOf.get(userId);
-      if (!answer) partOf.set(userId, (answer = isUserIncludedInGamification(system, userId)));
+      if (!answer) partOf.set(userId, (answer = isUserIncludedInGamification(system, userId, tx)));
       return answer;
     };
     const today = workspaceDay(now, timeZone);

@@ -287,6 +287,9 @@ async function main() {
     await apply(admin, { module: "OPPORTUNITY", field: "amount", value: 42, ids: [o3] });
     const amountUndo = await undo(admin, "OPPORTUNITY", amountRun.runId);
     equal([amountUndo.restored, amountUndo.changedSince, (await deal(o1)).amount, (await deal(o2)).amount, (await deal(o3)).amount], [2, 1, 100, null, 42], "undo puts back each one's own amount, an empty one included, and leaves the one changed since");
+    await refused(() => preview(admin, { module: "OPPORTUNITY", field: "expectedCloseDate", value: "31/02/2027", selection: { ids: [o1] } }), 400, /can't be read\. Write dates as 2027-01-05 or 05\/01\/2027\.$/, "a day that doesn't exist says what to write");
+    await apply(admin, { module: "OPPORTUNITY", field: "expectedCloseDate", value: "05/01/2027", ids: [o1] });
+    equal(new Date((await deal(o1)).expectedCloseDate).toISOString(), "2027-01-05T00:00:00.000Z", "a typed date is read day first");
     const dateRun = await apply(admin, { module: "OPPORTUNITY", field: "expectedCloseDate", value: "2027-03-01T00:00:00.000Z", ids: [o1] });
     equal([dateRun.changed, new Date((await deal(o1)).expectedCloseDate).toISOString(), (await preview(admin, { module: "OPPORTUNITY", field: "expectedCloseDate", value: "2027-03-01T05:30:00+05:30", selection: { ids: [o1] } })).same], [1, "2027-03-01T00:00:00.000Z", 1], "a date is set, and the same moment written another way counts as the same");
     const closing = await apply(admin, { module: "OPPORTUNITY", field: "stageId", value: aWon, ids: [o2], note: "Paid in full" });

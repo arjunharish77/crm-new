@@ -37,7 +37,7 @@ import { applyFlagIntakeToLead, type FlagIntake } from "@/lib/server/contact-fla
 import { personName } from "@/lib/person-name";
 import { nextTaskStateSql } from "@/lib/next-task";
 import { canUseModule } from "@/lib/module-access";
-import { FieldRuleError } from "@/lib/field-rules";
+import { FieldRuleError, type NewOptions } from "@/lib/field-rules";
 import { checkLeadValues } from "@/lib/record-input";
 
 type TenantUser = {
@@ -45,6 +45,8 @@ type TenantUser = {
   // Who really made a change done under this user (automation, form, import, voice bot...); see
   // change-source.ts.
   changeSource?: ChangeSource | null;
+  // Only on the actor of an entrance from outside: see lib/server/new-options.ts.
+  newOptions?: NewOptions;
   // Imports and demo data aren't new enquiries: no instant voice bot call (wave F).
   bulkCreate?: boolean;
   id: string;
@@ -115,7 +117,7 @@ const LEAD_FILTER_COLUMNS = new Map<string, FilterColumnEntry>([
   ["email", { column: "email", kind: "text" }],
   ["phone", { column: "phone", kind: "text" }],
   ["company", { column: "company", kind: "text" }],
-  ["source", { column: "source", kind: "text" }],
+  ["source", { column: "source", kind: "source" }],
   // Compared as the status key, so a stored "Hot" matches the key HOT.
   ["status", { column: "status", kind: "select", expression: "crm_lead_status_key(status)" }],
   // Open / Converted / Lost, from the tenant's statuses (UI/UX plan decision 6).
@@ -196,13 +198,13 @@ const leadFilterColumns = (user: TenantUser, customColumns?: Map<string, FilterC
 
 /**
  * `where …` (unqualified "Lead" columns) for the leads this person's list shows with these filters.
- * strictFilters: refuse a filter that can't be applied instead of skipping it.
+ * A filter that can't be applied is refused, never skipped. strictFilters: one without a value too.
  */
 export async function leadListWhere(user: TenantUser, filters: LeadFilterInput[] | LeadFilterInput | null, strictFilters = false) {
   const resolvedFilters = await prepareLeadFilters(user, filters);
   const customColumns = await customFieldFilterColumns(user.tenantId, "LEAD", '"Lead"', resolvedFilters);
   const columns = leadFilterColumns(user, customColumns);
-  if (strictFilters) assertFilterGroupsSupported(resolvedFilters, columns);
+  assertFilterGroupsSupported(resolvedFilters, columns, strictFilters);
   return buildLeadWhere(user, resolvedFilters, customColumns, await filterTimeZone(user.tenantId, resolvedFilters, columns));
 }
 
@@ -368,7 +370,7 @@ function fieldDiff(before: Record<string, any>, after: Record<string, any>) {
 }
 
 // --- List search, sort and row details (UI/UX plan decision 5, Phase 2 Leads list) ---
-// strictFilters: refuse a filter that can't be applied instead of skipping it (Smart Views).
+// strictFilters: refuse a filter without a value too, instead of leaving it out (Smart Views).
 // extraWhere: an extra condition (placeholders numbered from $1) ANDed onto the list's own scope --
 // the report filter bar's date/owner/team (report-scope.ts).
 // The number of leads matching `filters` that this user can see -- the same count listLeadsForTenant
@@ -416,8 +418,9 @@ const LEAD_SORTS: Record<string, string> = {
 };
 function leadOrderBy(user: TenantUser, sort?: LeadListOptions["sort"]) {
   const expression = sort?.id && !isFieldHidden(user, "leads", sort.id === "owner" ? "ownerId" : sort.id) ? (sort.id === "name" ? `lower(${searchableName(user, "name")})` : LEAD_SORTS[sort.id]) : undefined;
-  if (!expression) return '"createdAt" desc';
-  return `${expression} ${sort!.desc ? "desc" : "asc"} nulls last, "createdAt" desc`;
+  // The id last: records with the same value and time keep one order, so no page repeats or skips one.
+  if (!expression) return '"createdAt" desc, id desc';
+  return `${expression} ${sort!.desc ? "desc" : "asc"} nulls last, "createdAt" desc, id desc`;
 }
 
 // Owner name, last activity and the next open task for a page of leads. The next task follows
@@ -911,7 +914,7 @@ export async function updateLeadForTenant(user: TenantUser, id: string, payload:
 export async function listLeadIdsForTenant(user: TenantUser, filters: LeadFilterInput[] | LeadFilterInput | null, cap = 5000, search?: string | null) {
   const where = applyLeadSearch(await leadListWhere(user, filters), search, user);
   const rows = await query<{ id: string }>(
-    `select id from "Lead" ${where.sql} order by "createdAt" desc limit $${where.values.length + 1}`,
+    `select id from "Lead" ${where.sql} order by "createdAt" desc, id desc limit $${where.values.length + 1}`,
     where.values.concat([cap + 1]),
   );
   return { ids: rows.slice(0, cap).map((row) => row.id), truncated: rows.length > cap, cap };

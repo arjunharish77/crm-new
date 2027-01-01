@@ -112,7 +112,7 @@ Keep: the running CRM image and its rollback, both `unnatify-comm` images, `vps-
 
 ### 2.2 Steps for one release
 
-The steps of releases that are live already (migrations 0212 to 0236, 25 Dec 2026 to 1 Jan 2027) are in [PAST_RELEASES.md](PAST_RELEASES.md). They are a record, not a procedure.
+The steps of releases that are live already (migrations 0212 to 0238, 25 Dec 2026 to 1 Jan 2027) are in [PAST_RELEASES.md](PAST_RELEASES.md). They are a record, not a procedure. What a rollback from `sha-488722ca` to `sha-a0400668` needs is there too, under release B.
 
 **Before every deploy**, after the pull:
 
@@ -138,52 +138,12 @@ The steps of releases that are live already (migrations 0212 to 0236, 25 Dec 202
 
 After a rollback and a roll-forward, run the repair of "Waiting for a reply" once more: `sudo $DC exec -T worker node_modules/.bin/tsx scripts/ops/whatsapp-waiting-repair.ts`.
 
-**Next: release B of the January 2027 audit** (being finished on the laptop, 1 Jan 2027; two migrations, 0237 and 0238, each needing the owner's own approval for production; no new setting). CRM and Caddy; the website and the Communications containers stay as they are. Release A is live, so nothing else has to go first.
+**Next: release C of the January 2027 audit** (built on the laptop, 1 Jan 2027, not committed; five migrations, 0239 to 0243, each needing the owner's own approval for production; no new setting). CRM only: Caddy, the website and the Communications containers stay as they are.
 
-- *Before the deploy, each with its own yes, all read-only:*
-  - how many repeated rows 0237 deletes (only repeats; the earliest of each visit and step stays, so the drop-off report's figures don't change):
-
-    ```sql
-    select count(*) as rows_now, count(*) - count(distinct ("formId", "sessionId", "tabId")) as repeats_to_delete from "FormProgressEvent";
-    ```
-  - leads longer than the guard of 0238. Not 0: shorten them first, because afterwards such a lead can't be saved:
-
-    ```sql
-    select count(*) as too_long from "Lead" where length(name) > 1000 or length(email) > 320 or length(phone) > 100 or length(company) > 1000 or length(source) > 1000;
-    ```
-  - workspaces without a limit for the AI assistant that spent 15 US dollars or more this month (from the deploy on they stop at 25 until an admin sets a limit):
-
-    ```sql
-    select u."tenantId", round(sum(u."estimatedCostUsd"), 2) as usd_this_month from "AiUsageLog" u left join "AiProviderSettings" s on s."tenantId" = u."tenantId" where u."createdAt" >= date_trunc('month', now()) and s."monthlySpendLimitUsd" is null group by 1 having sum(u."estimatedCostUsd") >= 15;
-    ```
-  - workspaces that come near 500 messages a day after form entries on a normal day (a long series of messages counts each one). WhatsApp templates and calls aren't in this figure. For a workspace it names: raise its number in Held messages & calls > Limits right after the deploy, or let its forms ask for a code:
-
-    ```sql
-    select o."tenantId", o."createdAt"::date as day, count(*)
-      from "CommunicationOutbox" o
-      left join "Opportunity" p on o."entityType" = 'OPPORTUNITY' and p.id = o."entityId" and p."tenantId" = o."tenantId"
-     where o."createdAt" > now() - interval '30 days' and o."sourceType" in ('WORKFLOW', 'AUTOMATION', 'FIRST_CALL')
-       and exists (select 1 from "FormSubmission" s where s."tenantId" = o."tenantId" and s."leadId" = coalesce(p."leadId", o."entityId") and s."createdAt" <= o."createdAt")
-     group by 1, 2 having count(*) >= 250 order by 3 desc limit 20;
-    ```
-  - whether a timer on the server itself opens one of the timed-job addresses. They aren't reachable from outside any more; the worker runs these jobs. No output is the expected answer:
-
-    ```bash
-    crontab -l 2>/dev/null | grep -E "process-|retry-failed"; sudo grep -rE "process-|retry-failed" /etc/cron* /etc/systemd/system 2>/dev/null
-    ```
-- *After the pull:* check the new Caddyfile in a throwaway container (command above).
-- *A migration stopped by a lock* (`lock timeout`) has changed nothing: run it again.
-- *Order:* CRM image, `deploy.sh`, then recreate Caddy once.
-- *What changes without anybody switching something on:* running sign-in locks end and all counters start again once; a public form asks for a code while a flood comes in; messages and calls that unproven entries set off are limited per day, and what is above waits for a person; codes by SMS and WhatsApp go to the workspace's own country only; an incoming bot call above the limits ends after one sentence; a wrong email from outside is left out instead of refusing the lead; the AI assistant has a standard monthly limit of 25 US dollars.
-- *After the deploy:* `sudo $DC logs worker --since 5m` shows the new job `entries.held`. Without it nothing that waits ever ends, so web and worker always go out together (`deploy.sh` does that).
-- *The firewall rule of [UNDER_ATTACK.md](../runbooks/UNDER_ATTACK.md)* (at most 200 open connections from one address) is a step of its own, on a quiet day.
-- *On a rollback* both migrations can stay. Release nothing more in Held messages & calls, and wait until this answers 0, because the older version would run the rest of those automations a second time (what still waits stays where it is and goes on after the next deploy; the 72 hours go on):
-
-  ```sql
-  select count(*) from "AutomationQueue" where status in ('PENDING', 'RUNNING') and (record -> '__entryHold' ->> 'only' = 'true' or record -> '__entryHold' ->> 'waits' = 'true');
-  ```
-
-  Before going back, take the key `enquiry` out of the `settings` of every portal that has it (a production database change, its own yes): the older version can't read it and would show that portal with default settings. Backup codes for two-factor made after the deploy don't work on the older version; the codes of the app do.
+- *Before the deploy, all read-only:* the seven counts in `PRODUCTION_CHECKS_C.md` of the private audit folder. They say how many payouts, cycles and commission entries 0239 touches and whether anything would stop it (cycles that share days, sums that don't add up); lists with two defaults (0242); statuses outside the lists, links to records that are gone and the database's time zone, which must be UTC (0243); saved views and automations with a condition the server doesn't know; and workspaces outside India that have a portal.
+- *What changes without anybody switching something on:* a payout can be approved only after its cycle has ended, also automatically; a payout made before the deploy and still a draft is refused until its cycle is computed again; a message whose sending is unclear waits for the provider's report or a person instead of being sent again; the same person can't call the same number twice within 10 seconds; the same form with the same content within a minute makes one lead; a list with a filter it can't apply shows nothing and says why; portal times and deadlines follow the workspace's time zone.
+- *After the deploy:* each workspace that has payouts presses **Recompute from ledger** on every cycle that still has drafts, the oldest first. The worker's log shows the new daily job `workspaceLinks.check`; it only reads.
+- *On a rollback* the migrations can stay. Don't approve payouts on the older version: it doesn't know which entries are in another payout already.
 
 ### Communications containers
 Deployed separately with `sudo deploy/vps/scripts/deploy-communications.sh <sha> --build` (built on the VPS from the same checkout; `--with-provisioner` includes the provisioner; `--allow-unready crm_ping` before the internal API is on). Running image: `unnatify-comm:sha-f99273c` (22 Dec 2026; previous `sha-f0458a2`). Settings in `deploy/vps/.env.communications` (from `communications.env.example`); secrets in `/opt/unnatify-secrets/comm/` (uid 10010, 0400) switched on by `COMM_*_HOST_FILE` lines in `.env`. Readiness: `readyz() { sudo $DC --profile comm exec -T "$1" node -e "fetch('http://127.0.0.1:8080/readyz').then(r=>r.text()).then(console.log)"; }`. Credential check: `apps/communications/src/ops/credential-check.ts` in the container. Every stop switch is in [§6](#61-stopping-email-narrowest-switch-first); among them `COMM_SES_SEND_MODE=off`, `COMM_TENANT_SEND_ENABLED=false`, `COMM_TENANT_DISPATCH_ENABLED=false`, platform route back to SMTP in the P1-4.7 console, per-workspace routing, the platform emergency stop.

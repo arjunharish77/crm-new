@@ -75,6 +75,8 @@ describe("rule conditions: the CRM condition shape, restricted to the routing fi
         { field: "lead.score", operator: "greater_than", value: 50 },
         { field: "lead.email", operator: "contains_data" },
       ] } });
+    // Sources are offered as a list, so a rule can name several.
+    expect(parseRoutingConditions([cond("lead.source", "in", ["Website", "Website", "Walk-in"])])).toMatchObject({ ok: true, value: { conditions: [{ operator: "in", value: ["Website", "Walk-in"] }] } });
     expect(parseRoutingConditions(undefined)).toEqual({ ok: true, value: { conditions: [], conditionLogic: "AND" } });
     expect(parseRoutingConditions([cond("owner.id", "equals", "u1")])).toMatchObject({ ok: true, value: { conditions: [{ value: ["u1"] }] } });
   });
@@ -84,7 +86,9 @@ describe("rule conditions: the CRM condition shape, restricted to the routing fi
       [[cond("lead.password", "equals", "x")]],
       [[cond("tenantId", "equals", "t2")]],
       [[cond("lead.source", "greater_than", "1")]],
-      [[cond("lead.source", "in", ["a"])]],
+      [[cond("lead.email", "in", ["a"])]],
+      [[cond("lead.source", "contains", ["a"])]],
+      [[cond("lead.source", "in", [])]],
       [[cond("lead.score", "equals", "abc")]],
       [[cond("lead.source", "equals", "")]],
       [[cond("lead.source", "equals", "x".repeat(201))]],

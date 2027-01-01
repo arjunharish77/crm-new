@@ -47,7 +47,7 @@ export async function POST(request: Request) {
       if (!parsed.success) return badRequest(parsed.error.issues[0].message);
       const key = request.headers.get("idempotency-key");
       if (!validIdempotencyKey(key)) return badRequest("Invalid Idempotency-Key (maximum 200 printable characters)");
-      const opportunity = await createApiRecords(await buildApiKeyWriteActor(apiKey,tenantId), "opportunity", parsed.data, key, { mayRead: { opportunities: hasApiKeyPermission(apiKey.permissions, "opportunities", "read") } });
+      const opportunity = await createApiRecords({ ...(await buildApiKeyWriteActor(apiKey,tenantId)), newOptions: [] }, "opportunity", parsed.data, key, { mayRead: { opportunities: hasApiKeyPermission(apiKey.permissions, "opportunities", "read") } });
       return NextResponse.json(captureAnswer(opportunity), { status: captureStatus(opportunity) });
     });
   } catch (error) {

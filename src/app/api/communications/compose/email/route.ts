@@ -2,6 +2,7 @@ import { requireInternalUser } from "@/lib/server/auth";
 import { getManualEmailContext, parseManualEmailRecord, sendManualRecordEmail } from "@/lib/server/manual-email";
 import { composerQuery, manualEmailErrorResponse, manualEmailJson } from "@/lib/server/manual-email-http";
 import { sendIntentRateLimit } from "@/lib/server/comm-send-intent-http";
+import { route } from "@/lib/server/route";
 
 // Record email composer (piece 2, 2026-12-16): "Send email" on a lead or opportunity page.
 // GET  ?entityType=LEAD|OPPORTUNITY&entityId=…  what the composer needs: the record's own address (or
@@ -19,14 +20,16 @@ export async function GET(request: Request) {
   }
 }
 
-export async function POST(request: Request) {
-  try {
-    const user = await requireInternalUser(request);
+export const POST = route(
+  {
+    guard: requireInternalUser, body: "json", maxBytes: 1024 * 1024, once: "EMAIL_SEND", failed: "Failed to send the email",
+    words: { unreadable: "Request body must be valid JSON" },
+    onError: (error) => manualEmailErrorResponse(error, "Failed to send the email"),
+  },
+  async ({ user, body }) => {
     const limited = await sendIntentRateLimit(`comm-compose:${user.tenantId}:${user.id}`, 60);
     if (limited) return limited;
-    const outcome = await sendManualRecordEmail(user as never, await request.json());
+    const outcome = await sendManualRecordEmail(user as never, body);
     return manualEmailJson(outcome, outcome.status === "SUPPRESSED" ? 200 : 202);
-  } catch (error) {
-    return manualEmailErrorResponse(error, "Failed to send the email");
-  }
-}
+  },
+);

@@ -106,7 +106,8 @@ Pictures come from a made-up workspace, "Demo Institute", in the throwaway datab
 - 27 Dec 2026, second design, locally tested: cards, frames and numbers on every page; "On this page"; links to a step; print or save as PDF; the help panel beside the screen; What's new; the Super Admin switch, tried off and on in a browser (sign-in page, header, account menu, search engines). 159 pages and 209 pictures, all taken again from the final code. The demo workspace no longer has records from later the same day.
 - 31 Dec 2026, locally tested: seven pages for lead sources and capture rules (section Connect), nine pictures (`scripts/help/shots/sources.cjs`, made-up sources in `scripts/help/demo-sources.ts`), corrections in ten older pages.
 - 31 Dec 2026, locally tested: six pages for first contact (new leads, bookings, my booking page, first calls, booking pages, ad results), pictures in `scripts/help/shots/first-calls.cjs`, made-up data in `scripts/help/demo-first-calls.ts`, additions to ten older pages.
-- 1 Jan 2027, locally tested: one new page (held messages and calls), additions to some 20 older pages for release B of the audit, four pictures; made-up data in `scripts/help/demo-held-contact.ts`.
+- 1 Jan 2027, deployed the same day (`sha-488722ca`): one new page (held messages and calls), additions to some 20 older pages for release B of the audit, four pictures; made-up data in `scripts/help/demo-held-contact.ts`.
+- 1 Jan 2027, locally tested: one new page (sources of leads), additions to some 20 older pages for release C of the audit, two new pictures.
 
 ## Pending
 

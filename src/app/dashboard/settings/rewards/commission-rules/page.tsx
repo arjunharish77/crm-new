@@ -156,7 +156,7 @@ export default function CommissionRulesPage() {
         { key: "priority", label: "Opportunity priority", type: "select", options: ["LOW", "MEDIUM", "HIGH"] },
         { key: "opportunityTypeId", label: "Opportunity product", type: "select", options: opportunityTypes.map((type) => ({ value: type.id, label: type.name })) },
         { key: "ownerId", label: "Opportunity Owner / Partner", type: "select", options: partners.map((partner) => ({ value: partner.userId, label: partner.legalBusinessName })) },
-        { key: "lead.source", label: "Lead source", type: "select", options: ["Partner", "Google Ads", "Website", "Referral", "Direct", "Portal", "FORM"] },
+        { key: "lead.source", label: "Lead source", type: "select" },
         { key: "lead.status", label: "Lead status", type: "select", options: statusOptions },
         { key: "lead.company", label: "Lead company", type: "text" },
         { key: "lead.score", label: "Lead score", type: "number" },

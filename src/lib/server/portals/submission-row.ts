@@ -49,8 +49,8 @@ export const addEvent = (tx: Queryable | undefined, submission: Pick<SubmissionR
 
 export type CountKind = "VISIT" | "CODE_SENT" | "SIGN_UP" | "SIGN_IN" | "STARTED" | "STEP" | "SUBMITTED" | "PAID";
 /** Live only; a number per day with nobody's name. Never fails what it counts. */
-export const count = (site: Pick<SiteContext, "tenantId" | "portalId" | "isTest">, kind: CountKind, key = "") =>
-  site.isTest ? Promise.resolve() : execute(`insert into "PortalDailyCount" ("tenantId", "portalId", day, kind, key, count) values ($1, $2, (now() at time zone 'Asia/Kolkata')::date, $3, $4, 1) on conflict ("portalId", day, kind, key) do update set count = "PortalDailyCount".count + 1`, [site.tenantId, site.portalId, kind, key.slice(0, 200)]).then(() => undefined, () => undefined);
+export const count = (site: Pick<SiteContext, "tenantId" | "portalId" | "isTest" | "timeZone">, kind: CountKind, key = "") =>
+  site.isTest ? Promise.resolve() : execute(`insert into "PortalDailyCount" ("tenantId", "portalId", day, kind, key, count) values ($1, $2, (now() at time zone $5)::date, $3, $4, 1) on conflict ("portalId", day, kind, key) do update set count = "PortalDailyCount".count + 1`, [site.tenantId, site.portalId, kind, key.slice(0, 200), site.timeZone]).then(() => undefined, () => undefined);
 
 /** Files per question that count as an answer: not taken away, not found unsafe, not refused. */
 export async function fileCounts(tenantId: string, submissionId: string, client?: Queryable): Promise<Record<string, number>> {

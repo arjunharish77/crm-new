@@ -22,6 +22,7 @@ import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { safeOutboundFetch } from "@/lib/server/safe-fetch";
 import { assertSafeSmtpDestination } from "@/lib/server/outbound-request-guard";
 import { isPermanentSendError, PermanentSendError, sendSmtpEmail } from "@/lib/server/smtp-sender";
+import { isUnclearSendError, nothingWasSent, UnclearSendError } from "@/lib/server/unclear-send";
 import { sendConnectorSms, smsAdapter } from "@/lib/server/sms";
 import { dltForSms } from "@/lib/server/sms/dlt";
 import { NO_DLT } from "@/lib/server/sms/types";
@@ -1358,11 +1359,15 @@ async function routedStepDeferral(tenantId: string, input: OutboxInput, client?:
   return decide(ambientReader(client), { tenantId, controls: input.deliveryControls ?? null, now: new Date(), timeZone: await getTenantTimeZone(tenantId, client), quietExit: nextQuietHoursExit });
 }
 
+/** A message that waits for the provider's answer and that a person may send again (send-again.ts checks who). */
+const CAN_SEND_AGAIN_SQL = (alias: string) => `coalesce(${alias}.status = 'UNKNOWN_ACCEPTANCE' and ${alias}.dispatcher = 'LEGACY' and ${alias}.body <> '', false)`;
+
 export async function listCommunicationOutboxForTenant(user: TenantUser, limit = 100) {
   const tenantId = requireTenantId(user);
   const rows = await query<any>(
     `select id, "tenantId", channel, recipient, subject, body, payload, status, attempts, "nextAttemptAt",
             "lastAttemptAt", "sentAt", error, "sourceType", "sourceId", "entityType", "entityId", "createdAt", "updatedAt",
+            ${CAN_SEND_AGAIN_SQL('"CommunicationOutbox"')} as "canSendAgain",
             ${heldMessageColumn(user as any, '"CommunicationOutbox"')}
      from "CommunicationOutbox"
      where "tenantId" = $1
@@ -1384,6 +1389,7 @@ function maskMessageForUser(user: TenantUser, { heldBack, ...row }: any) {
     masked.subject = null;
     masked.body = TEXT_LEFT_OUT;
     masked.textLeftOut = true;
+    if (masked.canSendAgain) masked.canSendAgain = false;
     // What a provider or a customer's reply sent back can quote the message.
     if ("providerPayload" in masked) masked.providerPayload = masked.providerPayload?.reason ? { reason: masked.providerPayload.reason } : {};
     if (masked.error) masked.error = String(masked.error).match(/^[A-Z][A-Z0-9_]{3,}/)?.[0] ?? "SEND_FAILED";
@@ -1400,7 +1406,10 @@ export async function listCommunicationEventsForTenant(user: TenantUser, input: 
   const rows = await query<any>(
     `select e.id, e."tenantId", e."outboxId", e.channel, e."eventType", e."providerMessageId", e."providerPayload",
             e."entityType", e."entityId", e."occurredAt", e."createdAt",
-            o.recipient, o.subject, o.body, o.status, o."sourceType", o."sourceId", ${heldMessageColumn(user as any)}
+            o.recipient, o.subject, o.body, o.status, o."sourceType", o."sourceId", ${heldMessageColumn(user as any)},
+            -- Only on the newest event of a message, so that it has one button.
+            ${CAN_SEND_AGAIN_SQL("o")} and e.id = (select last.id from "CommunicationDeliveryEvent" last where last."tenantId" = e."tenantId" and last."entityType" = e."entityType" and last."entityId" = e."entityId"
+              and last."outboxId" = o.id and last."eventType" = 'UNKNOWN_ACCEPTANCE' order by last."occurredAt" desc, last.id desc limit 1) as "canSendAgain"
      from "CommunicationDeliveryEvent" e
      left join "CommunicationOutbox" o on o.id = e."outboxId" and o."tenantId" = e."tenantId"
      where e."tenantId" = $1 and upper(e."entityType") = $2 and e."entityId" = $3
@@ -1487,13 +1496,17 @@ export async function sendUnqueuedMessage(message: { id: string; tenantId: strin
   return { providerMessageId: providerMessageId ?? null };
 }
 
-/** Where Plivo and Twilio report back, sent along with each SMS. None from an address they can't reach. */
-function smsReportAddress(provider: { id: string; tenantId: string; webhookToken?: string | null }) {
+/**
+ * Where Plivo and Twilio report back, sent along with each SMS. None from an address they can't reach. `ref` is
+ * ours: a report finds its message also when the answer with the provider's own id never came.
+ */
+function smsReportAddress(provider: { id: string; tenantId: string; webhookToken?: string | null }, outboxId: string) {
   const url = providerWebhookUrl(provider);
-  return url?.startsWith("https://") && !/^https:\/\/(localhost|127\.)/.test(url) ? url : null;
+  return url?.startsWith("https://") && !/^https:\/\/(localhost|127\.)/.test(url) ? `${url}?ref=${encodeURIComponent(outboxId)}` : null;
 }
 
-async function sendMessage(message: any): Promise<{ providerMessageId: string | null; providerPayload?: any }> {
+/** `starting` runs right before the provider is contacted; what it throws stops the send. */
+async function sendMessage(message: any, starting: () => Promise<void> = async () => undefined): Promise<{ providerMessageId: string | null; providerPayload?: any }> {
   const provider = await getProviderForMessage(message);
   if (!provider) throw new Error("COMMUNICATION_PROVIDER_NOT_CONFIGURED");
   if (provider.channel !== message.channel) throw new Error("COMMUNICATION_PROVIDER_CHANNEL_MISMATCH");
@@ -1507,6 +1520,7 @@ async function sendMessage(message: any): Promise<{ providerMessageId: string | 
 
   if (provider.providerType === "SMTP") {
     if (message.channel !== "EMAIL") throw new PermanentSendError("SMTP_ONLY_SUPPORTS_EMAIL");
+    await starting();
     const sent = await sendSmtpEmail(provider, sender, {
       id: outgoing.id,
       recipient: outgoing.recipient,
@@ -1519,18 +1533,20 @@ async function sendMessage(message: any): Promise<{ providerMessageId: string | 
 
   if (isSmsConnector(provider.providerType)) {
     if (message.channel !== "SMS") throw new PermanentSendError("SMS_PROVIDER_ONLY_SUPPORTS_SMS");
-    return sendConnectorSms({
+    const sms = {
       provider,
       // MSG91 knows a header, never a number, so a sender chosen for another provider can't go there.
       sender: String((provider.providerType !== "MSG91" && message.senderIdentityId && sender?.address) || provider.config?.senderId || ""),
       recipient: formatPhone(message.recipient, "E164", await getPhoneInputCountry(message.tenantId, message.recipient)),
       body: message.body,
       dlt: provider.providerType === "MSG91" ? await dltForSms(message.tenantId, message, provider.config) : NO_DLT,
-      statusCallback: message.unqueued ? null : smsReportAddress(provider),
-    });
+      statusCallback: message.unqueued ? null : smsReportAddress(provider, message.id),
+    };
+    await starting();
+    return sendConnectorSms(sms);
   }
 
-  const result = await sendGenericHttp(provider, sender, outgoing);
+  const result = await sendGenericHttp(provider, sender, outgoing, starting);
   // The shapes providers commonly return: messageId / message_id, Twilio's sid, WhatsApp Cloud API's messages[0].id.
   const providerMessageId = result.providerMessageId ?? result.messageId ?? result.message_id ?? result.sid ?? result.messages?.[0]?.id ?? null;
   return { providerMessageId: providerMessageId == null ? null : String(providerMessageId), providerPayload: result };
@@ -1564,7 +1580,7 @@ function replacePayloadTokens(value: unknown, message: any, sender: any, escape:
 const HTTP_CONNECTOR_TIMEOUT_MS = 30_000;
 const HTTP_CONNECTOR_MAX_RESPONSE_BYTES = 1024 * 1024;
 
-async function sendGenericHttp(provider: any, sender: any, message: any) {
+async function sendGenericHttp(provider: any, sender: any, message: any, starting: () => Promise<void>) {
   if (message.channel !== "EMAIL") {
     const country = await getPhoneInputCountry(message.tenantId, message.recipient);
     const format = isPhoneFormat(provider.config?.phoneFormat) ? provider.config.phoneFormat : "E164";
@@ -1590,15 +1606,25 @@ async function sendGenericHttp(provider: any, sender: any, message: any) {
   // A tenant-configured "generic HTTP connector" endpoint: message content goes out and the
   // answer is parsed back, so the destination is checked, the connection pinned to the checked
   // address, and redirects are not followed.
-  const response = await safeOutboundFetch(endpointUrl, {
+  const request = {
     method: String(provider.config?.method ?? "POST"),
     headers: { "Content-Type": "application/json", ...headers, ...secretHeaders },
     body: JSON.stringify(replacePayloadTokens(bodyTemplate, message, sender)),
-  }, { timeoutMs: HTTP_CONNECTOR_TIMEOUT_MS, maxResponseBytes: HTTP_CONNECTOR_MAX_RESPONSE_BYTES });
+  };
+  await starting();
+  const response = await safeOutboundFetch(endpointUrl, request, { timeoutMs: HTTP_CONNECTOR_TIMEOUT_MS, maxResponseBytes: HTTP_CONNECTOR_MAX_RESPONSE_BYTES }).catch((error) => {
+    if (nothingWasSent(error)) throw error;
+    throw new UnclearSendError("HTTP_CONNECTOR_UNCONFIRMED: no full answer from the provider");
+  });
   const text = response.text;
+  // A fault on its side, or "look over there" after a form was sent, doesn't say whether it took the message.
+  if ((response.status >= 500 && response.status !== 503) || response.status === 302 || response.status === 303) {
+    throw new UnclearSendError(`HTTP_CONNECTOR_UNCONFIRMED: the provider answered with error ${response.status}`);
+  }
   if (!response.ok) throw new Error(`HTTP_CONNECTOR_FAILED_${response.status}: ${text.slice(0, 500)}`);
+  // It took the message: whatever the answer looks like, this is no failure.
   try {
-    return JSON.parse(text || "{}");
+    return JSON.parse(text || "{}") ?? {};
   } catch {
     return { response: text };
   }
@@ -1632,7 +1658,7 @@ async function logMessageActivity(
   }
 }
 
-async function recordDeliveryEvent(
+export async function recordDeliveryEvent(
   tenantId: string,
   outboxId: string | null,
   channel: Channel,
@@ -1675,7 +1701,7 @@ async function recordDeliveryEvent(
 
 // Worker callers invoke this only after the status/event transaction commits. Existing
 // best-effort automation/NBA/webhook behavior remains; this is not a durable effect queue.
-function dispatchDeliveryEventEffects(event: any, channel: Channel, eventType: string, providerPayload: Record<string, unknown>) {
+export function dispatchDeliveryEventEffects(event: any, channel: Channel, eventType: string, providerPayload: Record<string, unknown>) {
   const tenantId = event?.tenantId;
   if (event?.entityType && event.entityId) {
     const systemUser = { id: "system", tenantId, name: "System", email: "system@local" };
@@ -1758,6 +1784,54 @@ async function activeCommunicationTenant(tenantId: string, client?: Queryable, c
     [tenantId], client,
   );
 }
+
+/** Another worker, or a person, has this message now: it isn't sent here. */
+class LeaseLostError extends Error {}
+
+/** What an event of a provider proves about an unclear send. Null: nothing. */
+const PROVES_SENT = new Set(["ACCEPTED", "SENT", "DELIVERED", "OPENED", "OPEN", "READ", "CLICKED", "CLICK"]);
+const PROVES_FAILED = new Set(["FAILED", "UNDELIVERED", "REJECTED", "DROPPED", "BOUNCED", "BOUNCE", "HARD_BOUNCE", "SOFT_BOUNCE"]);
+const provenStatus = (eventType: string) => (PROVES_SENT.has(eventType) ? "SENT" as const : PROVES_FAILED.has(eventType) ? "FAILED" as const : null);
+const REPORTED_FAILED = "The provider reported that it wasn't delivered";
+
+/** An unclear message whose delivery report came: sent or failed. The caller holds the row's lock. */
+async function settleUnclearMessage(tx: Queryable, tenantId: string, id: string, proof: "SENT" | "FAILED", providerMessageId: string | null, reason: string | null) {
+  await tx.query(
+    `update "CommunicationOutbox"
+     set status = $3, "sentAt" = case when $3 = 'SENT' then coalesce("lastAttemptAt", now()) end, error = $4, "providerMessageId" = coalesce("providerMessageId", $5),
+         "leaseExpiresAt" = null, "claimId" = null, "updatedAt" = now()
+     where id = $1 and "tenantId" = $2 and dispatcher = 'LEGACY'`,
+    [id, tenantId, proof, proof === "FAILED" ? reason ?? REPORTED_FAILED : null, providerMessageId],
+  );
+}
+
+/**
+ * Nobody knows whether this message went out (SVC-01): it waits for the provider's delivery report or for a person's
+ * "Send again" (send-again.ts), and is never sent again by itself. `lease`: only while this attempt still has it.
+ */
+async function leaveUnclear(tx: Queryable, message: any, error: string, lease: string | null) {
+  const written = await queryOne<{ attemptedAt: Date }>(
+    `update "CommunicationOutbox" set status = 'UNKNOWN_ACCEPTANCE', error = $1, "leaseExpiresAt" = null, "claimId" = null, "updatedAt" = $2
+     where id = $3 and "tenantId" = $4 and dispatcher = 'LEGACY' and status = 'SENDING' and ($5::timestamptz is null or "leaseExpiresAt" = $5::timestamptz)
+     returning coalesce("lastAttemptAt", "updatedAt") as "attemptedAt"`,
+    [error, new Date().toISOString(), message.id, message.tenantId, lease], tx,
+  );
+  if (!written) return null;
+  // The report can be faster than we are.
+  const reports = await query<{ eventType: string; providerMessageId: string | null }>(
+    `select "eventType", "providerMessageId" from "CommunicationDeliveryEvent" where "tenantId" = $1 and "outboxId" = $2 and "occurredAt" > $3
+       and ($4::text is null or "entityId" = $4) order by "occurredAt" desc`,
+    [message.tenantId, message.id, written.attemptedAt, message.entityId ?? null], tx,
+  );
+  const report = reports.find((item) => provenStatus(item.eventType));
+  if (report) {
+    const status = provenStatus(report.eventType)!;
+    await settleUnclearMessage(tx, message.tenantId, message.id, status, report.providerMessageId, null);
+    return { status, event: null };
+  }
+  return { status: "UNKNOWN_ACCEPTANCE" as const, event: await recordDeliveryEvent(message.tenantId, message.id, message.channel, "UNKNOWN_ACCEPTANCE", { error }, message.entityType, message.entityId, tx, true) };
+}
+const SEND_INTERRUPTED = "SEND_INTERRUPTED: the CRM stopped while it was sending this message";
 
 type ClaimRefusal = { status: "FAILED" | "SUPPRESSED"; reason: string } | { status: "HELD"; reason: string };
 
@@ -1858,7 +1932,7 @@ export async function processCommunicationOutbox(limit = 50, now = new Date(), h
         const message = await queryOne<any>(
           `/* communication worker message */
            select o.id, o."tenantId", o.channel, o."providerConfigId", o."senderIdentityId", o.recipient, o.subject, o.body, o.payload,
-                  o.attempts, o."entityType", o."entityId", o."sourceType", o."sourceId", o."templateId"
+                  o.attempts, o."entityType", o."entityId", o."sourceType", o."sourceId", o."templateId", o.status, o."claimId"
            from "CommunicationOutbox" o where o.id = $1 and o."tenantId" = $2 and o.dispatcher = 'LEGACY'
              and ((o.status = 'QUEUED' and o."nextAttemptAt" <= $3)
                or (o.status = 'SENDING' and o."leaseExpiresAt" is not null and o."leaseExpiresAt" <= $3))
@@ -1866,6 +1940,11 @@ export async function processCommunicationOutbox(limit = 50, now = new Date(), h
           [candidate.id, candidate.tenantId, now.toISOString()], tx,
         );
         if (!message) return null;
+        // A worker took it and stopped. With a claimId the provider wasn't contacted yet, and it goes out as usual.
+        if (message.status === "SENDING" && !message.claimId) {
+          const left = await leaveUnclear(tx, message, SEND_INTERRUPTED, null);
+          return left && { kind: "unclear" as const, message, ...left };
+        }
         const refusal = await legacyClaimRefusal(message, tx);
         if (refusal?.status === "HELD") {
           const written = await query(
@@ -1903,13 +1982,13 @@ export async function processCommunicationOutbox(limit = 50, now = new Date(), h
         const leaseExpiresAt = new Date(claimedAt.getTime() + COMMUNICATION_LEASE_DURATION_MS).toISOString();
         const claimed = await queryOne<{ id: string }>(
           `update "CommunicationOutbox"
-           set status = 'SENDING', attempts = attempts + 1, "lastAttemptAt" = $1, "leaseExpiresAt" = $2, "updatedAt" = $1
+           set status = 'SENDING', attempts = attempts + 1, "lastAttemptAt" = $1, "leaseExpiresAt" = $2, "updatedAt" = $1, "claimId" = $6
            where id = $3 and "tenantId" = $4
              and ((status = 'QUEUED' and "nextAttemptAt" <= $5)
                or (status = 'SENDING' and "leaseExpiresAt" is not null and "leaseExpiresAt" <= $5)) returning id`,
-          [claimTime, leaseExpiresAt, message.id, candidate.tenantId, now.toISOString()], tx,
+          [claimTime, leaseExpiresAt, message.id, candidate.tenantId, now.toISOString(), randomUUID()], tx,
         );
-        return claimed ? { kind: "claimed" as const, message, leaseExpiresAt } : null;
+        return claimed ? { kind: "claimed" as const, message, leaseExpiresAt, claimTime } : null;
       });
       if (!prepared) return;
       const { message } = prepared;
@@ -1930,7 +2009,12 @@ export async function processCommunicationOutbox(limit = 50, now = new Date(), h
         processed.push({ id: message.id, status: prepared.status, reason: prepared.reason });
         return;
       }
-      const { leaseExpiresAt } = prepared;
+      if (prepared.kind === "unclear") {
+        if (prepared.event) dispatchDeliveryEventEffects(prepared.event, message.channel, prepared.status, { error: SEND_INTERRUPTED });
+        processed.push({ id: message.id, status: prepared.status });
+        return;
+      }
+      const { leaseExpiresAt, claimTime } = prepared;
       // No SQL transaction/checked-out connection spans a provider call. Recheck active
       // state just before dispatch; already in-flight network work cannot be recalled.
       let result: Record<string, any> | undefined;
@@ -1939,16 +2023,26 @@ export async function processCommunicationOutbox(limit = 50, now = new Date(), h
       try {
         if (!await activeCommunicationTenant(candidate.tenantId, undefined, candidate.channel)) {
           const released = await queryOne<{ id: string }>(
-            `update "CommunicationOutbox" set status = 'QUEUED', attempts = greatest(0, attempts - 1), "leaseExpiresAt" = null, "updatedAt" = $1
+            `update "CommunicationOutbox" set status = 'QUEUED', attempts = greatest(0, attempts - 1), "leaseExpiresAt" = null, "claimId" = null, "updatedAt" = $1
              where id = $2 and "tenantId" = $3 and status = 'SENDING' and "leaseExpiresAt" = $4::timestamptz returning id`,
             [new Date().toISOString(), message.id, candidate.tenantId, leaseExpiresAt],
           );
           processed.push({ id: message.id, status: released ? "PAUSED" : "LEASE_LOST" });
           return;
         }
-        result = await sendMessage(message);
+        result = await sendMessage(message, async () => {
+          // From here on nobody can say that nothing went out. Kept before the provider is contacted, so a worker that
+          // stops now leaves a message that isn't sent twice; the same write makes sure the message is still ours.
+          const started = await execute(
+            `/* communication worker starts */ update "CommunicationOutbox" set "claimId" = null
+             where id = $1 and "tenantId" = $2 and status = 'SENDING' and "leaseExpiresAt" = $3::timestamptz`,
+            [message.id, candidate.tenantId, leaseExpiresAt],
+          );
+          if (started === 0) throw new LeaseLostError("COMMUNICATION_LEASE_LOST");
+        });
         sent = true;
       } catch (error) { sendError = error; }
+      if (sendError instanceof LeaseLostError) { processed.push({ id: message.id, status: "LEASE_LOST" }); return; }
       // Local persistence failures must not be reinterpreted as provider refusals.
       // Status and delivery event commit together, fenced by this attempt's lease.
       if (sent) {
@@ -1957,8 +2051,9 @@ export async function processCommunicationOutbox(limit = 50, now = new Date(), h
           const written = await queryOne<{ id: string }>(
             `update "CommunicationOutbox"
              set status = 'SENT', "sentAt" = $1, "updatedAt" = $1, "leaseExpiresAt" = null, error = null, "providerMessageId" = $4
-             where id = $2 and status = 'SENDING' and "leaseExpiresAt" = $3::timestamptz and "tenantId" = $5 returning id`,
-            [sentAt, message.id, leaseExpiresAt, result?.providerMessageId ? String(result.providerMessageId).slice(0, 200) : null, candidate.tenantId], tx,
+             -- Or the answer came after the lease ended, and the message was left as unclear meanwhile.
+             where id = $2 and (status = 'SENDING' and "leaseExpiresAt" = $3::timestamptz or status = 'UNKNOWN_ACCEPTANCE' and "lastAttemptAt" = $6::timestamptz) and "tenantId" = $5 returning id`,
+            [sentAt, message.id, leaseExpiresAt, result?.providerMessageId ? String(result.providerMessageId).slice(0, 200) : null, candidate.tenantId, claimTime], tx,
           );
           if (!written) return null;
           return recordDeliveryEvent(message.tenantId, message.id, message.channel, "SENT", result ?? {}, message.entityType, message.entityId, tx, true);
@@ -1969,6 +2064,14 @@ export async function processCommunicationOutbox(limit = 50, now = new Date(), h
         return;
       }
       const attempts = Number(message.attempts ?? 0) + 1;
+      if (isUnclearSendError(sendError)) {
+        const error = (sendError as Error).message;
+        const left = await communicationWorkerTransaction(candidate.tenantId, (tx) => leaveUnclear(tx, message, error, leaseExpiresAt));
+        if (!left) { processed.push({ id: message.id, status: "LEASE_LOST" }); return; }
+        if (left.event) dispatchDeliveryEventEffects(left.event, message.channel, left.status, { error });
+        processed.push({ id: message.id, status: left.status, error });
+        return;
+      }
       const failed = isPermanentSendError(sendError) || attempts >= 5;
       const errorText = sendError instanceof Error ? sendError.message : "Communication send failed";
       const nextAttemptAt = new Date(now.getTime() + Math.min(60, 2 ** attempts) * 60000).toISOString();
@@ -1977,7 +2080,7 @@ export async function processCommunicationOutbox(limit = 50, now = new Date(), h
       const event = await communicationWorkerTransaction(candidate.tenantId, async tx => {
         const written = await queryOne<{ id: string }>(
           `update "CommunicationOutbox"
-           set status = $1, error = $2, "nextAttemptAt" = $3, "leaseExpiresAt" = null, "updatedAt" = $4
+           set status = $1, error = $2, "nextAttemptAt" = $3, "leaseExpiresAt" = null, "claimId" = null, "updatedAt" = $4
            where id = $5 and status = 'SENDING' and "leaseExpiresAt" = $6::timestamptz and "tenantId" = $7 returning id`,
           [failed ? "FAILED" : "QUEUED", errorText, nextAttemptAt, new Date().toISOString(), message.id, leaseExpiresAt, candidate.tenantId], tx,
         );
@@ -2259,6 +2362,8 @@ export async function recordProviderWebhookForConfig(input: { providerConfigId: 
   if (!config.isActive) return { ok: false, reason: "INACTIVE" };
 
   let body = input.payload ?? {};
+  // Our own id of the message, for a send whose answer never came: in the address we gave with an SMS, or passed back.
+  const ref = String(new URLSearchParams(input.signed?.search ?? "").get("ref") ?? body.outboxId ?? body.clientReference ?? body.client_reference ?? "");
   const adapter = smsAdapter(config.providerType);
   if (adapter?.verify) {
     let genuine = false;
@@ -2291,21 +2396,50 @@ export async function recordProviderWebhookForConfig(input: { providerConfigId: 
       );
       if (seen) return { ok: true as const, eventId: seen.id, duplicate: true, ...connector };
     }
-    const outbox = providerMessageId
-      ? await queryOneAsSystem<{ id: string; entityType: string | null; entityId: string | null; recipient: string | null }>(
-          `select id, "entityType", "entityId", recipient from "CommunicationOutbox" where "tenantId" = $1 and "providerMessageId" = $2 limit 1`,
+    const proof = provenStatus(eventType);
+    type Reported = { id: string; entityType: string | null; entityId: string | null; recipient: string | null; status?: string; dispatcher?: string };
+    let outbox = providerMessageId
+      ? await queryOneAsSystem<Reported>(
+          `select id, "entityType", "entityId", recipient, status, dispatcher from "CommunicationOutbox" where "tenantId" = $1 and "providerMessageId" = $2 limit 1`,
           [config.tenantId, providerMessageId],
         )
       : null;
+    if (!outbox && proof && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ref)) {
+      const own = await queryOneAsSystem<Reported & { providerMessageId: string | null }>(
+        `select id, "entityType", "entityId", recipient, status, dispatcher, "providerMessageId" from "CommunicationOutbox"
+         where "tenantId" = $1 and id = $2 and channel = $3 and dispatcher = 'LEGACY' and ("providerConfigId" is null or "providerConfigId" = $4) limit 1`,
+        [config.tenantId, ref, config.channel, config.id],
+      );
+      // After "Send again" a failure of the first copy says nothing about the second one.
+      const otherCopy = own && (own.status === "QUEUED" || (own.providerMessageId && providerMessageId && own.providerMessageId !== providerMessageId));
+      if (own && !(proof === "FAILED" && otherCopy)) outbox = own;
+    }
     if (providerEventSuppresses(eventType, body)) {
       await suppressForProviderEvent(config.tenantId, config.channel, `PROVIDER_${eventType}`, providerEventAddress(eventType, body, outbox?.recipient ?? null));
+    }
+    const payload = { ...body, providerMessageId };
+    // An unclear send, or one on its way out: the report and the message's status change together (leaveUnclear looks for the report).
+    if (outbox && proof && outbox.dispatcher === "LEGACY" && ["UNKNOWN_ACCEPTANCE", "SENDING", "QUEUED"].includes(outbox.status ?? "")) {
+      const { id, entityType, entityId } = outbox;
+      const event = await communicationWorkerTransaction(config.tenantId, async (tx) => {
+        const row = await queryOne<{ status: string; attempted: boolean }>(
+          `select status, "lastAttemptAt" is not null as attempted from "CommunicationOutbox" where id = $1 and "tenantId" = $2 for update`, [id, config.tenantId], tx,
+        );
+        // Waiting to go out again, and the first copy turns out to have arrived: it isn't sent a second time.
+        if (row?.status === "UNKNOWN_ACCEPTANCE" || (row?.status === "QUEUED" && row.attempted && proof === "SENT")) {
+          await settleUnclearMessage(tx, config.tenantId, id, proof, providerMessageId, adapter && typeof body.reason === "string" ? body.reason : null);
+        }
+        return recordDeliveryEvent(config.tenantId, id, config.channel, eventType, payload, entityType, entityId, tx, true);
+      });
+      dispatchDeliveryEventEffects(event, config.channel, eventType, payload);
+      return { ok: true as const, eventId: event?.id ?? null, duplicate: false, ...connector };
     }
     const event = await recordDeliveryEvent(
       config.tenantId,
       outbox?.id ?? null,
       config.channel,
       eventType,
-      { ...body, providerMessageId },
+      payload,
       outbox?.entityType ?? null,
       outbox?.entityId ?? null,
     );

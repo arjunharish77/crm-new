@@ -22,7 +22,8 @@ export const DEFAULT_OUTBOUND_TIMEOUT_MS = 10_000;
 export const DEFAULT_OUTBOUND_MAX_RESPONSE_BYTES = 64 * 1024;
 
 export class OutboundTimeoutError extends Error {
-  constructor(readonly timeoutMs: number) {
+  /** `beforeSending`: the time ran out while the name was looked up, so nothing was sent. */
+  constructor(readonly timeoutMs: number, readonly beforeSending = false) {
     super(`The request timed out after ${Math.ceil(timeoutMs / 1000)} s`);
     this.name = "OutboundTimeoutError";
   }
@@ -87,7 +88,7 @@ export async function safeOutboundFetch(url: string, init: SafeOutboundInit = {}
   // The timeout starts before DNS: a resolver that never answers must not hang the caller.
   const signal = AbortSignal.timeout(timeoutMs);
   const destination = await new Promise<SafeDestination>((resolve, reject) => {
-    const onAbort = () => reject(new OutboundTimeoutError(timeoutMs));
+    const onAbort = () => reject(new OutboundTimeoutError(timeoutMs, true));
     if (signal.aborted) return onAbort();
     signal.addEventListener("abort", onAbort, { once: true });
     resolveSafeOutboundDestination(url).then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));

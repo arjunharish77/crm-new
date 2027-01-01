@@ -10,10 +10,13 @@ import {
   resolvePartnerRollupTargets,
   type PartnerVisibilityConfig,
 } from "@/lib/server/partner-access";
-import { query, queryOne, jsonbParam } from "@/lib/db/query";
+import { addDays, dayIn, momentOf } from "@/lib/booking/times";
+import { execute, query, queryOne, jsonbParam, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
-import { formatTenantDate, getTenantTimeZone } from "@/lib/server/date-format";
+import { formatTenantDate, getTenantTimeZone, normalizeTenantTimeZone } from "@/lib/server/date-format";
+import { userMessage } from "@/lib/server/http";
 import { assertNotImpersonating } from "@/lib/server/sessions";
+import { UserError } from "@/lib/user-error";
 
 type TenantUser = {
   id: string;
@@ -193,30 +196,42 @@ function normalizePayoutVisibilityConfig(config?: PartnerVisibilityConfig | null
   };
 }
 
-// Pure function, deliberately separated from I/O for testability. The very first
-// cycle for a tenant starts "now" (there's no prior cycle to chain off); every
-// subsequent cycle starts exactly where the previous one ended, so cycles are
-// gapless and contiguous regardless of when the admin happens to click "generate."
+// A cycle is whole days of the workspace's own clock (INT-02, INT-05): it begins and ends at midnight, the end isn't part of
+// it, and its name says the first and the last day. Monthly ones turn on the anchor day, or on the last day of a month that
+// is too short for it (31 Jan, 28 Feb, 31 Mar). The first cycle is the one that holds today; every later one begins where the
+// last ended, so an old one that ended at an odd hour is followed by one up to the next border. Pure, for the tests.
 export function computeNextCycleWindow(
-  settings: Pick<PartnerPayoutSettingsInput, "cycleFrequency" | "customIntervalDays">,
+  settings: Pick<PartnerPayoutSettingsInput, "cycleFrequency" | "customIntervalDays" | "cycleAnchorDay">,
   previousCycleEndDate: Date | null,
   now: Date = new Date(),
   timeZone?: string
 ): { startDate: Date; endDate: Date; cycleLabel: string } {
-  const startDate = previousCycleEndDate ? new Date(previousCycleEndDate) : new Date(now);
-  const endDate = new Date(startDate);
+  const zone = normalizeTenantTimeZone(timeZone);
+  const midnight = (day: string) => momentOf(day, 0, zone);
+  const firstDay = dayIn((previousCycleEndDate ?? now).getTime(), zone);
+  let start = previousCycleEndDate ? previousCycleEndDate.getTime() : midnight(firstDay);
+  let end: number;
 
   if (settings.cycleFrequency === "MONTHLY") {
-    endDate.setUTCMonth(endDate.getUTCMonth() + 1);
-  } else if (settings.cycleFrequency === "BIWEEKLY") {
-    endDate.setUTCDate(endDate.getUTCDate() + 14);
+    const [year, month] = firstDay.split("-").map(Number);
+    /** The border in the month this many months after that of the first day. */
+    const border = (months: number) => {
+      const lastDay = new Date(Date.UTC(year, month + months, 0)).getUTCDate();
+      const day = Math.min(Math.max(Math.trunc(settings.cycleAnchorDay ?? 1) || 1, 1), lastDay);
+      return midnight(new Date(Date.UTC(year, month - 1 + months, day)).toISOString().slice(0, 10));
+    };
+    if (!previousCycleEndDate) start = border(border(0) <= start ? 0 : -1);
+    end = [0, 1, 2].map(border).find((at) => at > start)!;
   } else {
-    const days = settings.customIntervalDays && settings.customIntervalDays > 0 ? settings.customIntervalDays : 30;
-    endDate.setUTCDate(endDate.getUTCDate() + days);
+    const days = settings.cycleFrequency === "BIWEEKLY" ? 14 : settings.customIntervalDays && settings.customIntervalDays > 0 ? settings.customIntervalDays : 30;
+    end = midnight(addDays(firstDay, days));
   }
 
-  return { startDate, endDate, cycleLabel: `${formatTenantDate(startDate, timeZone)} to ${formatTenantDate(endDate, timeZone)}` };
+  return { startDate: new Date(start), endDate: new Date(end), cycleLabel: `${formatTenantDate(new Date(start), zone)} to ${formatTenantDate(new Date(end - 1), zone)}` };
 }
+
+// One at a time per workspace: making a cycle and computing payouts. Held until the transaction ends.
+const lockPayouts = (tenantId: string, client: Queryable) => execute("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`payouts:${tenantId}`], client);
 
 export async function listPayoutCyclesForTenant(user: TenantUser) {
   if (!user.tenantId) return [];
@@ -231,147 +246,172 @@ export async function listPayoutCyclesForTenant(user: TenantUser) {
   );
 }
 
-// Manual "Generate Next Cycle" action — always creates the next sequential cycle
-// immediately, regardless of whether it's calendar-due yet. A separate cron-secret
-// endpoint (generateDuePayoutCycleForTenant) is the schedule-respecting counterpart,
-// for when an external cron is wired up (same pattern as AUTOMATION_CRON_SECRET).
+// The next cycle, once the newest has ended: payouts can only be approved after the end, so a cycle that is made earlier
+// would hold nothing that can be done. The trigger of 0239 is the last guard against two cycles over the same days.
 export async function generateNextPayoutCycle(user: TenantUser) {
-  if (!user.tenantId) {
+  const { tenantId } = user;
+  if (!tenantId) {
     throw new Error("TENANT_CONTEXT_REQUIRED");
   }
-  await assertFeatureEnabled(user.tenantId, "payoutsEnabled", { isPlatformAdmin: user.isPlatformAdmin });
+  await assertFeatureEnabled(tenantId, "payoutsEnabled", { isPlatformAdmin: user.isPlatformAdmin });
 
   const settings = await getPartnerPayoutSettingsForTenant(user);
   if (!settings) {
     throw new Error("PAYOUT_SETTINGS_NOT_CONFIGURED");
   }
+  const timeZone = await getTenantTimeZone(tenantId);
 
-  const cycles = await listPayoutCyclesForTenant(user);
-  const previousCycle = cycles[0] ?? null;
-  const timeZone = await getTenantTimeZone(user.tenantId);
+  try {
+    return await withTransaction(user as any, async (client) => {
+      await lockPayouts(tenantId, client);
+      const newest = await queryOne<any>(`select "endDate" from "PayoutCycle" where "tenantId" = $1 order by "endDate" desc limit 1`, [tenantId], client);
+      const previousEnd = newest ? new Date(newest.endDate) : null;
+      const now = new Date();
+      if (previousEnd && previousEnd > now) {
+        throw new UserError("PAYOUT_CYCLE_RUNNING", `The newest cycle runs until ${formatTenantDate(new Date(previousEnd.getTime() - 1), timeZone)}. You can start the next one from ${formatTenantDate(previousEnd, timeZone)}.`);
+      }
 
-  const { startDate, endDate, cycleLabel } = computeNextCycleWindow(
-    settings,
-    previousCycle ? new Date(previousCycle.endDate) : null,
-    new Date(),
-    timeZone
-  );
-
-  const now = new Date().toISOString();
-  const data = await queryOne<any>(
-    `insert into "PayoutCycle"
-      (id, "tenantId", "cycleLabel", "startDate", "endDate", status, "generatedAt", "createdBy", "createdAt")
-     values ($1, $2, $3, $4, $5, 'OPEN', $6, $7, $6)
-     returning id, "tenantId", "cycleLabel", "startDate", "endDate", status, "generatedAt", "createdAt", "createdBy"`,
-    [randomUUID(), user.tenantId, cycleLabel, startDate.toISOString(), endDate.toISOString(), now, user.id],
-  );
-  if (!data) throw new Error("PAYOUT_CYCLE_INSERT_FAILED");
-  await createAuditLog(user as any, "CREATE", "PAYOUT_CYCLE", data.id, null, data, null);
-  return data;
+      const { startDate, endDate, cycleLabel } = computeNextCycleWindow(settings, previousEnd, now, timeZone);
+      const data = await queryOne<any>(
+        `insert into "PayoutCycle"
+          (id, "tenantId", "cycleLabel", "startDate", "endDate", status, "generatedAt", "createdBy", "createdAt")
+         values ($1, $2, $3, $4, $5, 'OPEN', $6, $7, $6)
+         returning id, "tenantId", "cycleLabel", "startDate", "endDate", status, "generatedAt", "createdAt", "createdBy"`,
+        [randomUUID(), tenantId, cycleLabel, startDate.toISOString(), endDate.toISOString(), now.toISOString(), user.id],
+        client,
+      );
+      if (!data) throw new Error("PAYOUT_CYCLE_INSERT_FAILED");
+      await createAuditLog(user as any, "CREATE", "PAYOUT_CYCLE", data.id, null, data, null, client);
+      return data;
+    });
+  } catch (error) {
+    if ((error as { code?: string }).code === "23P01") throw new UserError("PAYOUT_CYCLE_OVERLAP", "Another cycle already covers some of these days. Reload the page to see it.");
+    throw error;
+  }
 }
 
-// Sums CommissionLedger EARNED/CORRECTION_* entries by partner within the cycle's
-// date range and upserts DRAFT Payout rows. Safe to re-run: it only ever
-// (re)computes payouts still in DRAFT, never touches one that's been approved —
-// so re-running after admin approval can't silently change an approved total.
+// What an entry of the commission ledger adds to a payout.
+const SIGNED_AMOUNT = `case when l."entryType" = 'CORRECTION_DEBIT' then -l."commissionAmount" else l."commissionAmount" end`;
+const IN_OPEN_DISPUTE = `exists (select 1 from "PayoutDispute" d where d."tenantId" = p."tenantId" and d."payoutId" = p.id and d.status = 'OPEN')`;
+
+/**
+ * Makes the drafts of a cycle. "PayoutEntry" says which payout an entry belongs to (INT-01, INT-02): a draft gives its
+ * entries up and takes every entry of the partner, or of the organisation, that is in no payout and was made before the
+ * end of the cycle, however old it is; its total is the sum of exactly those. Safe to run again, and at any moment.
+ *
+ * A payout past DRAFT, on hold or with an open dispute is left as it is; what came later for its partner waits for the next
+ * cycle. Two kinds of drafts of other cycles give their entries up as well, and go when nothing is left in them: those of an
+ * ended cycle that nobody could approve (nothing to pay, or less than the minimum), so that they aren't stuck there; and
+ * those of a later cycle, which may have been computed first and then holds what belongs here.
+ */
 export async function computePayoutsForCycle(user: TenantUser, cycleId: string) {
-  if (!user.tenantId) {
+  const { tenantId } = user;
+  if (!tenantId) {
     throw new Error("TENANT_CONTEXT_REQUIRED");
   }
-  await assertFeatureEnabled(user.tenantId, "payoutsEnabled", { isPlatformAdmin: user.isPlatformAdmin });
-
+  await assertFeatureEnabled(tenantId, "payoutsEnabled", { isPlatformAdmin: user.isPlatformAdmin });
   const settings = await getPartnerPayoutSettingsForTenant(user);
-  const cycle = await queryOne<any>(
-    `select id, "tenantId", "cycleLabel", "startDate", "endDate", status, "generatedAt", "createdAt", "createdBy"
-     from "PayoutCycle"
-     where "tenantId" = $1 and id = $2
-     limit 1`,
-    [user.tenantId, cycleId],
-  );
-  if (!cycle) return null;
 
-  const ledgerEntries = await query<any>(
-    `select "partnerId", "commissionAmount", "entryType"
-     from "CommissionLedger"
-     where "tenantId" = $1 and "createdAt" >= $2 and "createdAt" < $3`,
-    [user.tenantId, cycle.startDate, cycle.endDate],
-  );
+  return withTransaction(user as any, async (client) => {
+    await lockPayouts(tenantId, client);
+    const cycle = await queryOne<any>(`select id, "endDate" from "PayoutCycle" where "tenantId" = $1 and id = $2 limit 1`, [tenantId, cycleId], client);
+    if (!cycle) return null;
+    // First the locks, then a look: somebody may have approved, adjusted or disputed one while this waited for it.
+    await query(`select id from "Payout" where "tenantId" = $1 and status = 'DRAFT' order by id for update`, [tenantId], client);
+    const own = await query<any>(
+      `select p.id, p."partnerId", p."partnerOrganizationId", p.status = 'DRAFT' and not p."isHeld" and not ${IN_OPEN_DISPUTE} as open
+         from "Payout" p where p."tenantId" = $1 and p."payoutCycleId" = $2`,
+      [tenantId, cycleId],
+      client,
+    );
+    const others = await query<any>(
+      `select p.id from "Payout" p join "PayoutCycle" c on c.id = p."payoutCycleId" and c."tenantId" = p."tenantId"
+        where p."tenantId" = $1 and p."payoutCycleId" <> $2 and p.status = 'DRAFT' and not p."isHeld" and p."invoiceId" is null and not ${IN_OPEN_DISPUTE}
+          and (c."endDate" > $3
+            or (c."endDate" <= now() and (p."totalCommissionAmount" <= 0 or p."totalCommissionAmount" < $4::numeric)
+                and not exists (select 1 from "PayoutDispute" d where d."tenantId" = p."tenantId" and d."payoutId" = p.id)))`,
+      [tenantId, cycleId, cycle.endDate, settings?.minimumPayoutAmount ?? 0],
+      client,
+    );
+    const giving = [...own.filter((payout) => payout.open), ...others].map((payout) => payout.id as string);
 
-  const rollupTargets = await resolvePartnerRollupTargets(
-    user.tenantId,
-    [...new Set(ledgerEntries.map((entry: any) => entry.partnerId).filter(Boolean))],
-  );
-
-  const totalsByPartner = new Map<string, { partnerId: string; partnerOrganizationId: string | null; total: number }>();
-  for (const entry of ledgerEntries) {
-    const signedAmount = entry.entryType === "CORRECTION_DEBIT" ? -Number(entry.commissionAmount) : Number(entry.commissionAmount);
-    const rollup = rollupTargets.get(entry.partnerId) ?? {
-      partnerId: entry.partnerId,
-      partnerOrganizationId: null,
-      memberUserIds: [entry.partnerId],
-    };
-    const key = rollup.partnerOrganizationId ?? rollup.partnerId;
-    const current = totalsByPartner.get(key) ?? { partnerId: rollup.partnerId, partnerOrganizationId: rollup.partnerOrganizationId, total: 0 };
-    current.total += signedAmount;
-    totalsByPartner.set(key, current);
-  }
-
-  const existingPayouts = await query<any>(
-    `select id, "tenantId", "payoutCycleId", "partnerId", "partnerOrganizationId", "totalCommissionAmount", status,
-            "invoiceId", "approvedAt", "approvedBy", "paidAt", "paidBy", "paymentReference", "isHeld",
-            "holdReason", "heldAt", "heldBy", "releasedAt", "releasedBy", "createdAt", "updatedAt"
-     from "Payout"
-     where "tenantId" = $1 and "payoutCycleId" = $2`,
-    [user.tenantId, cycleId],
-  );
-  const existingByPartner = new Map(existingPayouts.map((p: any) => [p.partnerOrganizationId ?? p.partnerId, p]));
-
-  const results = [];
-  for (const [rollupKey, rollupTotal] of totalsByPartner.entries()) {
-    const { partnerId, partnerOrganizationId, total: totalCommissionAmount } = rollupTotal;
-    if (totalCommissionAmount === 0) continue;
-    const existing = existingByPartner.get(rollupKey) ?? existingByPartner.get(partnerId);
-    const shouldAutoApprove =
-      settings?.approvalMode === "AUTO_BELOW_THRESHOLD" &&
-      settings.autoApproveBelowAmount != null &&
-      totalCommissionAmount >= Number(settings.minimumPayoutAmount ?? 0) &&
-      totalCommissionAmount <= Number(settings.autoApproveBelowAmount);
-    const computedStatus = shouldAutoApprove ? "APPROVED" : "DRAFT";
-    const approvedAt = shouldAutoApprove ? new Date().toISOString() : null;
-    const approvedBy = shouldAutoApprove ? user.id : null;
-
-    if (existing && existing.status !== "DRAFT") {
-      results.push(existing);
-      continue;
+    const entries = await query<any>(
+      `select l.id, l."partnerId" from "CommissionLedger" l left join "PayoutEntry" e on e."ledgerEntryId" = l.id
+        where l."tenantId" = $1 and l."createdAt" < $2 and (e."payoutId" is null or e."payoutId" = any($3::text[]))`,
+      [tenantId, cycle.endDate, giving],
+      client,
+    );
+    const targets = await resolvePartnerRollupTargets(tenantId, entries.map((entry) => entry.partnerId), client);
+    const groups = new Map<string, { partnerId: string; partnerOrganizationId: string | null; entryIds: string[] }>();
+    for (const entry of entries) {
+      const target = targets.get(entry.partnerId) ?? { partnerId: entry.partnerId as string, partnerOrganizationId: null };
+      const key = target.partnerOrganizationId ?? target.partnerId;
+      const group = groups.get(key) ?? { partnerId: target.partnerId, partnerOrganizationId: target.partnerOrganizationId, entryIds: [] };
+      group.entryIds.push(entry.id);
+      groups.set(key, group);
     }
 
     const now = new Date().toISOString();
-    const data = existing
-      ? await queryOne<any>(
-          `update "Payout"
-           set "partnerId" = $1, "partnerOrganizationId" = $2, "totalCommissionAmount" = $3,
-               status = $4, "approvedAt" = $5, "approvedBy" = $6, "updatedAt" = $7
-           where id = $8
-           returning id, "tenantId", "payoutCycleId", "partnerId", "partnerOrganizationId", "totalCommissionAmount", status,
-                     "invoiceId", "approvedAt", "approvedBy", "paidAt", "paidBy", "paymentReference", "isHeld",
-                     "holdReason", "heldAt", "heldBy", "releasedAt", "releasedBy", "createdAt", "updatedAt"`,
-          [partnerId, partnerOrganizationId, totalCommissionAmount, computedStatus, approvedAt, approvedBy, now, existing.id],
-        )
-      : await queryOne<any>(
-          `insert into "Payout"
-            (id, "tenantId", "payoutCycleId", "partnerId", "partnerOrganizationId", "totalCommissionAmount",
-             status, "approvedAt", "approvedBy", "createdAt", "updatedAt")
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
-           returning id, "tenantId", "payoutCycleId", "partnerId", "partnerOrganizationId", "totalCommissionAmount", status,
-                     "invoiceId", "approvedAt", "approvedBy", "paidAt", "paidBy", "paymentReference", "isHeld",
-                     "holdReason", "heldAt", "heldBy", "releasedAt", "releasedBy", "createdAt", "updatedAt"`,
-          [randomUUID(), user.tenantId, cycleId, partnerId, partnerOrganizationId, totalCommissionAmount, computedStatus, approvedAt, approvedBy, now],
+    const made: string[] = [];
+    for (const { partnerId, partnerOrganizationId, entryIds } of groups.values()) {
+      const theirs = own.filter((payout) => payout.partnerId === partnerId || (!!partnerOrganizationId && payout.partnerOrganizationId === partnerOrganizationId));
+      if (theirs.some((payout) => !payout.open)) continue;
+      let payoutId = (theirs.find((payout) => payout.partnerId === partnerId) ?? theirs[0])?.id as string | undefined;
+      if (payoutId) {
+        await execute(`update "Payout" set "partnerId" = $1, "partnerOrganizationId" = $2 where "tenantId" = $3 and id = $4`, [partnerId, partnerOrganizationId, tenantId, payoutId], client);
+      } else {
+        payoutId = randomUUID();
+        made.push(payoutId);
+        await execute(
+          `insert into "Payout" (id, "tenantId", "payoutCycleId", "partnerId", "partnerOrganizationId", "totalCommissionAmount", status, "createdAt", "updatedAt")
+           values ($1, $2, $3, $4, $5, 0, 'DRAFT', $6, $6)`,
+          [payoutId, tenantId, cycleId, partnerId, partnerOrganizationId, now],
+          client,
         );
-    if (!data) throw new Error(existing ? "PAYOUT_UPDATE_FAILED" : "PAYOUT_INSERT_FAILED");
-    results.push(data);
-  }
+      }
+      await execute(
+        `insert into "PayoutEntry" ("ledgerEntryId", "tenantId", "payoutId") select unnest($1::text[]), $2, $3
+         on conflict ("ledgerEntryId") do update set "payoutId" = excluded."payoutId" where "PayoutEntry"."payoutId" = any($4::text[])`,
+        [entryIds, tenantId, payoutId, giving],
+        client,
+      );
+    }
 
-  return results;
+    const touched = [...giving, ...made];
+    await execute(
+      `update "Payout" p set "totalCommissionAmount" = t.total, "updatedAt" = $3
+         from (select x.id, coalesce(sum(${SIGNED_AMOUNT}), 0) as total
+                 from unnest($2::text[]) as x(id) left join "PayoutEntry" e on e."payoutId" = x.id left join "CommissionLedger" l on l.id = e."ledgerEntryId"
+                group by x.id) t
+        where p."tenantId" = $1 and p.id = t.id`,
+      [tenantId, touched, now],
+      client,
+    );
+    // Nothing to pay: it goes, and its entries wait for the next cycle. Not when somebody disputed or invoiced it.
+    const removed = await query<any>(
+      `delete from "Payout" p where p."tenantId" = $1 and p.id = any($2::text[]) and p."totalCommissionAmount" = 0 and p."invoiceId" is null
+          and not exists (select 1 from "PayoutDispute" d where d."tenantId" = p."tenantId" and d."payoutId" = p.id)
+          and not exists (select 1 from "PartnerInvoice" i where i."tenantId" = p."tenantId" and i."payoutId" = p.id)
+       returning *`,
+      [tenantId, touched],
+      client,
+    );
+    for (const payout of removed) if (!made.includes(payout.id)) await createAuditLog(user as any, "DELETE", "PAYOUT", payout.id, payout, null, { computedCycleId: cycleId }, client);
+
+    // Small payouts approve themselves, after the end of the cycle like any other.
+    if (settings?.approvalMode === "AUTO_BELOW_THRESHOLD" && settings.autoApproveBelowAmount != null) {
+      await execute(
+        `update "Payout" p set status = 'APPROVED', "approvedAt" = $3, "approvedBy" = $4, "updatedAt" = $3
+           from "PayoutCycle" c
+          where p."tenantId" = $1 and p."payoutCycleId" = $2 and c.id = p."payoutCycleId" and c."tenantId" = p."tenantId" and c."endDate" <= now()
+            and p.status = 'DRAFT' and not p."isHeld" and not ${IN_OPEN_DISPUTE}
+            and p."totalCommissionAmount" > 0 and p."totalCommissionAmount" >= $5::numeric and p."totalCommissionAmount" <= $6::numeric`,
+        [tenantId, cycleId, now, user.id, settings.minimumPayoutAmount ?? 0, settings.autoApproveBelowAmount],
+        client,
+      );
+    }
+    return query<any>(`select ${PAYOUT_LIST_COLUMNS} from "Payout" p where p."tenantId" = $1 and p."payoutCycleId" = $2 order by p."totalCommissionAmount" desc, p.id`, [tenantId, cycleId], client);
+  });
 }
 
 const PAYOUT_LIST_COLUMNS = `p.id, p."tenantId", p."payoutCycleId", p."partnerId", p."partnerOrganizationId", p."totalCommissionAmount", p.status,
@@ -405,8 +445,9 @@ export async function listPayoutsForCycle(user: TenantUser, cycleId: string) {
   await assertFeatureEnabled(user.tenantId, "payoutsEnabled", { isPlatformAdmin: user.isPlatformAdmin });
 
   const payouts = await query<any>(
-    `select ${PAYOUT_LIST_COLUMNS}
+    `select ${PAYOUT_LIST_COLUMNS}, c."endDate" as "cycleEndDate"
      from "Payout" p
+     join "PayoutCycle" c on c.id = p."payoutCycleId" and c."tenantId" = p."tenantId"
      where p."tenantId" = $1 and p."payoutCycleId" = $2
      order by p."totalCommissionAmount" desc`,
     [user.tenantId, cycleId],
@@ -544,6 +585,24 @@ const ALLOWED_TRANSITIONS: Record<string, string[]> = {
   PAID: [],
 };
 
+/** What an approval needs of the payout itself (INT-01), looked at with the payout locked. */
+async function assertCanBeApproved(tenantId: string, payoutId: string, minimum: number | string, client: Queryable) {
+  const at = await queryOne<any>(
+    `select c."endDate", c."endDate" <= now() as ended, p."totalCommissionAmount" > 0 as "toPay", p."totalCommissionAmount" < $3::numeric as "belowMinimum",
+            p."totalCommissionAmount" = (select coalesce(sum(${SIGNED_AMOUNT}), 0) from "PayoutEntry" e join "CommissionLedger" l on l.id = e."ledgerEntryId" where e."payoutId" = p.id) as "addsUp"
+       from "Payout" p join "PayoutCycle" c on c.id = p."payoutCycleId" and c."tenantId" = p."tenantId"
+      where p."tenantId" = $1 and p.id = $2`,
+    [tenantId, payoutId, minimum],
+    client,
+  );
+  if (!at) throw new Error("PAYOUT_CYCLE_NOT_FOUND");
+  if (!at.ended) throw new UserError("PAYOUT_CYCLE_RUNNING", `This payout can be approved from ${formatTenantDate(at.endDate, await getTenantTimeZone(tenantId, client))}, when its cycle has ended.`);
+  // A draft made before the CRM kept which entries a payout holds (0239), for one.
+  if (!at.addsUp) throw new UserError("PAYOUT_NOT_ADDING_UP", "This total is out of date. Compute this cycle again, then approve. If the payout has an open dispute, close that first.");
+  if (!at.toPay) throw new UserError("PAYOUT_NOTHING_TO_PAY", "There is nothing to pay. It moves on to the next cycle when that is computed.");
+  if (at.belowMinimum) throw new UserError("PAYOUT_BELOW_MINIMUM", "This payout is below your minimum amount. It moves on to the next cycle when that is computed.");
+}
+
 // F15 fix (WP10): the whole read-check-write sequence now runs inside one DB transaction with
 // the Payout row locked via `for update` at the very first read -- a concurrent
 // approve/pay/hold/invoice-cancel transition on the SAME payout now genuinely blocks on this
@@ -585,9 +644,7 @@ async function transitionPayoutStatus(
     }
     if (existing.isHeld) throw new Error("PAYOUT_HELD");
 
-    if (nextStatus === "APPROVED" && Number(existing.totalCommissionAmount ?? 0) < Number(settings?.minimumPayoutAmount ?? 0)) {
-      throw new Error("PAYOUT_BELOW_MINIMUM");
-    }
+    if (nextStatus === "APPROVED") await assertCanBeApproved(user.tenantId!, payoutId, settings?.minimumPayoutAmount ?? 0, client);
     if (nextStatus === "PAID" && settings?.requireInvoiceBeforePayment !== false) {
       if (!existing.invoiceId) throw new Error("INVOICE_REQUIRED_BEFORE_PAYMENT");
       // The linked invoiceId can point at an invoice that was since cancelled (e.g. a reissue
@@ -713,84 +770,94 @@ export async function releasePayoutHold(user: TenantUser, payoutId: string) {
   });
 }
 
+// One step (INT-03): the payout is locked, the correction is written and belongs to the payout, and the amount is added to
+// whatever the total is by then.
 export async function createPayoutAdjustment(
   user: TenantUser,
   payoutId: string,
   input: { direction?: "CREDIT" | "DEBIT"; amount?: number; reason?: string | null; notes?: string | null; opportunityId?: string | null }
 ) {
-  if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
-  await assertFeatureEnabled(user.tenantId, "payoutsEnabled", { isPlatformAdmin: user.isPlatformAdmin });
+  const { tenantId } = user;
+  if (!tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
+  await assertFeatureEnabled(tenantId, "payoutsEnabled", { isPlatformAdmin: user.isPlatformAdmin });
   const amount = Number(input.amount ?? 0);
+  const reason = typeof input.reason === "string" ? input.reason.trim() : "";
   if (!Number.isFinite(amount) || amount <= 0) throw new Error("INVALID_ADJUSTMENT_AMOUNT");
-  if (!input.reason?.trim()) throw new Error("ADJUSTMENT_REASON_REQUIRED");
+  if (amount >= 1e11 || Math.round(amount * 100) / 100 !== amount) throw new UserError("ADJUSTMENT_AMOUNT_NOT_EXACT", "Type an amount with at most two decimals, below 100 billion.");
+  if (!reason) throw new Error("ADJUSTMENT_REASON_REQUIRED");
 
-  const payout = await queryOne<any>(
-    `select id, "tenantId", "payoutCycleId", "partnerId", "partnerOrganizationId", "totalCommissionAmount", status,
-            "invoiceId", "approvedAt", "approvedBy", "paidAt", "paidBy", "paymentReference", "isHeld",
-            "holdReason", "heldAt", "heldBy", "releasedAt", "releasedBy", "createdAt", "updatedAt"
-     from "Payout"
-     where "tenantId" = $1 and id = $2
-     limit 1`,
-    [user.tenantId, payoutId],
-  );
-  if (!payout) return null;
-  if (payout.status === "INVOICED" || payout.status === "PAID") throw new Error("PAYOUT_LOCKED_FOR_ADJUSTMENT");
-  if (payout.isHeld) throw new Error("PAYOUT_HELD");
+  return withTransaction(user as any, async (client) => {
+    const payout = await queryOne<any>(
+      `select id, "tenantId", "payoutCycleId", "partnerId", "partnerOrganizationId", "totalCommissionAmount", status,
+              "invoiceId", "approvedAt", "approvedBy", "paidAt", "paidBy", "paymentReference", "isHeld",
+              "holdReason", "heldAt", "heldBy", "releasedAt", "releasedBy", "createdAt", "updatedAt"
+       from "Payout"
+       where "tenantId" = $1 and id = $2
+       limit 1
+       for update`,
+      [tenantId, payoutId],
+      client,
+    );
+    if (!payout) return null;
+    if (payout.status === "INVOICED" || payout.status === "PAID") throw new Error("PAYOUT_LOCKED_FOR_ADJUSTMENT");
+    if (payout.isHeld) throw new Error("PAYOUT_HELD");
 
-  const cycle = await queryOne<any>(
-    `select id, "tenantId", "cycleLabel", "startDate", "endDate", status, "generatedAt", "createdAt", "createdBy"
-     from "PayoutCycle"
-     where "tenantId" = $1 and id = $2
-     limit 1`,
-    [user.tenantId, payout.payoutCycleId],
-  );
-  if (!cycle) throw new Error("PAYOUT_CYCLE_NOT_FOUND");
+    const cycle = await queryOne<any>(`select "startDate" from "PayoutCycle" where "tenantId" = $1 and id = $2 limit 1`, [tenantId, payout.payoutCycleId], client);
+    if (!cycle) throw new Error("PAYOUT_CYCLE_NOT_FOUND");
 
-  const direction = input.direction === "DEBIT" ? "DEBIT" : "CREDIT";
-  const entryType = direction === "DEBIT" ? "CORRECTION_DEBIT" : "CORRECTION_CREDIT";
-  const signedAmount = direction === "DEBIT" ? -amount : amount;
-  const effectiveAt = new Date(cycle.startDate);
-  effectiveAt.setUTCSeconds(effectiveAt.getUTCSeconds() + 1);
+    const direction = input.direction === "DEBIT" ? "DEBIT" : "CREDIT";
+    const effectiveAt = new Date(cycle.startDate);
+    effectiveAt.setUTCSeconds(effectiveAt.getUTCSeconds() + 1);
 
-  const ledgerEntry = await writeCommissionLedgerEntry(user, {
-    partnerId: payout.partnerId,
-    opportunityId: input.opportunityId || null,
-    entryType,
-    baseAmount: null,
-    commissionAmount: amount,
-    calculationSnapshot: {
-      source: "PAYOUT_ADJUSTMENT",
-      payoutId,
-      payoutCycleId: payout.payoutCycleId,
-      reason: input.reason.trim(),
-      notes: input.notes || null,
-      direction,
-    },
-    triggerEvent: "PAYOUT_ADJUSTMENT",
-    createdAt: effectiveAt.toISOString(),
+    const ledgerEntry = await writeCommissionLedgerEntry(user, {
+      partnerId: payout.partnerId,
+      opportunityId: input.opportunityId || null,
+      entryType: direction === "DEBIT" ? "CORRECTION_DEBIT" : "CORRECTION_CREDIT",
+      baseAmount: null,
+      commissionAmount: amount,
+      calculationSnapshot: {
+        source: "PAYOUT_ADJUSTMENT",
+        payoutId,
+        payoutCycleId: payout.payoutCycleId,
+        reason,
+        notes: input.notes || null,
+        direction,
+      },
+      triggerEvent: "PAYOUT_ADJUSTMENT",
+      createdAt: effectiveAt.toISOString(),
+    }, client);
+    await execute(`insert into "PayoutEntry" ("ledgerEntryId", "tenantId", "payoutId") values ($1, $2, $3)`, [ledgerEntry.id, tenantId, payout.id], client);
+
+    const updatedPayout = await queryOne<any>(
+      `update "Payout"
+       set "totalCommissionAmount" = "totalCommissionAmount" + $1::numeric, "updatedAt" = $2
+       where "tenantId" = $3 and id = $4
+       returning id, "tenantId", "payoutCycleId", "partnerId", "partnerOrganizationId", "totalCommissionAmount", status,
+                 "invoiceId", "approvedAt", "approvedBy", "paidAt", "paidBy", "paymentReference", "isHeld",
+                 "holdReason", "heldAt", "heldBy", "releasedAt", "releasedBy", "createdAt", "updatedAt"`,
+      [direction === "DEBIT" ? -amount : amount, new Date().toISOString(), tenantId, payout.id],
+      client,
+    );
+    if (!updatedPayout) throw new Error("PAYOUT_UPDATE_FAILED");
+
+    await createAuditLog(user as any, "UPDATE", "PAYOUT", payout.id, payout, updatedPayout, {
+      adjustment: { direction, amount, reason, ledgerEntryId: ledgerEntry.id },
+    }, client);
+
+    return { payout: updatedPayout, ledgerEntry };
   });
+}
 
-  const updatedPayout = await queryOne<any>(
-    `update "Payout"
-     set "totalCommissionAmount" = $1, "updatedAt" = $2
-     where "tenantId" = $3 and id = $4
-     returning id, "tenantId", "payoutCycleId", "partnerId", "partnerOrganizationId", "totalCommissionAmount", status,
-               "invoiceId", "approvedAt", "approvedBy", "paidAt", "paidBy", "paymentReference", "isHeld",
-               "holdReason", "heldAt", "heldBy", "releasedAt", "releasedBy", "createdAt", "updatedAt"`,
-    [Number(payout.totalCommissionAmount ?? 0) + signedAmount, new Date().toISOString(), user.tenantId, payout.id],
+/** The entries a payout was made from, oldest first: what the breakdown, the statement and the invoice list. They add up to its total. */
+export async function listPayoutEntries(tenantId: string, payoutId: string, client?: Queryable) {
+  return query<any>(
+    `select l.id, l."partnerId", l."entryType", l."baseAmount", l."commissionAmount", l."opportunityId", l."triggerEvent", l."createdAt"
+     from "PayoutEntry" e join "CommissionLedger" l on l.id = e."ledgerEntryId"
+     where e."tenantId" = $1 and e."payoutId" = $2
+     order by l."createdAt" asc, l.id`,
+    [tenantId, payoutId],
+    client,
   );
-  if (!updatedPayout) throw new Error("PAYOUT_UPDATE_FAILED");
-
-  await createAuditLog(user as any, "UPDATE", "PAYOUT", payout.id, payout, updatedPayout, {
-    adjustment: {
-      direction,
-      amount,
-      reason: input.reason.trim(),
-      ledgerEntryId: ledgerEntry.id,
-    },
-  });
-
-  return { payout: updatedPayout, ledgerEntry };
 }
 
 // Partner-facing "how was this calculated" explainer: the cycle window, every
@@ -821,16 +888,7 @@ export async function getPayoutBreakdownForPartner(user: TenantUser, payoutId: s
   );
   if (!cycle) throw new Error("PAYOUT_CYCLE_NOT_FOUND");
 
-  const rollupTargets = await resolvePartnerRollupTargets(user.tenantId, [payout.partnerId]);
-  const memberUserIds = rollupTargets.get(payout.partnerId)?.memberUserIds ?? [payout.partnerId];
-
-  const ledgerEntries = await query<any>(
-    `select id, "partnerId", "entryType", "baseAmount", "commissionAmount", "opportunityId", "triggerEvent", "createdAt"
-     from "CommissionLedger"
-     where "tenantId" = $1 and "createdAt" >= $2 and "createdAt" < $3 and "partnerId" = any($4::text[])
-     order by "createdAt" asc`,
-    [user.tenantId, cycle.startDate, cycle.endDate, memberUserIds],
-  );
+  const ledgerEntries = await listPayoutEntries(user.tenantId, payoutId);
 
   const history = await query<any>(
     `select id, action, before, after, diff, metadata, "createdAt"
@@ -858,7 +916,7 @@ export async function generatePayoutStatementCsv(user: TenantUser, payoutId: str
     "Date,Entry Type,Trigger Event,Opportunity,Amount",
     ...breakdown.ledgerEntries.map(
       (entry: any) =>
-        `${escapeCsv(entry.createdAt)},${escapeCsv(entry.entryType)},${escapeCsv(entry.triggerEvent ?? "")},${escapeCsv(entry.opportunityId ?? "")},${entry.entryType === "CORRECTION_DEBIT" ? -Number(entry.commissionAmount) : Number(entry.commissionAmount)}`,
+        `${escapeCsv(entry.createdAt)},${escapeCsv(entry.entryType)},${escapeCsv(entry.triggerEvent ?? "")},${escapeCsv(entry.opportunityId ?? "")},${entry.entryType === "CORRECTION_DEBIT" ? "-" : ""}${entry.commissionAmount}`,
     ),
   ];
   return lines.join("\n");
@@ -873,4 +931,22 @@ export async function markPayoutPaid(user: TenantUser, payoutId: string, payment
     paidBy: user.id,
     paymentReference: paymentReference.trim(),
   });
+}
+
+// The answers of the routes to what the functions above refuse with a code. The rest are written where they are thrown.
+const REFUSED: Record<string, string> = {
+  INVALID_PAYOUT_TRANSITION: "This payout has moved on in the meantime. Reload the page to see where it stands.",
+  PAYOUT_HELD: "This payout is on hold. Release the hold first.",
+  INVALID_ADJUSTMENT_AMOUNT: "Type an amount above zero.",
+  ADJUSTMENT_REASON_REQUIRED: "Give a reason for the adjustment.",
+  PAYOUT_LOCKED_FOR_ADJUSTMENT: "This payout has an invoice or is paid, so its amount can't be changed.",
+  PAYOUT_CYCLE_NOT_FOUND: "The cycle of this payout wasn't found.",
+  PAYMENT_REFERENCE_REQUIRED: "Type the payment reference.",
+  INVOICE_REQUIRED_BEFORE_PAYMENT: "Generate an invoice before you mark this payout as paid.",
+  DUPLICATE_PAYMENT_REFERENCE: "This payment reference is already on another payout.",
+};
+/** For `onError` of a payout route: the sentence for a refusal, or null when it isn't one. */
+export function payoutRefusal(error: unknown) {
+  const sentence = error instanceof Error ? REFUSED[error.message.split(":")[0]] : undefined;
+  return sentence ? userMessage(sentence) : null;
 }

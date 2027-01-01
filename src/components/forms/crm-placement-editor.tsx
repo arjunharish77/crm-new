@@ -6,6 +6,7 @@ import { nanoid } from "nanoid";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { SourceValue } from "@/components/leads/source-values";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -551,7 +552,9 @@ function ConditionGroup({
                                 ))}
                             </SelectContent>
                         </Select>
-                        {valueOptions.length > 0 ? (
+                        {condition.field === "lead.source" && !valueDisabled && condition.operator !== "contains" ? (
+                            <SourceValue size="sm" className="flex-1" ariaLabel="Value" value={condition.value || ""} placeholder="Value" onChange={(value) => onUpdate(index, { value })} />
+                        ) : valueOptions.length > 0 ? (
                             <Select
                                 value={condition.value || undefined}
                                 onValueChange={(value) => onUpdate(index, { value })}

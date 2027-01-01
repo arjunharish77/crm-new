@@ -2,6 +2,7 @@ import { isPublicPagePath, loginPathFromHere } from './safe-return-path';
 import { toast } from "sonner";
 
 import { getUserFriendlyError } from './error-utils';
+import { KEY_REFUSED, pressOf, pressOnce, STILL_WORKING } from './press-key';
 import { dropSharedLists } from './shared-list-store';
 
 const API_URL = '/api';
@@ -30,8 +31,10 @@ export async function apiFetch<T = any>(endpoint: string, options: RequestInit =
     const isGet = (options.method ?? 'GET').toUpperCase() === 'GET';
     if (!isGet) {
         inFlight.clear();
+        // What creates or sends something carries a key, so that a second press does it once (press-key.ts).
+        const press = pressOf(endpoint, options);
         try {
-            return await requestApi<T>(endpoint, options);
+            return await (press ? pressOnce(press, (key, body) => requestApi<T>(endpoint, { ...options, body }, key)) : requestApi<T>(endpoint, options));
         } finally {
             inFlight.clear();
             dropSharedLists();
@@ -79,7 +82,11 @@ function pause(ms: number, signal: AbortSignal) {
     });
 }
 
-async function requestApi<T>(endpoint: string, options: RequestInit): Promise<T> {
+// How often a press asks again while the server is still busy with the one before it, within the 30 seconds.
+const STILL_WORKING_MS = 1500;
+const isStillWorking = async (response: Response) => response.status === 409 && (await response.clone().json().catch(() => null))?.errorCode === STILL_WORKING;
+
+async function requestApi<T>(endpoint: string, options: RequestInit, pressKey?: string): Promise<T> {
     const requestId = Math.random().toString(36).substring(7);
     const startTime = Date.now();
     // Gap checklist Module 10's "performance UX polish" item, "request cancellation on
@@ -102,6 +109,7 @@ async function requestApi<T>(endpoint: string, options: RequestInit): Promise<T>
     const headers = {
         'Content-Type': 'application/json',
         ...options.headers,
+        ...(pressKey ? { 'Idempotency-Key': pressKey } : {}),
     };
 
     const controller = new AbortController();
@@ -138,6 +146,10 @@ async function requestApi<T>(endpoint: string, options: RequestInit): Promise<T>
         const retryInMs = (options.method ?? 'GET').toUpperCase() === 'GET' ? retryDelayMs(response) : null;
         if (retryInMs !== null) {
             await pause(retryInMs, controller.signal);
+            response = await send();
+        }
+        while (pressKey && await isStillWorking(response)) {
+            await pause(STILL_WORKING_MS, controller.signal);
             response = await send();
         }
 
@@ -178,6 +190,7 @@ async function requestApi<T>(endpoint: string, options: RequestInit): Promise<T>
                     errorMessage = await response.text();
                 }
                 if (!errorMessage) errorMessage = response.statusText;
+                if (pressKey && response.status === 409 && errorMessage.includes('Idempotency-Key')) errorMessage = KEY_REFUSED;
             } catch (e) {
                 errorMessage = response.statusText;
             }

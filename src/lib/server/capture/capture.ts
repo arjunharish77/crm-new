@@ -6,7 +6,7 @@ import { withTransaction } from "@/lib/db/transaction";
 import { duplicateFieldSql } from "@/lib/lead-identity";
 import { phoneKey } from "@/lib/phone";
 import type { CountryCode } from "@/lib/phone-formats";
-import { FieldRuleError } from "@/lib/field-rules";
+import { FieldRuleError, type NewOptions } from "@/lib/field-rules";
 import { changedSomething, customCaptureField, customCaptureKey, FIRST_CAPTURE, leftAsWas, newFields, planUpdate, REPEAT_CAPTURE, type CapturedField, type FieldRules } from "@/lib/capture/rules";
 import { storableJson } from "@/lib/capture/values";
 import { leftOutLines } from "@/lib/capture/left-out";
@@ -27,6 +27,7 @@ import { cleanLead, cleanOpportunity, incomingToNew } from "@/lib/server/capture
 import { loadCaptureSettings } from "@/lib/server/capture/settings";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { distributeRecord } from "@/lib/server/distribution-engine";
+import { addNewOptions } from "@/lib/server/new-options";
 import { createUserNotification } from "@/lib/server/notifications";
 import { entryAuditMark } from "@/lib/server/entry-origin";
 
@@ -36,7 +37,7 @@ import { entryAuditMark } from "@/lib/server/entry-origin";
 
 export type CaptureWay = "API" | "WEBHOOK" | "FORM" | "PORTAL" | "WHATSAPP" | "VOICE_BOT" | "AI_APP" | "APP" | "META" | "GOOGLE_ADS" | "AGENCY";
 /** Whoever the CRM's records are written under; `changeSource` says what really did it. */
-export type CaptureActor = { id: string; tenantId: string; changeSource?: ChangeSource | null; role?: unknown; permissionTemplates?: unknown[] | null; [key: string]: unknown };
+export type CaptureActor = { id: string; tenantId: string; changeSource?: ChangeSource | null; /** From outside: dropdowns may take its new values (lib/server/new-options.ts). */ newOptions?: NewOptions; role?: unknown; permissionTemplates?: unknown[] | null; [key: string]: unknown };
 export type CaptureOrigin = {
   way: CaptureWay;
   sourceId?: string | null; externalId?: string | null;
@@ -467,9 +468,9 @@ export async function runCapture<T>(request: CaptureRequest<T>): Promise<{ answe
       const make = () => captureOpportunity({ ...shared, ownerId: goesTo, leadId, typeId, opportunity: values, standInTitle, newStageId, alwaysNew: lead?.result === "CREATED", canOpenOpportunity: request.canOpenOpportunity });
       if (!origin.lenient) opportunity = await make();
       else {
-        const hooks = afterCommit.length;
+        const hooks = afterCommit.length, noted = actor.newOptions?.length ?? 0;
         try { opportunity = await inSavepoint(tx, make); }
-        catch (error) { afterCommit.length = hooks; warning = opportunityReason(error); }
+        catch (error) { afterCommit.length = hooks; actor.newOptions?.splice(noted); warning = opportunityReason(error); }
       }
     }
     const eventId = await recordCapture(tx, { actor, tenantId, origin, eventId: request.eventId, lead, leadId, opportunity, note: request.note, reason: warning });
@@ -487,6 +488,7 @@ export async function runCapture<T>(request: CaptureRequest<T>): Promise<{ answe
   }).catch((error: unknown): { tried: CaptureOutcome } => { if (error instanceof DryRun) return { tried: error.outcome }; throw error; });
   if ("tried" in done) return { answer: request.answer(done.tried), outcome: done.tried };
   if ("replay" in done) return { answer: done.replay, outcome: null };
+  await addNewOptions(actor);
   for (const hook of afterCommit) await backgroundStep("capture_after", async () => { await hook(); }).catch(() => undefined);
   return { answer: done.saved ? done.saved.answer : request.answer(done.outcome), outcome: done.outcome };
 }

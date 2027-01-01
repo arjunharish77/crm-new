@@ -12,6 +12,8 @@ vi.mock("@/lib/db/query", () => ({
   execute: executeMock,
 }));
 
+vi.mock("@/lib/db/transaction", () => ({ withTransaction: async (_user: unknown, work: (tx: unknown) => unknown) => work({ query: queryMock }) }));
+
 // The first import takes seconds on a busy computer; it isn't part of any test's time.
 beforeAll(() => Promise.all([import("@/lib/repositories/dashboard-tabs-postgres"), import("@/lib/repositories/reports-dashboards-postgres")]), 30_000);
 

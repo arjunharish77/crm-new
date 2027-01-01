@@ -4,6 +4,7 @@ import { leftOutWarnings } from "@/lib/capture/left-out";
 import { updateLeadAsSent } from "@/lib/server/capture/sent-update";
 import { getLeadOrOpportunityForConflictCheck, loadSyncContext, applyFieldMapping, resolveUpdateConflict } from "@/lib/server/marketplace-sync";
 import { badRequest, forbidden, marketplaceAppAuthErrorResponse, serverError } from "@/lib/server/http";
+import { addNewOptions } from "@/lib/server/new-options";
 import { API_RECORD_BODY_BYTES, readAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
 
 // New: apps could previously only ever CREATE leads via the inbound API, never update one that
@@ -18,7 +19,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const auth = await authenticateMarketplaceAppRequest(request);
     if (!hasAppPermission(auth.permissions, "leads", "write")) return forbidden("This app does not have permission to update leads");
     const body = rawBody ? JSON.parse(rawBody) : {};
-    const user = await buildAppScopedActor(auth);
+    // New values of its dropdowns may become options (lib/server/new-options.ts).
+    const user = { ...(await buildAppScopedActor(auth)), newOptions: [] };
 
     const current = await getLeadOrOpportunityForConflictCheck(user, "leads", id);
     if (!current) return badRequest("Lead not found");
@@ -30,6 +32,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
     const translated = mappings.length ? applyFieldMapping(incoming, mappings, "toCrm") : incoming;
     const { lead, left } = await updateLeadAsSent(user, "APP", id, current, translated);
+    await addNewOptions(user);
     return NextResponse.json(lead && left.length ? { ...lead, warnings: leftOutWarnings(left) } : lead);
   } catch (error) {
     if (error instanceof MarketplaceAppAuthenticationError) return marketplaceAppAuthErrorResponse(error.reason);

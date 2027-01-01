@@ -8,7 +8,7 @@ import { listCommunicationProvidersForTenant } from "@/lib/server/communications
 import { promises as fs } from "fs";
 import { redactForLog } from "@/lib/log-redaction";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
-import { CALL_FAILURES_SQL, FAILURE_WINDOW, callFailuresMessage, recentFailures } from "@/lib/server/recent-failures";
+import { CALL_FAILURES_SQL, FAILURE_WINDOW, callFailuresMessage, failedWords, recentFailures } from "@/lib/server/recent-failures";
 
 type TenantUser = {
   id: string;
@@ -161,8 +161,8 @@ async function recentTrouble(tenantId: string | null, sql: string, args: unknown
   }
 }
 
-const MESSAGE_FAILURES_SQL = `select count(*) filter (where status = 'FAILED')::int as failed, count(*) filter (where status = 'SENT')::int as succeeded
-  from "CommunicationOutbox" where "tenantId" = $1 and channel = $2 and status in ('FAILED', 'SENT') and "updatedAt" > now() - ${FAILURE_WINDOW}`;
+const MESSAGE_FAILURES_SQL = `select count(*) filter (where status in ('FAILED', 'UNKNOWN_ACCEPTANCE'))::int as failed, count(*) filter (where status = 'SENT')::int as succeeded, count(*) filter (where status = 'UNKNOWN_ACCEPTANCE')::int as unclear
+  from "CommunicationOutbox" where "tenantId" = $1 and channel = $2 and status in ('FAILED', 'SENT', 'UNKNOWN_ACCEPTANCE') and "updatedAt" > now() - ${FAILURE_WINDOW}`;
 const WEBHOOK_FAILURES_SQL = `select count(*) filter (where status = 'FAILED')::int as failed, count(*) filter (where status = 'DELIVERED')::int as succeeded
   from "WebhookOutbox" where "tenantId" = $1 and "subscriptionId" is not null and status in ('FAILED', 'DELIVERED') and "updatedAt" > now() - ${FAILURE_WINDOW}`;
 
@@ -175,7 +175,7 @@ async function checkCommunicationChannels(user: TenantUser): Promise<ConnectorHe
     if (!configured.length) return { key: `channel_${channel.toLowerCase()}`, label, status: "not_configured" as const };
     const trouble = active ? await recentTrouble(user.tenantId, MESSAGE_FAILURES_SQL, [channel]) : null;
     if (trouble) {
-      return { key: `channel_${channel.toLowerCase()}`, label, status: "degraded" as const, detail: `${trouble.failed} of ${trouble.total} messages failed in the last 24 hours.` };
+      return { key: `channel_${channel.toLowerCase()}`, label, status: "degraded" as const, detail: `${trouble.failed} of ${trouble.total} messages ${failedWords(trouble)} in the last 24 hours.` };
     }
     return {
       key: `channel_${channel.toLowerCase()}`,

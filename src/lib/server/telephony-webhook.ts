@@ -339,6 +339,9 @@ async function resolveCallEventActor(tenantId: string, config: any, input: Recor
 // inserting a duplicate, and only creates/updates the linked Activity on a genuine new row
 // or a transition into a terminal status -- an intermediate "ringing"->"answered" update for
 // an already-logged call does not spam a second Activity.
+// INT-10: providers repeat updates and send several at the same moment. What was read beforehand only
+// says what to try; the update that moves the call into a final status (its `where` says "not over yet")
+// is the one that does the outcome steps, and a call that is over is never taken back.
 // `actorOverride` is for authenticated call sites (e.g. click-to-call) that already know
 // exactly who's placing the call -- skips the agent-mapping/oldest-tenant-user inference
 // entirely, which only exists to attribute events from the unauthenticated provider webhook.
@@ -368,22 +371,10 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
     `select id, status, "activityId", "startedAt", "recordingUrl", duration, "endedAt", "leadId", "opportunityId", "agentId", direction, "fromNumber", "toNumber", metadata from "TelephonyCallLog" where "tenantId" = $1 and provider = $2 and "callId" = $3 limit 1`,
     [tenantId, provider, callId],
   );
-  const status = existing && provider !== "manual" && TERMINAL_STATUSES.has(existing.status) && !TERMINAL_STATUSES.has(requestedStatus)
-    ? existing.status : requestedStatus;
   // When the call's attribution is known (agentSource: the dialler named the agent, or the lead-owner
   // fallback), its activity belongs to that agent: the newly attributed one, else the one already on the call.
   const attributionKnown = !!((input.metadata as any)?.agentSource || existing?.metadata?.agentSource);
   const attributedAgent = attributionKnown ? (input.agentId ? String(input.agentId) : existing?.agentId ?? null) : null;
-
-  const wasTerminalAlready = existing ? TERMINAL_STATUSES.has(existing.status) : false;
-  const isTerminalNow = TERMINAL_STATUSES.has(status);
-  const shouldTouchActivity = !existing || (isTerminalNow && !wasTerminalAlready) || (provider === "plivo" && !!(input.leadId || input.opportunityId || existing?.leadId || existing?.opportunityId));
-  // Same transition-into-terminal gate as the Activity side above, kept as its own flag since
-  // it also needs to be true for a brand-new row that lands directly on a terminal status
-  // (shouldTouchActivity is *always* true for a new row, even a non-terminal "dialing" one --
-  // this one specifically means "a real call outcome just became known").
-  const newlyLinkedRecord = !!existing && existing.leadId === null && existing.opportunityId === null && !!(input.leadId || input.opportunityId);
-  const shouldFireOutcomeAutomations = isTerminalNow && (!wasTerminalAlready || newlyLinkedRecord);
 
   let activityId: string | null = existing?.activityId ?? null;
   // A new row's Activity is created after the row itself (below), and only by the callback that
@@ -391,8 +382,8 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
   // A voice bot's call gets the bot's own activity once the call is summarised (voice bot wave E),
   // not a generic Call activity.
   const isVoiceBotCall = !!((input.metadata as any)?.voiceBotCallId || existing?.metadata?.voiceBotCallId);
-  const syncCallActivity = async (callLogId: string) => {
-    if (!isVoiceBotCall && shouldTouchActivity && (input.leadId || input.opportunityId || existing?.leadId || existing?.opportunityId)) {
+  const syncCallActivity = async (callLogId: string, status: string) => {
+    if (!isVoiceBotCall && (input.leadId || input.opportunityId || existing?.leadId || existing?.opportunityId)) {
       const notes = [
         input.direction || existing?.direction ? `Direction: ${input.direction ?? existing?.direction}` : null,
         `Provider call ID: ${callId}`,
@@ -408,11 +399,18 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
         input.recordingUrl || existing?.recordingUrl ? `Recording available in CRM${(input.metadata as any)?.recordingId ?? existing?.metadata?.recordingId ? ` (Plivo ID: ${(input.metadata as any)?.recordingId ?? existing?.metadata?.recordingId})` : ""}` : null,
       ].filter(Boolean).join("\n");
       if (activityId) {
-        await applyActivitySystemChange({
+        const change = {
           tenantId,
           activityId,
           patch: { outcome: status === "completed" ? "SUCCESS" : status, notes, ...(attributedAgent ? { createdBy: attributedAgent } : {}) },
           source: telephonySource(providerLabel, "update", callId),
+        };
+        if (TERMINAL_STATUSES.has(status)) await applyActivitySystemChange(change);
+        // An update from before the end: if the call has ended meanwhile, the one that ended it writes the
+        // activity. The call can't end between this look and the write.
+        else await withTransaction({ id: actor.id, tenantId }, async (tx) => {
+          const call = await queryOne<{ status: string }>(`select status from "TelephonyCallLog" where id = $1 and "tenantId" = $2 for share`, [callLogId, tenantId], tx);
+          if (!call || !TERMINAL_STATUSES.has(call.status)) await applyActivitySystemChange(change, tx);
         });
       } else {
         const claimed = await queryOne<{ id: string }>(
@@ -431,25 +429,31 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
           // them a lead they can't open.
         }, { system: true, linksChecked: true });
         activityId = activity.id;
-        await execute(`update "TelephonyCallLog" set "activityId" = $1 where id = $2 and "tenantId" = $3`, [activityId, callLogId, tenantId]);
+        const call = await queryOne<{ status: string }>(`update "TelephonyCallLog" set "activityId" = $1 where id = $2 and "tenantId" = $3 returning status`, [activityId, callLogId, tenantId]);
+        // It ended while this was being made, before there was an activity to write the outcome on.
+        if (call && TERMINAL_STATUSES.has(call.status) && !TERMINAL_STATUSES.has(status)) {
+          await applyActivitySystemChange({ tenantId, activityId: activity.id, patch: { outcome: call.status === "completed" ? "SUCCESS" : call.status }, source: telephonySource(providerLabel, "update", callId) });
+        }
       }
     }
   };
 
   if (existing) {
-    await syncCallActivity(existing.id);
     const updatedHasRecording = !!input.recordingUrl;
     const updatedRecordingExpiresAt = computeRecordingExpiresAt(setting?.config, updatedHasRecording, existing.startedAt);
-    const updated = await queryOne<any>(
+    // A call that is over keeps its status: always when the update isn't final itself, and for Plivo also
+    // when it is (the two legs report at once; the first outcome counts, and so does its reason).
+    const keeps = `(provider <> 'manual' and status = any($16::text[]) and (provider = 'plivo' or not ($1 = any($16::text[]))))`;
+    const save = (only: string) => queryOne<any>(
       `update "TelephonyCallLog"
-       set status = $1, duration = coalesce($2, duration), "recordingUrl" = coalesce($3, "recordingUrl"), "activityId" = coalesce($4, "activityId"), "endedAt" = coalesce($5, "endedAt"), metadata = coalesce(metadata, '{}'::jsonb) || $6::jsonb, "recordingExpiresAt" = coalesce($7, "recordingExpiresAt"),
+       set status = case when ${keeps} then status else $1 end, duration = coalesce($2, duration), "recordingUrl" = coalesce($3, "recordingUrl"), "activityId" = coalesce("activityId", $4), "endedAt" = coalesce($5, "endedAt"), metadata = coalesce(metadata, '{}'::jsonb) || case when ${keeps} and status <> $1 then $6::jsonb - 'outcomeReason' else $6::jsonb end, "recordingExpiresAt" = coalesce($7, "recordingExpiresAt"),
            "leadId" = coalesce($9, "leadId"), "opportunityId" = coalesce($10, "opportunityId"), "agentId" = coalesce($11, "agentId"), "fromNumber" = coalesce($12, "fromNumber"), "toNumber" = coalesce($13, "toNumber"), "providerCallId" = coalesce("providerCallId", $14), "ringSeconds" = coalesce($15, "ringSeconds")
-       where id = $8
+       where id = $8 and "tenantId" = $17 ${only}
        returning id, provider, "callId", direction, "fromNumber", "toNumber", status, duration,
                  "recordingUrl", "agentId", "leadId", "opportunityId", "activityId", metadata,
                  "startedAt", "endedAt", "createdAt", "recordingExpiresAt", transcript, "providerCallId", "ringSeconds"`,
       [
-        status,
+        requestedStatus,
         input.duration == null ? null : Number(input.duration),
         input.recordingUrl ? String(input.recordingUrl) : null,
         activityId,
@@ -464,19 +468,46 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
         input.toNumber ? String(input.toNumber) : null,
         providerCallIdValue,
         input.ringSeconds == null ? null : Number(input.ringSeconds),
+        [...TERMINAL_STATUSES],
+        tenantId,
       ],
     );
+    const wasTerminalAlready = TERMINAL_STATUSES.has(existing.status);
+    // This update ended the call: only one of several can.
+    let updated = TERMINAL_STATUSES.has(requestedStatus) && !wasTerminalAlready ? await save(`and not (status = any($16::text[]))`) : null;
+    const endedNow = !!updated;
+    // This update named the call's lead or opportunity when it had none: for a call that is over its steps start now, once.
+    let linkedNow = false;
+    if (!updated && existing.leadId === null && existing.opportunityId === null && (input.leadId || input.opportunityId)) {
+      updated = await save(`and "leadId" is null and "opportunityId" is null`);
+      linkedNow = !!updated;
+    }
+    updated ??= await save("");
+    const status = String(updated?.status ?? requestedStatus);
+    const isTerminalNow = TERMINAL_STATUSES.has(status);
+    const wasOver = wasTerminalAlready || (isTerminalNow && !endedNow);
+
+    activityId = updated?.activityId ?? activityId;
+    // The call is over in the table already and a repeat won't come this way again, so a fault in its activity
+    // doesn't keep the other steps from running; the provider is told of it after them.
+    let activityFault: unknown = null;
+    if (endedNow || provider === "plivo") {
+      try { await syncCallActivity(existing.id, status); } catch (error) { activityFault = error ?? new Error("CALL_ACTIVITY_FAILED"); }
+    }
+    if (updated && activityId) updated = { ...updated, activityId };
     await createAuditLog(actor, "UPDATE", "TELEPHONY_CALL_LOG", existing.id, null, updated, { status }).catch(() => undefined);
-    if (shouldFireOutcomeAutomations) await fireCallOutcomeAutomations(actor, updated, status);
+    if (isTerminalNow && (endedNow || linkedNow)) await fireCallOutcomeAutomations(actor, updated, status);
     // An inbound call that rang first and was missed afterwards (Plivo reports the outcome after
     // the first callback) goes to the missed-callback queue on that transition too.
-    if (existing.direction === "INBOUND" && MISSED_STATUSES.has(status) && !wasTerminalAlready) {
+    if (endedNow && existing.direction === "INBOUND" && MISSED_STATUSES.has(status)) {
       await queueMissedInboundCall(tenantId, setting?.config, updated).catch(() => undefined);
     }
-    await tellFirstCalls(tenantId, updated, wasTerminalAlready);
+    await tellFirstCalls(tenantId, updated, wasOver);
+    if (activityFault) throw activityFault;
     return { ...updated, deduped: true };
   }
 
+  const status = requestedStatus;
   const newStartedAt = input.startedAt ? String(input.startedAt) : now;
   const newRecordingExpiresAt = computeRecordingExpiresAt(setting?.config, !!input.recordingUrl, newStartedAt);
   const inserted = await queryOne<any>(
@@ -517,10 +548,10 @@ export async function recordTelephonyCallEvent(tenantId: string, input: Record<s
     if (!retried) return recordTelephonyCallEvent(tenantId, input, actorOverride, true);
     throw new Error("TELEPHONY_CALL_LOG_CREATE_FAILED");
   }
-  await syncCallActivity(inserted.id);
+  await syncCallActivity(inserted.id, status);
   const created = activityId ? { ...inserted, activityId } : inserted;
   await createAuditLog(actor, "CREATE", "TELEPHONY_CALL_LOG", created.id, null, created, null).catch(() => undefined);
-  if (shouldFireOutcomeAutomations) await fireCallOutcomeAutomations(actor, created, status);
+  if (TERMINAL_STATUSES.has(status)) await fireCallOutcomeAutomations(actor, created, status);
   await handleNewInboundCall(actor, tenantId, setting?.config, created, status).catch(() => undefined);
   await tellFirstCalls(tenantId, created, false);
   return { ...created, deduped: false };

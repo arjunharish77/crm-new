@@ -159,7 +159,9 @@ async function campaignStats(tenantId: string, campaignIds: string[]) {
     `select
        r."campaignId",
        count(*)::int as recipients,
-       count(*) filter (where s.status not in ('SENT', 'FAILED', 'SUPPRESSED', 'CANCELLED'))::int as queued,
+       count(*) filter (where s.status not in ('SENT', 'FAILED', 'SUPPRESSED', 'CANCELLED', 'UNKNOWN_ACCEPTANCE'))::int as queued,
+       -- The provider didn't say whether it took them (SVC-01).
+       count(*) filter (where s.status = 'UNKNOWN_ACCEPTANCE')::int as unclear,
        count(*) filter (where s.status = 'SENT')::int as sent,
        count(*) filter (where s.status = 'FAILED')::int as failed,
        count(*) filter (where s.status = 'SUPPRESSED')::int as suppressed,
@@ -232,7 +234,7 @@ export async function getMarketingCampaignForTenant(user: TenantUser, id: string
 }
 
 function defaultStats() {
-  return { recipients: 0, queued: 0, sent: 0, failed: 0, suppressed: 0, opened: 0, clicked: 0, replied: 0, bounced: 0, unsubscribed: 0 };
+  return { recipients: 0, queued: 0, unclear: 0, sent: 0, failed: 0, suppressed: 0, opened: 0, clicked: 0, replied: 0, bounced: 0, unsubscribed: 0 };
 }
 
 export async function upsertMarketingCampaignForTenant(user: TenantUser, input: CampaignInput & { id?: string }) {

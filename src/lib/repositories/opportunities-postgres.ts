@@ -6,7 +6,7 @@ import type { TransactionClient } from "@/lib/db/transaction";
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
-import { FieldRuleError } from "@/lib/field-rules";
+import { FieldRuleError, type NewOptions } from "@/lib/field-rules";
 import { appendWhere, buildLeadWhere } from "@/lib/repositories/leads-postgres";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
 import { distributeRecord } from "@/lib/server/distribution-engine";
@@ -45,6 +45,8 @@ type TenantUser = {
   // Who really made a change done under this user (automation, form, import, voice bot...); see
   // change-source.ts.
   changeSource?: ChangeSource | null;
+  // Only on the actor of an entrance from outside: see lib/server/new-options.ts.
+  newOptions?: NewOptions;
   id: string;
   tenantId: string | null;
   role?: { permissions?: any } | string | null;
@@ -162,14 +164,14 @@ const opportunityFilterColumns = (user: TenantUser, customColumns?: Map<string, 
 
 /**
  * `where …` (unqualified "Opportunity" columns) for the opportunities this person's list shows with
- * these filters. strictFilters: refuse a filter that can't be applied instead of skipping it.
+ * these filters. A filter that can't be applied is refused, never skipped. strictFilters: one without a value too.
  */
 export async function opportunityListWhere(user: TenantUser, filters: FilterInput[] | FilterInput | null, opportunityTypeId: string | null = null, strictFilters = false) {
   const substituted = await substituteUserTokens(normalizeFilterGroups(filters) as FilterInput[], user);
   const resolvedFilters = JSON.stringify(substituted).includes('"phone"') ? normalizePhoneFilterValues(substituted, await getTenantPhoneCountry(user.tenantId), ["phone"]) : substituted;
   const customColumns = await customFieldFilterColumns(user.tenantId, "OPPORTUNITY", '"Opportunity"', resolvedFilters);
   const columns = opportunityFilterColumns(user, customColumns);
-  if (strictFilters) assertFilterGroupsSupported(resolvedFilters, columns);
+  assertFilterGroupsSupported(resolvedFilters, columns, strictFilters);
   return buildWhere(user, resolvedFilters, opportunityTypeId, customColumns, await filterTimeZone(user.tenantId, resolvedFilters, columns));
 }
 
@@ -348,13 +350,13 @@ async function decorateOpportunities(user: TenantUser, opportunities: any[]) {
 export async function listOpportunityIdsForTenant(user: TenantUser, filters: FilterInput[] | FilterInput | null, opportunityTypeId: string | null, cap = 5000, search?: string | null) {
   const where = applyOpportunitySearch(await opportunityListWhere(user, filters, opportunityTypeId), search, user);
   const rows = await query<{ id: string }>(
-    `select id from "Opportunity" ${where.sql} order by "createdAt" desc limit $${where.values.length + 1}`,
+    `select id from "Opportunity" ${where.sql} order by "createdAt" desc, id desc limit $${where.values.length + 1}`,
     where.values.concat([cap + 1]),
   );
   return { ids: rows.slice(0, cap).map((row) => row.id), truncated: rows.length > cap, cap };
 }
 
-// strictFilters: refuse a filter that can't be applied instead of skipping it (Smart Views).
+// strictFilters: refuse a filter without a value too, instead of leaving it out (Smart Views).
 export type OpportunityListOptions = { search?: string | null; sort?: { id: string; desc: boolean } | null; strictFilters?: boolean; extraWhere?: { sql: string; values: unknown[] } | null };
 
 // Title or the lead's name, email, phone digits or company.
@@ -396,8 +398,9 @@ const OPPORTUNITY_SORTS: Record<string, string> = {
 function opportunityOrderBy(user: TenantUser, sort?: OpportunityListOptions["sort"]) {
   const field = sort?.id === "owner" ? "ownerId" : sort?.id === "stage" ? "stageId" : sort?.id;
   const expression = sort?.id && field && !isFieldHidden(user, "opportunities", field) ? (sort.id === "title" ? `lower(${searchableName(user, "title")})` : OPPORTUNITY_SORTS[sort.id]) : undefined;
-  if (!expression) return '"createdAt" desc';
-  return `${expression} ${sort!.desc ? "desc" : "asc"} nulls last, "createdAt" desc`;
+  // The id last: records with the same value and time keep one order, so no page repeats or skips one.
+  if (!expression) return '"createdAt" desc, id desc';
+  return `${expression} ${sort!.desc ? "desc" : "asc"} nulls last, "createdAt" desc, id desc`;
 }
 
 export async function listOpportunitiesForTenantByType(

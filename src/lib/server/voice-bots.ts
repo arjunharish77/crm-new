@@ -11,7 +11,8 @@ import { decryptSecretAtRest } from "@/lib/server/secret-encryption";
 import { recordPhoneTokens } from "@/lib/server/phone-tokens";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { voiceBotServiceConfig, voiceBotServiceHealthy } from "@/lib/server/voice-bot-service";
-import { liveLead } from "@/lib/server/live-lead";
+import { countLeadSources } from "@/lib/server/lead-sources";
+import { sameSource } from "@/lib/source-match";
 
 // Voice bots (voice bot plan §4, wave B): bots, their fields (custom fields on the bot's own
 // system activity type), caller details and placeholders, the numbers bots answer, holidays and
@@ -573,14 +574,7 @@ export async function listCallableVoiceBots(user: TenantUser) {
     });
 }
 
-// Lead sources in use, most common first, for choosing which new enquiries a bot calls.
+// The workspace's lead sources, for choosing which new enquiries a bot calls: not the callers a bot wrote down itself.
 export async function voiceBotLeadSources(user: TenantUser) {
-    const tenantId = requireTenantId(user);
-    const rows = await query<{ source: string; count: number }>(
-        `select trim(source) as source, count(*)::int as count from "Lead"
-         where "tenantId" = $1 and ${liveLead()} and nullif(trim(source), '') is not null and lower(trim(source)) <> 'voice bot (inbound)'
-         group by trim(source) order by count(*) desc, trim(source) limit 60`,
-        [tenantId],
-    );
-    return rows;
+    return (await countLeadSources(user as any)).filter((row) => !sameSource(row.source, "Voice bot (inbound)"));
 }

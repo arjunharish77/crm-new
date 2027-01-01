@@ -40,6 +40,14 @@ const PHONE_DISPLAY_CHOICES: [PhoneDisplayFormat, string][] = [
 
 const EMPTY: WorkspaceSettings = { companyName: "", timezone: DEFAULT_WORKSPACE_TIME_ZONE, currency: "INR", defaultPhoneCountry: "IN", phoneDisplayFormat: "DASHED" };
 
+const readSettings = (data: any): WorkspaceSettings => ({
+    companyName: data?.companyName ?? "",
+    timezone: data?.timezone ?? EMPTY.timezone,
+    currency: data?.currency ?? EMPTY.currency,
+    defaultPhoneCountry: phoneCountry(data?.defaultPhoneCountry),
+    phoneDisplayFormat: PHONE_DISPLAY_CHOICES.some(([value]) => value === data?.phoneDisplayFormat) ? data.phoneDisplayFormat : EMPTY.phoneDisplayFormat,
+});
+
 // Settings › Workspace › Workspace profile: the company name and the workspace's regional
 // settings. The personal tabs that were here (appearance, personal workspace, my activity) are
 // in My account.
@@ -54,13 +62,7 @@ export default function WorkspaceProfilePage() {
         setFailed(false);
         apiFetch<any>("/settings/general")
             .then((data) => {
-                const next = {
-                    companyName: data?.companyName ?? "",
-                    timezone: data?.timezone ?? EMPTY.timezone,
-                    currency: data?.currency ?? EMPTY.currency,
-                    defaultPhoneCountry: phoneCountry(data?.defaultPhoneCountry),
-                    phoneDisplayFormat: (["DASHED", "E164", "DIGITS"].includes(data?.phoneDisplayFormat) ? data.phoneDisplayFormat : "DASHED") as PhoneDisplayFormat,
-                };
+                const next = readSettings(data);
                 setSaved(next);
                 setDraft(next);
             })
@@ -75,11 +77,14 @@ export default function WorkspaceProfilePage() {
         if (!draft.companyName.trim()) { setError("Enter your company's name."); return; }
         setSaving(true);
         try {
-            const body = { ...draft, companyName: draft.companyName.trim() };
-            const updated = await apiFetch("/settings/general", { method: "PATCH", body: JSON.stringify(body) });
+            // Only what was changed here: this page may be open for hours while somebody else changes another setting.
+            const wanted = { ...draft, companyName: draft.companyName.trim() };
+            const body = Object.fromEntries(Object.entries(wanted).filter(([key, value]) => value !== saved?.[key as keyof WorkspaceSettings]));
+            const updated = await apiFetch<any>("/settings/general", { method: "PATCH", body: JSON.stringify(body) });
             saveDisplaySettings(updated);
-            setSaved({ ...draft, companyName: body.companyName });
-            setDraft((current) => ({ ...current, companyName: body.companyName }));
+            const now = readSettings(updated);
+            setSaved(now);
+            setDraft(now);
             toast.success("Workspace settings saved");
         } catch (caught: any) {
             toast.error(caught?.message || "The settings couldn't be saved");

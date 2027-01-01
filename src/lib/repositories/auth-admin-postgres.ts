@@ -308,7 +308,7 @@ export async function getCurrentUserById(userId: string) {
 
   const [roleRecord, platformAdminRecord, tenantFeatureRecord, salesGroupMemberships, tenantRecord, tenantConfigRecord] = await Promise.all([
     userRecord.roleId
-      ? queryOneAsSystem<any>('select id, name, "permissionTemplateId", permissions from "Role" where id::text = $1 limit 1', [String(userRecord.roleId)])
+      ? queryOneAsSystem<any>('select id, name, "permissionTemplateId", permissions from "Role" where id::text = $1 and ("tenantId" is null or "tenantId" = $2) limit 1', [String(userRecord.roleId), userRecord.tenantId])
       : Promise.resolve(null),
     getActivePlatformAdminByUserId(userRecord.id),
     userRecord.tenantId

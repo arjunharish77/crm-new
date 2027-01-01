@@ -36,6 +36,8 @@ Now a person who chooses Karnataka sees Bengaluru and Mysuru, not Pune.
 
 > Note: a city that you tick for no state is always offered.
 
+Does City [add new values by itself](settings/fields#let-a-dropdown-grow-by-itself)? Then a lead from outside may bring a city under another state. It is saved, and the city is offered under that state too.
+
 ## Common questions
 
 ### What happens to old values that break the new rule?

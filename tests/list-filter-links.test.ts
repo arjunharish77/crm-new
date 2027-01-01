@@ -98,7 +98,7 @@ describe("applications of one record", () => {
 
 describe("lead sources", () => {
   it("only from leads the person can see; none when their permissions hide the field", async () => {
-    db.query.mockResolvedValue([{ label: "Website" }]);
+    db.query.mockResolvedValue([{ source: "Website", count: 3 }]);
     expect(await listLeadSourcesForTenant(staff)).toEqual(["Website"]);
     expect(db.query.mock.calls[0][0]).toContain('"ownerId" = $');
     db.query.mockClear();

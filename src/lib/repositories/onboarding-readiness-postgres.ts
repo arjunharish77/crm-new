@@ -1,6 +1,6 @@
-import { randomUUID } from "crypto";
 import { queryOne } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
+import { mergeTenantFlags } from "@/lib/repositories/tenant-flags";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 
 type TenantUser = { id: string; tenantId: string | null };
@@ -102,29 +102,5 @@ export async function getOnboardingReadinessForTenant(user: TenantUser): Promise
 
 export async function dismissOnboardingChecklistForTenant(user: TenantUser): Promise<void> {
   const tenantId = requireTenantId(user);
-  const existingConfig = await queryOne<{ id: string; featureFlags: Record<string, unknown> | null }>(
-    'select id, "featureFlags" from "TenantConfig" where "tenantId" = $1 limit 1',
-    [tenantId],
-  );
-  const featureFlags =
-    existingConfig?.featureFlags && typeof existingConfig.featureFlags === "object" && !Array.isArray(existingConfig.featureFlags)
-      ? { ...existingConfig.featureFlags }
-      : {};
-  (featureFlags as Record<string, unknown>).onboarding = { dismissed: true };
-
-  await withTransaction(user, async (tx) => {
-    if (existingConfig?.id) {
-      await tx.query('update "TenantConfig" set "featureFlags" = $1 where "tenantId" = $2 and id = $3', [
-        featureFlags,
-        tenantId,
-        existingConfig.id,
-      ]);
-    } else {
-      await tx.query('insert into "TenantConfig" (id, "tenantId", "featureFlags") values ($1, $2, $3)', [
-        randomUUID(),
-        tenantId,
-        featureFlags,
-      ]);
-    }
-  });
+  await withTransaction(user, (tx) => mergeTenantFlags(tx, tenantId, "onboarding", { dismissed: true }));
 }

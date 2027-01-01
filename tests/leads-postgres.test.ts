@@ -40,6 +40,12 @@ describe("direct Postgres leads repository", () => {
     executeMock.mockReset();
   });
 
+  it("refuses a filter on a field it doesn't know, and asks the database nothing", async () => {
+    const { listLeadsForTenant } = await import("@/lib/repositories/leads-postgres");
+    await expect(listLeadsForTenant({ id: "user-1", tenantId: "tenant-1", role: { permissions: { recordAccess: "ALL" } } }, 1, 25, [{ field: "name; drop table Lead", operator: "equals", value: "bad" }])).rejects.toThrow("FILTER_UNSUPPORTED");
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+
   it("lists leads with tenant scope, owner scope, and whitelisted filters", async () => {
     queryOneMock.mockResolvedValueOnce({ count: 1 });
     queryMock
@@ -58,7 +64,6 @@ describe("direct Postgres leads repository", () => {
       25,
       [
         { field: "name", operator: "contains", value: "Alpha" },
-        { field: "name; drop table Lead", operator: "equals", value: "bad" },
       ],
     );
 
@@ -129,7 +134,7 @@ describe("direct Postgres leads repository", () => {
 
     const countSql = queryOneMock.mock.calls[0][0];
     // A single parenthesized OR group, not two independent AND-ed clauses.
-    expect(countSql).toMatch(/\("source" = \$\d+ OR id in \(select "recordId" from "RecordScore" where "recordType" = \$\d+ and "tenantId" = \$\d+ and "scoreBand" = \$\d+\)\)/);
+    expect(countSql).toMatch(/\(lower\(btrim\("source"\)\) = lower\(btrim\(\$\d+\)\) OR id in \(select "recordId" from "RecordScore" where "recordType" = \$\d+ and "tenantId" = \$\d+ and "scoreBand" = \$\d+\)\)/);
   });
 
   it("enriches listed leads with a bulk pending-next-best-action count", async () => {

@@ -58,6 +58,10 @@ The message says why:
 - calling is switched off in the settings;
 - you don't have access to that lead. You can still call the student from an opportunity you may open, and leads of a call campaign you work in.
 
+### It says that I called this number a moment ago
+
+You pressed twice, or you called the same number less than 10 seconds ago. Wait 10 seconds and call again. If the CRM says that the call is still being started, wait a minute.
+
 ### My phone doesn't ring. Why?
 
 Check the phone number in [your account](start/account). Your admin can also set another phone for you in [Phone system](settings/phone-system).

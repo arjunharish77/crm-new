@@ -7,7 +7,7 @@ export type RuleShown = RuleInput & { id: string; version: number; /** What keep
 export type Template = { id: string; name: string; text: string; fields: Array<{ key: string; label: string }>; numbers?: Array<{ id: string; name: string }>; note?: string };
 export type Choice = { id: string; name: string };
 export type FirstCallOptions = {
-  teams: Choice[]; people: Choice[]; opportunityTypes: Choice[]; bots: Choice[]; /** Lead sources in use, the most common first. */ sources: string[]; templates: { sms: Template[]; whatsapp: Template[] };
+  teams: Choice[]; people: Choice[]; opportunityTypes: Choice[]; bots: Choice[]; templates: { sms: Template[]; whatsapp: Template[] };
   /** DIALS: the phone system starts calls. BY_HAND: people dial themselves. OFF: the phone system is switched off, so no call starts. */
   phone: "DIALS" | "BY_HAND" | "OFF"; sms: boolean; whatsapp: boolean; bookingPages: boolean; holidays: number;
 };

@@ -19,6 +19,7 @@ import type { PortalDocument } from "@/lib/portals/document";
 import { FIELD_KEY, FIELD_TYPES, CHOICE_TYPES, NO_ANSWER_TYPES, UPLOAD_TYPES, allFields, type FieldType, type FormCondition, type FormRule, type PortalField, type PortalForm, type PortalStep, type StepOpens } from "@/lib/portals/forms";
 import { packOf, type MapTarget } from "@/lib/portals/packs";
 import { recordTargets } from "@/lib/portals/record-answers";
+import { getDisplaySettings } from "@/lib/date-format";
 import type { SitePage } from "@/lib/portals/site-types";
 import { cn } from "@/lib/utils";
 import { swapped } from "./block-settings";
@@ -144,7 +145,7 @@ function FormPreview({ form }: { form: PortalForm }) {
         const block = form.purpose === "ENQUIRY" ? makeNode({ type: "enquiryForm", props: { formId: form.id } }) : makeNode("submissionForm");
         const shown: PortalDocument = { ...document, forms: [form], pages: [{ id: "preview", path: "", title: form.name, kind: form.purpose === "ENQUIRY" ? "PUBLIC" : "SIGNED_IN", noindex: true, hideHeader: true, hideFooter: true, sections: [{ ...makeNode({ type: "section", children: [] }), children: [block] }] }] };
         return {
-            mode: "preview", portalId, pack: { key: packKey, words: packOf(packKey).words }, document: shown, pageId: "preview", param: null, language: document.languages.main,
+            mode: "preview", portalId, timeZone: getDisplaySettings().timezone, pack: { key: packKey, words: packOf(packKey).words }, document: shown, pageId: "preview", param: null, language: document.languages.main,
             account: form.purpose === "ENQUIRY" ? null : { id: "sample", name: "Sample person", email: "sample@example.com", phone: null, emailVerified: true, phoneVerified: false, kind: "PERSON", locale: null },
             signIn: { mode: settings.signIn.mode, phoneChannel: settings.signIn.phoneChannel, consentText: settings.privacy.consentText, marketingText: settings.privacy.marketingText ?? null, guardianAge: settings.privacy.guardianAge, guardianText: settings.privacy.guardianText },
             uploads: { open: true, maxMb: settings.uploads.maxMb }, questions: false, partner: { mode: "OFF" },

@@ -7,6 +7,7 @@ import { telephonyProviderKind, telephonyRequestType } from "@/lib/telephony-con
 import { buildProviderRequest, buildTelephonyTokens, maskSecretTokens, readResponseCallId, type BuiltProviderRequest, type ProviderRequestTemplate } from "@/lib/server/telephony-request";
 import { secretTelephonyUrls } from "@/lib/server/telephony-call-update-token";
 import { resolveAgentForUser } from "@/lib/server/telephony-agents";
+import { claimCall, refusedByError, refusedByStatus } from "@/lib/server/telephony-just-called";
 import { sendTelephonyRequest } from "@/lib/server/telephony-transport";
 import { hasIntegrationsAccess } from "@/lib/server/integrations-access";
 import { openClickToCallHeaders, openStoredSecretOrNull, telephonyHeaderContext, telephonySecretContext } from "@/lib/server/telephony-secrets";
@@ -159,7 +160,8 @@ async function prepareCall(user: TenantUser, settingRow: { id?: string; webhookT
 
 const notDialledReason = (error: unknown) => (/^PLIVO_[A-Z_]+$/.test(String(error ?? "")) ? String(error) : "PLIVO_REQUEST_FAILED");
 
-export async function buildClickToCallPayloadForTenant(user: TenantUser, input: Record<string, unknown>, options: { test?: boolean } = {}) {
+/** `automatic`: the CRM itself starts this call for the person (a first call), by its own rules; not stopped as a second press. */
+export async function buildClickToCallPayloadForTenant(user: TenantUser, input: Record<string, unknown>, options: { test?: boolean; automatic?: boolean } = {}) {
   await assertTenantModule(user, "TELEPHONY");
   const settings = await getTelephonySettingsForTenant(user);
   const config = (settings as any)?.config ?? {};
@@ -191,86 +193,101 @@ export async function buildClickToCallPayloadForTenant(user: TenantUser, input: 
     if (!compliance.allowed) complianceBlockReason = compliance.reason;
   }
 
-  if (complianceBlockReason) {
-    providerResponse = { blocked: true, reason: complianceBlockReason };
-  } else if (kind === "plivo" && !dryRun) {
-    executed = true;
-    try {
-      if (!user.tenantId || !(settings as any)?.isActive) throw new Error("PLIVO_NOT_ACTIVE");
-      const tenantId = user.tenantId;
-      const plivo = await import("@/lib/server/plivo");
+  // A second press within 10 seconds ends here, before anything is logged or dialled.
+  const dials = !complianceBlockReason && !dryRun && (kind === "plivo" || (kind === "custom" && !!template.url));
+  const claim = dials && !options.automatic ? await claimCall(user, phoneNumber) : null;
+  let notPlaced = true; // nothing can be ringing: they may try again at once
+
+  try {
+    if (complianceBlockReason) {
+      providerResponse = { blocked: true, reason: complianceBlockReason };
+    } else if (kind === "plivo" && !dryRun) {
+      executed = true;
+      try {
+        if (!user.tenantId || !(settings as any)?.isActive) throw new Error("PLIVO_NOT_ACTIVE");
+        const tenantId = user.tenantId;
+        const plivo = await import("@/lib/server/plivo");
+        const { recordTelephonyCallEvent } = await import("@/lib/server/telephony-webhook");
+        const countryCode = plivo.plivoCountryCode(config);
+        // The caller's own phone (their User-Agent Mapping entry, else their profile phone), else
+        // the default agent phone.
+        const agentNumber = plivo.plivoAgentPhoneForUser(config, user.id, (user as any).phone) ?? plivo.plivoDefaultAgentTarget(config);
+        if (!agentNumber) throw new Error("PLIVO_AGENT_NUMBER_MISSING");
+        const customerNumber = plivo.normalizePhone(phoneNumber, countryCode);
+        if (!customerNumber) throw new Error("PLIVO_PHONE_INVALID");
+        // Logged before Plivo is asked to dial, so the callbacks (which can arrive within a
+        // second) always find the call. Plivo's URLs carry this ID, never the phone numbers.
+        const callId = randomUUID();
+        const log = await recordTelephonyCallEvent(tenantId, {
+          provider: "plivo", callId, direction: "OUTBOUND",
+          fromNumber: plivo.normalizePhone(callerId, countryCode),
+          // TR-M13: a call started from an opportunity is logged with that opportunity's lead.
+          toNumber: customerNumber, status: "dialing", leadId: effectiveLeadId, opportunityId, agentId: user.id,
+          metadata: { source: "click-to-call", triggeredBy: user.id, agentPhone: agentNumber, callerId: plivo.normalizePhone(callerId, countryCode), ...testFlag },
+        }, user);
+        callLogId = log?.id ?? null;
+        try {
+          notPlaced = false;
+          const result = await plivo.startPlivoCall(tenantId, config, agentNumber, customerNumber, callId, callerId);
+          providerCallId = result.requestUuid;
+          if (callLogId) await execute(`update "TelephonyCallLog" set metadata = coalesce(metadata, '{}'::jsonb) || $1::jsonb where id = $2 and "tenantId" = $3`, [{ requestUuid: result.requestUuid }, callLogId, tenantId]);
+        } catch (error: any) {
+          notPlaced = refusedByError(error);
+          await recordTelephonyCallEvent(tenantId, {
+            provider: "plivo", callId, status: "failed", endedAt: new Date().toISOString(),
+            metadata: { outcomeReason: "PLIVO_REQUEST_FAILED", error: String(error?.message ?? "Plivo call failed").slice(0, 200) },
+          }, user).catch(() => undefined);
+          throw error;
+        }
+        providerResponse = { requestUuid: providerCallId };
+        success = true;
+      } catch (error: any) {
+        providerResponse = { error: error?.message ?? "Plivo call failed" };
+      }
+    } else if (kind === "custom" && template.url && !dryRun) {
+      executed = true;
       const { recordTelephonyCallEvent } = await import("@/lib/server/telephony-webhook");
-      const countryCode = plivo.plivoCountryCode(config);
-      // The caller's own phone (their User-Agent Mapping entry, else their profile phone), else
-      // the default agent phone.
-      const agentNumber = plivo.plivoAgentPhoneForUser(config, user.id, (user as any).phone) ?? plivo.plivoDefaultAgentTarget(config);
-      if (!agentNumber) throw new Error("PLIVO_AGENT_NUMBER_MISSING");
-      const customerNumber = plivo.normalizePhone(phoneNumber, countryCode);
-      if (!customerNumber) throw new Error("PLIVO_PHONE_INVALID");
-      // Logged before Plivo is asked to dial, so the callbacks (which can arrive within a
-      // second) always find the call. Plivo's URLs carry this ID, never the phone numbers.
+      // The call log is written first so the provider can echo its id and its updates find the row.
       const callId = randomUUID();
-      const log = await recordTelephonyCallEvent(tenantId, {
-        provider: "plivo", callId, direction: "OUTBOUND",
-        fromNumber: plivo.normalizePhone(callerId, countryCode),
-        // TR-M13: a call started from an opportunity is logged with that opportunity's lead.
-        toNumber: customerNumber, status: "dialing", leadId: effectiveLeadId, opportunityId, agentId: user.id,
-        metadata: { source: "click-to-call", triggeredBy: user.id, agentPhone: agentNumber, callerId: plivo.normalizePhone(callerId, countryCode), ...testFlag },
-      }, user);
-      callLogId = log?.id ?? null;
       try {
-        const result = await plivo.startPlivoCall(tenantId, config, agentNumber, customerNumber, callId, callerId);
-        providerCallId = result.requestUuid;
-        if (callLogId) await execute(`update "TelephonyCallLog" set metadata = coalesce(metadata, '{}'::jsonb) || $1::jsonb where id = $2 and "tenantId" = $3`, [{ requestUuid: result.requestUuid }, callLogId, tenantId]);
-      } catch (error: any) {
-        await recordTelephonyCallEvent(tenantId, {
-          provider: "plivo", callId, status: "failed", endedAt: new Date().toISOString(),
-          metadata: { outcomeReason: "PLIVO_REQUEST_FAILED", error: String(error?.message ?? "Plivo call failed").slice(0, 200) },
-        }, user).catch(() => undefined);
-        throw error;
+        const log = await recordTelephonyCallEvent(user.tenantId!, {
+          provider: "custom", callId, direction: "OUTBOUND", fromNumber: callerId || null, toNumber: phoneNumber, status: "dialing",
+          leadId: effectiveLeadId, opportunityId, agentId: user.id,
+          metadata: { source: "click-to-call", triggeredBy: user.id, agentPhone: agent.phone || null, agentId: agent.agentId || null, callerId: callerId || null, ...testFlag },
+        }, user);
+        callLogId = log?.id ?? null;
+      } catch {
+        providerResponse = { error: "CALL_LOG_FAILED" };
       }
-      providerResponse = { requestUuid: providerCallId };
-      success = true;
-    } catch (error: any) {
-      providerResponse = { error: error?.message ?? "Plivo call failed" };
-    }
-  } else if (kind === "custom" && template.url && !dryRun) {
-    executed = true;
-    const { recordTelephonyCallEvent } = await import("@/lib/server/telephony-webhook");
-    // The call log is written first so the provider can echo its id and its updates find the row.
-    const callId = randomUUID();
-    try {
-      const log = await recordTelephonyCallEvent(user.tenantId!, {
-        provider: "custom", callId, direction: "OUTBOUND", fromNumber: callerId || null, toNumber: phoneNumber, status: "dialing",
-        leadId: effectiveLeadId, opportunityId, agentId: user.id,
-        metadata: { source: "click-to-call", triggeredBy: user.id, agentPhone: agent.phone || null, agentId: agent.agentId || null, callerId: callerId || null, ...testFlag },
-      }, user);
-      callLogId = log?.id ?? null;
-    } catch {
-      providerResponse = { error: "CALL_LOG_FAILED" };
-    }
-    if (callLogId) {
-      try {
-        request = await buildRequest(callLogId);
-        // The dialler URL goes through the SSRF guard (the answer is shown to the admin, so an
-        // internal address would be a read oracle), no redirects, 10 s -- the rep is waiting -- and
-        // at most 16 KB of the answer is read.
-        const response = await sendTelephonyRequest(request.url, { method: request.method, headers: request.headers, body: request.body }, { timeoutMs: CLICK_TO_CALL_TIMEOUT_MS, maxResponseBytes: CLICK_TO_CALL_MAX_RESPONSE_BYTES });
-        const keyword = String(config.clickToCallResponseKeyword ?? "success").toLowerCase();
-        success = response.ok && (!keyword || response.text.toLowerCase().includes(keyword));
-        providerCallId = success ? readResponseCallId(response.text, String(config.clickToCallResponseCallIdPath ?? "")) : null;
-        providerResponse = { status: response.status, ok: response.ok, body: response.text.slice(0, 2000), providerCallId };
-      } catch (error: any) {
-        providerResponse = { error: error?.message ?? "Provider request failed" };
-      }
-      if (providerCallId) await execute(`update "TelephonyCallLog" set "providerCallId" = $1 where id = $2 and "tenantId" = $3`, [providerCallId, callLogId, user.tenantId]);
-      if (!success) {
-        await recordTelephonyCallEvent(user.tenantId!, {
-          provider: "custom", callId, status: "failed", endedAt: new Date().toISOString(),
-          metadata: { outcomeReason: "PROVIDER_REQUEST_FAILED", httpStatus: (providerResponse as any)?.status ?? null },
-        }, user).catch(() => undefined);
+      if (callLogId) {
+        try {
+          request = await buildRequest(callLogId);
+          // The dialler URL goes through the SSRF guard (the answer is shown to the admin, so an
+          // internal address would be a read oracle), no redirects, 10 s -- the rep is waiting -- and
+          // at most 16 KB of the answer is read.
+          notPlaced = false;
+          const response = await sendTelephonyRequest(request.url, { method: request.method, headers: request.headers, body: request.body }, { timeoutMs: CLICK_TO_CALL_TIMEOUT_MS, maxResponseBytes: CLICK_TO_CALL_MAX_RESPONSE_BYTES });
+          const keyword = String(config.clickToCallResponseKeyword ?? "success").toLowerCase();
+          success = response.ok && (!keyword || response.text.toLowerCase().includes(keyword));
+          notPlaced = !success && refusedByStatus(response.status);
+          providerCallId = success ? readResponseCallId(response.text, String(config.clickToCallResponseCallIdPath ?? "")) : null;
+          providerResponse = { status: response.status, ok: response.ok, body: response.text.slice(0, 2000), providerCallId };
+        } catch (error: any) {
+          providerResponse = { error: error?.message ?? "Provider request failed" };
+          if (!notPlaced) notPlaced = refusedByError(error);
+        }
+        if (providerCallId) await execute(`update "TelephonyCallLog" set "providerCallId" = $1 where id = $2 and "tenantId" = $3`, [providerCallId, callLogId, user.tenantId]);
+        if (!success) {
+          await recordTelephonyCallEvent(user.tenantId!, {
+            provider: "custom", callId, status: "failed", endedAt: new Date().toISOString(),
+            metadata: { outcomeReason: "PROVIDER_REQUEST_FAILED", httpStatus: (providerResponse as any)?.status ?? null },
+          }, user).catch(() => undefined);
+        }
       }
     }
+  } finally {
+    // Also after a fault here: a call that was placed must not look as if it were still being started.
+    if (claim) await (notPlaced ? claim.refused() : claim.placed());
   }
 
   // The settings test tool previews the exact request without logging or dialling.

@@ -1,3 +1,4 @@
+import { addMoney } from "@/lib/money-sum";
 import { aiMarkOf } from "@/lib/automation-ai-mark";
 import { assertModuleEnabled, assertTenantModule } from "@/lib/server/module-entitlements";
 import { randomUUID } from "crypto";
@@ -985,11 +986,11 @@ export async function getAttributionExplorerForTenant(
     const partner = recordType === "OPPORTUNITY" ? partnerNameByOpportunityId.get(recordId) ?? "No Partner" : null;
 
     totalConversions += 1;
-    totalRevenue += revenue;
+    totalRevenue = addMoney(totalRevenue, revenue);
     if (isAssisted) assistedConversions += 1;
     if (partner) {
       partnerConversions.set(partner, (partnerConversions.get(partner) ?? 0) + 1);
-      partnerRevenue.set(partner, (partnerRevenue.get(partner) ?? 0) + revenue);
+      partnerRevenue.set(partner, addMoney(partnerRevenue.get(partner) ?? 0, revenue));
     }
 
     const groupKeys = touchOnly.map((touch) => (model === "CAMPAIGN_SOURCE_OVERRIDE" ? touch.campaign || touch.source : touch.source) as string);

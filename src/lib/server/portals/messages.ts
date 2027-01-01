@@ -56,7 +56,7 @@ export async function askQuestion(site: SiteContext, account: AccountRow, raw: u
 /** Into the CRM: a case, or a word to the owner. The question itself is saved already whatever happens here. */
 async function passOn(site: SiteContext, account: AccountRow, submissionId: string | null, messageId: string, body: string) {
   const submission = submissionId ? await submissionById(site.tenantId, submissionId) : null, words = packOf(site.portal.packKey).words.one, about = submission ? ` about ${words} no. ${submission.number}` : "";
-  const lead = submission?.leadId ? await currentLead(site.tenantId, submission.leadId) : await ensureLead(account, { ...site.portal, settings: site.settings }).then((made) => (made ? { id: made.leadId, ownerId: made.ownerId } : null)).catch(() => null);
+  const lead = submission?.leadId ? await currentLead(site.tenantId, submission.leadId) : await ensureLead(account, { ...site.portal, settings: site.settings, timeZone: site.timeZone }).then((made) => (made ? { id: made.leadId, ownerId: made.ownerId } : null)).catch(() => null);
   const actor = await standIn(site.tenantId, site.portal, [lead?.ownerId]);
   if (site.settings.questions.mode === "CASE" && (await isModuleEnabledForTenant(site.tenantId, "SERVICE_DESK"))) {
     // The case that is still open for this conversation, else a new one.

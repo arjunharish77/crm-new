@@ -12,10 +12,11 @@
 // record type without rules; the stored values of the records a file updates are read a batch of
 // rows at a time, never all at once; and a row that passes leaves its values behind for a later
 // row of the same file that updates the same record, as the run would.
-import { describeFieldRuleErrors, isDropdownType, ruleFieldsFromRows, type FieldRuleMode } from "@/lib/field-rules";
+import { describeFieldRuleErrors, isDropdownType, ruleFieldsFromRows, type FieldRuleMode, type NewOption, type NewOptions } from "@/lib/field-rules";
 import type { FieldPermissionModule, FieldPermissionUser } from "@/lib/field-permission-map";
 import type { ChangeSource } from "@/lib/change-source";
 import { query } from "@/lib/db/query";
+import { plannedOptions, type PlannedOptions } from "@/lib/new-options";
 import {
   checkCustomFieldWrite, customFieldCheckContext, customFieldInputOf, listCustomFieldDefinitions, loadCustomFieldValues,
   type CustomFieldDefinition, type CustomFieldRefusal,
@@ -23,12 +24,14 @@ import {
 import { sanitizeWritePayload } from "@/lib/server/field-permissions";
 import { fieldRuleModeFor } from "@/lib/server/field-rules";
 
-type CheckedModule = "LEAD" | "OPPORTUNITY";
-type ImportUser = FieldPermissionUser & { id: string; tenantId: string | null; changeSource?: ChangeSource | null };
+type CheckedModule = "LEAD" | "OPPORTUNITY" | "ACTIVITY";
+type ImportUser = FieldPermissionUser & { id: string; tenantId: string | null; changeSource?: ChangeSource | null; newOptions?: NewOptions };
 
 const MODULES: Record<CheckedModule, { permission: FieldPermissionModule; noun: string }> = {
   LEAD: { permission: "leads", noun: "lead" },
   OPPORTUNITY: { permission: "opportunities", noun: "opportunity" },
+  // Activities have no rules: they are looked at only for the new options they bring.
+  ACTIVITY: { permission: "activities", noun: "activity" },
 };
 
 /** A row the rules refuse: the run's own message for it, and the reason rows are grouped by. */
@@ -60,11 +63,20 @@ export class ImportFieldChecker {
   private readonly changed = new Map<string, Record<string, unknown>>();
   private readonly typeOf = new Map<string, string | null>();
   private readonly writer: ImportUser;
+  /** What the rows bring that a dropdown which takes new values doesn't have: each once. */
+  private readonly news = new Map<string, NewOption>();
   readonly now = new Date();
 
-  constructor(user: ImportUser, private readonly module: CheckedModule) {
+  /** `newOptions`: new values of such dropdowns become options in the run (lib/server/new-options.ts). */
+  constructor(user: ImportUser, private readonly module: CheckedModule, newOptions = false) {
     // As the run's writer: an import is held to the rules, and to answer 32.
-    this.writer = { ...user, changeSource: { kind: "IMPORT" } };
+    this.writer = { ...user, changeSource: { kind: "IMPORT" }, newOptions: newOptions ? [] : undefined };
+  }
+
+  /** The options the import would add, by field. */
+  plannedOptions(): PlannedOptions[] {
+    const definitions = new Map([...this.types.values()].flatMap((facts) => facts.definitions).map((definition) => [definition.id, definition]));
+    return plannedOptions([...definitions.values()], [...this.news.values()]);
   }
 
   private async facts(typeId: string | null): Promise<TypeFacts> {
@@ -92,10 +104,10 @@ export class ImportFieldChecker {
     const ids = [...new Set(existingIds)];
     if (!ids.length || !this.writer.tenantId) return;
     const tenantId = this.writer.tenantId;
-    if (this.module === "OPPORTUNITY") {
+    if (this.module !== "LEAD") {
       const unknown = ids.filter((id) => !this.typeOf.has(id));
       if (unknown.length) {
-        const rows = (await query<{ id: string; typeId: string | null }>(`select id, "opportunityTypeId"::text as "typeId" from "Opportunity" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, unknown])) ?? [];
+        const rows = (await query<{ id: string; typeId: string | null }>(`select id, ${this.module === "ACTIVITY" ? '"typeId"::text as "typeId" from "Activity"' : '"opportunityTypeId"::text as "typeId" from "Opportunity"'} where "tenantId" = $1 and id = any($2::text[])`, [tenantId, unknown])) ?? [];
         for (const row of rows) this.typeOf.set(String(row.id), row.typeId ?? null);
       }
     }
@@ -139,11 +151,16 @@ export class ImportFieldChecker {
       // A new opportunity without a type fails in the run for that, before its fields are looked at.
       if (!existingId && !payload.opportunityTypeId) return null;
       typeId = existingId ? this.typeOf.get(existingId) ?? null : String(payload.opportunityTypeId);
-    }
+    } else if (this.module === "ACTIVITY") typeId = existingId ? this.typeOf.get(existingId) ?? null : payload.typeId ? String(payload.typeId) : null;
     const facts = await this.facts(typeId);
     const values = sanitizeWritePayload(this.writer as never, permission, input, typeId).sanitized;
     const current = existingId ? this.changed.get(existingId) ?? this.stored.get(existingId) ?? {} : {};
-    const { refusal, after } = checkCustomFieldWrite({ definitions: facts.definitions, values, current, mode: facts.mode, now: this.now, ...facts.context });
+    let checked: ReturnType<typeof checkCustomFieldWrite>;
+    try { checked = checkCustomFieldWrite({ definitions: facts.definitions, values, current, mode: facts.mode, now: this.now, ...facts.context }); }
+    catch (error) { if (this.module === "ACTIVITY") return null; throw error; }
+    const { refusal, after, newOptions } = checked;
+    if (!refusal) for (const item of newOptions ?? []) this.news.set(JSON.stringify([item.fieldId, item.value, item.parentValue]), item);
+    if (this.module === "ACTIVITY") return null;
     if (refusal) return { message: describeFieldRuleErrors(facts.definitions, refusal.errors), reason: reasonOf(refusal, facts.definitions, noun) };
     // What the record holds once this row is in: a later row of the file that updates it is judged against that.
     const leftOn = existingId ?? createsAs;
@@ -152,8 +169,8 @@ export class ImportFieldChecker {
   }
 }
 
-/** A checker for this import, or null when its records have no field rules to check (activities). */
-export function importFieldChecker(user: ImportUser, module: string): ImportFieldChecker | null {
-  if (!user.tenantId || (module !== "LEAD" && module !== "OPPORTUNITY")) return null;
-  return new ImportFieldChecker(user, module);
+/** A checker for this import, or null when there is nothing to check (activities have no field rules, only new options). */
+export function importFieldChecker(user: ImportUser, module: string, newOptions = false): ImportFieldChecker | null {
+  if (!user.tenantId || (module !== "LEAD" && module !== "OPPORTUNITY" && !(module === "ACTIVITY" && newOptions))) return null;
+  return new ImportFieldChecker(user, module, newOptions);
 }

@@ -1,7 +1,9 @@
+import { addMoney } from "@/lib/money-sum";
 import { notFirstCaptureSql } from "@/lib/capture/rules";
 import { redactForLog } from "@/lib/log-redaction";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import { phoneKey } from "@/lib/phone";
+import { oneSpelling, sameSource } from "@/lib/source-match";
 import { cents, sourceCosts } from "@/lib/server/capture/costs";
 import { COUNTS_AS_RUN_SQL } from "@/lib/server/ai-contact-hold";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
@@ -657,10 +659,16 @@ async function readByIds<T>(ids: string[], read: (ids: string[]) => Promise<T[]>
   return rows;
 }
 
+/** Each lead's source, "Website" and "website " under one name. */
+function sourceByLead(leads: Array<{ id: string; source?: string | null }>): Map<string, string> {
+  const name = oneSpelling(leads.map((lead) => lead.source));
+  return new Map(leads.map((lead) => [lead.id, name(lead.source) ?? "Unknown"]));
+}
+
 // The source of each opportunity's lead; a lead the viewer can't open is left out.
 async function leadSourcesOf(user: TenantUser, opportunities: any[]): Promise<Map<string, string>> {
   const leadIds = [...new Set(opportunities.map((opportunity) => opportunity.leadId).filter(Boolean))] as string[];
-  return new Map((await readByIds(leadIds, (ids) => loadReportLeadsByIds(user, ids))).map((lead) => [lead.id, lead.source || "Unknown"]));
+  return sourceByLead(await readByIds(leadIds, (ids) => loadReportLeadsByIds(user, ids)));
 }
 
 // The partner who last earned commission on each opportunity.
@@ -778,7 +786,7 @@ export type SegmentComparisonReport = {
 };
 
 async function resolveLeadDimensionMap(user: TenantUser, dimension: string, leads: any[], users: any[]): Promise<Map<string, string>> {
-  if (dimension === "SOURCE") return new Map(leads.map((lead: any) => [lead.id, lead.source || "Unknown"]));
+  if (dimension === "SOURCE") return sourceByLead(leads);
   if (dimension === "CAMPAIGN") {
     const campaignLookup = await getLeadCampaignLookup(user);
     return new Map(leads.map((lead: any) => [lead.id, campaignLookup.valuesByLeadId.get(lead.id) || "Unknown"]));
@@ -832,6 +840,8 @@ async function resolveOpportunityDimensionMap(
   throw new Error(`Unsupported opportunity comparison dimension: ${dimension}`);
 }
 
+const inSegment = ({ dimension, value }: ComparisonSegmentInput, actual: string) => (dimension === "SOURCE" ? sameSource(actual, value) : actual === value);
+
 async function resolveComparisonSegment(
   user: TenantUser,
   segment: ComparisonSegmentInput,
@@ -846,7 +856,7 @@ async function resolveComparisonSegment(
       throw new Error(`Unsupported lead comparison dimension: ${segment.dimension}`);
     }
     const dimensionValueByLeadId = await resolveLeadDimensionMap(user, segment.dimension, leads, users);
-    const matchingLeads = leads.filter((lead: any) => (dimensionValueByLeadId.get(lead.id) ?? "Unknown") === segment.value);
+    const matchingLeads = leads.filter((lead: any) => inSegment(segment, dimensionValueByLeadId.get(lead.id) ?? "Unknown"));
     // A lead "won" if it has a won deal by now, whenever that deal was created or closed.
     const matchingIds = new Set(matchingLeads.map((lead) => lead.id));
     const wonDeals = leadDeals.filter((deal) => deal.isWon && deal.leadId && matchingIds.has(deal.leadId));
@@ -865,7 +875,7 @@ async function resolveComparisonSegment(
     throw new Error(`Unsupported opportunity comparison dimension: ${segment.dimension}`);
   }
   const dimensionValueByOpportunityId = await resolveOpportunityDimensionMap(user, segment.dimension, opportunities, opportunityTypes, users);
-  const matching = opportunities.filter((o: any) => (dimensionValueByOpportunityId.get(o.id) ?? "Unknown") === segment.value);
+  const matching = opportunities.filter((o: any) => inSegment(segment, dimensionValueByOpportunityId.get(o.id) ?? "Unknown"));
   const won = matching.filter((o: any) => o.stage?.isWon);
   return {
     ...segment,
@@ -1764,7 +1774,7 @@ export async function getCohortReportForTenant(
 
   let dimensionValueByLeadId: Map<string, string> | undefined;
   if (dimension === "SOURCE") {
-    dimensionValueByLeadId = new Map(leads.data.map((lead: any) => [lead.id, lead.source || "Unknown"]));
+    dimensionValueByLeadId = sourceByLead(leads.data);
   } else if (dimension === "CAMPAIGN") {
     const campaignLookup = await getLeadCampaignLookup(user);
     dimensionValueByLeadId = new Map(leads.data.map((lead: any) => [lead.id, campaignLookup.valuesByLeadId.get(lead.id) || "Unknown"]));
@@ -2009,7 +2019,8 @@ export function calculateFunnelBySourceCampaignReport(
   generatedAt: Date
 ): FunnelBySourceCampaignReport {
   const campaignOf = (leadId: string | null) => normalizeDimension(leadId ? campaignByLeadId.get(leadId) : null);
-  const keyOf = (source: string | null, leadId: string | null) => `${normalizeDimension(source)}\u0000${campaignOf(leadId)}`;
+  const sourceOf = oneSpelling([...leads, ...deals].map((item) => item.source));
+  const keyOf = (source: string | null, leadId: string | null) => `${normalizeDimension(sourceOf(source))}\u0000${campaignOf(leadId)}`;
   const groups = groupDealResults(leads, deals, (lead) => keyOf(lead.source, lead.id), (deal) => keyOf(deal.source, deal.leadId));
   const rows = [...groups.entries()]
     .map(([key, result]) => {
@@ -2548,10 +2559,11 @@ export function calculateFormDropOffReport(
 const costOf = (spend: number | undefined, wonValue: number) => (spend === undefined ? {} : { spend: cents(spend), roi: spend > 0 ? (wonValue - spend) / spend : null });
 
 export function calculateLeadSourceRoiReport(leads: ReportLead[], deals: ReportDeal[], generatedAt: Date, costs: Array<{ leadSource: string; amount: number | null }> = []): LeadSourceRoiReport {
-  const groups = groupDealResults(leads, deals, (lead) => normalizeDimension(lead.source), (deal) => normalizeDimension(deal.source));
+  const name = oneSpelling([...leads, ...deals].map((item) => item.source)), sourceOf = (source: string | null) => normalizeDimension(name(source));
+  const groups = groupDealResults(leads, deals, (lead) => sourceOf(lead.source), (deal) => sourceOf(deal.source));
   // What Lead sources costs, under the Source its leads get. A source that cost money and brought nobody has a row too.
   const spent = new Map<string, number>();
-  for (const { leadSource, amount } of costs) if (amount !== null) spent.set(normalizeDimension(leadSource), (spent.get(normalizeDimension(leadSource)) ?? 0) + amount);
+  for (const { leadSource, amount } of costs) if (amount !== null) spent.set(sourceOf(leadSource), (spent.get(sourceOf(leadSource)) ?? 0) + amount);
   for (const [source, amount] of spent) if (amount > 0 && !groups.has(source)) groups.set(source, emptyDealResults());
   return {
     reportKey: "lead_source_roi",
@@ -2748,14 +2760,14 @@ export function calculateCommissionPayoutSummaryReport(
     const amount = Number(entry.commissionAmount ?? 0);
     row.ledgerEntries += 1;
     if (entry.entryType === "CORRECTION_DEBIT") {
-      row.correctionDebits += amount;
-      row.netCommission -= amount;
+      row.correctionDebits = addMoney(row.correctionDebits, amount);
+      row.netCommission = addMoney(row.netCommission, -amount);
     } else if (entry.entryType === "CORRECTION_CREDIT") {
-      row.correctionCredits += amount;
-      row.netCommission += amount;
+      row.correctionCredits = addMoney(row.correctionCredits, amount);
+      row.netCommission = addMoney(row.netCommission, amount);
     } else {
-      row.earnedCommission += amount;
-      row.netCommission += amount;
+      row.earnedCommission = addMoney(row.earnedCommission, amount);
+      row.netCommission = addMoney(row.netCommission, amount);
     }
   }
 
@@ -2765,14 +2777,15 @@ export function calculateCommissionPayoutSummaryReport(
     const amount = Number(payout.totalCommissionAmount ?? 0);
     const status = String(payout.status ?? "UNKNOWN").toUpperCase();
     payoutStatusCounts[status] = (payoutStatusCounts[status] ?? 0) + 1;
-    if (status === "DRAFT") row.draftPayout += amount;
-    else if (status === "APPROVED") row.approvedPayout += amount;
-    else if (status === "INVOICED") row.invoicedPayout += amount;
-    else if (status === "PAID") row.paidPayout += amount;
+    if (status === "DRAFT") row.draftPayout = addMoney(row.draftPayout, amount);
+    else if (status === "APPROVED") row.approvedPayout = addMoney(row.approvedPayout, amount);
+    else if (status === "INVOICED") row.invoicedPayout = addMoney(row.invoicedPayout, amount);
+    else if (status === "PAID") row.paidPayout = addMoney(row.paidPayout, amount);
   }
 
   for (const invoice of invoices) {
-    ensureRow(invoice.partnerId).invoiceTotal += Number(invoice.totalAmount ?? 0);
+    const row = ensureRow(invoice.partnerId);
+    row.invoiceTotal = addMoney(row.invoiceTotal, Number(invoice.totalAmount ?? 0));
   }
 
   const rows = [...rowsByPartner.values()].sort(
@@ -2786,15 +2799,15 @@ export function calculateCommissionPayoutSummaryReport(
     totals: rows.reduce(
       (totals, row) => ({
         ledgerEntries: totals.ledgerEntries + row.ledgerEntries,
-        earnedCommission: totals.earnedCommission + row.earnedCommission,
-        correctionCredits: totals.correctionCredits + row.correctionCredits,
-        correctionDebits: totals.correctionDebits + row.correctionDebits,
-        netCommission: totals.netCommission + row.netCommission,
-        draftPayout: totals.draftPayout + row.draftPayout,
-        approvedPayout: totals.approvedPayout + row.approvedPayout,
-        invoicedPayout: totals.invoicedPayout + row.invoicedPayout,
-        paidPayout: totals.paidPayout + row.paidPayout,
-        invoiceTotal: totals.invoiceTotal + row.invoiceTotal,
+        earnedCommission: addMoney(totals.earnedCommission, row.earnedCommission),
+        correctionCredits: addMoney(totals.correctionCredits, row.correctionCredits),
+        correctionDebits: addMoney(totals.correctionDebits, row.correctionDebits),
+        netCommission: addMoney(totals.netCommission, row.netCommission),
+        draftPayout: addMoney(totals.draftPayout, row.draftPayout),
+        approvedPayout: addMoney(totals.approvedPayout, row.approvedPayout),
+        invoicedPayout: addMoney(totals.invoicedPayout, row.invoicedPayout),
+        paidPayout: addMoney(totals.paidPayout, row.paidPayout),
+        invoiceTotal: addMoney(totals.invoiceTotal, row.invoiceTotal),
       }),
       {
         ledgerEntries: 0,
@@ -2818,7 +2831,8 @@ export function calculateCommissionPayoutSummaryReport(
         id: cycle.id,
         cycleLabel: cycle.cycleLabel,
         startDate: cycle.startDate,
-        endDate: cycle.endDate,
+        // The last day that is part of it: the border itself is midnight after that day.
+        endDate: cycle.endDate ? new Date(new Date(cycle.endDate).getTime() - 1).toISOString() : cycle.endDate,
         status: cycle.status,
       })),
     rows,
@@ -3543,7 +3557,8 @@ export function calculateNextBestActionPerformanceReport(
   const ownerById = new Map(owners.map((owner) => [owner.id, owner]));
   const teamNameById = new Map((context.teams ?? []).map((team) => [team.id, team.name]));
   const ruleNameById = new Map((context.rules ?? []).map((rule) => [rule.id, rule.name]));
-  const leadSourceById = new Map((context.leadSources ?? []).map((lead) => [lead.id, lead.source]));
+  const sourceName = oneSpelling((context.leadSources ?? []).map((lead) => lead.source));
+  const leadSourceById = new Map((context.leadSources ?? []).map((lead) => [lead.id, sourceName(lead.source)]));
   // "Converted" is the status category when known (tenant-configurable statuses), else the name.
   const leadConvertedById = new Map((context.leadStatuses ?? []).map((lead) => [lead.id, lead.statusCategory ? lead.statusCategory === "CONVERTED" : lead.status === "CONVERTED"]));
   const opportunityStageById = new Map((context.opportunityStages ?? []).map((opportunity) => [opportunity.id, opportunity.stageName]));

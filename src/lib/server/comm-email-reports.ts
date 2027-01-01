@@ -337,7 +337,7 @@ async function suppressionsReport(tx: TransactionClient, user: EmailReportUser, 
   }
   const legacy = (await tx.query<{ active: number; added: number }>(
     `select count(*) filter (where "expiresAt" is null or "expiresAt" > now())::int as active,
-            count(*) filter (where ("createdAt" at time zone 'UTC') >= ($3::date)::timestamp at time zone $2 and ("createdAt" at time zone 'UTC') < ($4::date + 1)::timestamp at time zone $2)::int as added
+            count(*) filter (where ${inWindow(`"createdAt"`)})::int as added
        from "CommunicationSuppression" where "tenantId" = $1 and channel = 'EMAIL'`, args)).rows[0];
   // The legacy list keeps no removal history: removals are unsupported (N/A), not zero.
   rows.push({ group: "Older suppression list", label: "Own-connector suppressions", active: n(legacy?.active), addedInPeriod: n(legacy?.added), removedInPeriod: NOT_APPLICABLE, key: "LEGACY_SUPPRESSION:EMAIL" });

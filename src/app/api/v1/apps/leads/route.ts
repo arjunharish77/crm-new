@@ -45,7 +45,8 @@ export async function POST(request: Request) {
     const body = await prepareIncomingPayload(auth.installId, "leads", rawParsed);
     if (!body?.name || typeof body.name !== "string" || !body.name.trim()) return badRequest("name is required");
     const idempotencyKey = request.headers.get("idempotency-key");
-    const actor = await buildAppScopedActor(auth);
+    // New values of its dropdowns may become options (lib/server/new-options.ts).
+    const actor = { ...(await buildAppScopedActor(auth)), newOptions: [] };
     // Somebody who is a lead already is updated by the workspace's capture rules; a lead outside the app's records is
     // left alone and its owner told (docs/crm/LEAD_SOURCES_PLAN.md).
     const { answer } = await runCapture({

@@ -10,6 +10,7 @@ import { Lead } from "@/types/leads";
 import { PaginatedResponse } from "@/types/common";
 import { useTeams } from "@/components/records/use-teams";
 import { canFilterByOwnerTeam, OWNER_TEAM_FIELD } from "@/lib/owner-team-filter";
+import { listErrorMessage } from "@/lib/error-utils";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
 import { DataTable } from "@/components/ui/data-table";
@@ -185,7 +186,7 @@ export default function LeadsPage() {
         } catch (error) {
             // A superseded request: the newer call owns loading and state.
             if (isAbortError(error)) return;
-            setFetchError("Leads couldn't be loaded.");
+            setFetchError(listErrorMessage(error, "Leads couldn't be loaded."));
         } finally {
             if (!signal.aborted) setLoading(false);
         }

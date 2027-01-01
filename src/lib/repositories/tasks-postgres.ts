@@ -13,7 +13,7 @@ import { enqueueAppEvent } from "@/lib/server/marketplace-events";
 import { loadAgentLimits } from "@/lib/server/agent-limits";
 import { applyTaskScopeClause } from "@/lib/server/record-scope";
 import { inTeamsSql, teamIdsOfUser } from "@/lib/server/team-lists";
-import { formatTenantDateTime, getTenantTimeZone, getTenantTodayRange } from "@/lib/server/date-format";
+import { formatTenantDateTime, getTenantTimeZone, getTenantTodayRange, withWorkspaceTimes } from "@/lib/server/date-format";
 import { assertFilterGroupsSupported, buildGroupedFilterClause, normalizeFilterGroups, type FilterColumnEntry } from "@/lib/query-filters";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { hideLeadInText, isFieldHidden, maskLinkedActivity, maskLinkedLead, maskLinkedOpportunity, restoreContactsInText, HIDDEN_NAME } from "@/lib/server/record-privacy";
@@ -96,11 +96,11 @@ const TASK_FILTER_COLUMNS = new Map<string, FilterColumnEntry>([
 ]);
 
 // Resolves "@me"/"@myteam" in the filter groups (a lookup, so done before the synchronous
-// buildWhere) and, for strict callers, refuses a condition the task columns can't apply.
+// buildWhere) and refuses a condition the task columns can't apply (strict: one without a value too).
 async function resolveTaskFilterGroups(user: TenantUser, filters: TaskFilters): Promise<TaskFilters> {
   if (filters.groups == null) return filters;
   const groups = await substituteUserTokens(normalizeFilterGroups(filters.groups) as any[], user);
-  if (filters.strict) assertFilterGroupsSupported(groups, TASK_FILTER_COLUMNS);
+  assertFilterGroupsSupported(groups, TASK_FILTER_COLUMNS, !!filters.strict);
   return { ...filters, groups };
 }
 
@@ -440,6 +440,7 @@ export async function createTaskForTenant(user: TenantUser, input: TaskInput) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   if (!input.title?.trim()) throw new Error("TASK_TITLE_REQUIRED");
   const title = input.title.trim();
+  input = await withWorkspaceTimes(user.tenantId, input, ["dueAt", "reminderAt"]);
   if (!input.leadId && input.opportunityId) input = { ...input, leadId: await leadIdForOpportunity(user.tenantId, input.opportunityId) };
   const now = new Date().toISOString();
   const queueId = input.queueId || null;
@@ -630,7 +631,7 @@ export function restoreLeadNameInText(user: TenantUser, text: string, leadName: 
 export async function updateTaskForTenant(user: TenantUser, id: string, rawInput: TaskInput) {
   const existing = await rawTask(user, id);
   if (!existing) return null;
-  const input = await withHiddenTextRestored(user, existing, rawInput);
+  const input = await withWorkspaceTimes(user.tenantId, await withHiddenTextRestored(user, existing, rawInput), ["dueAt", "reminderAt"]);
   const wasCompleted = existing.status === "COMPLETED";
   const nextStatus = input.status ?? existing.status;
   const now = new Date().toISOString();

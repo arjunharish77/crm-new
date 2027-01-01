@@ -2,7 +2,8 @@ require("dotenv/config");
 
 const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
-const { Pool } = require("pg");
+const { Client, Pool } = require("pg");
+const { directDatabaseUrl } = require("./db-utils");
 
 const baseUrl = process.env.API_BASE_URL || process.env.WORKER_APP_URL || "http://localhost:3000";
 const tenantId = process.env.API_SMOKE_TENANT_ID || "tenant_demo";
@@ -38,6 +39,7 @@ const state = {
   createdCommissionRuleIds: [],
   createdPayoutCycleIds: [],
   createdPayoutIds: [],
+  createdLedgerEntryIds: [],
   createdPartnerInvoiceIds: [],
   createdPlatformTenantIds: [],
   createdPlatformTenantUserIds: [],
@@ -359,8 +361,10 @@ async function createSmokePayout(user, partnerId, suffix, amount = 2500) {
   const cycleId = `${runId}-${suffix}-cycle`;
   const payoutId = `${runId}-${suffix}-payout`;
   const now = new Date();
-  const start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
-  const end = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
+  // A cycle of its own that has ended, long ago: no two cycles share a day, and a payout is approved after the end.
+  const from = Date.UTC(1990, 0, 1) + (crypto.randomInt(5000) * 2 + state.createdPayoutCycleIds.length) * 24 * 60 * 60 * 1000;
+  const start = new Date(from).toISOString();
+  const end = new Date(from + 24 * 60 * 60 * 1000).toISOString();
   await pool.query(
     `insert into "PayoutCycle" (id, "tenantId", "cycleLabel", "startDate", "endDate", status, "generatedAt", "createdBy", "createdAt")
      values ($1, $2, $3, $4, $5, 'OPEN', $6, $7, $6)`,
@@ -371,6 +375,14 @@ async function createSmokePayout(user, partnerId, suffix, amount = 2500) {
      values ($1, $2, $3, $4, $5, 'DRAFT', $6, $6)`,
     [payoutId, user.tenantId, cycleId, partnerId, amount, now.toISOString()],
   );
+  // What it was made from: a payout is only approved when its entries add up to its total.
+  const entryId = `${payoutId}-entry`;
+  state.createdLedgerEntryIds.push(entryId);
+  await pool.query(
+    `insert into "CommissionLedger" (id, "tenantId", "partnerId", "entryType", "commissionAmount", "createdBy", "createdAt") values ($1, $2, $3, 'EARNED', $4, $5, $6)`,
+    [entryId, user.tenantId, partnerId, amount, user.id, start],
+  );
+  await pool.query('insert into "PayoutEntry" ("ledgerEntryId", "tenantId", "payoutId") values ($1, $2, $3)', [entryId, user.tenantId, payoutId]);
   state.createdPayoutCycleIds.push(cycleId);
   state.createdPayoutIds.push(payoutId);
   return { cycleId, payoutId };
@@ -890,6 +902,20 @@ async function dbCleanup(user) {
   } catch (error) {
     await pool.query("rollback");
     throw error;
+  }
+  // The commission ledger is append-only (a trigger blocks deletes): removed over the direct connection with triggers skipped.
+  if (state.createdLedgerEntryIds.length) {
+    const direct = new Client({ connectionString: directDatabaseUrl() });
+    await direct.connect();
+    try {
+      await direct.query("begin");
+      await direct.query("set local session_replication_role = replica");
+      await direct.query('delete from "PayoutEntry" where "tenantId" = $1 and "ledgerEntryId" = any($2::text[])', [user.tenantId, state.createdLedgerEntryIds]);
+      await direct.query('delete from "CommissionLedger" where "tenantId" = $1 and id = any($2::text[])', [user.tenantId, state.createdLedgerEntryIds]);
+      await direct.query("commit");
+    } finally {
+      await direct.end();
+    }
   }
   // Workspaces this run created get every tenant-scoped row removed (provisioning adds more
   // tables over time -- module entitlements broke the old fixed list and, inside the

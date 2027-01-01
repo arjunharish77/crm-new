@@ -13,6 +13,7 @@ import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { checkTelephonyComplianceForCall } from "@/lib/server/telephony-webhook";
 import { telephonyProviderKind } from "@/lib/telephony-config";
+import { UserError } from "@/lib/user-error";
 
 // The server's side of a run through a call campaign (docs/crm/FIRST_CONTACT_PLAN.md, decision 6). The page asks for one
 // step at a time; every step looks again whether this agent may be given a call now, and the call goes through the same
@@ -115,6 +116,8 @@ async function dial({ user, tenantId }: Agent, member: RunMember): Promise<Diall
     return { is: "FAILED", words: NOT_STARTED };
   } catch (error) {
     if (error instanceof AccessDeniedError) return { is: "NOT_THEM", reason: null, words: "You can't call them." };
+    // Called from the lead's page, say: like the others who can't be called now, they come back after the retry time.
+    if (error instanceof UserError && error.code === "CALL_JUST_PLACED") return { is: "NOT_THEM", reason: null, words: "You called this number a moment ago." };
     if (error instanceof Error && error.message === "PHONE_NUMBER_REQUIRED") return { is: "NOT_THEM", reason: null, words: NOT_CALLED.PHONE_NUMBER_REQUIRED };
     logEvent("error", "campaign_call_failed", { tenantId, memberId: member.id, error: errorDetail(error) });
     return { is: "FAILED", words: NOT_STARTED };

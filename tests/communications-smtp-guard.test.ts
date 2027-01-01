@@ -10,7 +10,7 @@ vi.mock("node:dns/promises", () => ({ default: { lookup: dnsMocks.lookup } }));
 const mail = vi.hoisted(() => {
   const sendMail = vi.fn();
   const close = vi.fn();
-  return { sendMail, close, createTransport: vi.fn(() => ({ sendMail, close })) };
+  return { sendMail, close, createTransport: vi.fn(() => ({ sendMail, close, use: vi.fn() })) };
 });
 vi.mock("nodemailer", () => ({ default: { createTransport: mail.createTransport } }));
 

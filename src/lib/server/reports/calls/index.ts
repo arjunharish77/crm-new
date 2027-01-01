@@ -11,6 +11,7 @@ import { listShow, readRecords, RECORDS_PAGE_SIZE } from "@/lib/server/reports/c
 import { CALL_REPORT_BUILDERS, typeNames } from "@/lib/server/reports/calls/reports";
 import { reportPeriod } from "@/lib/server/reports/period";
 import { usableReportFilters } from "@/lib/server/report-scope";
+import { listLeadSourcesForTenant } from "@/lib/server/lead-sources";
 
 // The way in to the reports CP1–CP12: routes, exports, schedules and emails all come through here,
 // so the same access checks and the same filters apply everywhere.
@@ -67,12 +68,12 @@ export async function getCallReportOptions(user: ReportUser) {
       [user.tenantId],
     ),
     fieldPermissionMap(user as any, "leads").source === "hidden" || !canUseModule(user as any, "leads", "read") ? null
-      : query<any>(`select distinct coalesce(btrim(source), '') as source from "Lead" where "tenantId" = $1 order by 1`, [user.tenantId]),
+      : listLeadSourcesForTenant(user as any),
     typeNames({ tenantId: user.tenantId, user }),
   ]);
   return {
     outcomes: outcomes.map((row) => ({ id: row.id as string, name: row.parent ? `${row.parent}: ${row.name}` : (row.name as string) })),
-    sources: sources ? sources.map((row) => ({ id: (row.source as string) || NO_SOURCE, name: (row.source as string) || "No source" })) : null,
+    sources: sources ? [...sources.map((name) => ({ id: name, name })), { id: NO_SOURCE, name: "No source" }] : null,
     types: [...types].map(([id, name]) => ({ id, name })),
   };
 }

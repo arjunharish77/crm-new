@@ -1,3 +1,4 @@
+import { addMoney } from "@/lib/money-sum";
 import { createObjectDefinition } from "@/lib/repositories/object-definitions";
 import { leadStatusKey } from "@/lib/lead-status-options";
 import { redactForLog } from "@/lib/log-redaction";
@@ -58,12 +59,17 @@ import { flagNoteTexts, hasFlagCells, invalidFlagReason, planFlagIntake, takeFla
 import { applyFlagIntakeToLead, flagAccessForUser, type FlagIntake, type FlagIntakeResult } from "@/lib/server/contact-flag-intake";
 import { applySuppressedAddressToLead, type FlagChangeContext } from "@/lib/server/contact-flags";
 import { buildImportReportCsv, groupImportFailures, importRowFailureReason, reportEntry, type ImportReportEntry } from "@/lib/server/import-report";
+import { forgetImportRows, ImportTakenOverError, isImportRowKept, keepImportRow, keptImportRows, STEPS_UNSURE_NOTE, withNote } from "@/lib/server/import-rows";
+import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
+import type { NewOptions } from "@/lib/field-rules";
 import { importFieldChecker } from "@/lib/server/import-field-check";
+import { addNewOptions } from "@/lib/server/new-options";
 import { findDuplicateForImport, findDuplicatesForImport, type ImportDuplicateAnswer } from "@/lib/server/import-duplicates";
 import { hideContactsInText, hideLeadInText, isFieldHidden, maskHistoryValue, restoreContactsInText } from "@/lib/server/record-privacy";
 import { searchableNotesSql } from "@/lib/server/closed-numbers";
 import { heldNotesSql, withReadableHistory, withReadableNotes } from "@/lib/server/merged-fields";
 import { escapeLike } from "@/lib/query-filters";
+import { looseSource, oneSpelling, sourceKeySql } from "@/lib/source-match";
 import { mayBeHiddenNumber, searchableName, searchableText, searchClause } from "@/lib/server/list-filters";
 import { activityUpdate, checkOpportunityValues, MOST_NAME, MOST_WORDS, opportunityUpdate, tidySentLead } from "@/lib/record-input";
 import { checkInput } from "@/lib/server/check-input";
@@ -83,6 +89,8 @@ export type TenantUser = {
   // What made a change when no person did (see change-source.ts), and the API key a call came in on.
   changeSource?: ChangeSource | null;
   apiKeyId?: string;
+  // Only on the writer of an import: see lib/server/new-options.ts.
+  newOptions?: NewOptions;
 };
 
 type ActivityFilterCondition = {
@@ -295,8 +303,7 @@ export function automationConditionMatches(record: Record<string, unknown>, node
     return logic === "OR" ? checks.some(Boolean) : checks.every(Boolean);
   }
 
-  const actual = valueAtPath(record, String(nodeData.field ?? ""));
-  const expected = nodeData.value;
+  const [actual, expected] = looseSource(nodeData.field, valueAtPath(record, String(nodeData.field ?? "")), nodeData.value);
   const operator = String(nodeData.operator ?? "equals");
   const expectedValues = Array.isArray(expected) ? expected.map(String) : [];
 
@@ -935,8 +942,7 @@ async function readWidgetData(user: TenantUser, widget: any, crossFilter: Dashbo
   if (widget.type === "STAT") {
     if (moduleName === "LEADS") {
       if (!activeFilter) return countWidgetRecords(user, "lead", filters);
-      const field = leadWidgetField(user, activeFilter.field);
-      return countWidgetRecords(user, "lead", filters, (bind) => `coalesce(${field}, 'Unknown') = ${bind(activeFilter.value)}`);
+      return countWidgetRecords(user, "lead", filters, (bind) => leadWidgetCondition(user, activeFilter, bind));
     }
 
     if (moduleName === "OPPORTUNITIES") {
@@ -973,14 +979,14 @@ async function readWidgetData(user: TenantUser, widget: any, crossFilter: Dashbo
     const scoped = await scopedRecordsSql(user, "opportunity", filters, `"leadId", "stageId", "createdAt"`);
     // A hidden Source counts as empty ("Unknown"), as in the bar widget (leadWidgetField).
     const source = isFieldHidden(user as any, "leads", "source") ? "null::text" : "l.source";
-    const flows = await query<{ source: string; stage: string; value: number; lastAt: string }>(
+    const flows = sourcesAsOne(await query<{ source: string; stage: string; value: number; lastAt: string }>(
       `select coalesce(${source}, 'Unknown') as source, coalesce(sd.name, 'Unassigned') as stage, count(*)::int as value, max(o."createdAt") as "lastAt"
        from (${scoped.sql}) o
        left join "Lead" l on l.id = o."leadId"
        left join "StageDefinition" sd on sd.id = o."stageId"
        group by 1, 2`,
       scoped.values,
-    );
+    ), "source", "stage");
     const latestFirst = (key: "source" | "stage") => {
       const latest = new Map<string, number>();
       for (const flow of flows) latest.set(flow[key], Math.max(latest.get(flow[key]) ?? 0, new Date(flow.lastAt).getTime()));
@@ -1068,11 +1074,12 @@ async function readWidgetData(user: TenantUser, widget: any, crossFilter: Dashbo
       const groupField = leadWidgetField(user, String((widget.config as any)?.groupBy ?? "status") === "source" ? "source" : "status");
       const scoped = await scopedRecordsSql(user, "lead", filters, `status, source, "createdAt"`);
       const values = [...scoped.values];
-      const filter = activeFilter ? ` where coalesce(${leadWidgetField(user, activeFilter.field)}, 'Unknown') = $${values.push(activeFilter.value)}` : "";
-      return query<{ group: string; value: number }>(
+      const filter = activeFilter ? ` where ${leadWidgetCondition(user, activeFilter, (value) => `$${values.push(value)}`)}` : "";
+      const rows = await query<{ group: string; value: number }>(
         `select coalesce(${groupField}, 'Unknown') as "group", count(*)::int as value from (${scoped.sql}) l${filter} group by 1 order by max("createdAt") desc`,
         values,
       );
+      return groupField === '"source"' ? sourcesAsOne(rows, "group") : rows;
     }
 
     if (moduleName === "OPPORTUNITIES") {
@@ -1249,6 +1256,22 @@ const LEAD_WIDGET_FIELDS = new Set(["status", "source"]);
 function leadWidgetField(user: TenantUser, field: string) {
   if (!LEAD_WIDGET_FIELDS.has(field) || fieldPermissionMap(user, "leads", null)[field] === "hidden") return "null::text";
   return `"${field}"`;
+}
+
+function leadWidgetCondition(user: TenantUser, { field, value }: { field: string; value: unknown }, bind: (value: unknown) => string) {
+  const sql = `coalesce(${leadWidgetField(user, field)}, 'Unknown')`;
+  return field === "source" ? `${sourceKeySql(sql)} = ${sourceKeySql(`${bind(value)}::text`)}` : `${sql} = ${bind(value)}`;
+}
+
+/** Counted groups in which "Website" and "website " are one source, in the order the first of them had. `also`: what else makes a group. */
+function sourcesAsOne<T extends { value: number; lastAt?: string }>(rows: T[], source: keyof T, also?: keyof T): T[] {
+  const name = oneSpelling(rows.map((row) => row[source]), rows.map((row) => row.value)), groups = new Map<string, T>();
+  for (const row of rows) {
+    const label = name(row[source]) ?? "Unknown", key = JSON.stringify([label.toLowerCase(), also ? row[also] : null]), had = groups.get(key);
+    if (!had) groups.set(key, { ...row, [source]: label });
+    else Object.assign(had, { value: had.value + row.value }, row.lastAt && new Date(row.lastAt) > new Date(had.lastAt!) ? { lastAt: row.lastAt } : {});
+  }
+  return [...groups.values()];
 }
 
 async function countWidgetRecords(user: TenantUser, kind: ReportRecordKind, filters: ReportFilters, condition?: (bind: (value: unknown) => string) => string) {
@@ -1511,9 +1534,9 @@ export async function exportFormSubmissionsForTenant(user: TenantUser, formId: s
 export async function getLeadsReportForTenant(user: TenantUser) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   const leads = await listLeadsForTenant(user, 1, 500);
-  const bySource = new Map<string, number>();
+  const bySource = new Map<string, number>(), sourceName = oneSpelling(leads.data.map((item: any) => item.source));
   leads.data.forEach((item: any) => {
-    const key = item.source || "Unknown";
+    const key = sourceName(item.source) ?? "Unknown";
     bySource.set(key, (bySource.get(key) ?? 0) + 1);
   });
   return {
@@ -1531,8 +1554,8 @@ export async function getOpportunitiesReportForTenant(user: TenantUser) {
     const key = item.stage?.name || "Unassigned";
     const current = byStage.get(key) ?? { stage: key, count: 0, value: 0 };
     current.count += 1;
-    current.value += Number(item.amount ?? 0);
-    totalRevenue += Number(item.amount ?? 0);
+    current.value = addMoney(current.value, Number(item.amount ?? 0));
+    totalRevenue = addMoney(totalRevenue, Number(item.amount ?? 0));
     byStage.set(key, current);
   });
   return {
@@ -1830,7 +1853,9 @@ async function importRowPayload(tenantId: string | null | undefined, importModul
 
 // `flagIntake` (P3 WP-3M, leads only): the row's do-not-contact cells, applied in the same transaction after
 // the suppressed-address rule; only ever turns a flag on (a duplicate merge keeps the stricter value).
-async function updateImportedRecord(user: TenantUser, module: ImportModule, id: string, payload: Record<string, unknown>, flagIntake?: FlagIntake): Promise<{ id: string; updated: boolean; flags: FlagIntakeResult | null }> {
+// `also`: last in the same transaction (the row's outcome, lib/server/import-rows.ts).
+type AlsoOnUpdate = (client: Queryable, result: { updated: boolean; flags: FlagIntakeResult | null }) => Promise<void>;
+async function updateImportedRecord(user: TenantUser, module: ImportModule, id: string, payload: Record<string, unknown>, flagIntake: FlagIntake | undefined, also: AlsoOnUpdate): Promise<void> {
   if (module === "LEAD") {
     // The parts only ever come from the phone, never from an imported column.
     payload = pgLeads.stripPhoneParts(payload);
@@ -1849,7 +1874,10 @@ async function updateImportedRecord(user: TenantUser, module: ImportModule, id: 
   );
   const customFields = payload.customFields && typeof payload.customFields === "object" ? payload.customFields as Record<string, unknown> : null;
   const leadFlags = module === "LEAD" && !!user.tenantId && !!flagIntake;
-  if (Object.keys(updatePayload).length === 0 && !customFields && !(leadFlags && hasFlagCells(flagIntake!.cells))) return { id, updated: false, flags: null };
+  if (Object.keys(updatePayload).length === 0 && !customFields && !(leadFlags && hasFlagCells(flagIntake!.cells))) {
+    await withTransaction(user as any, (client) => also(client, { updated: false, flags: null }));
+    return;
+  }
   let flagResult: FlagIntakeResult | null = null;
   const object = module as "LEAD" | "OPPORTUNITY" | "ACTIVITY";
   const tenantClause = (index: number) => (user.tenantId ? `"tenantId" = $${index}` : '"tenantId" is null');
@@ -1902,8 +1930,8 @@ async function updateImportedRecord(user: TenantUser, module: ImportModule, id: 
       if (JSON.stringify(customBefore[key] ?? null) !== JSON.stringify(customAfter[key] ?? null)) diff[`customFields.${key}`] = { before: customBefore[key] ?? null, after: customAfter[key] ?? null };
     }
     if (Object.keys(diff).length) await createAuditLog(user, "UPDATE", module, id, before, after, diff, client);
+    await also(client, { updated: true, flags: flagResult });
   });
-  return { id, updated: true, flags: flagResult };
 }
 
 // An import that updates an existing record saves its custom field columns too (the record's own
@@ -1923,27 +1951,32 @@ async function saveImportedCustomFields(user: TenantUser, module: ImportModule, 
   await saveCustomFieldValues(user.tenantId, module, id, typeRow?.typeId ?? null, allowed, client, { rules: fieldRuleModeFor(user, permissionModule, typeRow?.typeId ?? null) });
 }
 
-async function createImportedRecord(user: TenantUser, module: ImportModule, payload: Record<string, unknown>, flagIntake?: FlagIntake) {
-  if (module === "LEAD") return pgLeads.createLeadForTenant({ ...user, bulkCreate: true } as TenantUser, payload, undefined, undefined, flagIntake ? { contactFlags: flagIntake } : {});
-  if (module === "OPPORTUNITY") return createOpportunityForTenant(user, payload);
-  return createActivityForTenant(user, payload);
+// `also`: last in the record's own transaction (the row's outcome, lib/server/import-rows.ts). What follows a new
+// record (its assignment, automations) runs after it, as for every other record.
+async function createImportedRecord(user: TenantUser, module: ImportModule, payload: Record<string, unknown>, flagIntake: FlagIntake | undefined, also: (client: Queryable, id: string | null) => Promise<void>): Promise<void> {
+  if (module === "ACTIVITY") { await pgActivities.createActivityForTenant(user, payload, { also }); return; }
+  const afterCommit: CreateUnitOfWork["afterCommit"] = [];
+  await withTransaction(user as any, async (tx) => {
+    const unit: CreateUnitOfWork = { tx, afterCommit };
+    const record: { id?: unknown } | null = module === "LEAD"
+      ? await pgLeads.createLeadForTenant({ ...user, bulkCreate: true } as TenantUser, payload, undefined, unit, flagIntake ? { contactFlags: flagIntake } : {})
+      : await pgOpportunities.createOpportunityForTenant(user, payload, unit);
+    await also(tx, typeof record?.id === "string" ? record.id : null);
+  });
+  for (const step of afterCommit) await step();
 }
 
 // P3 WP-3M: the do-not-contact flags live on the lead. An opportunity import row's flag columns are applied
 // to the opportunity's linked lead (the lead the row names), under the same rules as a lead import update
-// (only ever turned on; the importer's leads field permissions), in their own transaction after the
-// opportunity row is written. Activities have no lead fields: their flag cells are ignored with a note.
-async function applyImportFlagsToLinkedLead(user: TenantUser, opportunityId: string, intake: FlagIntake): Promise<FlagIntakeResult | "NO_LINKED_LEAD"> {
+// (only ever turned on; the importer's leads field permissions), in the opportunity's transaction, so before its
+// automations run. Activities have no lead fields: their flag cells are ignored with a note.
+async function applyImportFlagsToLinkedLead(client: Queryable, user: TenantUser, opportunityId: string, intake: FlagIntake): Promise<FlagIntakeResult | "NO_LINKED_LEAD"> {
   if (!user.tenantId) return "NO_LINKED_LEAD";
-  const tenantId = user.tenantId;
-  return withTransaction(user as any, async (client) => {
-    const leadId = (await client.query<{ leadId: string | null }>(
-      `select o."leadId" from "Opportunity" o join "Lead" l on l."tenantId" = o."tenantId" and l.id = o."leadId" where o."tenantId" = $1 and o.id = $2`,
-      [tenantId, opportunityId])).rows?.[0]?.leadId;
-    if (!leadId) return "NO_LINKED_LEAD" as const;
-    const result = await applyFlagIntakeToLead(client, tenantId, leadId, { ...intake, context: { ...intake.context, via: { entityType: "OPPORTUNITY", entityId: opportunityId } } });
-    return result ?? ("NO_LINKED_LEAD" as const);
-  });
+  const leadId = (await client.query<{ leadId: string | null }>(
+    `select o."leadId" from "Opportunity" o join "Lead" l on l."tenantId" = o."tenantId" and l.id = o."leadId" where o."tenantId" = $1 and o.id = $2`,
+    [user.tenantId, opportunityId])).rows?.[0]?.leadId;
+  if (!leadId) return "NO_LINKED_LEAD";
+  return (await applyFlagIntakeToLead(client, user.tenantId, leadId, { ...intake, context: { ...intake.context, via: { entityType: "OPPORTUNITY", entityId: opportunityId } } })) ?? "NO_LINKED_LEAD";
 }
 
 function importFlagContext(user: TenantUser, importJobId: string): FlagChangeContext {
@@ -1983,9 +2016,6 @@ const IMPORT_PREVIEW_BATCH = 500;
  */
 const IMPORT_RUN_LOOKUP_ROWS = 100;
 
-/** Rows between report saves while an import runs (the counts and resume point are saved every 25 rows). */
-const IMPORT_REPORT_SAVE_ROWS = 500;
-
 const IMPORT_JOB_COLUMNS = 'id, module, "filePath", status, stats, errors, "createdAt", "userId"';
 
 /**
@@ -2024,7 +2054,8 @@ export async function getImportJobReportForTenant(user: TenantUser, jobId: strin
 // writing anything -- lets an admin catch a bad mapping or an unexpectedly large
 // duplicateMode=UPDATE blast radius before committing to it.
 // `everyFailure`: failReasons names every row that won't be imported, instead of a few for each reason.
-export async function previewImportForTenant(user: TenantUser, input: ImportInput, { everyFailure = false }: { everyFailure?: boolean } = {}) {
+// `newOptions`: a person's own import, whose new values may become options of dropdowns; the answer then names them.
+export async function previewImportForTenant(user: TenantUser, input: ImportInput, { everyFailure = false, newOptions = false }: { everyFailure?: boolean; newOptions?: boolean } = {}) {
   const importModule = normalizeImportModule(input.module);
   const rows = Array.isArray(input.rows) ? input.rows : [];
   const duplicateMode = input.duplicateMode === "UPDATE" || input.duplicateMode === "CREATE" ? input.duplicateMode : "SKIP";
@@ -2045,7 +2076,7 @@ export async function previewImportForTenant(user: TenantUser, input: ImportInpu
   // in one query (26 Dec 2026: it was one query per row, lib/server/import-duplicates.ts) and the stored
   // values of the records the batch would update, read once; then row by row, in the file's order, the
   // right to import and, for a row with custom columns, its custom values.
-  const fieldChecker = importFieldChecker(user as never, importModule);
+  const fieldChecker = importFieldChecker(user as never, importModule, newOptions);
   const fail = (row: number, message: string, reason = message) => rowErrors.push({ row, message, reason });
   const failureOf = (error: unknown) => (error instanceof AccessDeniedError ? error.userMessage : error instanceof Error ? importRowFailureReason(error.message) : "Row could not be evaluated");
   // The run writes the rows one after another, so a row that repeats the email (or lead and title) of
@@ -2116,6 +2147,7 @@ export async function previewImportForTenant(user: TenantUser, input: ImportInpu
   rowErrors.sort((a, b) => a.row - b.row);
 
   return {
+    ...(newOptions ? { newOptions: fieldChecker?.plannedOptions() ?? [] } : {}),
     total: rows.length,
     wouldCreate,
     wouldUpdate,
@@ -2245,8 +2277,8 @@ export async function cancelImportJob(user: TenantUser, jobId: string) {
 // by id alone, tenant unknown until the row resolves it.
 // Round-2 plan wave 3, B4: an import holds a lease while it runs and saves its progress every 25
 // rows. If the worker stops part-way, the lease runs out and transfers.recoverStale queues it
-// again; the next run picks up from the saved row instead of finding it "processing" and giving
-// up (which left it stuck forever). After MAX_TRANSFER_ATTEMPTS it is marked failed instead.
+// again; the next run picks up from the last row that wrote a record (lib/server/import-rows.ts)
+// instead of finding it "processing" and giving up (which left it stuck forever). After MAX_TRANSFER_ATTEMPTS it is marked failed instead.
 export async function processImportJob(importJobId: string) {
   const claimed = await queryOneAsSystem<any>(
     `update "ImportJob"
@@ -2277,6 +2309,8 @@ export async function processImportJob(importJobId: string) {
 async function processClaimedImportJob(importJobId: string, claimed: any, attempt: number, user: TenantUser) {
   // Every record this import creates or updates says "Import: <file name>".
   const writer: TenantUser = { ...user, changeSource: { kind: "IMPORT", id: importJobId, label: claimed.filePath ?? null } };
+  // New values of its dropdowns may become options, except when an AI app prepared it (lib/server/new-options.ts).
+  if (!claimed.mapping?.prepared) writer.newOptions = [];
   const importModule = claimed.module as ImportModule;
   const rows: Record<string, unknown>[] = Array.isArray(claimed.rows) ? claimed.rows : [];
   const mappings: ImportMapping[] | undefined = claimed.mapping?.fields;
@@ -2287,40 +2321,57 @@ async function processClaimedImportJob(importJobId: string, claimed: any, attemp
     await execute(`update "ImportJob" set mapping = coalesce(mapping, '{}'::jsonb) || $1::jsonb where id = $2 and attempts = $3`, [JSON.stringify({ defaultPhoneCountry }), importJobId, attempt]);
   }
 
-  // A resumed run continues from the saved row with the counts so far.
+  // A resumed run continues from the saved row with the counts so far, and then from the last row that wrote
+  // a record after it: what earlier runs did there is taken over, never done again (INT-21).
   const saved = claimed.progress && typeof claimed.progress === "object" ? claimed.progress : {};
-  const startIndex = Math.max(0, Math.min(rows.length, Number(saved.next ?? 0) || 0));
+  const savedNext = Math.max(0, Math.min(rows.length, Number(saved.next ?? 0) || 0));
   const rowErrors: Array<{ row: number; message: string }> = Array.isArray(saved.errors) ? saved.errors : [];
   let created = Number(saved.created ?? 0) || 0;
   let updated = Number(saved.updated ?? 0) || 0;
   let skipped = Number(saved.skipped ?? 0) || 0;
   let cancelled = false;
-  // P3 WP-3M: every row's outcome and reason (the downloadable report). Saved with the progress every
-  // IMPORT_REPORT_SAVE_ROWS rows; rows a resumed run can't account for become a recorded gap.
+  // P3 WP-3M: every row's outcome and reason (the downloadable report). Saved with the progress. Until 1 Jan 2027
+  // it was saved every 500 rows: what an import interrupted before then can't account for is a recorded gap.
   const report: ImportReportEntry[] = Array.isArray(saved.report) ? saved.report : [];
   const gaps: Array<[number, number]> = Array.isArray(saved.gaps) ? saved.gaps : [];
   const reportNext = Number.isInteger(saved.reportNext) ? Number(saved.reportNext) : 0;
-  if (startIndex > reportNext) gaps.push([reportNext, startIndex]);
-  let lastReportSave = startIndex;
+  if (savedNext > reportNext) gaps.push([reportNext, savedNext]);
+  let inProgress = report.length; // entries that are in the saved progress
+  const earlier = attempt > 1 && user.tenantId ? await keptImportRows(importJobId, savedNext) : null;
+  if (earlier?.last) {
+    report.push(...earlier.entries);
+    rowErrors.push(...earlier.errors);
+    created += earlier.created; updated += earlier.updated; skipped += earlier.skipped;
+    const last = report[report.length - 1];
+    if (last[1] === "C") report[report.length - 1] = withNote(last, STEPS_UNSURE_NOTE);
+  }
+  const startIndex = Math.max(savedNext, earlier?.last ?? 0);
   let reached = startIndex;
+  // What the next row that writes a record takes with it: the outcomes since the last save.
+  let keptReport = report.length, keptErrors = rowErrors.length;
   const flagAccess = flagAccessForUser(user as never);
   const flagContext = importFlagContext(writer, importJobId);
 
-  // Saves progress and renews the lease; false when another run has taken this job over. The row report
-  // is written only every IMPORT_REPORT_SAVE_ROWS rows (otherwise the saved one is kept), so a large
-  // import doesn't rewrite a growing report every 25 rows.
+  // Saves progress and renews the lease; null when another run has taken this job over. Only the outcomes since
+  // the last save are sent: the database adds them to the report it has.
   const checkpoint = async (next: number) => {
-    const withReport = next - lastReportSave >= IMPORT_REPORT_SAVE_ROWS;
-    if (withReport) lastReportSave = next;
     const row = await queryOneAsSystem<{ cancelRequested: boolean }>(
       `update "ImportJob"
-       set progress = $2::jsonb || (case when $5::boolean then '{}'::jsonb else jsonb_strip_nulls(jsonb_build_object('report', progress->'report', 'reportNext', progress->'reportNext')) end),
+       set progress = $2::jsonb || jsonb_build_object('report', coalesce(progress->'report', '[]'::jsonb) || $5::jsonb),
            "leaseExpiresAt" = now() + ($4 || ' milliseconds')::interval, "updatedAt" = now()
        where id = $1 and status = 'PROCESSING' and attempts = $3
        returning "cancelRequested"`,
-      [importJobId, jsonbParam({ next, created, updated, skipped, errors: rowErrors, gaps, ...(withReport ? { report, reportNext: next } : {}) }), attempt, String(TRANSFER_LEASE_MS), withReport],
+      [importJobId, jsonbParam({ next, created, updated, skipped, errors: rowErrors, gaps, reportNext: next }), attempt, String(TRANSFER_LEASE_MS), jsonbParam(report.slice(inProgress))],
     );
+    inProgress = keptReport = report.length;
+    keptErrors = rowErrors.length;
     return row;
+  };
+  // A row whose record is saved, and with it every outcome before it.
+  const done = (entry: ImportReportEntry) => {
+    if (entry[1] === "C") created += 1; else updated += 1;
+    keptReport = report.push(entry);
+    keptErrors = rowErrors.length;
   };
 
   // The duplicates of the next IMPORT_RUN_LOOKUP_ROWS rows in one query (26 Dec 2026: it was one query
@@ -2347,7 +2398,8 @@ async function processClaimedImportJob(importJobId: string, claimed: any, attemp
 
   for (let index = startIndex; index < rows.length; index++) {
     const row = rows[index];
-    if (index % 25 === 0) {
+    if (index % 25 === 0 || index === startIndex) {
+      await addNewOptions(writer);
       const current = await checkpoint(index);
       if (!current) return null; // lost the lease to a newer run
       if (current.cancelRequested) {
@@ -2356,6 +2408,12 @@ async function processClaimedImportJob(importJobId: string, claimed: any, attemp
       }
     }
     reached = index + 1;
+    const noted = writer.newOptions?.length ?? 0;
+    let wrote = null as ImportReportEntry | null;
+    const keep = async (client: Queryable, entry: ImportReportEntry) => {
+      if (user.tenantId) await keepImportRow(client, { importJobId, attempt }, [...report.slice(keptReport), entry], rowErrors.slice(keptErrors));
+      wrote = entry;
+    };
     try {
       const leftOut: string[] = [], payload = await importRowPayload(user.tenantId, importModule, row, mappings, leftOut);
       const { cells, ignoredNote } = importRowFlagCells(importModule, payload, flagAccess);
@@ -2378,27 +2436,37 @@ async function processClaimedImportJob(importJobId: string, claimed: any, attemp
       duplicate.writes();
       if (duplicateId && duplicateMode === "UPDATE") {
         await assertImportRowAllowed(writer, importModule, payload, duplicateId);
-        const result = await updateImportedRecord(writer, importModule, duplicateId, payload, importModule === "LEAD" ? intake : undefined);
-        const linked = importModule === "OPPORTUNITY" && hasFlagCells(cells) ? await applyImportFlagsToLinkedLead(writer, duplicateId, intake) : null;
-        updated += 1;
-        report.push(reportEntry(index + 1, "U", duplicateId, result.updated ? "Matched an existing record (Update duplicates)." : "Matched an existing record; nothing to change.",
-          [...importFlagNotes(result.flags), ...linkedLeadNotes(linked), ...extraNotes]));
+        await updateImportedRecord(writer, importModule, duplicateId, payload, importModule === "LEAD" ? intake : undefined, async (client, result) => {
+          const linked = importModule === "OPPORTUNITY" && hasFlagCells(cells) ? await applyImportFlagsToLinkedLead(client, writer, duplicateId, intake) : null;
+          await keep(client, reportEntry(index + 1, "U", duplicateId, result.updated ? "Matched an existing record (Update duplicates)." : "Matched an existing record; nothing to change.",
+            [...importFlagNotes(result.flags), ...linkedLeadNotes(linked), ...extraNotes]));
+        });
+        done(wrote!);
         continue;
       }
       let flagResult: FlagIntakeResult | null = null;
       await assertImportRowAllowed(writer, importModule, payload, null);
-      const record = await createImportedRecord(writer, importModule, payload, importModule === "LEAD" ? { ...intake, onResult: (result) => { flagResult = result; } } : undefined);
-      const recordId = record && typeof (record as { id?: unknown }).id === "string" ? String((record as { id: string }).id) : null;
-      const linked = importModule === "OPPORTUNITY" && recordId && hasFlagCells(cells) ? await applyImportFlagsToLinkedLead(writer, recordId, intake) : null;
-      created += 1;
-      report.push(reportEntry(index + 1, "C", recordId, null, [...importFlagNotes(flagResult), ...linkedLeadNotes(linked), ...extraNotes]));
+      await createImportedRecord(writer, importModule, payload, importModule === "LEAD" ? { ...intake, onResult: (result) => { flagResult = result; } } : undefined, async (client, recordId) => {
+        const linked = importModule === "OPPORTUNITY" && recordId && hasFlagCells(cells) ? await applyImportFlagsToLinkedLead(client, writer, recordId, intake) : null;
+        await keep(client, reportEntry(index + 1, "C", recordId, null, [...importFlagNotes(flagResult), ...linkedLeadNotes(linked), ...extraNotes]));
+      });
+      done(wrote!);
     } catch (error) {
+      if (error instanceof ImportTakenOverError) return null; // nothing of this row was written: the newer run does it
+      if (wrote && user.tenantId && await isImportRowKept(user.tenantId, importJobId, index + 1)) {
+        // The record is there; a step after it failed. "Failed" would have it imported again.
+        console.error("A step after an imported record failed", redactForLog(error));
+        done(wrote[1] === "C" ? withNote(wrote, STEPS_UNSURE_NOTE) : wrote);
+        continue;
+      }
+      writer.newOptions?.splice(noted);
       const message = importErrorMessage(error, "Import failed");
       rowErrors.push({ row: index + 1, message });
       report.push(reportEntry(index + 1, "F", null, importRowFailureReason(message)));
     }
   }
 
+  await addNewOptions(writer);
   const processed = created + updated + skipped + rowErrors.length;
   const stats = { total: rows.length, processed, created, updated, skipped, failed: rowErrors.length };
   const finalStatus = cancelled ? "CANCELLED" : rowErrors.length > 0 ? "COMPLETED_WITH_ERRORS" : "COMPLETED";
@@ -2412,6 +2480,7 @@ async function processClaimedImportJob(importJobId: string, claimed: any, attemp
       jsonbParam({ version: 1, entries: report, gaps, processedUntil: cancelled ? reached : rows.length })],
   );
   if (!data) return null; // a newer run took over and will finish it
+  await forgetImportRows(importJobId, user.tenantId).catch(() => undefined);
   await createAuditLog(user, "UPDATE", "IMPORT_JOB", importJobId, null, data, stats);
   await createUserNotification({
     tenantId: claimed.tenantId,
@@ -2429,21 +2498,25 @@ async function processClaimedImportJob(importJobId: string, claimed: any, attemp
 // again, and its row report and its undo use `report`. (The counts below still see the rows: an update
 // reads the values from before it.)
 export async function failStaleImportJob(importJobId: string, attempts: number, neverStarted = false) {
+  // What its last runs created after the last save (INT-21): without it the report and the undo would miss those records.
+  const kept = neverStarted ? null : await keptImportRows(importJobId);
   const job = await queryOneAsSystem<any>(
     `update "ImportJob"
      set status = 'FAILED', rows = null, progress = null, "leaseExpiresAt" = null, "updatedAt" = now(),
-         stats = jsonb_build_object('total', coalesce(jsonb_array_length(rows), 0), 'processed', coalesce((progress->>'next')::int, 0),
-                                    'created', coalesce((progress->>'created')::int, 0), 'updated', coalesce((progress->>'updated')::int, 0),
-                                    'skipped', coalesce((progress->>'skipped')::int, 0), 'failed', coalesce(jsonb_array_length(progress->'errors'), 0)),
-         errors = coalesce(progress->'errors', '[]'::jsonb) || jsonb_build_array(jsonb_build_object('row', 0, 'message', $2::text)),
-         report = jsonb_build_object('version', 1, 'entries', case when jsonb_typeof(progress->'report') = 'array' then progress->'report' else '[]'::jsonb end,
+         stats = jsonb_build_object('total', coalesce(jsonb_array_length(rows), 0), 'processed', greatest(coalesce((progress->>'next')::int, 0), $6::int),
+                                    'created', coalesce((progress->>'created')::int, 0) + $7::int, 'updated', coalesce((progress->>'updated')::int, 0) + $8::int,
+                                    'skipped', coalesce((progress->>'skipped')::int, 0) + $9::int, 'failed', coalesce(jsonb_array_length(progress->'errors'), 0) + jsonb_array_length($5::jsonb)),
+         errors = coalesce(progress->'errors', '[]'::jsonb) || $5::jsonb || jsonb_build_array(jsonb_build_object('row', 0, 'message', $2::text)),
+         report = jsonb_build_object('version', 1, 'entries', (case when jsonb_typeof(progress->'report') = 'array' then progress->'report' else '[]'::jsonb end) || $4::jsonb,
                                      'gaps', (case when jsonb_typeof(progress->'gaps') = 'array' then progress->'gaps' else '[]'::jsonb end) || jsonb_build_array(jsonb_build_array(coalesce((progress->>'reportNext')::int, 0), coalesce((progress->>'next')::int, 0))),
-                                     'processedUntil', coalesce((progress->>'next')::int, 0))
+                                     'processedUntil', greatest(coalesce((progress->>'next')::int, 0), $6::int))
      where id = $1 and status = $3
      returning "tenantId", "userId", module`,
-    [importJobId, neverStarted ? "The import never started. Nothing was imported." : `The import stopped ${attempts - 1} times part-way and was not finished. Rows before the stop were imported.`, neverStarted ? "QUEUED" : "PROCESSING"],
+    [importJobId, neverStarted ? "The import never started. Nothing was imported." : `The import stopped ${attempts - 1} times part-way and was not finished. Rows before the stop were imported.`, neverStarted ? "QUEUED" : "PROCESSING",
+      jsonbParam(kept?.entries ?? []), jsonbParam(kept?.errors ?? []), kept?.last ?? 0, kept?.created ?? 0, kept?.updated ?? 0, kept?.skipped ?? 0],
   );
   if (!job) return;
+  await forgetImportRows(importJobId, job.tenantId).catch(() => undefined);
   await createUserNotification({
     tenantId: job.tenantId,
     userId: job.userId,

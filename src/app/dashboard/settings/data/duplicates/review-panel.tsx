@@ -79,6 +79,9 @@ function DedupePanel({ entityType }: { entityType: EntityType }) {
     const [busyMatchId, setBusyMatchId] = useState<string | null>(null);
     const [merging, setMerging] = useState<{ match: DedupeMatch; otherId: string } | null>(null);
     const [showHistory, setShowHistory] = useState(false);
+    const [undoing, setUndoing] = useState<string | null>(null);
+    // By merge: the details somebody changed after it, which undoing it left alone.
+    const [keptByMerge, setKeptByMerge] = useState<Record<string, string[]>>({});
     const keepOf = (match: DedupeMatch) => survivorByMatch[match.id] ?? match.recordIds[0];
 
     const entityRules = rules.filter((r) => r.entityType === entityType);
@@ -157,12 +160,16 @@ function DedupePanel({ entityType }: { entityType: EntityType }) {
     };
 
     const unmerge = async (audit: MergeAudit) => {
+        setUndoing(audit.id);
         try {
-            await apiFetch(`/dedupe/unmerge/${audit.id}`, { method: "POST" });
-            toast.success("Merge undone");
+            const { kept } = await apiFetch<{ kept: Array<{ key: string; label: string }> }>(`/dedupe/unmerge/${audit.id}`, { method: "POST" });
+            if (kept.length) setKeptByMerge((current) => ({ ...current, [audit.id]: kept.map((field) => field.label) }));
+            toast.success("Merge undone", kept.length ? { description: "Some details were changed after the merge. They stay as they are, and are listed in the merge history." } : undefined);
             load();
         } catch (error: any) {
-            toast.error(error?.message || "Failed to undo merge");
+            toast.error(error?.message || "The merge couldn't be undone");
+        } finally {
+            setUndoing(null);
         }
     };
 
@@ -271,14 +278,15 @@ function DedupePanel({ entityType }: { entityType: EntityType }) {
                             ) : (
                                 audits.map((audit) => (
                                     <div key={audit.id} className="flex items-center justify-between gap-3 rounded-lg border p-2.5 text-xs">
-                                        <div>
+                                        <div className="min-w-0">
                                             <p>Merged {formatWorkspaceRelativeTime(audit.createdAt)}</p>
                                             <p className="text-muted-foreground">Record {audit.loserId.slice(0, 8)} was merged into {audit.survivorId.slice(0, 8)}</p>
+                                            {keptByMerge[audit.id] ? <p role="status" className="mt-1">Changed since the merge, so kept on the record that stayed: {keptByMerge[audit.id].join(", ")}.</p> : null}
                                         </div>
                                         {audit.unmergedAt ? (
                                             <Badge variant="secondary">Undone</Badge>
                                         ) : (
-                                            <Button variant="outline" size="sm" onClick={() => unmerge(audit)}>Undo</Button>
+                                            <Button variant="outline" size="sm" onClick={() => unmerge(audit)} isLoading={undoing === audit.id} disabled={undoing !== null}>Undo</Button>
                                         )}
                                     </div>
                                 ))

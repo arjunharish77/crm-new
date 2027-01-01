@@ -57,6 +57,7 @@ import { computeDueMetricGrainSnapshots } from "@/lib/server/metrics";
 import { dispatchCaseSurveys } from "@/lib/repositories/case-survey-postgres";
 import { refreshCaseAnalyticsSnapshots } from "@/lib/server/inbuilt-reports";
 import { runHousekeeping } from "@/lib/server/housekeeping";
+import { checkWorkspaceLinks } from "@/lib/server/workspace-links";
 import { sweepInternalTickets } from "@/lib/server/internal-tickets/jobs";
 import { sweepPortalPayments } from "@/lib/server/portals/payments";
 import { sweepPortals } from "@/lib/server/portals/watch";
@@ -162,6 +163,7 @@ const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   "entries.held": () => sweepHeld(),
   "mcp.upkeep": () => runMcpUpkeep(),
   "housekeeping.run": () => runHousekeeping(5000),
+  "workspaceLinks.check": () => checkWorkspaceLinks(),
   "voiceBots.refreshKnowledge": () => refreshDueKnowledge(50),
   "voiceBots.dispatchCalls": () => dispatchVoiceBotCalls(),
   "firstCalls.advance": () => advanceDue(),

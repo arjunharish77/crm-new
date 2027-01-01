@@ -18,12 +18,12 @@ export function useSay(): Say {
   return useCallback((key, values) => t(`ui.${key}`, UI_WORDS[key]).replace(/\{(\w+)\}/g, (whole, name: string) => (values && name in values ? String(values[name]) : whole)), [t]);
 }
 export function useDay() {
-  const { language } = usePortalSite();
+  const { language, timeZone } = usePortalSite();
   return useMemo(() => {
-    const day = new Intl.DateTimeFormat(language === "en" ? "en-GB" : language, { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" }), time = new Intl.DateTimeFormat(language === "en" ? "en-GB" : language, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
+    const day = new Intl.DateTimeFormat(language === "en" ? "en-GB" : language, { day: "numeric", month: "short", year: "numeric", timeZone }), time = new Intl.DateTimeFormat(language === "en" ? "en-GB" : language, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone }), plain = new Intl.DateTimeFormat(language === "en" ? "en-GB" : language, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
     // A plain day (2026-07-01) is that day everywhere.
-    return { day: (value: string) => day.format(new Date(value.length === 10 ? `${value}T06:00:00Z` : value)), time: (value: string) => time.format(new Date(value)) };
-  }, [language]);
+    return { day: (value: string) => (value.length === 10 ? plain.format(new Date(`${value}T00:00:00Z`)) : day.format(new Date(value))), time: (value: string) => time.format(new Date(value)) };
+  }, [language, timeZone]);
 }
 
 export type Trouble = { message: string; code: string | null; fields: Record<string, string>; status: number };

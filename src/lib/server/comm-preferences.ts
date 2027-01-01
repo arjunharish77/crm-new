@@ -1069,7 +1069,7 @@ export async function processDueTenantSuppressionExpiry(limit = 100) {
  */
 export async function resolveLegacyMigrationIssues(limit = 100) {
   const issues = await queryAsSystem<{ id: string; tenantId: string; legacyId: string; address: string | null; reason: string | null; expiresAt: Date | null; createdAt: Date | null }>(
-    `select i.id, i."tenantId", i."legacyId", s.address, s.reason, s."expiresAt", (s."createdAt" at time zone 'UTC') as "createdAt"
+    `select i.id, i."tenantId", i."legacyId", s.address, s.reason, s."expiresAt", s."createdAt"
      from "CommunicationPreferenceMigrationIssue" i
      left join "CommunicationSuppression" s on s.id = i."legacyId" and s."tenantId" = i."tenantId"
      where i.status = 'OPEN' and i.code = 'UNNORMALIZED' and i."legacyTable" = 'CommunicationSuppression'

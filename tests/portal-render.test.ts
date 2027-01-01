@@ -12,7 +12,7 @@ import { PortalPageView } from "@/components/portal-site/page-view";
 import { PORTAL_ICON_NAMES } from "@/components/portal-site/icon-names";
 
 const sitePage = (document: PortalDocument, pageId: string, mode: SiteMode = "live", extra: Partial<SitePage> = {}): SitePage => ({
-  mode, portalId: "p", pack: { key: "education", words: packOf("education").words }, document, pageId, param: null, language: "en", account: null,
+  mode, portalId: "p", timeZone: "Asia/Kolkata", pack: { key: "education", words: packOf("education").words }, document, pageId, param: null, language: "en", account: null,
   signIn: { mode: "EMAIL", phoneChannel: "WHATSAPP", consentText: "I agree", marketingText: null, guardianAge: 0, guardianText: "" }, uploads: { open: false, maxMb: 5 }, questions: false, partner: { mode: "OFF" }, ...extra,
 });
 const draw = (page: SitePage, builder?: Parameters<typeof PortalPageView>[0]["builder"]) => renderToString(createElement(PortalSiteProvider, { page, base: "" } as ComponentProps<typeof PortalSiteProvider>, createElement(PortalPageView, { builder })));

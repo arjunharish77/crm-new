@@ -80,6 +80,7 @@ const AREA_WORDS: Record<string, string> = {
     adResults: "results told to Meta and Google",
     scoring: "lead scoring",
     targets: "progress on targets",
+    workspaceLinks: "the daily check that records stay in their own workspace",
 };
 
 /** The first parts of job names that have words above (a test checks every job in the registry has one). */

@@ -2,18 +2,18 @@ import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { csvQuotedCell as escapeCsv } from "@/lib/csv-safe";
 import { randomUUID } from "crypto";
 import { createAuditLog } from "@/lib/server/crm";
-import {
-  getPartnerPayoutSettingsForTenant,
-  type PartnerPayoutSettingsInput,
-} from "@/lib/server/payouts";
-import { getPayoutVisiblePartnerUserIds, resolvePartnerRollupTarget } from "@/lib/server/partner-access";
+import { getPartnerPayoutSettingsForTenant, listPayoutEntries } from "@/lib/server/payouts";
+import { getPayoutVisiblePartnerUserIds } from "@/lib/server/partner-access";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
-import { query, queryOne, queryOneAsSystem, jsonbParam } from "@/lib/db/query";
+import { query, queryOne, queryOneAsSystem, jsonbParam, type Queryable } from "@/lib/db/query";
 import { runInWorkspace } from "@/lib/db/tenant-context";
+import { withTransaction } from "@/lib/db/transaction";
 import { readPrivateFile, writePrivateFile } from "@/lib/storage/file-storage";
 import { getFileObjectForEntity, upsertFileObjectForTenant } from "@/lib/repositories/files-postgres";
 import { generateSignedDownloadToken, verifySignedDownloadToken } from "@/lib/server/signed-urls";
-import { safeContentDispositionFilename } from "@/lib/server/http";
+import { safeContentDispositionFilename, userMessage } from "@/lib/server/http";
+import { errorDetail, logEvent } from "@/lib/server/logger";
+import { UserError } from "@/lib/user-error";
 
 type TenantUser = {
   id: string;
@@ -65,7 +65,8 @@ export function computeTaxSplit(
   recipientState: string | null,
   isGstInvoice: boolean
 ): TaxSplit {
-  const round2 = (n: number) => Math.round(n * 100) / 100;
+  // The 15 digits a number holds exactly: 1.005 times 100 is 100.49999999999999 otherwise, and would round down.
+  const round2 = (n: number) => Math.round(Number((n * 100).toPrecision(15))) / 100;
 
   if (!isGstInvoice) {
     return { cgstAmount: 0, sgstAmount: 0, igstAmount: 0, totalAmount: round2(taxableValue) };
@@ -89,14 +90,16 @@ export async function getPartnerInvoiceTemplate(user: TenantUser, partnerId: str
   await assertFeatureEnabled(user.tenantId, "payoutsEnabled", { isPlatformAdmin: user.isPlatformAdmin });
   if (!user.tenantId) return null;
   await assertTenantModule(user, "PARTNERS");
-  return queryOne<any>(
-    `select id, "tenantId", "partnerId", "logoUrl", "footerNotes", "signatoryName", "isActive", "createdAt", "updatedAt"
-     from "PartnerInvoiceTemplate"
-     where "tenantId" = $1 and "partnerId" = $2
-     limit 1`,
-    [user.tenantId, partnerId],
-  );
+  return readInvoiceTemplate(user.tenantId, partnerId);
 }
+
+const readInvoiceTemplate = (tenantId: string, partnerId: string) => queryOne<any>(
+  `select id, "tenantId", "partnerId", "logoUrl", "footerNotes", "signatoryName", "isActive", "createdAt", "updatedAt"
+   from "PartnerInvoiceTemplate"
+   where "tenantId" = $1 and "partnerId" = $2
+   limit 1`,
+  [tenantId, partnerId],
+);
 
 export async function upsertPartnerInvoiceTemplate(
   user: TenantUser,
@@ -129,110 +132,63 @@ export async function upsertPartnerInvoiceTemplate(
   return data;
 }
 
-async function getNextInvoiceNumber(
-  user: TenantUser,
-  partnerProfile: any,
-  settings: PartnerPayoutSettingsInput,
-  asOfDate: Date
-) {
-  const pattern = partnerProfile.invoiceNumberPattern || settings.invoiceNumberPattern || "{prefix}-{counter}";
-
-  if (pattern.includes("{fy}")) {
-    const fy = getCurrentFinancialYear(asOfDate);
-    const countersByFy = partnerProfile.invoiceNumberCountersByFy ?? {};
-    const nextCounter = (countersByFy[fy] ?? 0) + 1;
-    await query(
-      `update "PartnerProfile"
-       set "invoiceNumberCountersByFy" = $1, "updatedAt" = $2
-       where id = $3`,
-      [{ ...countersByFy, [fy]: nextCounter }, new Date().toISOString(), partnerProfile.id],
-    );
-    return formatInvoiceNumber(pattern, { prefix: partnerProfile.invoiceNumberPrefix, counter: nextCounter, fy });
-  }
-
-  const nextCounter = (partnerProfile.invoiceNumberCounter ?? 0) + 1;
-  await query(
-    `update "PartnerProfile"
-     set "invoiceNumberCounter" = $1, "updatedAt" = $2
-     where id = $3`,
-    [nextCounter, new Date().toISOString(), partnerProfile.id],
+// The next number of the partner, taken in one step: of two invoices at once the second waits for the first. It is part of
+// the invoice's transaction, so a try that fails uses none.
+async function getNextInvoiceNumber(tenantId: string, partnerProfile: any, defaultPattern: string | undefined, asOfDate: Date, client: Queryable) {
+  const pattern = partnerProfile.invoiceNumberPattern || defaultPattern || "{prefix}-{counter}";
+  const fy = pattern.includes("{fy}") ? getCurrentFinancialYear(asOfDate) : "";
+  const row = await queryOne<{ counter: number }>(
+    fy
+      ? `update "PartnerProfile"
+         set "invoiceNumberCountersByFy" = jsonb_set("invoiceNumberCountersByFy", array[$4::text], to_jsonb(coalesce(("invoiceNumberCountersByFy" ->> $4)::int, 0) + 1)), "updatedAt" = $1
+         where "tenantId" = $2 and id = $3
+         returning ("invoiceNumberCountersByFy" ->> $4)::int as counter`
+      : `update "PartnerProfile"
+         set "invoiceNumberCounter" = "invoiceNumberCounter" + 1, "updatedAt" = $1
+         where "tenantId" = $2 and id = $3
+         returning "invoiceNumberCounter" as counter`,
+    [asOfDate.toISOString(), tenantId, partnerProfile.id, ...(fy ? [fy] : [])],
+    client,
   );
-  return formatInvoiceNumber(pattern, { prefix: partnerProfile.invoiceNumberPrefix, counter: nextCounter, fy: "" });
+  if (!row) throw new Error("PARTNER_PROFILE_NOT_FOUND");
+  return formatInvoiceNumber(pattern, { prefix: partnerProfile.invoiceNumberPrefix, counter: row.counter, fy });
 }
 
-// The one-click flow: a partner (or admin on their behalf) turns an APPROVED payout
-// into an invoice. Requires PartnerPayoutSettings' company GST details to be filled
-// in first — errors clearly rather than generating an invoice with blank fields.
-export async function generatePartnerInvoiceForPayout(
-  user: TenantUser,
-  payoutId: string,
-  opts: { supersedesInvoiceId?: string } = {}
-) {
-  if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
-  await assertFeatureEnabled(user.tenantId, "payoutsEnabled", { isPlatformAdmin: user.isPlatformAdmin });
-  const payout = await queryOne<any>(
-    `select id, "tenantId", "payoutCycleId", "partnerId", "partnerOrganizationId", "totalCommissionAmount", status, "invoiceId"
-     from "Payout"
-     where "tenantId" = $1 and id = $2
-     limit 1`,
-    [user.tenantId, payoutId],
-  );
-  if (!payout) return null;
-  // A reissue (supersedesInvoiceId set) is regenerating the document for an already-
-  // invoiced/paid payout, so the normal "must be APPROVED" gate doesn't apply there.
-  if (!opts.supersedesInvoiceId && payout.status !== "APPROVED") throw new Error("PAYOUT_NOT_APPROVED");
+const lockPayout = (tenantId: string, payoutId: string, client: Queryable) => queryOne<any>(
+  `select id, "tenantId", "payoutCycleId", "partnerId", "partnerOrganizationId", "totalCommissionAmount", status, "invoiceId"
+   from "Payout"
+   where "tenantId" = $1 and id = $2
+   limit 1
+   for update`,
+  [tenantId, payoutId],
+  client,
+);
 
-  const settings = await getPartnerPayoutSettingsForTenant(user);
-  if (!settings?.companyLegalName || !settings?.companyState) throw new Error("COMPANY_GST_DETAILS_NOT_CONFIGURED");
-  const allowedPartnerUserIds =
-    user.isTenantAdmin || user.isPlatformAdmin
-      ? (await resolvePartnerRollupTarget(user.tenantId, payout.partnerId)).memberUserIds
-      : await getPayoutVisiblePartnerUserIds(user, settings);
-  if (!user.isTenantAdmin && !user.isPlatformAdmin) {
-    if (!allowedPartnerUserIds.includes(payout.partnerId)) throw new Error("PAYOUT_NOT_VISIBLE_FOR_USER");
-    if (settings.allowPartnerSelfInvoice === false) {
-      throw new Error("PARTNER_SELF_INVOICE_DISABLED");
-    }
-  }
-
+/** The invoice of a payout that the caller has locked, and the payout pointing at it. */
+async function issueInvoice(user: TenantUser & { tenantId: string }, payout: any, settings: any, supersedesInvoiceId: string | null, client: Queryable) {
   const partnerProfile = await queryOne<any>(
     `select id, "userId", "legalBusinessName", gstin, "registeredAddress", "registeredState",
-            "invoiceNumberPrefix", "invoiceNumberCounter", "invoiceNumberPattern", "invoiceNumberCountersByFy"
+            "invoiceNumberPrefix", "invoiceNumberPattern"
      from "PartnerProfile"
      where "tenantId" = $1 and "userId" = $2
      limit 1`,
     [user.tenantId, payout.partnerId],
+    client,
   );
   if (!partnerProfile) throw new Error("PARTNER_PROFILE_NOT_FOUND");
-
-  const cycle = await queryOne<any>(
-    `select id, "cycleLabel", "startDate", "endDate"
-     from "PayoutCycle"
-     where "tenantId" = $1 and id = $2
-     limit 1`,
-    [user.tenantId, payout.payoutCycleId],
-  );
-  if (!cycle) throw new Error("PAYOUT_CYCLE_NOT_FOUND");
-
-  const ledgerEntries = await query<any>(
-    `select id, "partnerId", "entryType", "commissionAmount", "opportunityId", "createdAt"
-     from "CommissionLedger"
-     where "tenantId" = $1 and "createdAt" >= $2 and "createdAt" < $3 and "partnerId" = any($4::text[])`,
-    [user.tenantId, cycle.startDate, cycle.endDate, allowedPartnerUserIds],
-  );
+  const ledgerEntries = await listPayoutEntries(user.tenantId, payout.id, client);
 
   const isGstInvoice = !!partnerProfile.gstin;
-  const taxableValue = Number(payout.totalCommissionAmount ?? 0);
   const taxSplit = computeTaxSplit(
-    taxableValue,
-    settings.gstRatePercent ?? 18,
+    Number(payout.totalCommissionAmount ?? 0),
+    Number(settings.gstRatePercent ?? 18),
     partnerProfile.registeredState,
     settings.companyState,
     isGstInvoice
   );
 
   const now = new Date();
-  const invoiceNumber = await getNextInvoiceNumber(user, partnerProfile, settings, now);
+  const invoiceNumber = await getNextInvoiceNumber(user.tenantId, partnerProfile, settings.invoiceNumberPattern, now, client);
 
   const supplierSnapshot = {
     legalBusinessName: partnerProfile.legalBusinessName,
@@ -270,120 +226,145 @@ export async function generatePartnerInvoiceForPayout(
       supplierSnapshot,
       recipientSnapshot,
       jsonbParam(lineItems),
-      taxableValue,
+      payout.totalCommissionAmount,
       taxSplit.cgstAmount,
       taxSplit.sgstAmount,
       taxSplit.igstAmount,
       taxSplit.totalAmount,
       isGstInvoice,
-      opts.supersedesInvoiceId || null,
+      supersedesInvoiceId,
       createdAt,
       user.id,
     ],
-  );
+    client,
+  ).catch((error) => {
+    if (error?.code !== "23505") throw error;
+    if (error.cause?.error?.constraint === "PartnerInvoice_payoutId_active_key") throw new UserError("PAYOUT_ALREADY_INVOICED", "This payout already has an invoice that isn't cancelled.");
+    throw new UserError("INVOICE_NUMBER_TAKEN", `Invoice number ${invoiceNumber} is already on another invoice of this partner. Change the invoice number pattern in Payout rules, then try again.`);
+  });
   if (!invoice) throw new Error("PARTNER_INVOICE_INSERT_FAILED");
 
-  const template = await getPartnerInvoiceTemplate(user, payout.partnerId);
+  // First-time invoicing moves the payout to INVOICED; a reissue against an already
+  // INVOICED/PAID payout just repoints invoiceId at the new document without touching
+  // the payout's own status (PAID stays PAID -- reissuing the paper trail isn't a payment event).
+  await query(
+    `update "Payout" set "invoiceId" = $1, status = case when status = 'APPROVED' then 'INVOICED' else status end, "updatedAt" = $2 where "tenantId" = $3 and id = $4`,
+    [invoice.id, createdAt, user.tenantId, payout.id],
+    client,
+  );
+  await createAuditLog(user as any, "CREATE", "PARTNER_INVOICE", invoice.id, null, invoice, supersedesInvoiceId ? { supersedesInvoiceId } : null, client);
+  return invoice;
+}
+
+/**
+ * Draws the PDF of an invoice and keeps it. A step of its own after the invoice is saved (INT-06), which can be done again:
+ * when it failed the first time, the next download does it. Everything but the partner's logo and footer is in the row.
+ */
+async function drawInvoicePdf(user: { id: string; tenantId: string }, invoiceId: string): Promise<{ invoice: any; file: Buffer }> {
+  const invoice = await queryOne<any>(
+    `select ${INVOICE_COLUMNS}, (select c."cycleLabel" from "Payout" p join "PayoutCycle" c on c.id = p."payoutCycleId" where p."tenantId" = i."tenantId" and p.id = i."payoutId") as "cycleLabel"
+     from "PartnerInvoice" i where "tenantId" = $1 and id = $2 limit 1`,
+    [user.tenantId, invoiceId],
+  );
+  if (!invoice) throw new Error("INVOICE_NOT_FOUND");
+  const { cycleLabel, ...row } = invoice;
   const { renderPartnerInvoicePdf } = await import("@/lib/server/invoice-pdf");
-  const pdfBuffer = await renderPartnerInvoicePdf({ invoice, cycleLabel: cycle?.cycleLabel ?? "", template });
-  const storedFile = await writePrivateFile(`partner-invoices/${user.tenantId}/${payout.partnerId}/${invoice.id}.pdf`, pdfBuffer, {
+  const file = await renderPartnerInvoicePdf({ invoice: row, cycleLabel: cycleLabel ?? "", template: await readInvoiceTemplate(user.tenantId, row.partnerId) });
+  const storedFile = await writePrivateFile(`partner-invoices/${user.tenantId}/${row.partnerId}/${row.id}.pdf`, file, {
     bucket: "partner-invoices",
     contentType: "application/pdf",
   });
-  await upsertFileObjectForTenant(user, {
+  await upsertFileObjectForTenant(user as TenantUser, {
     bucket: storedFile.bucket,
     storageKey: storedFile.storageKey,
     storageDriver: storedFile.driver,
-    originalFilename: `partner-invoice-${invoice.invoiceNumber}.pdf`,
+    originalFilename: `partner-invoice-${row.invoiceNumber}.pdf`,
     contentType: storedFile.contentType,
     byteSize: storedFile.byteSize,
     checksum: storedFile.checksum,
     entityType: "PARTNER_INVOICE",
-    entityId: invoice.id,
+    entityId: row.id,
     visibility: "PRIVATE",
-    metadata: { partnerId: payout.partnerId, payoutId: payout.id, invoiceNumber },
+    metadata: { partnerId: row.partnerId, payoutId: row.payoutId, invoiceNumber: row.invoiceNumber },
   });
-  const updatedInvoice = await queryOne<any>(
-    `update "PartnerInvoice"
-     set "pdfStoragePath" = $1
-     where "tenantId" = $2 and id = $3
-     returning ${INVOICE_COLUMNS}`,
-    [storedFile.storageKey, user.tenantId, invoice.id],
-  );
-  if (!updatedInvoice) throw new Error("PARTNER_INVOICE_UPDATE_FAILED");
-  // First-time invoicing moves the payout to INVOICED; a reissue against an already
-  // INVOICED/PAID payout just repoints invoiceId at the new document without touching
-  // the payout's own status (PAID stays PAID -- reissuing the paper trail isn't a payment event).
-  if (payout.status === "APPROVED") {
-    await query('update "Payout" set "invoiceId" = $1, status = $2, "updatedAt" = $3 where "tenantId" = $4 and id = $5', [
-      invoice.id,
-      "INVOICED",
-      createdAt,
-      user.tenantId,
-      payout.id,
-    ]);
-  } else {
-    await query('update "Payout" set "invoiceId" = $1, "updatedAt" = $2 where "tenantId" = $3 and id = $4', [
-      invoice.id,
-      createdAt,
-      user.tenantId,
-      payout.id,
-    ]);
+  await query(`update "PartnerInvoice" set "pdfStoragePath" = $1 where "tenantId" = $2 and id = $3`, [storedFile.storageKey, user.tenantId, row.id]);
+  return { invoice: { ...row, pdfStoragePath: storedFile.storageKey }, file };
+}
+
+/** The saved invoice with its PDF; without one when that didn't work, which the next download makes good. */
+async function withPdf(user: TenantUser & { tenantId: string }, invoice: any) {
+  try {
+    return (await drawInvoicePdf(user, invoice.id)).invoice;
+  } catch (error) {
+    logEvent("warn", "PARTNER_INVOICE_PDF_FAILED", { invoiceId: invoice.id, error: errorDetail(error).message });
+    return invoice;
   }
-  await createAuditLog(user as any, "CREATE", "PARTNER_INVOICE", invoice.id, null, updatedInvoice, opts.supersedesInvoiceId ? { supersedesInvoiceId: opts.supersedesInvoiceId } : null);
-  return updatedInvoice;
+}
+
+// The one-click flow: a partner (or admin on their behalf) turns an APPROVED payout
+// into an invoice. Requires PartnerPayoutSettings' company GST details to be filled
+// in first — errors clearly rather than generating an invoice with blank fields.
+// The number, the invoice and the payout are one step (INT-06), with the payout locked first, as in markPayoutPaid.
+export async function generatePartnerInvoiceForPayout(user: TenantUser, payoutId: string) {
+  const { tenantId } = user;
+  if (!tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
+  await assertFeatureEnabled(tenantId, "payoutsEnabled", { isPlatformAdmin: user.isPlatformAdmin });
+  const settings = await getPartnerPayoutSettingsForTenant(user);
+  const isAdmin = !!user.isTenantAdmin || !!user.isPlatformAdmin;
+  const visiblePartnerUserIds = isAdmin ? [] : await getPayoutVisiblePartnerUserIds(user, settings);
+
+  const invoice = await withTransaction(user as any, async (client) => {
+    const payout = await lockPayout(tenantId, payoutId, client);
+    if (!payout) return null;
+    if (payout.status !== "APPROVED") throw new Error("PAYOUT_NOT_APPROVED");
+    if (!settings?.companyLegalName || !settings?.companyState) throw new Error("COMPANY_GST_DETAILS_NOT_CONFIGURED");
+    if (!isAdmin) {
+      if (!visiblePartnerUserIds.includes(payout.partnerId)) throw new Error("PAYOUT_NOT_VISIBLE_FOR_USER");
+      if (settings.allowPartnerSelfInvoice === false) throw new Error("PARTNER_SELF_INVOICE_DISABLED");
+    }
+    return issueInvoice({ ...user, tenantId }, payout, settings, null, client);
+  });
+  return invoice && withPdf({ ...user, tenantId }, invoice);
 }
 
 // Admin-only credit-note flow: cancels a mistakenly-issued invoice and immediately
 // regenerates a fresh one (new invoice number, supersedesInvoiceId pointing at the
 // cancelled one) against the same payout/cycle data. The cancelled invoice's PDF and
 // row are kept forever for audit purposes -- never deleted, only marked CANCELLED.
+// One step: when the new invoice can't be made, the old one was never cancelled.
 export async function cancelAndReissuePartnerInvoice(user: TenantUser, invoiceId: string, reason: string) {
-  if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
+  const { tenantId } = user;
+  if (!tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   if (!user.isTenantAdmin && !user.isPlatformAdmin) throw new Error("FORBIDDEN");
-  if (!reason?.trim()) throw new Error("CANCELLATION_REASON_REQUIRED");
-  // Checked here explicitly, not just relied upon via the later generatePartnerInvoiceForPayout
-  // call (line ~162) -- that gate is reached only after the cancellation below has already
-  // committed and been audit-logged, which would let a disabled tenant cancel a live invoice
-  // with no replacement before the gate ever fires.
-  await assertFeatureEnabled(user.tenantId, "payoutsEnabled", { isPlatformAdmin: user.isPlatformAdmin });
+  if (typeof reason !== "string" || !reason.trim()) throw new Error("CANCELLATION_REASON_REQUIRED");
+  await assertFeatureEnabled(tenantId, "payoutsEnabled", { isPlatformAdmin: user.isPlatformAdmin });
+  const settings = await getPartnerPayoutSettingsForTenant(user);
 
-  const existing = await queryOne<any>(
-    `select ${INVOICE_COLUMNS} from "PartnerInvoice" where "tenantId" = $1 and id = $2 limit 1`,
-    [user.tenantId, invoiceId],
-  );
-  if (!existing) return null;
-  if (existing.status !== "ISSUED") throw new Error("INVOICE_ALREADY_CANCELLED");
+  const result = await withTransaction(user as any, async (client) => {
+    const found = await queryOne<{ payoutId: string }>(`select "payoutId" from "PartnerInvoice" where "tenantId" = $1 and id = $2 limit 1`, [tenantId, invoiceId], client);
+    if (!found) return null;
+    // The payout before its invoice, as everywhere.
+    const payout = await lockPayout(tenantId, found.payoutId, client);
+    const existing = await queryOne<any>(`select ${INVOICE_COLUMNS} from "PartnerInvoice" where "tenantId" = $1 and id = $2 limit 1 for update`, [tenantId, invoiceId], client);
+    if (!payout || !existing) return null;
+    if (existing.status !== "ISSUED") throw new Error("INVOICE_ALREADY_CANCELLED");
+    if (!settings?.companyLegalName || !settings?.companyState) throw new Error("COMPANY_GST_DETAILS_NOT_CONFIGURED");
 
-  const now = new Date().toISOString();
-  const cancelled = await queryOne<any>(
-    `update "PartnerInvoice"
-     set "status" = 'CANCELLED', "cancelledAt" = $1, "cancelledBy" = $2, "cancellationReason" = $3
-     where "tenantId" = $4 and id = $5
-     returning ${INVOICE_COLUMNS}`,
-    [now, user.id, reason.trim(), user.tenantId, invoiceId],
-  );
-  if (!cancelled) throw new Error("PARTNER_INVOICE_CANCEL_FAILED");
-  await createAuditLog(user as any, "UPDATE", "PARTNER_INVOICE", invoiceId, existing, cancelled, {
-    cancellation: { reason: reason.trim() },
-  });
-
-  try {
-    const newInvoice = await generatePartnerInvoiceForPayout(user, existing.payoutId, { supersedesInvoiceId: invoiceId });
-    return { cancelledInvoice: cancelled, newInvoice };
-  } catch (error) {
-    // The reissue failed after the cancellation already committed -- leaving the payout
-    // pointed at a CANCELLED invoice with no replacement would strand it (no valid
-    // document, and the PAID-gate re-validation below would then block payment forever).
-    // Revert the cancellation so the original invoice is still usable.
-    await query(
+    const cancelled = await queryOne<any>(
       `update "PartnerInvoice"
-       set "status" = 'ISSUED', "cancelledAt" = null, "cancelledBy" = null, "cancellationReason" = null
-       where "tenantId" = $1 and id = $2`,
-      [user.tenantId, invoiceId],
+       set "status" = 'CANCELLED', "cancelledAt" = $1, "cancelledBy" = $2, "cancellationReason" = $3
+       where "tenantId" = $4 and id = $5
+       returning ${INVOICE_COLUMNS}`,
+      [new Date().toISOString(), user.id, reason.trim(), tenantId, invoiceId],
+      client,
     );
-    throw error;
-  }
+    if (!cancelled) throw new Error("PARTNER_INVOICE_CANCEL_FAILED");
+    await createAuditLog(user as any, "UPDATE", "PARTNER_INVOICE", invoiceId, existing, cancelled, {
+      cancellation: { reason: reason.trim() },
+    }, client);
+    return { cancelledInvoice: cancelled, newInvoice: await issueInvoice({ ...user, tenantId }, payout, settings, invoiceId, client) };
+  });
+  return result && { ...result, newInvoice: await withPdf({ ...user, tenantId }, result.newInvoice) };
 }
 
 export async function listPartnerInvoiceHistoryForPayout(user: TenantUser, payoutId: string) {
@@ -395,6 +376,7 @@ export async function listPartnerInvoiceHistoryForPayout(user: TenantUser, payou
   );
 }
 
+/** The PDF of an invoice, drawn now if it wasn't kept yet. `file` is null for somebody whose invoice it isn't: the route refuses. */
 export async function getPartnerInvoicePdfSignedUrl(user: TenantUser, invoiceId: string) {
   if (!user.tenantId) return null;
   await assertFeatureEnabled(user.tenantId, "payoutsEnabled", { isPlatformAdmin: user.isPlatformAdmin });
@@ -405,19 +387,17 @@ export async function getPartnerInvoicePdfSignedUrl(user: TenantUser, invoiceId:
      limit 1`,
     [user.tenantId, invoiceId],
   );
-  if (!invoice?.pdfStoragePath) return null;
+  if (!invoice) return null;
+  const about = { contentType: "application/pdf", partnerId: invoice.partnerId, invoiceNumber: invoice.invoiceNumber as string };
+  if (!user.isTenantAdmin && !user.isPlatformAdmin && invoice.partnerId !== user.id) return { ...about, file: null };
+  if (!invoice.pdfStoragePath) return { ...about, file: (await drawInvoicePdf({ id: user.id, tenantId: user.tenantId }, invoice.id)).file };
   const fileObject = await getFileObjectForEntity(user, {
     entityType: "PARTNER_INVOICE",
     entityId: invoice.id,
     bucket: "partner-invoices",
   });
   const file = await readPrivateFile(fileObject?.storageKey ?? invoice.pdfStoragePath);
-  return {
-    file,
-    contentType: fileObject?.contentType ?? "application/pdf",
-    partnerId: invoice.partnerId,
-    invoiceNumber: invoice.invoiceNumber as string,
-  };
+  return { ...about, file, contentType: fileObject?.contentType ?? about.contentType };
 }
 
 // A genuine expiring signed URL (gap checklist: "true expiring signed URLs"), additive to the
@@ -454,7 +434,7 @@ export async function getPartnerInvoiceDownloadByToken(invoiceId: string, token:
     `select id, "tenantId", "partnerId", "invoiceNumber", "pdfStoragePath" from "PartnerInvoice" where id = $1 limit 1`,
     [invoiceId],
   );
-  if (!invoice?.pdfStoragePath) throw new Error("INVOICE_NOT_FOUND");
+  if (!invoice) throw new Error("INVOICE_NOT_FOUND");
   const { tenantId, partnerId, pdfStoragePath } = invoice;
   return runInWorkspace(tenantId, async () => {
     // Payouts may have been switched off after the link was made (27 Dec 2026).
@@ -464,7 +444,8 @@ export async function getPartnerInvoiceDownloadByToken(invoiceId: string, token:
       entityId: invoice.id,
       bucket: "partner-invoices",
     });
-    const file = await readPrivateFile(fileObject?.storageKey ?? pdfStoragePath);
+    const kept = fileObject?.storageKey ?? pdfStoragePath;
+    const file = kept ? await readPrivateFile(kept) : (await drawInvoicePdf({ id: partnerId ?? "", tenantId }, invoice.id)).file;
     // Nobody is signed in here, so the line is written for the partner the invoice belongs to and marked
     // as a link download, the way an export's link is (owner decision 10, 25 Dec 2026). Shown in Export activity.
     if (partnerId) {
@@ -541,4 +522,19 @@ export async function generateCycleFinanceCsv(user: TenantUser, cycleId: string)
   });
 
   return ["Partner Name,Email,GSTIN,Amount,Status,Invoice Number,Payment Reference", ...rows].join("\n");
+}
+
+// The answers of the routes to what generate and reissue refuse with a code. The rest are written where they are thrown.
+const REFUSED: Record<string, string> = {
+  PAYOUT_NOT_APPROVED: "Only an approved payout without an invoice can get one. Reload the page to see where this payout stands.",
+  COMPANY_GST_DETAILS_NOT_CONFIGURED: "The company's legal name and state are missing in Payout rules. An admin has to fill them in first.",
+  PARTNER_SELF_INVOICE_DISABLED: "Partners can't make their own invoices in this workspace. An admin can allow it in the payout settings.",
+  PARTNER_PROFILE_NOT_FOUND: "This partner has no partner profile any more, so an invoice can't be made.",
+  CANCELLATION_REASON_REQUIRED: "Give a reason for cancelling the invoice.",
+  INVOICE_ALREADY_CANCELLED: "This invoice has already been cancelled. Reload the page to see the new one.",
+};
+/** For `onError` of an invoice route: the sentence for a refusal, or null when it isn't one. */
+export function invoiceRefusal(error: unknown) {
+  const sentence = error instanceof Error ? REFUSED[error.message] : undefined;
+  return sentence ? userMessage(sentence) : null;
 }

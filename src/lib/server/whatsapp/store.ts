@@ -8,7 +8,7 @@ import { signalRecordChanged } from "@/lib/server/realtime-record-refs";
 import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
 import type { Contact } from "@/lib/whatsapp/meta-events";
 import { syncWaiting } from "@/lib/server/whatsapp/waiting";
-import { liveLead } from "@/lib/server/live-lead";
+import { leadIdsWithNumberSql } from "@/lib/server/telephony-lead-match";
 
 // The stored side of a chat: who it is with, its lead, its place on the lead's timeline and who hears about it.
 // Every function runs in the caller's transaction, already inside one workspace.
@@ -29,14 +29,14 @@ export async function loadConversation(client: Queryable, tenantId: string, id: 
   return (await client.query<Conversation>(`select ${columns()} from public."WhatsAppConversation" c where c."tenantId" = $1 and c.id = $2${lock ? " for update" : ""}`, [tenantId, id])).rows[0] ?? null;
 }
 
-/** Live leads with this number. At most two are read: one is a match, two means "don't guess". */
+/** The leads this number belongs to, by the rule incoming calls follow. At most two are read: one is a match, two means "don't guess". */
 export async function leadsWithPhone(client: Queryable, tenantId: string, phone: string | null): Promise<string[]> {
   if (!phone) return [];
   return (await client.query<{ id: string }>(
-    `select id from "Lead" where "tenantId" = $1 and ${liveLead()} and regexp_replace(phone, '[^0-9]', '', 'g') = $2 limit 2`, [tenantId, phone.replace(/\D/g, "")])).rows.map((row) => row.id);
+    `select id from "Lead" where "tenantId" = $1 and id = any(${leadIdsWithNumberSql()}) limit 2`, [tenantId, phone.replace(/\D/g, "")])).rows.map((row) => row.id);
 }
 
-/** The one live lead with this number; null when there is none, or several (never guessed). */
+/** The one lead this number belongs to; null when there is none, or several (never guessed). */
 export async function findLeadByPhone(client: Queryable, tenantId: string, phone: string | null): Promise<string | null> {
   const ids = await leadsWithPhone(client, tenantId, phone);
   return ids.length === 1 ? ids[0] : null;

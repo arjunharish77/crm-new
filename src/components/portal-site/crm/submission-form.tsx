@@ -134,8 +134,8 @@ function Filling({ submission, place, reload }: { submission: SiteSubmissionDeta
   // Going to another step: its heading is read out and comes into view.
   useEffect(() => { if (!moved.current) return; moved.current = false; heading.current?.focus({ preventScroll: true }); box.current?.scrollIntoView({ block: "start" }); }, [current]);
   const go = (id: string) => { moved.current = true; setErrors({}); setProblem(null); setCurrent(id); };
-  const missing = useMemo(() => checkAnswers({ steps }, answers, { files }).errors, [steps, answers, files]);
-  const closed = useMemo(() => closedSteps(form, answers, { files, unpaidFees: new Set(submission.unpaidFees.map((fee) => fee.id)) }), [form, answers, files, submission.unpaidFees]);
+  const missing = useMemo(() => checkAnswers({ steps }, answers, { files, today: site.today() }).errors, [steps, answers, files, site]);
+  const closed = useMemo(() => closedSteps(form, answers, { files, unpaidFees: new Set(submission.unpaidFees.map((fee) => fee.id)), today: site.today() }), [form, answers, files, submission.unpaidFees, site]);
   const whyClosed = (id: string) => { const waits = closed.get(id); return waits ? site.said(waitWords(waits, submission.unpaidFees, (step) => { const other = form.steps.find((entry) => entry.id === step); return other ? site.t(`step:${step}.title`, other.title) : ""; })) : null; };
   const stepDone = (entry: PortalStep) => !closed.has(entry.id) && entry.fields.every((field) => !missing[field.key]);
   const ticked = (entry: PortalStep) => stepDone(entry) && (passed.has(entry.id) || entry.fields.some((field) => field.required && (field.key in answers || files[field.key])));
@@ -149,7 +149,7 @@ function Filling({ submission, place, reload }: { submission: SiteSubmissionDeta
     setErrors((now) => { if (!(key in now)) return now; const { [key]: _gone, ...rest } = now; return rest; });
   }, []);
   // Leaving a question: what was typed is looked at, but nobody is told that something is missing yet.
-  const leave = useCallback((field: PortalField) => { const value = latest.current.answers[field.key], { error } = checkAnswer(field, value, { partial: true }); if (error) setErrors((now) => ({ ...now, [field.key]: error })); }, []);
+  const leave = useCallback((field: PortalField) => { const value = latest.current.answers[field.key], { error } = checkAnswer(field, value, { partial: true, today: site.today() }); if (error) setErrors((now) => ({ ...now, [field.key]: error })); }, [site]);
   const canSend = useCallback((field: SimpleField) => {
     const mine = submission.files.filter((file) => file.fieldKey === field.key), good = mine.filter((file) => file.state !== "UNSAFE" && file.state !== "REFUSED").length;
     return <div className="p-stack" data-gap="small"><FileList submissionId={submission.id} files={mine} canRemove onChanged={() => void reload()} /><UploadBox submissionId={submission.id} fieldKey={field.key} accept={field.accept ?? ["pdf", "jpg", "png"]} room={(field.maxFiles ?? 1) - good} label={site.t(`field:${field.id}.label`, field.label)} onDone={() => void reload()} /></div>;
@@ -161,7 +161,7 @@ function Filling({ submission, place, reload }: { submission: SiteSubmissionDeta
   async function next() {
     if (!step || busy) return;
     if (closed.has(step.id)) { go(steps[at + 1]?.id ?? REVIEW); return; }
-    const wrong = checkAnswers({ steps: [step] }, answers, { files }).errors;
+    const wrong = checkAnswers({ steps: [step] }, answers, { files, today: site.today() }).errors;
     if (Object.keys(wrong).length) { setErrors(wrong); setProblem(say("checkFields")); focusFirstError(box.current, Object.keys(wrong)); return; }
     const after = steps[at + 1]?.id ?? REVIEW;
     const passedNow = () => setPassed((now) => new Set(now).add(step.id));

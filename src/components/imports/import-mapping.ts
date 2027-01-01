@@ -56,13 +56,14 @@ const BUILT_IN_DETAILS: Record<string, { type: string; hint?: string }> = {
     amount: { type: "Number" },
     expectedCloseDate: { type: "Date", hint: "For example 2026-12-31." },
     priority: { type: "Text" },
+    dueAt: { type: "Date and time" },
     doNotEmail: { type: "Yes/No", hint: FLAG_HINT },
     doNotCall: { type: "Yes/No", hint: FLAG_HINT },
     doNotSms: { type: "Yes/No", hint: FLAG_HINT },
     doNotWhatsapp: { type: "Yes/No", hint: FLAG_HINT },
 };
 
-export function builtInImportFields(module: WizardModule): ImportFieldOption[] {
+export function builtInImportFields(module: keyof typeof IMPORT_FIELDS): ImportFieldOption[] {
     return IMPORT_FIELDS[module].map((field) => ({
         key: field.key,
         label: field.label,

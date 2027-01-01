@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { addMoney } from "@/lib/money-sum";
 import { query, queryAsSystem, queryOne } from "@/lib/db/query";
 import { runInWorkspace } from "@/lib/db/tenant-context";
 import { withTransaction } from "@/lib/db/transaction";
@@ -34,7 +35,7 @@ async function ask(source: Pick<SourceRow, "tenantId">, connectionId: string, ac
 export async function campaignsOf(tenantId: string, connectionId: string, accountId: string): Promise<Array<{ id: string; name: string; amount: number }>> {
   const { rows } = await ask({ tenantId }, connectionId, accountId, dayOf(Date.now() - 90 * DAY), dayOf(Date.now()));
   const found = new Map<string, { id: string; name: string; amount: number }>();
-  for (const item of rows) { const had = found.get(item.campaignId) ?? { id: item.campaignId, name: item.campaignName, amount: 0 }; had.amount += item.amount; found.set(item.campaignId, had); }
+  for (const item of rows) { const had = found.get(item.campaignId) ?? { id: item.campaignId, name: item.campaignName, amount: 0 }; had.amount = addMoney(had.amount, item.amount); found.set(item.campaignId, had); }
   return [...found.values()].sort((a, b) => b.amount - a.amount).slice(0, 500);
 }
 

@@ -120,7 +120,7 @@ export function EnquiryFormBlock({ node }: { node: PortalNode }) {
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
-    const data = new FormData(event.currentTarget), found = checkAnswers(form!, answers).errors, all = { ...found, ...(data.get("consent") === "on" ? {} : { consent: say("required") }) };
+    const data = new FormData(event.currentTarget), found = checkAnswers(form!, answers, { today: site.today() }).errors, all = { ...found, ...(data.get("consent") === "on" ? {} : { consent: say("required") }) };
     setErrors(all); setProblem(null);
     if (Object.keys(all).length) { if (Object.keys(found).length) focusFirstError(box.current, Object.keys(found)); else box.current?.querySelector<HTMLInputElement>("input[name=consent]")?.focus(); return; }
     if (!site.isReal) { setDone(true); return; }

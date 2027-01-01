@@ -12,6 +12,25 @@ You may not see everything here. Some parts are only for admins, and some depend
 
 ### For everyone
 
+- **Pressing twice no longer saves twice.** A lead, a note, a message or a call that you start with two quick presses is made once.
+- **No message goes out twice by mistake.** When the provider doesn't say whether it took a message, you see **Waiting for the provider's answer**, and you decide about **Send again**. See [The lead page](sales/lead-page).
+- **A filter that can't be used says so.** Before, the list showed too many records. See [Find leads](sales/find-leads).
+- **Interviews on a portal show the right time everywhere.** A student in another country also sees their own time. See [Interviews](service/portal-interviews).
+
+### For admins
+
+- **Undo a merge without losing newer work.** What somebody changed after the merge stays, and you see a list of it. See [Find and merge duplicates](settings/merge-duplicates).
+- **Payouts are approved after their period has ended,** and each commission is paid exactly once. Press **Recompute from ledger** on each cycle that still has drafts. See [Approve and pay partner payouts](rewards/payouts).
+- **The list of sources fills itself.** A new source can be chosen everywhere as soon as its first lead is there. You can join two spellings, hide a source or add one early. See [Keep the list of sources tidy](settings/sources).
+- **Dropdowns can grow by themselves.** Turn it on for a field, and new values from ads, agencies, files and other systems become options. See [Add your own fields](settings/fields).
+- **An import that was interrupted** goes on where it stopped, without making a lead twice. See [Import leads from a file](sales/import-leads).
+- **Two admins can change settings at the same time.** Each change is kept.
+- **Only one default** in each list, for example for assignment rules. See [Decide who gets new leads](settings/assignment-rules).
+
+## 1 January 2027, late evening
+
+### For everyone
+
 - **Locked out after wrong passwords?** You don't have to wait any more. Choose a new password with **Forgot password?**, or ask an admin to unlock you. You also get an email, so you know when somebody else tries. See [Sign in to the CRM](start/sign-in).
 - **Wrong email addresses are noticed.** When you type one, the CRM says so beside the field. When one comes in from outside, the lead is added without it, and its timeline says what was sent. See [The lead page](sales/lead-page).
 

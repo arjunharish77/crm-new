@@ -1,3 +1,4 @@
+import { addMoney } from "@/lib/money-sum";
 import { assertModuleEnabled, assertTenantModule } from "@/lib/server/module-entitlements";
 import { randomUUID } from "crypto";
 import { createTenantScopedUser } from "@/lib/server/admin";
@@ -5,6 +6,7 @@ import { createAuditLog } from "@/lib/server/crm";
 import { execute, query, queryOne } from "@/lib/db/query";
 import { getEffectiveSecurityPolicy } from "@/lib/server/security-policy";
 import { validatePasswordStrength } from "@/lib/server/password-policy";
+import { UserError } from "@/lib/user-error";
 
 // Partner logins follow the workspace password policy like every other account (they skipped
 // it, so a partner login could have a 6-character password).
@@ -135,10 +137,10 @@ export async function getPartnerDashboardForTenant(user: TenantUser, partnerProf
 
   const totalEarned = ledgerEntries
     .filter((entry: any) => entry.entryType === "EARNED")
-    .reduce((sum: number, entry: any) => sum + Number(entry.commissionAmount ?? 0), 0);
+    .reduce((sum: number, entry: any) => addMoney(sum, Number(entry.commissionAmount ?? 0)), 0);
   const totalPaid = payouts
     .filter((payout: any) => payout.status === "PAID")
-    .reduce((sum: number, payout: any) => sum + Number(payout.totalCommissionAmount ?? 0), 0);
+    .reduce((sum: number, payout: any) => addMoney(sum, Number(payout.totalCommissionAmount ?? 0)), 0);
   const pendingPayouts = payouts.filter((payout: any) => payout.status !== "PAID").length;
 
   return {
@@ -371,7 +373,10 @@ export async function updatePartnerProfileForTenant(
   if (input.panNumber !== undefined) updatePayload.panNumber = input.panNumber || null;
   if (input.registeredAddress !== undefined) updatePayload.registeredAddress = input.registeredAddress || null;
   if (input.registeredState !== undefined) updatePayload.registeredState = input.registeredState || null;
-  if (input.status !== undefined) updatePayload.status = input.status;
+  if (input.status !== undefined) {
+    if (input.status !== "ACTIVE" && input.status !== "SUSPENDED") throw new UserError("PARTNER_STATUS_INVALID", "A partner is either active or suspended.");
+    updatePayload.status = input.status;
+  }
   if (input.invoiceNumberPrefix !== undefined) updatePayload.invoiceNumberPrefix = input.invoiceNumberPrefix;
   if (input.canAccessPayouts !== undefined) updatePayload.canAccessPayouts = input.canAccessPayouts;
   if (input.partnerLoginRole !== undefined) updatePayload.partnerLoginRole = input.partnerLoginRole;

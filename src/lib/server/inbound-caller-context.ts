@@ -9,8 +9,7 @@ import { isLeadPhoneHiddenFor, maskFieldsForUser, stripCallNumberLines } from "@
 import { maskLinkedActivity } from "@/lib/server/record-privacy";
 import { contactLeadNames } from "@/lib/server/open-links";
 import { withReadableNotes } from "@/lib/server/merged-fields";
-import { LEAD_PHONE_DIGITS_SQL } from "@/lib/server/telephony-lead-match";
-import { liveLead } from "@/lib/server/live-lead";
+import { leadIdsWithNumberSql } from "@/lib/server/telephony-lead-match";
 
 type TenantUser = {
   id: string;
@@ -47,12 +46,10 @@ export async function getInboundCallerContextForTenant(user: TenantUser, phoneNu
   // popup can show all candidates and let the agent pick the right one, rather than silently
   // guessing.
   const leadMatches = await query<any>(
-    // Written exactly as the index "Lead_dup_phone_idx" (migration 0117) is, so each incoming call
-    // reads the index instead of every lead of the workspace. Another spelling of it here would not match the index.
+    // The shared rule reads the index "Lead_dup_phone_idx" (migration 0117), not every lead of the workspace.
     `select id, name, email, phone, company, status, source, "ownerId"
      from "Lead"
-     where "tenantId" = $1 and ${liveLead()}
-       and ${LEAD_PHONE_DIGITS_SQL} = $2
+     where "tenantId" = $1 and id = any(${leadIdsWithNumberSql()})
      order by "updatedAt" desc
      limit 5`,
     [tenantId, normalized],

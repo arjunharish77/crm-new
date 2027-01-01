@@ -1,6 +1,7 @@
 import { SMS_PROVIDERS, isSmsConnector, smsConfigProblem, type SmsConnectorType } from "@/lib/sms/providers";
 import { safeOutboundFetch } from "@/lib/server/safe-fetch";
 import { PermanentSendError } from "@/lib/server/smtp-sender";
+import { nothingWasSent, UnclearSendError } from "@/lib/server/unclear-send";
 import { msg91 } from "./msg91";
 import { plivoSms } from "./plivo";
 import { twilio } from "./twilio";
@@ -19,7 +20,7 @@ const MAX_ANSWER_BYTES = 64 * 1024;
 
 /**
  * The provider's message id, or an error: PermanentSendError when trying again can't help (number, sender,
- * keys), an ordinary one when it can. No error holds the text, the number, a key or the provider's own words.
+ * keys), UnclearSendError when the SMS may have gone out, an ordinary one when it surely didn't. No error holds the text, the number, a key or the provider's own words.
  */
 export async function sendConnectorSms(input: {
   provider: { providerType: string; config?: Record<string, any> | null; secretConfig?: Record<string, any> | null };
@@ -35,12 +36,14 @@ export async function sendConnectorSms(input: {
   let response: { status: number; ok: boolean; text: string };
   try {
     response = await smsTransport.fetch(url, init, { timeoutMs: TIMEOUT_MS, maxResponseBytes: MAX_ANSWER_BYTES });
-  } catch {
+  } catch (error) {
     // Not the cause: it isn't needed to try again, and nothing of the request may end in a log.
-    throw new Error(`SMS_TEMPORARY: no answer from ${label}`);
+    if (nothingWasSent(error)) throw new Error(`SMS_TEMPORARY: ${label} couldn't be reached`);
+    throw new UnclearSendError(`SMS_UNCONFIRMED: no answer from ${label}`);
   }
   const { providerMessageId, error } = adapter.answer(response);
   if (!error) return { providerMessageId };
+  if (error.unclear) throw new UnclearSendError(`SMS_UNCONFIRMED: ${error.text} (${[label, error.code].filter(Boolean).join(" ")})`);
   const words = `${error.temporary ? "SMS_TEMPORARY" : "SMS_REFUSED"}: ${error.text} (${[label, error.code].filter(Boolean).join(" ")})`;
   throw error.temporary ? new Error(words) : new PermanentSendError(words);
 }

@@ -172,7 +172,7 @@ async function main() {
     const viaTwilio = await queue({ body: "Your class starts at 9" });
     await processCommunicationOutbox(100);
     equal((await row(viaTwilio.id)).providerMessageId, "SM0001", "sent by the new one");
-    equal(new URLSearchParams(calls.at(-1)!.init.body).get("StatusCallback"), msg91.webhookUrl, "with our report address");
+    equal(new URLSearchParams(calls.at(-1)!.init.body).get("StatusCallback"), `${msg91.webhookUrl}?ref=${viaTwilio.id}`, "with our report address and our own id of the message");
     const failed = { MessageSid: "SM0001", MessageStatus: "undelivered", ErrorCode: "30005", To: "+919800000001" };
     equal(await report(twilio.id, msg91.webhookUrl, failed), { ok: false, reason: "INVALID_SIGNATURE" }, "an unsigned report is refused");
     equal(await report(twilio.id, msg91.webhookUrl, failed, { "x-twilio-signature": createHmac("sha1", key()).update("x").digest("base64") }), { ok: false, reason: "INVALID_SIGNATURE" }, "so is a wrong signature");

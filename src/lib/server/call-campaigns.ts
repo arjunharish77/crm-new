@@ -246,7 +246,7 @@ async function addMembers(tenantId: string, campaignId: string, campaignModule: 
     `insert into "CallCampaignMember" (id, "tenantId", "campaignId", ${memberColumn(campaignModule)}, status, "createdAt", "updatedAt")
      select gen_random_uuid()::text, $1, $2, r.id, 'PENDING', $4, $4
      from ${campaignModule === "OPPORTUNITY" ? '"Opportunity"' : '"Lead"'} r
-     where r."tenantId" = $1 and r.id = any($3::text[]) and r."deletedAt" is null
+     where r."tenantId" = $1 and r.id = any($3::text[]) and r."deletedAt" is null and r."mergedIntoId" is null
      on conflict do nothing`,
     [tenantId, campaignId, recordIds, new Date().toISOString()],
     client,

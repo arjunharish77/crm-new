@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { queryMock, queryOneMock, executeMock } = vi.hoisted(() => ({
+const { queryMock, queryOneMock, executeMock, undone } = vi.hoisted(() => ({
+  undone: [] as string[],
   queryMock: vi.fn(),
   queryOneMock: vi.fn(),
   executeMock: vi.fn(),
@@ -11,6 +12,12 @@ vi.mock("@/lib/db/query", () => ({
   queryOne: queryOneMock,
   execute: executeMock,
   jsonbParam: (v: unknown) => JSON.stringify(v ?? null),
+}));
+
+vi.mock("@/lib/db/transaction", () => ({
+  withTransaction: async (_user: unknown, work: (tx: unknown) => Promise<unknown>) => {
+    try { return await work({}); } catch (error) { undone.push((error as Error).message); throw error; }
+  },
 }));
 
 import {
@@ -138,7 +145,7 @@ describe("dashboard tabs", () => {
 
     await deleteDashboardTabForTenant(user, "tab-1");
 
-    const promoteCall = executeMock.mock.calls.find((call) => String(call[0]).includes('"isDefault" = true'));
+    const promoteCall = queryOneMock.mock.calls.find((call) => String(call[0]).includes('"isDefault" = true'));
     expect(promoteCall).toBeTruthy();
     expect(promoteCall![1]).toEqual(expect.arrayContaining(["tab-2", "user-1", "tenant-1"]));
   });
@@ -232,22 +239,21 @@ describe("setDefaultDashboardTabForTenant", () => {
     executeMock.mockReset();
   });
 
-  it("throws DASHBOARD_TAB_NOT_FOUND without clearing any other tab's default flag first", async () => {
+  it("throws DASHBOARD_TAB_NOT_FOUND inside the transaction, so the old default stays", async () => {
     queryOneMock.mockImplementation(async (sql: string) => {
       const text = String(sql);
       if (text.includes('from "TenantFeature"')) return null;
-      if (text.startsWith('select id from "DashboardTab"')) return null;
       return null;
     });
+    undone.length = 0;
     await expect(setDefaultDashboardTabForTenant(user, "tab-x")).rejects.toThrow("DASHBOARD_TAB_NOT_FOUND");
-    expect(executeMock).not.toHaveBeenCalled();
+    expect(undone).toEqual(["DASHBOARD_TAB_NOT_FOUND"]);
   });
 
   it("clears every other tab's isDefault flag, then sets exactly the target one", async () => {
     queryOneMock.mockImplementation(async (sql: string) => {
       const text = String(sql);
       if (text.includes('from "TenantFeature"')) return null;
-      if (text.startsWith('select id from "DashboardTab"')) return { id: "tab-2" };
       if (text.startsWith('update "DashboardTab" set "isDefault" = true')) {
         return { id: "tab-2", name: "Sales", order: 1, isDefault: true, createdAt: "t", updatedAt: "t" };
       }

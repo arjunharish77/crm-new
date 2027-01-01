@@ -2,6 +2,7 @@ import { formatPhonePayload } from "@/lib/phone";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { createHash } from "crypto";
 import { z } from "zod";
+import type { NewOptions } from "@/lib/field-rules";
 import { MOST_NAME, MOST_TITLE, MOST_WORDS } from "@/lib/record-input";
 import { filterVisibleLeadIds, stripPhoneParts } from "@/lib/repositories/leads-postgres";
 import { leadBody, opportunityBody } from "@/lib/server/capture/answer";
@@ -26,7 +27,7 @@ function canonical(value:unknown):string { if(Array.isArray(value))return `[${va
 // (prepareApiFlagIntake with the key's scope). The results go into `lead.contactFlagResults`. `mayRead`: whether the
 // key may be told the fields of a record that was there already (lib/server/capture/answer.ts).
 // Both records or neither: an API caller sees the error and sends it again.
-export async function createApiRecords(user:{id:string;tenantId:string|null;apiKeyId?:string}, kind:"opportunity"|"combined", input:Record<string,unknown>, key:string|null, options:{leadContactFlags?:ApiFlagIntake;mayRead?:{leads?:boolean;opportunities?:boolean}}={}) {
+export async function createApiRecords(user:{id:string;tenantId:string|null;apiKeyId?:string;newOptions?:NewOptions}, kind:"opportunity"|"combined", input:Record<string,unknown>, key:string|null, options:{leadContactFlags?:ApiFlagIntake;mayRead?:{leads?:boolean;opportunities?:boolean}}={}) {
  if(!user.tenantId)throw new Error("TENANT_REQUIRED");
  const {tenantId} = user, source = `api.v1.${kind}.create`, hash = createHash("sha256").update(canonical(input)).digest("hex");
  const connection = user.apiKeyId ? `API:${user.apiKeyId}` : null, mayReadLead = !!options.mayRead?.leads, mayReadOpportunity = !!options.mayRead?.opportunities;

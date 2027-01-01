@@ -15,7 +15,7 @@ import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context"
 import { fieldPermissionMap, type FieldPermissionModule, type FieldPermissionUser } from "@/lib/field-permission-map";
 import {
   carryOptionRenames, checkRecordValues, cleanFieldRules, cleanOptionParents, fieldRuleKind, FieldRuleSettingsError, isDropdownType, optionNames,
-  parentProblem, renameInOptionParents, ruleFieldsFromRows, type FieldRuleMode, type FieldRules, type RuleField,
+  parentProblem, renameInOptionParents, ruleFieldsFromRows, type FieldRuleMode, type FieldRules, type NewOptions, type RuleField,
 } from "@/lib/field-rules";
 import { formChoicesMissingParent, formDependentChoices, type FormDependentChoices } from "@/lib/forms/dependent-choices";
 import { formFieldTarget } from "@/lib/forms/form-answers";
@@ -45,7 +45,7 @@ const PAIR_HELD_WRITERS = new Set<ChangeSourceKind>(["IMPORT", "API_KEY", "APP",
 
 /** How this writer is held to the field rules of a record type (and opportunity / activity type). */
 export function fieldRuleModeFor(
-  user: FieldPermissionUser & { changeSource?: ChangeSource | null },
+  user: FieldPermissionUser & { changeSource?: ChangeSource | null; newOptions?: NewOptions },
   module: FieldPermissionModule,
   typeId?: string | null,
   options: { holdPairs?: boolean } = {},
@@ -57,6 +57,7 @@ export function fieldRuleModeFor(
     enforce,
     hiddenKeys: Object.keys(permissions).filter((key) => permissions[key] === "hidden"),
     refuseLeftBehindChoices: enforce && (!!options.holdPairs || (!!kind && PAIR_HELD_WRITERS.has(kind))),
+    newOptions: user.newOptions,
   };
 }
 

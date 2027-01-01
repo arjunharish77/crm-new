@@ -17,6 +17,7 @@ import { PAGE_WIDE } from "@/components/layout/page-width";
 import { ColumnDef } from "@tanstack/react-table";
 import { AudioLines, Check, Pencil, Plus, RefreshCw, SearchX, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
+import { listErrorMessage } from "@/lib/error-utils";
 import { apiFetch } from "@/lib/api";
 import { useAbortableRequest } from "@/hooks/use-abortable-request";
 import { useLatest } from "@/hooks/use-latest";
@@ -97,8 +98,8 @@ export default function LeadListDetailPage() {
             if (debouncedSearch) params.set("q", debouncedSearch);
             const data = await apiFetch<LeadListDetail>(`/lead-lists/${listId}?${params.toString()}`, { signal });
             setList(data);
-        } catch {
-            if (!signal.aborted) setFetchError("This list couldn't be loaded.");
+        } catch (error) {
+            if (!signal.aborted) setFetchError(listErrorMessage(error, "This list couldn't be loaded."));
         } finally {
             if (!signal.aborted) setLoading(false);
         }

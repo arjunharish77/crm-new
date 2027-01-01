@@ -1,4 +1,5 @@
 import { query, queryOne, type Queryable } from "@/lib/db/query";
+import { looseSource } from "@/lib/source-match";
 
 // Rule-based lead score (Settings › Automation › Lead scoring › Rules): the sum of the active
 // rules a lead matches, 0..100. Model scoring is switched off, so this is the only score people
@@ -6,8 +7,7 @@ import { query, queryOne, type Queryable } from "@/lib/db/query";
 export type LeadScoringRuleRow = { fieldKey: string; operator: string; value: unknown; scoreChange: number | string | null; order?: number };
 
 export function evaluateRuleAgainstLead(rule: LeadScoringRuleRow, lead: Record<string, unknown>) {
-  const fieldValue = lead[rule.fieldKey];
-  const compareValue = rule.value;
+  const [fieldValue, compareValue] = looseSource(rule.fieldKey, lead[rule.fieldKey], rule.value);
   switch (rule.operator) {
     case "EQUALS":
       return String(fieldValue ?? "") === String(compareValue ?? "");

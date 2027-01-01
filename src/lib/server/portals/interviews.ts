@@ -6,6 +6,7 @@ import { withTransaction } from "@/lib/db/transaction";
 import { calendarFile, changeRules, fairOrder, freeSlots, hoursText, whenText, type Busy, type InterviewSettings, type InterviewTime, type Slot } from "@/lib/portals/interviews";
 import { packOf } from "@/lib/portals/packs";
 import type { SiteInterview } from "@/lib/portals/site-types";
+import { getTenantTimeZone } from "@/lib/server/date-format";
 import { logEvent } from "@/lib/server/logger";
 import { createUserNotification } from "@/lib/server/notifications";
 import { PortalError, portalInputError } from "./errors";
@@ -32,18 +33,18 @@ const changesSoFar = async (tenantId: string, submissionId: string, client?: Que
 
 // ---- Free times ------------------------------------------------------------------------------------------------
 const ACTIVE_INTERVIEWER = `from "PortalInterviewer" w join "User" u on u.id = w."userId" and u."tenantId" = w."tenantId" and u.status = 'ACTIVE' and u."deletedAt" is null`;
-export const interviewHours = (tenantId: string, portalId: string, client?: Queryable) => query<InterviewTime>(
+export const interviewHours = (tenantId: string, portalId: string, zone: string, client?: Queryable) => query<InterviewTime>(
   `select t."userId", t.kind, t."fromDate"::text as "fromDate", t."untilDate"::text as "untilDate", t.weekday, t."startMinute", t."endMinute" from "PortalInterviewTime" t
-    where t."tenantId" = $1 and t."portalId" = $2 and (t."untilDate" is null or t."untilDate" >= (now() at time zone 'Asia/Kolkata')::date) and exists (select 1 ${ACTIVE_INTERVIEWER} where w."tenantId" = $1 and w."portalId" = $2 and w."userId" = t."userId" and w."isActive")`, [tenantId, portalId], client);
+    where t."tenantId" = $1 and t."portalId" = $2 and (t."untilDate" is null or t."untilDate" >= (now() at time zone $3)::date) and exists (select 1 ${ACTIVE_INTERVIEWER} where w."tenantId" = $1 and w."portalId" = $2 and w."userId" = t."userId" and w."isActive")`, [tenantId, portalId, zone], client);
 /** What they are booked for already, on any portal of the workspace and on the booking pages. `but`: the one that is being moved. */
 const bookedTimes = (tenantId: string, isTest: boolean, but: string | null, client?: Queryable) => query<Busy>(
   `select "interviewerId" as "userId", "startsAt", "endsAt" from "PortalInterview" where "tenantId" = $1 and "isTest" = $2 and status = 'BOOKED' and "endsAt" > now() - interval '1 day' and id is distinct from $3
     union all select "userId", "startsAt", "endsAt" from "Booking" where "tenantId" = $1 and not $2::boolean and status = 'BOOKED' and "endsAt" > now() - interval '1 day'`, [tenantId, isTest, but], client);
 
-export async function slotsFor(portal: { tenantId: string; portalId: string; isTest: boolean }, settings: InterviewSettings, but: string | null, client?: Queryable): Promise<{ slots: Slot[]; busy: Busy[] }> {
+export async function slotsFor(portal: { tenantId: string; portalId: string; isTest: boolean }, settings: InterviewSettings, zone: string, but: string | null, client?: Queryable): Promise<{ slots: Slot[]; busy: Busy[] }> {
   // One after the other: inside a transaction both use the same connection.
-  const times = await interviewHours(portal.tenantId, portal.portalId, client), busy = await bookedTimes(portal.tenantId, portal.isTest, but, client);
-  return { slots: freeSlots({ times, busy, now: Date.now(), rules: settings }), busy };
+  const times = await interviewHours(portal.tenantId, portal.portalId, zone, client), busy = await bookedTimes(portal.tenantId, portal.isTest, but, client);
+  return { slots: freeSlots({ times, busy, now: Date.now(), rules: settings, zone }), busy };
 }
 
 /** One booking at a time in a workspace. Taken after the submission's own lock, by everything that writes a time. */
@@ -76,7 +77,7 @@ export async function endInterview(tx: Queryable, row: InterviewRow, status: "CA
 
 // ---- What the person sees ---------------------------------------------------------------------------------------
 const isOver = (row: Pick<SubmissionRow, "status">) => row.status === "WITHDRAWN" || row.status === "CLOSED";
-type Site = Pick<SiteContext, "tenantId" | "portalId" | "isTest" | "settings">;
+type Site = Pick<SiteContext, "tenantId" | "portalId" | "isTest" | "settings" | "timeZone">;
 /** Whether a time may be booked now: the stage says so, and the last interview isn't one that was held. */
 export async function bookingOpen(site: Site, row: SubmissionRow, stage: Stage | undefined, last: InterviewRow | null, client?: Queryable): Promise<boolean> {
   const { interviews } = site.settings;
@@ -98,7 +99,7 @@ export async function interviewShown(site: Site, account: Pick<AccountRow, "kind
     const rules = changeRules({ startsAt: last.startsAt, changes: await changesSoFar(site.tenantId, row.id) }, interviews, Date.now()), isAhead = +last.endsAt > Date.now(), booked = last.status === "BOOKED";
     return {
       state: last.status === "BOOKED" ? "BOOKED" : last.status === "DONE" ? "DONE" : "MISSED", minutes: Math.round((+last.endsAt - +last.startsAt) / 60_000), text: booked ? interviews.text : "", canBook: false,
-      booking: { startsAt: new Date(last.startsAt).toISOString(), endsAt: new Date(last.endsAt).toISOString(), when: whenText(last.startsAt), with: await nameOf(site.tenantId, last.interviewerId), meetingUrl: booked && isAhead ? last.meetingUrl : null, canChange: booked && isAhead && !isOver(row) && account.kind === "PERSON" && rules.canChange, why: booked && isAhead ? rules.why : null, changesLeft: rules.left, changeUntil: new Date(rules.until).toISOString() },
+      booking: { startsAt: new Date(last.startsAt).toISOString(), endsAt: new Date(last.endsAt).toISOString(), when: whenText(last.startsAt, site.timeZone), with: await nameOf(site.tenantId, last.interviewerId), meetingUrl: booked && isAhead ? last.meetingUrl : null, canChange: booked && isAhead && !isOver(row) && account.kind === "PERSON" && rules.canChange, why: booked && isAhead ? rules.why : null, changesLeft: rules.left, changeUntil: new Date(rules.until).toISOString() },
     };
   }
   if (!(await bookingOpen(site, row, stage, last))) return null;
@@ -121,7 +122,7 @@ async function mayChoose(site: SiteContext, { row, last, stage }: Awaited<Return
   return last;
 }
 export async function timesForPerson(site: SiteContext, account: AccountRow, submissionId: string): Promise<{ times: string[]; minutes: number }> {
-  const now = await mayChoose(site, await forPerson(site, account, submissionId)), { slots } = await slotsFor(site, site.settings.interviews, now?.id ?? null);
+  const now = await mayChoose(site, await forPerson(site, account, submissionId)), { slots } = await slotsFor(site, site.settings.interviews, site.timeZone, now?.id ?? null);
   // Who holds it isn't said before it is booked.
   return { times: slots.filter((slot) => slot.startsAt !== +(now?.startsAt ?? 0)).map((slot) => new Date(slot.startsAt).toISOString()), minutes: site.settings.interviews.minutes };
 }
@@ -139,12 +140,12 @@ export async function bookInterview(site: SiteContext, account: AccountRow, subm
     const now = await mayChoose(site, found, tx);
     if (now && +now.startsAt === startsAt) return null;
     await oneAtATime(tx, site.tenantId);
-    const { slots, busy } = await slotsFor(site, interviews, now?.id ?? null, tx), slot = slots.find((entry) => entry.startsAt === startsAt);
+    const { slots, busy } = await slotsFor(site, interviews, site.timeZone, now?.id ?? null, tx), slot = slots.find((entry) => entry.startsAt === startsAt);
     if (!slot) throw taken();
     // Whoever has it already keeps it when they are free then as well.
-    const interviewerId = now && slot.userIds.includes(now.interviewerId) ? now.interviewerId : fairOrder(slot.userIds, busy, startsAt)[0];
+    const interviewerId = now && slot.userIds.includes(now.interviewerId) ? now.interviewerId : fairOrder(slot.userIds, busy, startsAt, site.timeZone)[0];
     const row = await writeTime(tx, found.row, now, { interviewerId, startsAt: new Date(startsAt), endsAt: new Date(startsAt + interviews.minutes * 60_000), meetingUrl: now?.interviewerId === interviewerId ? now.meetingUrl : await usualLink(site.tenantId, site.portalId, interviewerId, tx) }, "PERSON", { stageDue: !site.isTest && !!interviews.bookedStageId, requestKey });
-    await addEvent(tx, found.row, now ? "INTERVIEW_MOVED" : "INTERVIEW_BOOKED", actorOfAccount(account), true, { note: whenText(row.startsAt), interviewId: row.id });
+    await addEvent(tx, found.row, now ? "INTERVIEW_MOVED" : "INTERVIEW_BOOKED", actorOfAccount(account), true, { note: whenText(row.startsAt, site.timeZone), interviewId: row.id });
     return { submission: found.row, row, before: now };
   });
   if (done) await afterTime(done.submission, done.row, done.before, "PERSON");
@@ -156,7 +157,7 @@ export async function cancelByPerson(site: SiteContext, account: AccountRow, sub
     if (found.last?.status !== "BOOKED") return null;
     const now = (await mayChoose(site, found, tx))!;
     await endInterview(tx, now, "CANCELLED", "PERSON");
-    await addEvent(tx, found.row, "INTERVIEW_CANCELLED", actorOfAccount(account), true, { note: whenText(now.startsAt), interviewId: now.id });
+    await addEvent(tx, found.row, "INTERVIEW_CANCELLED", actorOfAccount(account), true, { note: whenText(now.startsAt, site.timeZone), interviewId: now.id });
     return { submission: found.row, row: now };
   });
   if (done) await afterCancel(done.submission, done.row, "PERSON");
@@ -180,7 +181,7 @@ async function tellInterviewer(row: InterviewRow, submission: SubmissionRow, tit
 }
 async function writeToPerson(row: InterviewRow, submission: SubmissionRow, message: { subject: string; lines: (settings: InterviewSettings) => string[]; key: string; news: "INTERVIEW_BOOKED" | "INTERVIEW_CANCELLED" | "INTERVIEW_REMINDER" }) {
   const [site, account] = await Promise.all([siteForPortal(row.tenantId, row.portalId, row.isTest), accountById(row.tenantId, row.accountId)]);
-  if (site && account) await tellPerson(site, account, { subject: message.subject, lines: message.lines(site.settings.interviews), link: accountPageLink(site, submission.id), key: message.key, news: message.news, detail: whenText(row.startsAt), submission });
+  if (site && account) await tellPerson(site, account, { subject: message.subject, lines: message.lines(site.settings.interviews), link: accountPageLink(site, submission.id), key: message.key, news: message.news, detail: whenText(row.startsAt, site.timeZone), submission });
 }
 async function writeOnLead(submission: SubmissionRow, words: string, key: string) {
   const portal = submission.leadId && !submission.isTest ? await portalInfo(submission.tenantId, submission.portalId) : null;
@@ -190,20 +191,20 @@ const joinLines = (row: InterviewRow, settings: InterviewSettings) => [`It takes
 
 /** A time was booked or moved: the person, the interviewer (the one before as well), the lead, and the next stage. */
 export async function afterTime(submission: SubmissionRow, row: InterviewRow, before: InterviewRow | null, by: "PERSON" | "STAFF", onlyLink = false): Promise<void> {
-  const when = whenText(row.startsAt), key = `interview.${row.id}.${row.revision}`, about = aboutOf(submission), moved = !!before && !onlyLink;
+  const zone = await getTenantTimeZone(row.tenantId), when = whenText(row.startsAt, zone), key = `interview.${row.id}.${row.revision}`, about = aboutOf(submission), moved = !!before && !onlyLink;
   await writeToPerson(row, submission, {
     subject: onlyLink ? `The link for your interview on ${when.split(" at ")[0]}` : moved ? "Your interview has a new time" : "Your interview is booked", key, news: "INTERVIEW_BOOKED",
     lines: (settings) => [`Your interview is on ${when}.`, ...joinLines(row, settings), settings.maxChanges > 0 ? `If you can't come, choose another time until ${hoursText(settings.changeHours)} before, on this page:` : "You can see it on this page:"],
   });
   if (onlyLink) return;
   await writeOnLead(submission, `Interview ${moved ? "moved to" : "booked for"} ${when} (${about}).`, key);
-  if (before && before.interviewerId !== row.interviewerId) await tellInterviewer(before, submission, "An interview isn't yours any more", (who) => `${who}, ${about}, ${whenText(before.startsAt)}`, `${key}.old`);
+  if (before && before.interviewerId !== row.interviewerId) await tellInterviewer(before, submission, "An interview isn't yours any more", (who) => `${who}, ${about}, ${whenText(before.startsAt, zone)}`, `${key}.old`);
   const isOwner = await tellInterviewer(row, submission, moved && before!.interviewerId === row.interviewerId ? "An interview was moved" : "New interview", (who) => `${who}, ${about}: ${when}`, key);
   if (by === "PERSON" && !row.isTest && !isOwner) await tellStaff({ tenantId: row.tenantId }, submission.id, moved ? "Interview moved" : "Interview booked", (who) => `${who}, ${about}: ${when}`, `${key}.owner`);
   if (row.stageDue) await moveOn(row.tenantId, row.id).catch((error) => logEvent("warn", "portal_interview_stage", { tenantId: row.tenantId, id: row.id, error: error instanceof Error ? error.message.slice(0, 160) : "" }));
 }
 export async function afterCancel(submission: SubmissionRow, row: InterviewRow, by: "PERSON" | "STAFF" | "SYSTEM", reason: string | null = null): Promise<void> {
-  const when = whenText(row.startsAt), key = `interview.${row.id}.cancelled`, about = aboutOf(submission);
+  const when = whenText(row.startsAt, await getTenantTimeZone(row.tenantId)), key = `interview.${row.id}.cancelled`, about = aboutOf(submission);
   if (by !== "SYSTEM") await writeToPerson(row, submission, { subject: "Your interview is cancelled", key, news: "INTERVIEW_CANCELLED", lines: () => [`The interview on ${when} doesn't take place.`, ...(reason ? [reason] : []), "You can see where things stand on this page:"] });
   await writeOnLead(submission, `Interview on ${when} cancelled (${about}).`, key);
   await tellInterviewer(row, submission, "Interview cancelled", (who) => `${who}, ${about}: ${when}`, key);
@@ -236,7 +237,7 @@ export async function interviewRound(): Promise<number> {
       const row = await interviewById(tenantId, id, tx, true), submission = row?.status === "BOOKED" ? await submissionById(tenantId, row.submissionId, tx) : null;
       if (!row || !submission || !isOver(submission)) return null;
       await endInterview(tx, row, "CANCELLED", "SYSTEM");
-      await addEvent(tx, submission, "INTERVIEW_CANCELLED", SYSTEM_ACTOR, true, { note: whenText(row.startsAt), interviewId: id });
+      await addEvent(tx, submission, "INTERVIEW_CANCELLED", SYSTEM_ACTOR, true, { note: whenText(row.startsAt, await getTenantTimeZone(tenantId, tx)), interviewId: id });
       return { row, submission };
     });
     if (ended) await afterCancel(ended.submission, ended.row, "SYSTEM");
@@ -251,7 +252,7 @@ export async function remindOne(tenantId: string, id: string, now = Date.now()):
   const due = portal.settings.interviews.reminderHours.filter((hours) => { const at = +row.startsAt - hours * 3_600_000; return at <= now && at > +row.bookedAt && !row.reminded.includes(hours); }).sort((a, b) => a - b);
   if (!due.length || +row.startsAt <= now) return null;
   if (!(await execute(`update "PortalInterview" set reminded = reminded || $3::int[], "updatedAt" = "updatedAt" where "tenantId" = $1 and id = $2 and revision = $4 and status = 'BOOKED' and not (reminded && $3::int[])`, [tenantId, id, due, row.revision]))) return null;
-  const submission = await submissionById(tenantId, row.submissionId), when = whenText(row.startsAt), key = `interview.${row.id}.${row.revision}.r${due[0]}`;
+  const submission = await submissionById(tenantId, row.submissionId), when = whenText(row.startsAt, portal.timeZone), key = `interview.${row.id}.${row.revision}.r${due[0]}`;
   if (!submission || isOver(submission)) return null;
   // Turned down since: the person isn't asked to come, and whoever holds it decides. Won is no reason to stay away.
   if ((await packServer(submission.packKey).stages(tenantId, [submission])).get(submission.id)?.isLost) {

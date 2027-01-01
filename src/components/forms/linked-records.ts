@@ -3,7 +3,7 @@ import { sharedGet } from "@/lib/shared-lists";
 import { fieldPermissionMap, type FieldPermissionModule, type FieldPermissionUser } from "@/lib/field-permission-map";
 import type { FormFieldLike } from "@/lib/forms/form-schema";
 import { formLinkedModules, type FormPlacement, type FormRecordContext, type LinkedRecord, type LinkedRecords, type RecordFieldDefinition, type RecordModule } from "@/lib/forms/record-answers";
-import { fetchCached } from "@/lib/views-metadata-cache";
+import { fetchCached, SHORT_AGE_MS } from "@/lib/views-metadata-cache";
 
 export const RECORD_PATHS: Record<RecordModule, string> = { lead: "/leads", opportunity: "/opportunities", activity: "/activities" };
 const PERMISSION_MODULES: Record<RecordModule, FieldPermissionModule> = { lead: "leads", opportunity: "opportunities", activity: "activities" };
@@ -32,7 +32,7 @@ export async function loadLinkedRecords(input: {
                 throw error;
             });
         if (!values) return null;
-        const fields = await fetchCached(`custom-fields:${objectType}`, () => sharedGet<RecordFieldDefinition[]>(`/custom-fields?objectType=${objectType}`));
+        const fields = await fetchCached(`custom-fields:${objectType}`, () => sharedGet<RecordFieldDefinition[]>(`/custom-fields?objectType=${objectType}`), SHORT_AGE_MS);
         const typeId = (module === "opportunity" ? values.opportunityTypeId : module === "activity" ? values.typeId : null) as string | null | undefined;
         return {
             id, values,

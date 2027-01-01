@@ -30,7 +30,7 @@ When there is a lot to look through, the scan stops after a while and tells you.
 3. For each detail that is different, choose the value to keep.
 4. Press **Merge into one lead**.
 
-Activities, tasks and other linked things move to the record that stays.
+Activities, tasks, places in a call campaign and other linked things move to the record that stays. When only the other record had a phone number, the record that stays gets it, unless you choose otherwise.
 
 If the two are different people, press **Not a duplicate**.
 
@@ -38,7 +38,7 @@ If the two are different people, press **Not a duplicate**.
 
 Open **Merge history** and press **Undo** next to the merge. The record that was merged in comes back.
 
-> Important: the record that stayed goes back to how it was just before the merge. Changes somebody made to its details since then are lost, so undo a wrong merge soon, and write down newer changes first.
+On the record that stayed, the details that the merge changed go back to what they were. What somebody changed after the merge stays as it is. The merge history then names those details, so you can look at them yourself.
 
 ## Common questions
 

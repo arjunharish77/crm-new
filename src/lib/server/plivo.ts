@@ -490,10 +490,16 @@ export async function savePlivoRecording(tenantId: string, params: URLSearchPara
   const days = Number(config.recordingRetentionDays);
   const expiresAt = Number.isFinite(days) && days > 0 ? new Date(new Date(call.startedAt).getTime() + days * 86400000).toISOString() : null;
   const updated = await queryOne(
-    `update "TelephonyCallLog" set "recordingUrl" = $1, "recordingExpiresAt" = $2, metadata = coalesce(metadata, '{}'::jsonb) || $3::jsonb where id = $4 and "tenantId" = $5 returning id`,
+    `update "TelephonyCallLog" set "recordingUrl" = $1, "recordingExpiresAt" = $2, metadata = coalesce(metadata, '{}'::jsonb) || $3::jsonb where id = $4 and "tenantId" = $5
+       and ("recordingUrl" is null or "recordingUrl" not like 'vps://%') returning id`,
     [`vps://${key}`, expiresAt, JSON.stringify({ recordingId, recordingDuration: params.get("RecordingDuration") }), call.id, tenantId],
   );
-  if (!updated) throw new Error("PLIVO_CALL_NOT_FOUND");
+  if (!updated) {
+    // The same message, a moment earlier, stored it: that one starts the automation (INT-10).
+    if (!(await queryOne(`select id from "TelephonyCallLog" where id = $1 and "tenantId" = $2`, [call.id, tenantId]))) throw new Error("PLIVO_CALL_NOT_FOUND");
+    await syncActivity();
+    return { stored: true, alreadyStored: true };
+  }
   await syncActivity();
   await fireRecordingAvailableAutomation(tenantId, call.id).catch(() => undefined);
   return { stored: true };

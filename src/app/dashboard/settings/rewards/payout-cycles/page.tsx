@@ -122,7 +122,13 @@ export default function PayoutCyclesPage() {
         setSettingsError(false);
         try {
             const data = await apiFetch<Partial<PayoutSettings> | null>("/payout-settings");
-            if (data) setSettings((s) => ({ ...s, ...data }));
+            // Amounts come as text with two decimals ("1000.00"); the boxes show them as numbers.
+            if (data) setSettings((s) => ({
+                ...s,
+                ...data,
+                minimumPayoutAmount: Number(data.minimumPayoutAmount ?? 0),
+                autoApproveBelowAmount: data.autoApproveBelowAmount == null ? null : Number(data.autoApproveBelowAmount),
+            }));
             setSettingsLoaded(true);
         } catch {
             setSettingsError(true);

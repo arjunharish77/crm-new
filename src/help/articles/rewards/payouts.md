@@ -14,12 +14,13 @@ Partners earn commission when their students join. A payout is what one partner 
 
 ## From commission to payment
 
-1. Open the tab **Cycles**. Press **Next cycle** to start a new period, if there isn't one.
-2. Choose the cycle and press **Recompute from ledger**. The CRM adds up the commission of each partner.
-3. Open **To approve**. Check the amount and press **Approve**. Tick several to approve them together.
-4. Open **To pay**. Press **Generate invoice** if there is none yet. Partners can do this too, if you allow it.
-5. Pay the partner from your bank.
-6. Press **Mark paid** and type the **Payment reference (UTR)** of the transfer.
+1. Open the tab **Cycles**. Press **Next cycle** to start a new period. You can do that once the last one has ended.
+2. Choose the cycle and press **Recompute from ledger**. The CRM adds up the commission of each partner that isn't in a payout yet.
+3. Wait until the cycle has ended. Until then the amounts are only a preview.
+4. Press **Recompute from ledger** once more. Then open **To approve**, check the amount and press **Approve**. Tick several to approve them together.
+5. Open **To pay**. Press **Generate invoice** if there is none yet. Partners can do this too, if you allow it.
+6. Pay the partner from your bank.
+7. Press **Mark paid** and type the **Payment reference (UTR)** of the transfer.
 
 > Important: The CRM doesn't move money. You pay outside the CRM and write down here that you did.
 
@@ -34,7 +35,12 @@ Partners earn commission when their students join. A payout is what one partner 
 
 ### Why can't I approve a payout?
 
-It is on hold, or it is below the lowest amount in your [payout rules](settings/payout-rules).
+The CRM says why:
+
+- Its cycle still runs. The day from which you can approve it stands beside the button.
+- It is on hold.
+- It is below the lowest amount in your [payout rules](settings/payout-rules), or there is nothing to pay. It moves to the next cycle.
+- The total is out of date. Press **Recompute from ledger** on its cycle first.
 
 ### Why can't I mark it as paid?
 
@@ -42,4 +48,4 @@ Your rules may ask for an invoice first. A payment reference can also be used on
 
 ### A new commission isn't in the payout
 
-Press **Recompute from ledger** again. It changes payouts that are still a draft. Approved ones stay as they are.
+Press **Recompute from ledger** again. It changes payouts that are still a draft. Approved ones stay as they are, and what came later goes into the next payout. Each commission is paid only once.

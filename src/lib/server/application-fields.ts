@@ -4,7 +4,7 @@ import { auditMetadataFor, type ChangeSource } from "@/lib/change-source";
 import { execute, query, type Queryable } from "@/lib/db/query";
 import { fieldPermissionMap } from "@/lib/field-permission-map";
 import { listCustomFieldDefinitions, loadCustomFieldValues, saveCustomFieldValues, toStoredValue, type CustomFieldDefinition } from "@/lib/repositories/custom-field-values-postgres";
-import { ruleFieldsFromRows, type FieldDependency, type FieldRules } from "@/lib/field-rules";
+import { ruleFieldsFromRows, type FieldDependency, type FieldRules, type NewOptions } from "@/lib/field-rules";
 import { fieldRuleModeFor } from "@/lib/server/field-rules";
 import { hideContactsInValue, restoreContactsInText } from "@/lib/server/record-privacy";
 
@@ -12,7 +12,7 @@ import { hideContactsInValue, restoreContactsInText } from "@/lib/server/record-
 // their values by the applications code comes through here, so a field that a permission template hides, or makes
 // read-only, is hidden and read-only everywhere.
 
-type Actor = ApplicationActor & { changeSource?: ChangeSource | null };
+type Actor = ApplicationActor & { changeSource?: ChangeSource | null; newOptions?: NewOptions };
 export type ApplicationValues = Record<string, unknown>;
 export type ApplicationField = Pick<CustomFieldDefinition, "id" | "key" | "label" | "type" | "options" | "isRequired" | "entityTypeId"> & { rules: FieldRules | null; dependsOn: FieldDependency | null; readOnly: boolean };
 

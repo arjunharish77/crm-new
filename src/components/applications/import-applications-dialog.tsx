@@ -7,6 +7,7 @@ import { UnsavedGuard } from "@/app/dashboard/settings/components/unsaved-guard"
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { checkCsvFileMeta, checkCsvText } from "@/components/imports/import-mapping";
+import { NewOptionsList } from "@/components/imports/new-options-list";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiFetch } from "@/lib/api";
@@ -120,6 +121,7 @@ export function ImportApplicationsDialog({ onClose, onChanged }: { onClose: () =
                         <p aria-live="polite"><strong className="font-medium">{formatCount(check.ready)} {check.ready === 1 ? "row is" : "rows are"} ready.</strong>{check.problems ? ` ${formatCount(check.problems)} ${check.problems === 1 ? "has a problem and is" : "have a problem and are"} left out.` : ""}</p>
                         {file?.filled.length ? <p className="text-xs text-muted-foreground">Your own fields in this file: {file.filled.join(", ")}.</p> : null}
                         {file?.ignored.length ? <p className="text-xs text-muted-foreground">Columns the CRM doesn&apos;t use: {file.ignored.slice(0, 8).join(", ")}{file.ignored.length > 8 ? ` and ${file.ignored.length - 8} more` : ""}.</p> : null}
+                        <NewOptionsList fields={check.newOptions} />
                         <div className="max-h-80 overflow-auto rounded-lg border">
                             <Table>
                                 <TableHeader><TableRow><TableHead className="text-right">Row</TableHead><TableHead>Applicant</TableHead><TableHead>Program</TableHead><TableHead>Owner</TableHead><TableHead>Number</TableHead><TableHead>What happens</TableHead></TableRow></TableHeader>

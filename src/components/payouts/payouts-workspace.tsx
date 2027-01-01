@@ -22,7 +22,7 @@ import { showBulkResult } from "@/lib/bulk-selection";
 import { formatWorkspaceDate, formatWorkspaceDateTime } from "@/lib/date-format";
 import { formatCount } from "@/lib/display/format";
 import { cn } from "@/lib/utils";
-import { PayoutRow, partnerLabel, usePayoutActions, type Payout, type PayoutReasons } from "./payout-actions";
+import { PayoutRow, approvableFrom, partnerLabel, usePayoutActions, type Payout, type PayoutReasons } from "./payout-actions";
 
 type TabKey = "to-approve" | "on-hold" | "to-pay" | "disputes" | "redemptions" | "cycles";
 type QueueKey = "to-approve" | "on-hold" | "to-pay";
@@ -184,13 +184,15 @@ function PayoutQueue({ queue, reasons, onChanged }: { queue: QueueKey; reasons: 
     }
 
     const selectable = queue === "to-approve";
-    const allSelected = selectable && selected.length === rows.length;
+    // A draft of a cycle that still runs is a preview: it can't be approved yet.
+    const approvable = selectable ? rows.filter((row) => !approvableFrom(row)) : [];
+    const allSelected = approvable.length > 0 && selected.length === approvable.length;
     return (
         <>
-            {selectable ? (
+            {approvable.length ? (
                 <label className="mb-2 flex w-fit items-center gap-2 text-sm text-muted-foreground">
-                    <Checkbox checked={allSelected ? true : selected.length ? "indeterminate" : false} onCheckedChange={(checked) => setSelected(checked === true ? rows.map((row) => row.id) : [])} />
-                    Select all {formatCount(rows.length)}
+                    <Checkbox checked={allSelected ? true : selected.length ? "indeterminate" : false} onCheckedChange={(checked) => setSelected(checked === true ? approvable.map((row) => row.id) : [])} />
+                    Select all {formatCount(approvable.length)}
                 </label>
             ) : null}
             <ul className="divide-y rounded-xl border bg-card">
@@ -202,6 +204,7 @@ function PayoutQueue({ queue, reasons, onChanged }: { queue: QueueKey; reasons: 
                         leading={selectable ? (
                             <Checkbox
                                 checked={selected.includes(payout.id)}
+                                disabled={!approvable.includes(payout)}
                                 onCheckedChange={(checked) => setSelected((ids) => (checked === true ? [...ids, payout.id] : ids.filter((id) => id !== payout.id)))}
                                 aria-label={`Select the payout for ${partnerLabel(payout)}`}
                             />
@@ -375,6 +378,9 @@ function RedemptionsPanel({ onWaitingCount }: { onWaitingCount: (count: number) 
     );
 }
 
+// The end of a cycle is midnight after its last day.
+const lastDay = (cycle: PayoutCycle) => formatWorkspaceDate(new Date(new Date(cycle.endDate).getTime() - 1));
+
 function CyclesPanel({ reasons, onChanged }: { reasons: PayoutReasons; onChanged: () => void }) {
     const confirm = useConfirm();
     const [cycles, setCycles] = useState<PayoutCycle[]>([]);
@@ -402,6 +408,8 @@ function CyclesPanel({ reasons, onChanged }: { reasons: PayoutReasons; onChanged
     }, []);
     useEffect(() => { loadCycles(); }, [loadCycles]);
 
+    /** The end of the newest cycle while it still runs: until then there is no next one. */
+    const runsUntil = cycles.map((cycle) => cycle.endDate).find((end) => new Date(end) > new Date()) ?? null;
     const selectedCycle = cycles.find((cycle) => cycle.id === cycleId) ?? null;
     const loadPayouts = useCallback(async (id: string) => {
         const current = ++version.current;
@@ -455,8 +463,9 @@ function CyclesPanel({ reasons, onChanged }: { reasons: PayoutReasons; onChanged
             <div className="w-full min-w-0 shrink-0 md:w-64">
                 <div className="mb-2 flex items-center justify-between gap-2">
                     <h2 className="text-sm font-semibold">Cycles</h2>
-                    <Button size="sm" variant="outline" isLoading={generating} onClick={generateCycle}><Plus className="size-4" />Next cycle</Button>
+                    <Button size="sm" variant="outline" isLoading={generating} disabled={!!runsUntil} onClick={generateCycle}><Plus className="size-4" />Next cycle</Button>
                 </div>
+                {runsUntil ? <p className="mb-2 text-xs text-muted-foreground">You can start the next cycle from {formatWorkspaceDate(runsUntil)}.</p> : null}
                 {cyclesFailed ? (
                     <ErrorState variant="inline" description="Cycles couldn't be loaded." onRetry={loadCycles} />
                 ) : loadingCycles ? (
@@ -480,7 +489,7 @@ function CyclesPanel({ reasons, onChanged }: { reasons: PayoutReasons; onChanged
                                         <span className="min-w-0 break-words text-sm font-medium">{cycle.cycleLabel}</span>
                                         <Badge tone={cycle.status === "OPEN" ? "info" : "neutral"}>{cycle.status === "OPEN" ? "Open" : "Closed"}</Badge>
                                     </span>
-                                    <span className="mt-0.5 block text-xs text-muted-foreground">{formatWorkspaceDate(cycle.startDate)} – {formatWorkspaceDate(cycle.endDate)}</span>
+                                    <span className="mt-0.5 block text-xs text-muted-foreground">{formatWorkspaceDate(cycle.startDate)} – {lastDay(cycle)}</span>
                                 </button>
                             </li>
                         ))}
@@ -505,7 +514,7 @@ function CyclesPanel({ reasons, onChanged }: { reasons: PayoutReasons; onChanged
                         ) : loadingPayouts && !payouts.length ? (
                             <TableSkeleton rows={4} columns={2} hasToolbar={false} />
                         ) : !payouts.length ? (
-                            <EmptyState title="No payouts in this cycle yet" description="Recompute from the ledger to add up the commission earned in this cycle." />
+                            <EmptyState title="No payouts in this cycle yet" description="Recompute from the ledger to add up the commission that isn't in a payout yet." />
                         ) : (
                             <ul className="divide-y rounded-xl border bg-card">
                                 {payouts.map((payout) => <PayoutRow key={payout.id} payout={payout} actions={actions} />)}

@@ -386,6 +386,70 @@ describe("submitContextualForm (signed-in fill, records already checked by the c
   });
 });
 
+// BE-116 (audit of January 2027). Two presses at the same moment, on a real database: scripts/second-press-smoke.ts.
+describe("the same answers again within a minute", () => {
+  const EMAIL = { "lead.email": "student@example.com" }, ip = "203.0.113.9", session = "3f0c8a52-77aa-4c11-9d55-0a1b2c3d4e5f";
+  const from = (name: string) => ({ _metadata: { session: name } });
+  let kept: Record<string, unknown>;
+  const leads = () => db.queryOne.mock.calls.filter(([sql]) => String(sql).includes('insert into "Lead"')).length;
+  const submit = async (payload: Record<string, unknown>, meta = {}) => (await import("@/lib/repositories/forms-postgres")).submitPublicForm("form-1", payload, meta);
+  beforeEach(() => {
+    kept = {};
+    const others = db.queryOne.getMockImplementation()!;
+    db.queryOne.mockImplementation(async (sql: string, values: any[], ...rest: unknown[]) => {
+      if (!sql.includes('"RequestIdempotencyKey"')) return others(sql, values, ...rest);
+      const key = values[2].find((one: string) => kept[one]);
+      return key ? { result: kept[key] } : null;
+    });
+    db.execute.mockImplementation(async (sql: string, values: any[]) => {
+      if (sql.includes('"RequestIdempotencyKey"')) for (const key of values[2]) kept[key] = JSON.parse(values[4]);
+      return 1;
+    });
+  });
+
+  it("make one lead, and the visitor gets the same thank-you without using up the limit", async () => {
+    const first = await submit(EMAIL, { ip }), counted = mocks.checkRateLimit.mock.calls.length;
+    events.length = 0;
+    expect(await submit({ ...EMAIL, _metadata: { timestamp: "later" } }, { ip })).toEqual(first);
+    expect([leads(), events, mocks.checkRateLimit.mock.calls.length]).toEqual([1, [], counted]);
+  });
+
+  it("count for the same open page too, when its address has changed", async () => {
+    await submit({ ...EMAIL, ...from(session) }, { ip });
+    await submit({ ...EMAIL, ...from(session) }, { ip: "198.51.100.7" });
+    expect(leads()).toBe(1);
+  });
+
+  it("are somebody else's from another address and page, and another entry with one answer changed", async () => {
+    await submit({ ...EMAIL, ...from(session) }, { ip });
+    await submit({ ...EMAIL, ...from("another-page-entirely") }, { ip: "198.51.100.7" });
+    await submit({ ...EMAIL, "opportunity.title": "BBA", ...from(session) }, { ip });
+    expect(leads()).toBe(3);
+  });
+
+  it("are two entries when nothing says who sent them", async () => {
+    await submit(EMAIL); await submit({ ...EMAIL, ...from("x") }, { ip: "unknown" });
+    expect([leads(), kept]).toEqual([2, {}]);
+  });
+
+  it("are looked for again once the first entry is in, and nothing is kept of an entry that failed", async () => {
+    const real = db.queryOne.getMockImplementation()!;
+    let looks = 0;
+    db.queryOne.mockImplementation(async (sql: string, ...rest: unknown[]) => (sql.includes('"RequestIdempotencyKey"') ? ((looks += 1) > 1 ? { result: { success: true, leadId: "lead-of-the-first", opportunityId: null, warnings: [] } } : null) : real(sql, ...rest)));
+    expect(await submit(EMAIL, { ip })).toMatchObject({ leadId: "lead-of-the-first" });
+    expect([leads(), String(fakeClient.query.mock.calls[0][0])]).toEqual([0, expect.stringContaining("pg_advisory_xact_lock")]);
+
+    db.queryOne.mockImplementation(async (sql: string, ...rest: unknown[]) => { if (sql.includes('insert into "FormSubmission"')) throw new Error("db down"); return real(sql, ...rest); });
+    await expect(submit({ "lead.email": "other@example.com" }, { ip })).rejects.toThrow("db down");
+    expect(kept).toEqual({});
+  });
+
+  it("the page says which one it is", async () => {
+    const { readFileSync } = await import("node:fs");
+    expect(readFileSync("src/components/forms/public-form-renderer.tsx", "utf8")).toContain("session: sessionId,");
+  });
+});
+
 describe("public form abuse limits", () => {
   it("counts each visitor IP against the form's limit, plus a per-form ceiling", async () => {
     const { submitPublicForm } = await import("@/lib/repositories/forms-postgres");

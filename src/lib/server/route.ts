@@ -47,6 +47,7 @@ export type RouteOptions<U, P extends string, B extends Body, W extends true | s
   /**
    * A fixed name for this route: a request sent again with the same Idempotency-Key gets the first answer. The answer
    * is kept for 30 days, so not for one with a secret in it. Needs a guard; does nothing for a person without a workspace.
+   * The browser sends the key for the addresses in lib/press-key.ts: add a new one there.
    */
   once?: string;
   /** What the person reads when it is our fault: "The case couldn't be saved". */

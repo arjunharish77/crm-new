@@ -1,7 +1,9 @@
 "use client";
 
 import { afterDayNote } from "@/lib/after-day-note";
+import { SourceValues } from "@/components/leads/source-values";
 import { isModelScoreField } from "@/lib/display/score";
+import { isSourceField } from "@/lib/source-match";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -64,8 +66,10 @@ function normalizeOption(option: string | { value: string; label: string }) {
   return typeof option === "string" ? { value: option, label: option } : option;
 }
 
-function operatorsFor(field?: ConditionFieldOption) {
+function operatorsFor(field?: ConditionFieldOption): Array<{ value: string; label: string }> {
   if (!field) return TEXT_OPERATORS;
+  // A lead's source: chosen from the workspace's list, or looked for by a part of its name.
+  if (isSourceField(field.key)) return [...operatorsFor({ key: "", label: "", type: "select" }), { value: "contains", label: "Contains" }];
   if (field.options?.length || field.type === "select" || field.type === "boolean") {
     return [
       { value: "equals", label: "Is" },
@@ -210,6 +214,8 @@ export function ConditionBuilder({
                   <Label>Value</Label>
                   {valueDisabled ? (
                     <Input value="" disabled placeholder="Not required" aria-label={`Condition ${index + 1}: value`} />
+                  ) : isSourceField(selectedField?.key) && operator !== "contains" ? (
+                    <SourceValues value={condition.value} ariaLabel={`Condition ${index + 1}: value`} onChange={(next) => updateCondition(index, { value: next })} />
                   ) : options.length > 0 ? (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>

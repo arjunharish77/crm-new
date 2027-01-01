@@ -10,6 +10,7 @@ import { createRequire } from "module";
 import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
 import type { RunAnswer, RunRequest } from "../src/lib/campaign-dialler";
+import { middayZone } from "./lib/midday-zone";
 import { getPool } from "../src/lib/db/pool";
 import { runWithTenantContext } from "../src/lib/db/tenant-context";
 import { createCallCampaignForTenant, getNextCampaignCallForAgent, updateCallCampaignForTenant } from "../src/lib/server/call-campaigns";
@@ -45,7 +46,7 @@ async function main() {
   try {
     await q(`insert into "Tenant" (id, name, "updatedAt") values ($1, 'Campaign dialler check', now())`, [tenantId]);
     await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status) values ($1, $2, 'TELEPHONY', 'ENABLED')`, [randomUUID(), tenantId]);
-    await q(`insert into "TenantConfig" (id, "tenantId", "featureFlags") values ($1, $2, $3)`, [randomUUID(), tenantId, { generalSettings: { timezone: "Asia/Kolkata", defaultPhoneCountry: "IN" } }]);
+    await q(`insert into "TenantConfig" (id, "tenantId", "featureFlags") values ($1, $2, $3)`, [randomUUID(), tenantId, { generalSettings: { timezone: middayZone(), defaultPhoneCountry: "IN" } }]);
     const objects: Record<string, string> = {};
     for (const name of ["lead", "opportunity", "activity"]) { objects[name] = randomUUID(); await q(`insert into "ObjectDefinition" (id, "tenantId", name, label, "updatedAt") values ($1, $2, $3, $3, now())`, [objects[name], tenantId, name]); }
     const role = async (name: string, permissions: object) => { const id = randomUUID(); await q(`insert into "Role" (id, "tenantId", name, permissions, "updatedAt") values ($1, $2, $3, $4, now())`, [id, tenantId, name, permissions]); return { id, permissions }; };

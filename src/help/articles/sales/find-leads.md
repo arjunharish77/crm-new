@@ -60,6 +60,10 @@ The two buttons beside it make the rows lower or higher.
 
 Press **Clear search and filters**. Often an old search word is still there.
 
+### It says that a filter can't be used
+
+The list shows nothing because one condition no longer works, for example about a field that was deleted. The message names it. Open **Filters**, then change or remove that condition.
+
 ### My columns are gone on another computer
 
 The columns are kept in the browser you chose them in. Choose them once more on the other computer.

@@ -176,6 +176,7 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
             url: window.location.href,
             referrer: document.referrer,
             touch: navigator.maxTouchPoints > 1,
+            session: sessionId,
             timestamp: new Date().toISOString()
         };
         try {

@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { asNumber, parseJson, safeCode, temporaryStatus, text, type SmsAdapter, type SmsProblem, type SmsReport, type SmsRequest } from "./types";
+import { asNumber, parseJson, safeCode, temporaryStatus, text, unclearProblem, unclearStatus, type SmsAdapter, type SmsProblem, type SmsReport, type SmsRequest } from "./types";
 
 // Plivo for SMS, with its own keys: apart from the phone system's Plivo account (src/lib/server/plivo.ts).
 // Not tried with a real account yet.
@@ -46,6 +46,7 @@ export const plivoSms: SmsAdapter = {
     if (ok && text(id)) return { providerMessageId: text(id), error: null };
     const problem = (temporary: boolean, words: string): { providerMessageId: null; error: SmsProblem } => ({ providerMessageId: null, error: { temporary, code: status >= 400 ? String(status) : null, text: words } });
     if (temporaryStatus(status)) return problem(true, "it can't take SMS now");
+    if (unclearStatus(status)) return { providerMessageId: null, error: unclearProblem(status >= 500 ? String(status) : null) };
     if (status === 402) return problem(true, "your Plivo account has no balance left");
     if (status === 401 || status === 403) return problem(false, "the Auth ID or the auth token isn't right");
     if (status === 404) return problem(false, "the Auth ID isn't right");

@@ -40,8 +40,12 @@ export async function createPayoutDispute(user: TenantUser, payoutId: string, re
      values ($1, $2, $3, $4, $5, 'OPEN', $6, $6)
      returning ${DISPUTE_COLUMNS}`,
     [randomUUID(), user.tenantId, payoutId, payout.partnerId, reason.trim(), now],
-  );
-  if (!dispute) throw new Error("PAYOUT_DISPUTE_INSERT_FAILED");
+  ).catch((error) => {
+    // The draft went while this was written: its cycle was computed again and nothing was left in it.
+    if (error?.code === "23503") return null;
+    throw error;
+  });
+  if (!dispute) return null;
   await createAuditLog(user as any, "CREATE", "PAYOUT_DISPUTE", dispute.id, null, dispute, null);
   return dispute;
 }

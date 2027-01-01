@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { sharedGet } from "@/lib/shared-lists";
-import { fetchCached, invalidateViewsMetadataCache } from "@/lib/views-metadata-cache";
+import { fetchCached, invalidateViewsMetadataCache, SHORT_AGE_MS } from "@/lib/views-metadata-cache";
 import { formatCustomFieldValue } from "@/components/common/custom-field-columns";
 import { DescriptionList } from "@/components/common/section";
 import { PhoneText } from "@/components/common/phone-text";
@@ -44,7 +44,7 @@ export function useCustomFieldDefinitions(objectType: RecordDetailsObject): Cust
     const [fields, setFields] = useState<CustomFieldDefinition[]>([]);
     useEffect(() => {
         let active = true;
-        fetchCached(`custom-fields:${objectType}`, () => sharedGet<CustomFieldDefinition[]>(`/custom-fields?objectType=${objectType}`))
+        fetchCached(`custom-fields:${objectType}`, () => sharedGet<CustomFieldDefinition[]>(`/custom-fields?objectType=${objectType}`), SHORT_AGE_MS)
             .then((rows) => { if (active) setFields(Array.isArray(rows) ? rows : []); })
             .catch(() => { if (active) setFields([]); });
         return () => { active = false; };

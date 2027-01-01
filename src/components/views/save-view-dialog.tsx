@@ -17,6 +17,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { FilterBuilder } from "@/components/filters/filter-builder";
+import { SourceValue } from "@/components/leads/source-values";
+import { isSourceField } from "@/lib/source-match";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { firstTabNoteFor, moveTabTo } from "@/components/views/view-tabs";
 import { fieldLabel, getSmartViewFields, getSmartViewQuickActions, isSmartViewModuleEnabled, SMART_VIEW_MODULE_OPTIONS, smartViewModuleLabel, type CaseViewOptions, SmartViewReferenceOptions } from "@/components/views/smart-view-fields";
@@ -33,7 +35,7 @@ import { FilterConfig } from "@/types/filters";
 import { SmartViewCountChip, SmartViewModule, SmartViewScope, SmartViewSort, SmartViewTab } from "@/types/smart-views";
 import { apiFetch } from "@/lib/api";
 import { sharedGet } from "@/lib/shared-lists";
-import { fetchCached } from "@/lib/views-metadata-cache";
+import { fetchCached, SHORT_AGE_MS } from "@/lib/views-metadata-cache";
 import { toast } from "sonner";
 
 interface SaveViewDialogProps {
@@ -263,8 +265,8 @@ export function SaveViewDialog({
             fetchCached("activity-types", () => apiFetch<any[]>("/activity-types")).catch(() => []),
             needsPartners ? fetchCached("partners", () => apiFetch<any[]>("/partners")).catch(() => []) : [],
             needsReports ? fetchCached("reports/custom", () => apiFetch<any[]>("/reports/custom")).catch(() => []) : [],
-            fetchCached("custom-fields:LEAD", () => sharedGet<any[]>("/custom-fields?objectType=LEAD")).catch(() => []),
-            fetchCached("custom-fields:OPPORTUNITY", () => sharedGet<any[]>("/custom-fields?objectType=OPPORTUNITY")).catch(() => []),
+            fetchCached("custom-fields:LEAD", () => sharedGet<any[]>("/custom-fields?objectType=LEAD"), SHORT_AGE_MS).catch(() => []),
+            fetchCached("custom-fields:OPPORTUNITY", () => sharedGet<any[]>("/custom-fields?objectType=OPPORTUNITY"), SHORT_AGE_MS).catch(() => []),
             needsCases ? fetchCached("case-options", () => apiFetch<CaseViewOptions>("/cases/options")).catch(() => null) : null,
         ]).then(([opportunityTypeData, activityTypeData, partnerData, reportData, leadCustomFields, opportunityCustomFields, caseOptions]) => {
             const opportunityTypes = Array.isArray(opportunityTypeData) ? opportunityTypeData : [];
@@ -686,7 +688,9 @@ export function SaveViewDialog({
                                                             <SelectItem value="less_than">Less than</SelectItem>
                                                         </SelectContent>
                                                     </Select>
-                                                    {options.length > 0 ? (
+                                                    {isSourceField(chip.field) && chip.operator !== "contains" ? (
+                                                        <SourceValue ariaLabel="Value" value={chip.value ?? ""} placeholder="Choose a value" onChange={(value) => updateCountChip(chip.id, { value })} />
+                                                    ) : options.length > 0 ? (
                                                         <Select value={chip.value || "__none__"} onValueChange={(value) => updateCountChip(chip.id, { value: value === "__none__" ? "" : value })}>
                                                             <SelectTrigger aria-label="Value" className="w-full"><SelectValue /></SelectTrigger>
                                                             <SelectContent>

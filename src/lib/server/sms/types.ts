@@ -25,8 +25,8 @@ export type SmsInput = {
 
 export type SmsRequest = { url: string; method: "POST"; headers: Record<string, string>; body: string };
 
-/** Always our own words: a provider's answer can quote the number, the text or a sign-in code. */
-export type SmsProblem = { temporary: boolean; code: string | null; text: string };
+/** Always our own words: a provider's answer can quote the number, the text or a sign-in code. `unclear`: it may have taken the SMS. */
+export type SmsProblem = { temporary: boolean; unclear?: true; code: string | null; text: string };
 export type SmsAnswer = { providerMessageId: string | null; error: SmsProblem | null };
 
 export type SmsReport = {
@@ -59,7 +59,11 @@ export function parseJson(text: string): Record<string, any> | null {
   }
 }
 
-export const temporaryStatus = (status: number) => status === 408 || status === 429 || status >= 500;
+/** The provider says "later": it took nothing. */
+export const temporaryStatus = (status: number) => status === 408 || status === 429 || status === 503;
+/** Any other fault on its side, or a yes we can't read, doesn't say whether the SMS went out. */
+export const unclearStatus = (status: number) => status >= 500 || (status >= 200 && status < 300);
+export const unclearProblem = (code: string | null): SmsProblem => ({ temporary: false, unclear: true, code, text: "its answer doesn't say whether the SMS went out" });
 
 /** A provider's code as it may be shown and kept: short, digits and letters only. */
 export function safeCode(value: unknown): string | null {

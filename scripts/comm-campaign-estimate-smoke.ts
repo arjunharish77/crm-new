@@ -7,8 +7,7 @@
 // 1. The chain below 0186 is bootstrapped by a superuser app login (BASE_SCHEMA_SQL_PATH + db-migrate-local.js,
 //    URLs explicit and asserted), hardened with deploy/vps/sql/harden-db-roles.sql, then the P3 chain is applied
 //    by the NON-superuser migration owner with --upgrade (as production will). WP-3O adds no migration; the
-//    database must stay HARDENED. Other agents' in-progress migrations (0201 routing rules, 0202 automation
-//    engagement) are left out.
+//    database must stay HARDENED.
 // 2. In both ENFORCE_TENANT_RLS modes, two fresh workspaces: estimateCampaign (WP-3A read + WP-3D preview +
 //    WP-I price/account + WP-L balance) returns the exact eligibility on a small list (NO_EMAIL, INVALID_ADDRESS,
 //    DUPLICATE_ADDRESS, Do not Email under OPTED_OUT, SUPPRESSED, checked against an independent count), a
@@ -31,7 +30,6 @@ import { Client } from "pg";
 const PSQL = process.env.PSQL_PATH || "psql";
 const ROOT = resolve(__dirname, "..");
 const FIRST_P3 = "0186_communication_campaign_foundation.sql";
-const EXCLUDED = new Set(["0201_communication_routing_rules.sql", "0202_automation_engagement.sql"]);
 const hex = randomBytes(4).toString("hex");
 const P = `p3o_${hex}`;
 
@@ -65,7 +63,7 @@ function buildTree(stage: "pre" | "all") {
   mkdirSync(join(dir, "migrations"));
   for (const file of ["db-migrate-local.js", "db-utils.js", "normalize-phone-data.js"]) copyFileSync(join(ROOT, "scripts", file), join(dir, "scripts", file));
   for (const file of readdirSync(join(ROOT, "migrations"))) {
-    if (!file.endsWith(".sql") || EXCLUDED.has(file)) continue;
+    if (!file.endsWith(".sql")) continue;
     if (stage === "pre" ? file < FIRST_P3 : true) copyFileSync(join(ROOT, "migrations", file), join(dir, "migrations", file));
   }
   for (const link of ["node_modules", "src", "db-bootstrap", "tsconfig.json", "package.json"]) symlinkSync(join(ROOT, link), join(dir, link));
@@ -342,7 +340,7 @@ async function main() {
     const after = hardened();
     assert.deepEqual(after.failures, []);
     assert.equal(after.last, "HARDENED", "the P3 chain keeps the database HARDENED (WP-3O adds no migration)");
-    console.log(`P3 chain applied by the non-superuser owner (${applied.length} files: ${applied[0]} … ${applied.at(-1)}), HARDENED; left out: ${[...EXCLUDED].join(", ")}`);
+    console.log(`P3 chain applied by the non-superuser owner (${applied.length} files: ${applied[0]} … ${applied.at(-1)}), HARDENED`);
     await withClient(urlFor(null, null, names.db), createRuntimeLogin);
 
     process.env.DATABASE_URL = urlFor(names.app, pw.app, names.db);

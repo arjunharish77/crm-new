@@ -6,6 +6,7 @@ import { callbackMeasures, callMeasures, dispositionMeasures, listConditions } f
 import { CallSql, countBy, countWhere, loadFollowUpLimits, type Breakdown, type CallEnv, type Measures } from "@/lib/server/reports/calls/query";
 import { loadFirstResponses, loadWorkingHoursByUser, measureFirstResponses, isLateResponse } from "@/lib/server/reports/first-response";
 import { addDays, daysBetween } from "@/lib/server/reports/period";
+import { oneSpelling } from "@/lib/source-match";
 
 // The twelve call, disposition and counsellor reports (docs/crm/modules/reports-analytics.md,
 // CP1–CP12). Each returns plain numbers; src/lib/call-report-presentation.ts lays them out.
@@ -284,6 +285,9 @@ async function dispositionSummary(env: CallEnv) {
     outcomeNames(env.tenantId), typeNames(env),
   ]);
   const rows = await rowsOf(env, [totals]);
+  // "Website" and "website" are one source, under the spelling used most.
+  const spelling = oneSpelling(source.map((cell) => cell.source), source.map((cell) => cell.count));
+  const bySource = [...Map.groupBy(source, (cell) => JSON.stringify([spelling(cell.source), cell.outcome])).values()].map((same): Row => ({ source: spelling(same[0].source), outcome: same[0].outcome, count: same.reduce((total, cell) => total + cell.count, 0) }));
   const label = (id: string | null) => (id ? names.get(id) ?? "Removed outcome" : "No outcome chosen");
   const list = outcomes.filter((row) => !row.subOutcome).map((row) => ({ outcomeId: row.outcome, outcome: label(row.outcome), count: row.count, leads: row.leads }))
     .sort((a, b) => b.count - a.count || a.outcome.localeCompare(b.outcome));
@@ -298,7 +302,7 @@ async function dispositionSummary(env: CallEnv) {
     subOutcomes: outcomes.filter((row) => row.subOutcome).map((row) => ({ outcomeId: row.outcome, subOutcomeId: row.subOutcome, outcome: label(row.outcome), subOutcome: label(row.subOutcome), count: row.count, leads: row.leads })).sort((a, b) => b.count - a.count),
     people: matrix(person, "person", (id) => ({ personId: id, person: personName.get(id) ?? "Nobody" })),
     teams: rows.teams,
-    sources: env.sourceHidden ? null : matrix(source, "source", (value) => ({ source: value || null })),
+    sources: env.sourceHidden ? null : matrix(bySource, "source", (value) => ({ source: value || null })),
     types: matrix(type, "type", (id) => ({ typeId: id && types.has(id) ? id : null, type: id ? types.get(id) ?? "A type you can't see" : "No opportunity" })),
     interest: ["HOT", "WARM", "COLD"].map((level) => ({ interest: level, count: interest.find((row) => row.interest === level)?.count ?? 0 })).filter((row) => row.count > 0),
     lostReasons: lost,

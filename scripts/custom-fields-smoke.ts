@@ -15,6 +15,7 @@ import { createRequire } from "module";
 import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
+import { runInWorkspace } from "../src/lib/db/tenant-context";
 import { createLeadForTenant, getLeadForTenant, listLeadsForTenant, updateLeadForTenant } from "../src/lib/repositories/leads-postgres";
 import { createOpportunityForTenant, getOpportunityForTenant, listOpportunitiesForTenantByType } from "../src/lib/repositories/opportunities-postgres";
 import { createCustomFieldForTenant } from "../src/lib/server/admin-modules";
@@ -36,7 +37,7 @@ async function main() {
   const check = (value: unknown, label: string) => { assert.ok(value, label); checks++; };
   const equal = (actual: unknown, expected: unknown, label: string) => { assert.deepEqual(actual, expected, label); checks++; };
   const tenantId = randomUUID();
-  try {
+  try { await runInWorkspace(tenantId, async () => {
     await q(`insert into "Tenant" (id, name, "updatedAt") values ($1, 'Custom fields smoke', now())`, [tenantId]);
     await q(`insert into "TenantConfig" (id, "tenantId", "featureFlags") values ($1, $2, $3)`, [randomUUID(), tenantId, { opportunityEnabled: true, formBuilderEnabled: true }]);
     const roleId = randomUUID();
@@ -153,7 +154,7 @@ async function main() {
     equal(loserValues, ["budget", "course_interest"], "unmerging moves them back");
 
     console.log(`Custom fields smoke: ${checks} checks passed`);
-  } finally {
+  }); } finally {
     const tables = (await q(`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'tenantId'`)).rows.map((row) => row.table_name as string);
     for (let pass = 0; pass < 6; pass++) for (const table of tables) await q(`delete from "${table.replaceAll('"', '""')}" where "tenantId"::text = $1`, [tenantId]).catch(() => undefined);
     await q(`delete from "Tenant" where id = $1`, [tenantId]);

@@ -22,6 +22,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { SendAgainButton } from "@/components/communications/send-again-button";
+import { outboxStatusLabel } from "@/lib/communication-copy/codes";
 import { useUrlState } from "@/hooks/use-url-state";
 import { apiFetch } from "@/lib/api";
 import { CAMPAIGN_CHANNEL_LABELS, type CampaignChannel } from "@/lib/campaign-directory";
@@ -162,10 +164,10 @@ function SendersTab() {
     );
 }
 
-const DELIVERY_TONES: Record<string, "success" | "info" | "danger" | "warning" | "neutral"> = { SENT: "success", DELIVERED: "success", QUEUED: "info", SENDING: "info", FAILED: "danger", SUPPRESSED: "warning" };
+const DELIVERY_TONES: Record<string, "success" | "info" | "danger" | "warning" | "neutral"> = { SENT: "success", DELIVERED: "success", QUEUED: "info", SENDING: "info", UNKNOWN_ACCEPTANCE: "warning", FAILED: "danger", SUPPRESSED: "warning" };
 
 function DeliveryTab() {
-    const { rows, failed, load } = useRows<{ id: string; channel: string; recipient: string; status: string; sourceType?: string | null; updatedAt?: string }>("/communications/outbox?limit=50");
+    const { rows, failed, load } = useRows<{ id: string; channel: string; recipient: string; status: string; sourceType?: string | null; updatedAt?: string; canSendAgain?: boolean }>("/communications/outbox?limit=50");
     if (failed) return <ErrorState description="The delivery queue couldn't be loaded." onRetry={load} />;
     if (!rows) return <TableSkeleton rows={5} columns={5} hasToolbar={false} />;
     if (!rows.length) return <EmptyState title="Nothing sent yet" description="The latest messages from campaigns, journeys and automations appear here." />;
@@ -174,7 +176,7 @@ function DeliveryTab() {
             <Table>
                 <TableHeader><TableRow><TableHead>Recipient</TableHead><TableHead>Channel</TableHead><TableHead>Status</TableHead><TableHead>From</TableHead><TableHead>Updated</TableHead></TableRow></TableHeader>
                 <TableBody>{rows.map((item) => (
-                    <TableRow key={item.id}><TableCell>{item.recipient}</TableCell><TableCell>{channelLabel(item.channel)}</TableCell><TableCell><Badge tone={DELIVERY_TONES[item.status] ?? "neutral"}>{humanizeEnum(item.status)}</Badge></TableCell><TableCell>{item.sourceType ? humanizeEnum(item.sourceType) : "—"}</TableCell><TableCell>{item.updatedAt ? formatWorkspaceDateTime(item.updatedAt) : "—"}</TableCell></TableRow>
+                    <TableRow key={item.id}><TableCell>{item.recipient}</TableCell><TableCell>{channelLabel(item.channel)}</TableCell><TableCell><div className="flex flex-wrap items-center gap-2"><Badge tone={DELIVERY_TONES[item.status] ?? "neutral"}>{outboxStatusLabel(item.status)}</Badge>{item.canSendAgain ? <SendAgainButton messageId={item.id} name={item.recipient} onDone={load} /> : null}</div></TableCell><TableCell>{item.sourceType ? humanizeEnum(item.sourceType) : "—"}</TableCell><TableCell>{item.updatedAt ? formatWorkspaceDateTime(item.updatedAt) : "—"}</TableCell></TableRow>
                 ))}</TableBody>
             </Table>
         </Section>

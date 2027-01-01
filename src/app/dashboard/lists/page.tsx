@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ColumnDef } from "@tanstack/react-table";
 import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
+import { useLeadSources } from "@/components/leads/use-lead-sources";
 import { ListFilter, ListPlus, Plus } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
@@ -69,6 +70,7 @@ export default function LeadListsPage() {
     const [open, setOpen] = useState(false);
     const [saving, setSaving] = useState(false);
     const [filterOpen, setFilterOpen] = useState(false);
+    const leadSources = useLeadSources(filterOpen);
     const [form, setForm] = useState({ name: "", description: "", type: "SMART" });
     const [filters, setFilters] = useState<FilterGroup[]>([]);
     // The workspace's statuses; an archived one this list still filters on stays, marked.
@@ -333,6 +335,7 @@ export default function LeadListsPage() {
                 onClose={() => setFilterOpen(false)}
                 initialGroups={filters}
                 storageKey="lists"
+                suggestions={{ source: leadSources }}
                 previewCount={async (groups) => {
                     const nonEmpty = groups
                         .map((group) => ({ ...group, conditions: group.conditions.filter((condition) => condition.field) }))

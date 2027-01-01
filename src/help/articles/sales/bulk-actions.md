@@ -34,7 +34,7 @@ You only see the buttons your role allows. **Opportunities** has a similar bar, 
 
 1. Press **Update a field** and choose the **Field**.
    ![Update a field on three leads](sales-bulk-update)
-2. Choose the **New value**. To clear it, tick **Empty this field instead**.
+2. Choose the **New value**. To clear it, tick **Empty this field instead**. Write a date as `05/01/2027`, day first, or as `2027-01-05`.
 3. Press **Preview**. You see how many will change.
 4. Confirm. For more than 25 leads you type a word first, so it can't happen by accident.
 

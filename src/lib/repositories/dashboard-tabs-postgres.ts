@@ -1,6 +1,8 @@
 import { randomUUID } from "crypto";
-import { execute, query, queryOne, jsonbParam } from "@/lib/db/query";
+import { execute, query, queryOne, jsonbParam, type Queryable } from "@/lib/db/query";
+import { withTransaction } from "@/lib/db/transaction";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
+import { lockDefaultOf } from "@/lib/server/one-default";
 
 type TenantUser = {
   id: string;
@@ -21,7 +23,14 @@ function tenantClause(user: TenantUser, values: unknown[]): string {
 const TAB_COLUMNS = `id, name, "order", "isDefault", "currentVersion", "deprecationStatus", "deprecatedReason",
   "deprecatedAt", "viewCount", "lastOpenedAt", "createdAt", "updatedAt", draft, "draftUpdatedAt"`;
 
-export async function listDashboardTabsForTenant(user: TenantUser) {
+/** One change of somebody's tabs at a time: which one is the default, and their order, depend on the others. */
+const changeTabs = <T>(user: TenantUser, work: (tx: Queryable) => Promise<T>, ownerId = user.id) =>
+  withTransaction(user, async (tx) => {
+    await lockDefaultOf(tx, "dashboard-tab", user.tenantId, ownerId);
+    return work(tx);
+  });
+
+export async function listDashboardTabsForTenant(user: TenantUser, tx?: Queryable) {
   const values: unknown[] = [user.id];
   const clause = tenantClause(user, values);
   return query<any>(
@@ -30,6 +39,7 @@ export async function listDashboardTabsForTenant(user: TenantUser) {
      where "userId" = $1 and ${clause}
      order by "order" asc, "createdAt" asc`,
     values,
+    tx,
   );
 }
 
@@ -37,16 +47,18 @@ export async function createDashboardTabForTenant(user: TenantUser, name: string
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   const trimmed = name.trim();
   if (!trimmed) throw new Error("TAB_NAME_REQUIRED");
-  const existing = await listDashboardTabsForTenant(user);
-  const isFirstTab = existing.length === 0;
-  const nextOrder = existing.reduce((max, tab) => Math.max(max, tab.order), -1) + 1;
-  const now = new Date().toISOString();
-  const row = await queryOne<any>(
-    `insert into "DashboardTab" (id, "tenantId", "userId", name, "order", "isDefault", "createdAt", "updatedAt")
-     values ($1, $2, $3, $4, $5, $6, $7, $7)
-     returning ${TAB_COLUMNS}`,
-    [randomUUID(), user.tenantId, user.id, trimmed, nextOrder, isFirstTab, now],
-  );
+  const row = await changeTabs(user, async (tx) => {
+    const existing = await listDashboardTabsForTenant(user, tx);
+    const isFirstTab = existing.length === 0;
+    const nextOrder = existing.reduce((max, tab) => Math.max(max, tab.order), -1) + 1;
+    return queryOne<any>(
+      `insert into "DashboardTab" (id, "tenantId", "userId", name, "order", "isDefault", "createdAt", "updatedAt")
+       values ($1, $2, $3, $4, $5, $6, $7, $7)
+       returning ${TAB_COLUMNS}`,
+      [randomUUID(), user.tenantId, user.id, trimmed, nextOrder, isFirstTab, new Date().toISOString()],
+      tx,
+    );
+  });
   if (!row) throw new Error("DASHBOARD_TAB_INSERT_FAILED");
   return row;
 }
@@ -71,28 +83,24 @@ export async function renameDashboardTabForTenant(user: TenantUser, id: string, 
 // Gap checklist Module 10's user workspace personalization item, "preferred dashboard" sub-item
 // -- previously isDefault only ever got set implicitly (a tenant's first tab, or whatever tab
 // deleteDashboardTabForTenant promotes when the current default is removed); there was no way
-// for a user to explicitly pick a different tab as their own default. Atomic: clears every other
-// of this user's own tabs' isDefault flag in the same statement, so exactly one stays true.
+// for a user to explicitly pick a different tab as their own default. In one transaction, so exactly one stays true.
 export async function setDefaultDashboardTabForTenant(user: TenantUser, id: string) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  // Verify the target exists BEFORE clearing every other tab's flag -- a bad id must never leave
-  // this user with zero default tabs.
-  const existsValues: unknown[] = [id, user.id];
-  const existsClause = tenantClause(user, existsValues);
-  const target = await queryOne<{ id: string }>(`select id from "DashboardTab" where id = $1 and "userId" = $2 and ${existsClause}`, existsValues);
-  if (!target) throw new Error("DASHBOARD_TAB_NOT_FOUND");
+  return changeTabs(user, async (tx) => {
+    const clearValues: unknown[] = [new Date().toISOString(), user.id, id];
+    const clearClause = tenantClause(user, clearValues);
+    await execute(`update "DashboardTab" set "isDefault" = false, "updatedAt" = $1 where "userId" = $2 and "isDefault" and id <> $3 and ${clearClause}`, clearValues, tx);
+    const row = await makeDefault(user, id, tx);
+    // A tab that isn't there: everything above is undone, so the old default stays.
+    if (!row) throw new Error("DASHBOARD_TAB_NOT_FOUND");
+    return row;
+  });
+}
 
-  const clearValues: unknown[] = [new Date().toISOString(), user.id];
-  const clearClause = tenantClause(user, clearValues);
-  await execute(`update "DashboardTab" set "isDefault" = false, "updatedAt" = $1 where "userId" = $2 and ${clearClause}`, clearValues);
-  const setValues: unknown[] = [new Date().toISOString(), id, user.id];
-  const setClause = tenantClause(user, setValues);
-  const row = await queryOne<any>(
-    `update "DashboardTab" set "isDefault" = true, "updatedAt" = $1 where id = $2 and "userId" = $3 and ${setClause} returning ${TAB_COLUMNS}`,
-    setValues,
-  );
-  if (!row) throw new Error("DASHBOARD_TAB_NOT_FOUND");
-  return row;
+async function makeDefault(user: TenantUser, id: string, tx: Queryable) {
+  const values: unknown[] = [new Date().toISOString(), id, user.id];
+  const clause = tenantClause(user, values);
+  return queryOne<any>(`update "DashboardTab" set "isDefault" = true, "updatedAt" = $1 where id = $2 and "userId" = $3 and ${clause} returning ${TAB_COLUMNS}`, values, tx);
 }
 
 export async function reorderDashboardTabsForTenant(user: TenantUser, orderedIds: string[]) {
@@ -110,27 +118,25 @@ export async function reorderDashboardTabsForTenant(user: TenantUser, orderedIds
 // tab, so the very last one can't be deleted at all.
 export async function deleteDashboardTabForTenant(user: TenantUser, id: string) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  const tabs = await listDashboardTabsForTenant(user);
-  const target = tabs.find((tab) => tab.id === id);
-  if (!target) throw new Error("DASHBOARD_TAB_NOT_FOUND");
-  const remaining = tabs.filter((tab) => tab.id !== id);
-  if (remaining.length === 0) throw new Error("CANNOT_DELETE_LAST_TAB");
+  await changeTabs(user, async (tx) => {
+    const tabs = await listDashboardTabsForTenant(user, tx);
+    const target = tabs.find((tab) => tab.id === id);
+    if (!target) throw new Error("DASHBOARD_TAB_NOT_FOUND");
+    const remaining = tabs.filter((tab) => tab.id !== id);
+    if (remaining.length === 0) throw new Error("CANNOT_DELETE_LAST_TAB");
 
-  const replacement = remaining.find((tab) => tab.isDefault) ?? remaining[0];
+    const replacement = remaining.find((tab) => tab.isDefault) ?? remaining[0];
 
-  const reassignValues: unknown[] = [replacement.id, id, user.id];
-  const reassignClause = tenantClause(user, reassignValues);
-  await execute(`update "DashboardWidget" set "tabId" = $1 where "tabId" = $2 and "userId" = $3 and ${reassignClause}`, reassignValues);
+    const reassignValues: unknown[] = [replacement.id, id, user.id];
+    const reassignClause = tenantClause(user, reassignValues);
+    await execute(`update "DashboardWidget" set "tabId" = $1 where "tabId" = $2 and "userId" = $3 and ${reassignClause}`, reassignValues, tx);
 
-  const deleteValues: unknown[] = [id, user.id];
-  const deleteClause = tenantClause(user, deleteValues);
-  await execute(`delete from "DashboardTab" where id = $1 and "userId" = $2 and ${deleteClause}`, deleteValues);
+    const deleteValues: unknown[] = [id, user.id];
+    const deleteClause = tenantClause(user, deleteValues);
+    await execute(`delete from "DashboardTab" where id = $1 and "userId" = $2 and ${deleteClause}`, deleteValues, tx);
 
-  if (target.isDefault && !replacement.isDefault) {
-    const promoteValues: unknown[] = [new Date().toISOString(), replacement.id, user.id];
-    const promoteClause = tenantClause(user, promoteValues);
-    await execute(`update "DashboardTab" set "isDefault" = true, "updatedAt" = $1 where id = $2 and "userId" = $3 and ${promoteClause}`, promoteValues);
-  }
+    if (target.isDefault && !replacement.isDefault) await makeDefault(user, replacement.id, tx);
+  });
 
   return listDashboardTabsForTenant(user);
 }
@@ -463,12 +469,31 @@ export async function transferDashboardTabOwnerForTenant(user: TenantUser, tabId
   if (conflict) throw new Error("DASHBOARD_TAB_TRANSFER_NAME_CONFLICT");
 
   const now = new Date().toISOString();
-  await execute(`update "DashboardWidget" set "userId" = $1, "updatedAt" = $2 where "tabId" = $3 and "tenantId" = $4`, [newOwnerUserId, now, tabId, tenant]);
-  const updated = await queryOne<any>(
-    `update "DashboardTab" set "userId" = $1, "updatedAt" = $2 where id = $3 and "tenantId" = $4 returning ${TAB_COLUMNS}`,
-    [newOwnerUserId, now, tabId, tenant],
-  );
-  if (!updated) throw new Error("DASHBOARD_TAB_NOT_FOUND");
+  const from: string = tab.userId ?? user.id;
+  const updated = await withTransaction(user, async (tx) => {
+    for (const owner of [...new Set([from, newOwnerUserId])].sort()) await lockDefaultOf(tx, "dashboard-tab", tenant, owner);
+    await execute(`update "DashboardWidget" set "userId" = $1, "updatedAt" = $2 where "tabId" = $3 and "tenantId" = $4`, [newOwnerUserId, now, tabId, tenant], tx);
+    // It becomes the new owner's default only when they have none.
+    const moved = await queryOne<any>(
+      `update "DashboardTab" t set "userId" = $1, "updatedAt" = $2,
+         "isDefault" = not exists (select 1 from "DashboardTab" o where o."tenantId" = $4 and o."userId" = $1 and o."isDefault" and o.id <> t.id)
+       where id = $3 and "tenantId" = $4 and "userId" = $5 returning ${TAB_COLUMNS}`,
+      [newOwnerUserId, now, tabId, tenant, from],
+      tx,
+    );
+    // And who gave their default away gets their next tab as the default.
+    if (moved && from !== newOwnerUserId) {
+      await execute(
+        `update "DashboardTab" set "isDefault" = true, "updatedAt" = $1
+         where id = (select id from "DashboardTab" where "tenantId" = $2 and "userId" = $3 order by "order", "createdAt", id limit 1)
+           and not exists (select 1 from "DashboardTab" where "tenantId" = $2 and "userId" = $3 and "isDefault")`,
+        [now, tenant, from],
+        tx,
+      );
+    }
+    if (!moved) throw new Error("DASHBOARD_TAB_NOT_FOUND");
+    return moved;
+  });
   return updated;
 }
 

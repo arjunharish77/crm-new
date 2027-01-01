@@ -29,6 +29,7 @@ import { checkRateLimit, peekRateLimit, type RateLimitOptions } from "@/lib/serv
 import { countEntry, isFlooded, type EntryPlace } from "@/lib/server/entry-flood";
 import { codeCheckProblem, hourlyLimitProblem, readCodeCheck, readHourlyLimit } from "@/lib/forms/code-check";
 import { codesOfForm, provenAnswers, sendFormCode, waysForForm } from "@/lib/server/form-codes";
+import { earlierEntry, formPress, keepEntryAnswer, oneEntryAtATime, type FormPress } from "@/lib/server/form-repeat";
 import { codeNeeded, codeNotNeeded, givenCode } from "@/lib/server/visitor-codes/entry";
 import { spendVisitorProof, type Proof } from "@/lib/server/visitor-codes/engine";
 import { readyWays } from "@/lib/server/visitor-codes/ready";
@@ -1097,8 +1098,22 @@ function honeypotFilled(value: unknown) {
 }
 
 export async function submitPublicForm(identifier: string, payload: Record<string, unknown>, meta: VisitMeta = {}) {
-  const { formRow, form, tenantId } = await openPublicForm(identifier);
-  const connection = isKnown(meta.ip) ? connectionOf(meta.ip.slice(0, 64)) : null, limits = entryLimits(form, connection);
+  const opened = await openPublicForm(identifier), connection = isKnown(meta.ip) ? connectionOf(meta.ip.slice(0, 64)) : null;
+  // Sent twice: the answer of the first, before anything is counted or asked (form-repeat.ts).
+  const press = formPress(opened.tenantId, opened.form, payload, connection), earlier = await earlierEntry(press);
+  if (earlier) return earlier;
+  try {
+    return await takePublicEntry(opened, payload, meta, connection, press);
+  } catch (error) {
+    // The first press may have come in meanwhile, and have used up the code.
+    const first = await earlierEntry(press).catch(() => null);
+    if (first) return first;
+    throw error;
+  }
+}
+
+async function takePublicEntry({ formRow, form, tenantId }: Awaited<ReturnType<typeof openPublicForm>>, payload: Record<string, unknown>, meta: VisitMeta, connection: string | null, press: FormPress | null) {
+  const limits = entryLimits(form, connection);
   const place: EntryPlace = { kind: "FORM", tenantId, id: form.id, name: form.name };
   const { flooded, asks, codes, cannotAsk } = await codesNow(place, form);
   if (asks) {
@@ -1149,11 +1164,13 @@ export async function submitPublicForm(identifier: string, payload: Record<strin
   // Without a code, whatever the entry sets off counts against the day's number, now and later (entry-hold.ts).
   return withEntryOrigin(entryOriginOf({ source: "FORM", sourceId: form.id, provenBy: proof?.channel ?? null }), async () => {
   const submitted = await withTransaction({ id: "public-form", tenantId }, async (client) => {
+    const first = await oneEntryAtATime(press, client);
+    if (first) return first;
     // No real logged-in user submits a public form; resolve a real actor once so the
     // AuditLog/Activity writes (which require a real "User" row, see resolveFormActorId's
     // comment) have someone real to attribute to.
     const actorId = await resolveFormActorId(tenantId, formRow, client);
-    return writeFormSubmission({
+    const written = await writeFormSubmission({
       unit: { tx: client, afterCommit },
       form,
       tenantId,
@@ -1166,6 +1183,8 @@ export async function submitPublicForm(identifier: string, payload: Record<strin
       visit,
       proof,
     });
+    await keepEntryAnswer(press, written, client);
+    return written;
   });
   await runAfterCommit(afterCommit);
   return submitted;

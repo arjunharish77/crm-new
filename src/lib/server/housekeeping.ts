@@ -1,4 +1,6 @@
-import { executeAsSystem } from "@/lib/db/query";
+import { executeAsSystem, queryAsSystem } from "@/lib/db/query";
+import { reportWarning } from "@/lib/server/error-reporting";
+import { logEvent } from "@/lib/server/logger";
 
 // Round-2 plan B14: tables that only ever grew. Each rule removes rows that no screen or
 // process needs any more, at most `limit` rows per table per run, so a backlog is cleared over
@@ -12,6 +14,8 @@ export const HOUSEKEEPING_RULES: ReadonlyArray<{ table: string; where: string; l
   { table: "UserSession", label: "reviewed impersonation sessions", where: `"isImpersonation" = true and "reviewedAt" is not null and coalesce("revokedAt", "expiresAt") < now() - interval '365 days'` },
   { table: "PasswordResetToken", label: "used or expired reset links", where: `coalesce("usedAt", "expiresAt") < now() - interval '7 days'` },
   { table: "TrustedDevice", label: "expired trusted devices", where: `"expiresAt" < now() - interval '7 days'` },
+  // The browser asks for an answer again for ten minutes at most, and it can hold a copy of a record: it goes the next day.
+  { table: "RequestIdempotencyKey", label: "answers kept for a second press", where: `source ~ '^(route|call|form):' and "createdAt" < now() - interval '1 day'` },
   { table: "RequestIdempotencyKey", label: "idempotency keys", where: `"createdAt" < now() - interval '30 days'` },
   { table: "JobDeadLetter", label: "failed background jobs", where: `"failedAt" < now() - interval '90 days'` },
   { table: "WebhookOutbox", label: "delivered webhooks", where: `status in ('DELIVERED', 'CANCELLED') and "updatedAt" < now() - interval '30 days'` },
@@ -58,6 +62,15 @@ export const ENDED_IMPORT_ROWS = `update "ImportJob" set rows = null
 // How many messages and calls public entries set off on a day (no id column: one row per workspace, day and kind).
 export const OLD_ENTRY_COUNTS = `delete from "PublicEntryCount" where ctid in (select ctid from "PublicEntryCount" where "day" < current_date - 90 limit $1)`;
 
+/** Approved, invoiced and paid payouts whose total isn't the sum of their entries, per workspace: there should be none (INT-04). */
+export const payoutsNotAddingUp = () => queryAsSystem<{ tenantId: string; payouts: number }>(
+  `select p."tenantId", count(*)::int as payouts from "Payout" p
+    where p.status <> 'DRAFT' and p."totalCommissionAmount" <> (
+      select coalesce(sum(case when l."entryType" = 'CORRECTION_DEBIT' then -l."commissionAmount" else l."commissionAmount" end), 0)
+        from "PayoutEntry" e join "CommissionLedger" l on l.id = e."ledgerEntryId" where e."payoutId" = p.id)
+    group by p."tenantId"`,
+);
+
 export async function runHousekeeping(limit = 5000) {
   const removed: Record<string, number> = {};
   for (const statement of VOICE_BOT_SESSION_CLOSING) await executeAsSystem(statement, []);
@@ -70,5 +83,9 @@ export async function runHousekeeping(limit = 5000) {
   }
   removed["ImportJob: rows of ended imports"] = await executeAsSystem(ENDED_IMPORT_ROWS, [limit]);
   removed["PublicEntryCount: old days"] = await executeAsSystem(OLD_ENTRY_COUNTS, [limit]);
+  for (const { tenantId, payouts } of await payoutsNotAddingUp()) {
+    logEvent("warn", "PAYOUTS_NOT_ADDING_UP", { tenantId, payouts });
+    reportWarning("A payout's total isn't the sum of its entries", `payouts-not-adding-up:${tenantId}`, { tenantId, payouts });
+  }
   return removed;
 }

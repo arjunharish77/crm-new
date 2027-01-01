@@ -50,6 +50,10 @@ From top to bottom. Drag a rule to move it. Put special rules above general ones
 
 No. They work only for new ones. To move old leads, use [bulk actions](sales/bulk-actions).
 
+### I brought back a deleted default rule, and it is paused
+
+There can be only one default rule. When you have another one by now, the old one comes back paused. Turn on **Default rule** on the one you want; the other stops being the default.
+
 ### Can I test all the rules together?
 
 Yes. Press **Simulate** at the top. Nothing is assigned. Old tests are in **Simulation history**.

@@ -66,7 +66,17 @@ export type FieldRuleMode = {
    * Not set for a person's own edits: the CRM's screens clear the child or send the pair.
    */
   refuseLeftBehindChoices?: boolean;
+  /**
+   * Only for values that come from outside (other systems, files): where a save writes down what a dropdown that takes
+   * new values by itself doesn't have yet (lib/server/new-options.ts). Absent: nothing is added, and nothing is let
+   * through that the dropdown wouldn't offer.
+   */
+  newOptions?: NewOptions;
 };
+
+/** A value that came in and isn't an option, or not one under this value of the dropdown it depends on. */
+export type NewOption = { fieldId: string; value: string; parentValue: string | null };
+export type NewOptions = NewOption[];
 
 export const FIELD_RULE_MESSAGE_MAX_LENGTH = 150;
 export const FIELD_RULE_TEXT_MAX_LENGTH = 10000;

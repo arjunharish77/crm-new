@@ -56,6 +56,14 @@ With the day first: 05/03/2027 is 5 March. 2027-03-05 and 5 March 2027 are fine 
 
 Yes. Turn off **Take in leads from this source** in **Setup**.
 
+### A value isn't in our dropdown yet. What happens?
+
+It is saved with the lead. If the field [adds new values by itself](settings/fields#let-a-dropdown-grow-by-itself), the value also becomes an option.
+
+### Two ads write the same source in two ways. Can I join them?
+
+Yes, see [Keep the list of sources tidy](settings/sources).
+
 ### Do my test leads count?
 
 No. A test from Meta or Google is listed as **Test**, and nothing is made of it.

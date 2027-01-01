@@ -58,6 +58,12 @@ describe("direct Postgres opportunities repository", () => {
     executeMock.mockReset();
   });
 
+  it("refuses a filter on a field it doesn't know, and asks the database nothing", async () => {
+    const { listOpportunitiesForTenantByType } = await import("@/lib/repositories/opportunities-postgres");
+    await expect(listOpportunitiesForTenantByType({ id: "user-1", tenantId: "tenant-1", role: { permissions: { recordAccess: "ALL" } } }, 20, "type-1", [{ field: "name; drop table Lead", operator: "equals", value: "bad" }])).rejects.toThrow("FILTER_UNSUPPORTED");
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+
   it("lists opportunities with tenant/type scope and whitelisted filters", async () => {
     // Answered by query text, not call order: decorating runs several lookups in parallel.
     queryMock.mockImplementation(async (sql: string) => {
@@ -74,7 +80,6 @@ describe("direct Postgres opportunities repository", () => {
       "type-1",
       [
         { field: "title", operator: "contains", value: "MBA" },
-        { field: "title; drop table Opportunity", operator: "equals", value: "bad" },
       ],
     );
 

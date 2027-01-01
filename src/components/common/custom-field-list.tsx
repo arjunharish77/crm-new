@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { sharedGet } from "@/lib/shared-lists";
-import { fetchCached } from "@/lib/views-metadata-cache";
+import { fetchCached, SHORT_AGE_MS } from "@/lib/views-metadata-cache";
 import { formatCustomFieldValue } from "@/components/common/custom-field-columns";
 import { DescriptionList } from "@/components/common/section";
 import { DynamicField } from "@/components/forms/dynamic-field";
@@ -56,7 +56,7 @@ export function CustomFieldList({ objectType, typeId, values, className, title =
     const [fields, setFields] = useState<FieldDefinition[]>([]);
     useEffect(() => {
         let active = true;
-        fetchCached(`custom-fields:${objectType}`, () => sharedGet<FieldDefinition[]>(`/custom-fields?objectType=${objectType}`))
+        fetchCached(`custom-fields:${objectType}`, () => sharedGet<FieldDefinition[]>(`/custom-fields?objectType=${objectType}`), SHORT_AGE_MS)
             .then((rows) => { if (active) setFields(Array.isArray(rows) ? rows : []); })
             .catch(() => { if (active) setFields([]); });
         return () => { active = false; };

@@ -66,6 +66,7 @@ const DELIVERY: Map = {
   CLICKED: { label: "Clicked", tone: "success" },
   READ: { label: "Read", tone: "success" },
   REPLIED: { label: "Replied", tone: "success" },
+  UNKNOWN_ACCEPTANCE: { label: "Waiting for the provider's answer", tone: "warning" },
   FAILED: { label: "Failed", tone: "danger" },
   BOUNCED: { label: "Bounced", tone: "danger" },
   REJECTED: { label: "Rejected", tone: "danger" },

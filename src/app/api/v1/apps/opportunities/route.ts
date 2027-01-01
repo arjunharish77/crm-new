@@ -39,7 +39,8 @@ export async function POST(request: Request) {
     const rawParsed = rawBody ? JSON.parse(rawBody) : {};
     const body = await prepareIncomingPayload(auth.installId, "opportunities", rawParsed);
     if (!body?.title || typeof body.title !== "string" || !body.title.trim()) return badRequest("title is required");
-    const actor = await buildAppScopedActor(auth), leadId = String(body.leadId ?? "");
+    // New values of its dropdowns may become options (lib/server/new-options.ts).
+    const actor = { ...(await buildAppScopedActor(auth)), newOptions: [] }, leadId = String(body.leadId ?? "");
     if (!leadId || !(await filterVisibleLeadIds(actor as never, [leadId])).has(leadId)) throw new Error("INVALID_OPPORTUNITY_REFERENCE");
     // The owner the app or its settings name, when that is somebody who works here.
     const owner = body.ownerId ? await queryOne<{ id: string }>(`select id from "User" where id = $1 and "tenantId" = $2 and status = 'ACTIVE' and "deletedAt" is null`, [String(body.ownerId), auth.tenantId]) : null;

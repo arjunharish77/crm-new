@@ -246,7 +246,7 @@ export class CallSql {
       type = `, ${value} as type`;
       if (typeId) conditions.push(`${value} = ${this.once("type", typeId, "text")}`);
     }
-    if (source !== null) conditions.push(`base.lead in (select id from "Lead" where "tenantId" = ${this.tenant} and coalesce(btrim(source), '') = ${this.once("source", source, "text")})`);
+    if (source !== null) conditions.push(`base.lead in (select id from "Lead" where "tenantId" = ${this.tenant} and lower(coalesce(btrim(source), '')) = lower(${this.once("source", source, "text")}))`);
     this.add(name, `select base.*${type} from ${base} base${joins}${conditions.length ? ` where ${conditions.join(" and ")}` : ""}`);
   }
 

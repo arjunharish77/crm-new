@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { MarketplaceAppAuthenticationError, authenticateMarketplaceAppRequest, buildAppScopedActor, hasAppPermission } from "@/lib/server/marketplace-inbound";
 import { getLeadOrOpportunityForConflictCheck, applyModuleUpdate, loadSyncContext, applyFieldMapping, resolveUpdateConflict } from "@/lib/server/marketplace-sync";
 import { badRequest, forbidden, marketplaceAppAuthErrorResponse, serverError } from "@/lib/server/http";
+import { addNewOptions } from "@/lib/server/new-options";
 import { API_RECORD_BODY_BYTES, readAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
 
 // See /api/v1/apps/leads/[id] for the same reasoning -- the missing update endpoint that gives
@@ -14,7 +15,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const auth = await authenticateMarketplaceAppRequest(request);
     if (!hasAppPermission(auth.permissions, "opportunities", "write")) return forbidden("This app does not have permission to update opportunities");
     const body = rawBody ? JSON.parse(rawBody) : {};
-    const user = await buildAppScopedActor(auth);
+    // New values of its dropdowns may become options (lib/server/new-options.ts).
+    const user = { ...(await buildAppScopedActor(auth)), newOptions: [] };
 
     const current = await getLeadOrOpportunityForConflictCheck(user, "opportunities", id);
     if (!current) return badRequest("Opportunity not found");
@@ -26,6 +28,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
     const translated = mappings.length ? applyFieldMapping(incoming, mappings, "toCrm") : incoming;
     const updated = await applyModuleUpdate(user, "opportunities", id, translated);
+    await addNewOptions(user);
     return NextResponse.json(updated);
   } catch (error) {
     if (error instanceof MarketplaceAppAuthenticationError) return marketplaceAppAuthErrorResponse(error.reason);

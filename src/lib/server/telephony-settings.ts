@@ -14,13 +14,14 @@ import { ensureCallUpdateToken } from "@/lib/server/telephony-call-update-token"
 import { assertSafeOutboundUrl } from "@/lib/server/outbound-request-guard";
 import { normalizeCallUpdateFieldMap, normalizeStatusMappings, normalizeTeamTelephony, normalizeUserAgentMappings, telephonyProviderKind, telephonyRequestType } from "@/lib/telephony-config";
 import { canUseModule } from "@/lib/module-access";
-import { hidePhoneColumnsFor, maskFieldsForUser } from "@/lib/server/field-permissions";
+import { hidePhoneColumnsFor, isLeadPhoneHiddenFor, maskFieldsForUser } from "@/lib/server/field-permissions";
 import { createAuditLog } from "@/lib/repositories/leads-postgres";
 import { listOpportunitiesForTenant } from "@/lib/repositories/opportunities-postgres";
 import { asUuidOrNull } from "@/lib/server/uuid";
 import type { TenantUser } from "@/lib/server/crm";
 import { hideContactsInValue } from "@/lib/server/record-privacy";
 import { liveLead } from "@/lib/server/live-lead";
+import { LEAD_PHONE_DIGITS_SQL, leadIdsWithNumberSql } from "@/lib/server/telephony-lead-match";
 
 // A merge token ({{lead.phone}} or @LeadId) is replaced with a harmless value so the rest can be parsed.
 const TOKEN_PATTERN = /\{\{[^{}]*\}\}|@[A-Za-z][A-Za-z0-9]*/g;
@@ -307,6 +308,8 @@ export async function createTelephonyCallLogForTenant(user: TenantUser, input: R
     activityId = activity.id;
   }
 
+  // Another system can send a person the CRM doesn't know: the call is kept, with nobody.
+  const agentId = input.agentId ? (await queryOne<{ id: string }>(`select id from "User" where "tenantId" = $1 and id = $2`, [user.tenantId, String(input.agentId)]))?.id ?? null : user.id;
   const data = await queryOne<any>(
     `insert into "TelephonyCallLog" (
        id, "tenantId", provider, "callId", direction, "fromNumber", "toNumber", status, duration,
@@ -326,7 +329,7 @@ export async function createTelephonyCallLogForTenant(user: TenantUser, input: R
       input.status ? String(input.status) : "completed",
       input.duration == null ? null : Number(input.duration),
       input.recordingUrl ? String(input.recordingUrl) : null,
-      input.agentId ? String(input.agentId) : user.id,
+      agentId,
       asUuidOrNull(input.leadId),
       asUuidOrNull(input.opportunityId),
       asUuidOrNull(activityId),
@@ -347,8 +350,10 @@ export async function getAgentPopupContextForTenant(user: TenantUser, input: Rec
   let lead: any = null;
   if (phone && user.tenantId && canUseModule(user as any, "leads", "read")) {
     // TR-I3: only a lead this user can open (record scope; fields masked below), as on the lead page.
-    const clauses = ['"tenantId" = $1', `regexp_replace(phone, '[^0-9]', '', 'g') = regexp_replace($2, '[^0-9]', '', 'g')`, liveLead()];
-    const values: unknown[] = [user.tenantId, phone];
+    // The shared rule for a caller's number. Someone who may not see phone numbers finds a lead only by the number it
+    // has now, so that typing a number never tells them it is another one of this person's.
+    const clauses = ['"tenantId" = $1', isLeadPhoneHiddenFor(user as any) ? `${LEAD_PHONE_DIGITS_SQL} = $2 and ${liveLead()}` : `id = any(${leadIdsWithNumberSql()})`];
+    const values: unknown[] = [user.tenantId, phone.replace(/\D/g, "")];
     applyRecordScopeClause(clauses, values, user as any, "LEAD", 1);
     lead = await queryOne<any>(`select id, name, email, phone, company, status, source, "ownerId" from "Lead" where ${clauses.join(" and ")} order by "updatedAt" desc limit 1`, values);
   }

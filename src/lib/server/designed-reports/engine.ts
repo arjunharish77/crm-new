@@ -18,6 +18,8 @@ import { HIDDEN_NUMBER, hideContactsInText, isFieldHidden } from "@/lib/server/r
 import { contactLeadNames } from "@/lib/server/open-links";
 import { NO_REPORT_FILTERS, scopedRecordsSql, type ReportFilters, type ReportRecordKind } from "@/lib/server/report-scope";
 import { resolveTeamUserIds } from "@/lib/server/user-token-filters";
+import { leadSourceSpellings } from "@/lib/server/lead-sources";
+import { sourceKey } from "@/lib/source-match";
 
 // Works a saved design out for the person who opens it. The records always come from scopedRecordsSql, the
 // same rule as every list and report, and so do the leads, activities and tasks joined to them; a part that
@@ -38,6 +40,8 @@ export const RECORDS_IN_FILE = 5_000;
 type Context = {
   user: User; filters: ReportFilters; names: NameLists; timeZone: string; now: Date; until: number;
   catalogs: Map<DesignRecords, FieldCatalog>; team: () => Promise<string[]>;
+  /** What each source is called, by what makes its spellings one. */
+  sources: () => Promise<Map<string, string>>;
 };
 
 /** One read: the scoped records of a set with the columns it turns out to need. */
@@ -89,7 +93,7 @@ class RecordQuery {
     const field = this.field(key);
     const column = this.column(field, "compare");
     const clauses: string[] = [];
-    const add = (name: string, against: unknown) => applyFilterCondition(clauses, values, "", name, against, field.type === "date" ? "date" : ["number", "money", "days", "minutes"].includes(field.type) ? "number" : "text", context.timeZone, column);
+    const add = (name: string, against: unknown) => applyFilterCondition(clauses, values, "", name, against, field.source ? "source" : field.type === "date" ? "date" : ["number", "money", "days", "minutes"].includes(field.type) ? "number" : "text", context.timeZone, column);
     const bind = (item: unknown) => { values.push(item); return `$${values.length}`; };
     const texts = [value].flat().map(String);
     // Digits compared with somebody's own words would confirm a hidden number, piece by piece.
@@ -128,7 +132,7 @@ class RecordQuery {
   group({ field: key, by }: DesignGroup): string {
     const field = this.field(key);
     const column = this.column(field, "compare");
-    if (field.type !== "date") return `${column}::text`;
+    if (field.type !== "date") return field.source ? `lower(${column}::text)` : `${column}::text`;
     this.values.push(this.context.timeZone);
     return `to_char(date_trunc('${by === "month" ? "month" : by === "week" ? "week" : "day"}', ${column} at time zone $${this.values.length}), 'YYYY-MM-DD')`;
   }
@@ -233,7 +237,7 @@ export async function workspaceRecordsSql(tenantId: string, input: { records: De
   const filters: ReportFilters = { from, to, ownerIds: null, teamId: null };
   const context: Context = {
     user, filters, names: nameLists(user), timeZone, now, until: Number.POSITIVE_INFINITY,
-    catalogs: new Map([[input.records, await fieldCatalog(tenantId, input.records)]]), team: async () => [],
+    catalogs: new Map([[input.records, await fieldCatalog(tenantId, input.records)]]), team: async () => [], sources: async () => new Map(),
   };
   const read = new RecordQuery(context, { key: "target", label: "Target", records: input.records, date: input.date, conditions: input.conditions });
   const at = read.column(read.field(input.date), "show");
@@ -313,7 +317,7 @@ async function shownValue(context: Context, field: Field, value: unknown, empty:
 }
 
 async function groupLabel(context: Context, field: Field, value: string | null): Promise<unknown> {
-  const shown = await shownValue(context, field, value, field.none ?? "Not set");
+  const shown = await shownValue(context, field, field.source && value ? (await context.sources()).get(sourceKey(value)) ?? value : value, field.none ?? "Not set");
   return field.type === "yesno" && typeof shown === "boolean" ? (shown ? "Yes" : "No") : field.codes && typeof shown === "string" && value !== null ? humanizeEnum(shown) : shown;
 }
 
@@ -350,11 +354,12 @@ function shownPart(design: ReportDesign, show: Show): { title: string; set: Desi
 async function withContext<T>(user: User, design: ReportDesign, filters: ReportFilters, work: (context: Context) => Promise<T>): Promise<T> {
   const kinds = [...new Set(design.sets.map((set) => set.records))];
   const [timeZone, catalogs] = await Promise.all([getTenantTimeZone(user.tenantId), Promise.all(kinds.map(async (kind) => [kind, await fieldCatalog(user.tenantId, kind)] as const))]);
-  let team: Promise<string[]> | null = null;
+  let team: Promise<string[]> | null = null, sources: Promise<Map<string, string>> | null = null;
   const names = nameLists(user);
   return work({
     user, filters, names, timeZone, now: new Date(), until: Date.now() + WHOLE_REPORT_MS, catalogs: new Map(catalogs),
     team: () => (team ??= resolveTeamUserIds(user.tenantId, user.id)),
+    sources: () => (sources ??= leadSourceSpellings(user as any)),
   });
 }
 

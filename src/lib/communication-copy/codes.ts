@@ -79,6 +79,11 @@ const TEXT: Record<string, string> = {
   SMS_REFUSED: "The SMS provider refused it",
   SMS_TEMPORARY: "The SMS provider had a problem",
   SMS_NOT_SET_UP: "The SMS provider isn't set up",
+  // A send that may or may not have gone out (src/lib/server/unclear-send.ts)
+  SMS_UNCONFIRMED: "The SMS provider didn't say whether it took the message",
+  SMTP_UNCONFIRMED: "The mail server didn't say whether it took the email",
+  HTTP_CONNECTOR_UNCONFIRMED: "The provider didn't say whether it took the message",
+  SEND_INTERRUPTED: "The CRM stopped while it was sending the message",
   // Credits
   CREDIT_ACCOUNT_MISSING: "Email credits",
   PRICE_NOT_CONFIGURED: "An email price",

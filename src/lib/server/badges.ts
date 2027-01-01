@@ -175,6 +175,7 @@ export async function evaluateBadgesForEvent(
      from "Badge"
      where "tenantId" = $1 and "isActive" = true`,
     [user.tenantId],
+    options.client,
   );
 
   const candidates = badges.filter(

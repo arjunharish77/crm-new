@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const dbMocks = vi.hoisted(() => ({ query: vi.fn(), queryOne: vi.fn(), execute: vi.fn() }));
-vi.mock("@/lib/db/query", () => dbMocks);
+vi.mock("@/lib/db/query", () => ({ ...dbMocks, jsonbParam: (value: unknown) => JSON.stringify(value ?? null) }));
 
 const transactionMocks = vi.hoisted(() => ({ withTransaction: vi.fn() }));
 vi.mock("@/lib/db/transaction", () => transactionMocks);
@@ -104,8 +104,7 @@ describe("dismissOnboardingChecklistForTenant", () => {
     transactionMocks.withTransaction.mockReset();
   });
 
-  it("merge-patches onboarding.dismissed into an existing TenantConfig row without clobbering other feature flags", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce({ id: "config-1", featureFlags: { opportunityEnabled: true } });
+  it("writes its own part in one statement and never reads the rest first (INT-18)", async () => {
     const txQuery = vi.fn();
     transactionMocks.withTransaction.mockImplementation(async (_ctx: unknown, fn: (tx: { query: typeof txQuery }) => Promise<void>) => {
       await fn({ query: txQuery });
@@ -113,24 +112,10 @@ describe("dismissOnboardingChecklistForTenant", () => {
 
     await dismissOnboardingChecklistForTenant(user);
 
-    expect(txQuery).toHaveBeenCalledWith(
-      expect.stringContaining('update "TenantConfig"'),
-      [{ opportunityEnabled: true, onboarding: { dismissed: true } }, "tenant-1", "config-1"],
-    );
-  });
-
-  it("inserts a new TenantConfig row when the tenant has none yet", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce(null);
-    const txQuery = vi.fn();
-    transactionMocks.withTransaction.mockImplementation(async (_ctx: unknown, fn: (tx: { query: typeof txQuery }) => Promise<void>) => {
-      await fn({ query: txQuery });
-    });
-
-    await dismissOnboardingChecklistForTenant(user);
-
-    expect(txQuery).toHaveBeenCalledWith(
-      expect.stringContaining('insert into "TenantConfig"'),
-      expect.arrayContaining(["tenant-1", { onboarding: { dismissed: true } }]),
-    );
+    expect(dbMocks.queryOne).not.toHaveBeenCalled();
+    expect(txQuery).toHaveBeenCalledTimes(1);
+    const [sql, values] = txQuery.mock.calls[0];
+    expect(sql).toMatch(/on conflict \("tenantId"\) do update/);
+    expect(values.slice(1)).toEqual(["tenant-1", "onboarding", '{"dismissed":true}']);
   });
 });

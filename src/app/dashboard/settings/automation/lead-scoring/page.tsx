@@ -56,6 +56,7 @@ import { StatusBadge } from '@/components/common/status-badge';
 import { useModuleEnabled } from '@/components/auth/feature-gate';
 import { formatCount } from '@/lib/display/format';
 import { humanizeEnum } from '@/lib/display/status';
+import { SourceValue } from '@/components/leads/source-values';
 import { leadStatusKey, useLeadStatuses } from '@/hooks/use-lead-statuses';
 import type { PredictiveRecordScore } from '@/types/leads';
 import { plainStatus } from "@/lib/display/labels";
@@ -1014,6 +1015,8 @@ export default function LeadScoringAdminPage() {
                                         {leadStatuses.map(status => <SelectItem key={status.key} value={status.key}>{displayStatus(status.key).label}</SelectItem>)}
                                     </SelectContent>
                                 </Select>
+                            ) : form.fieldKey === 'source' && ['EQUALS', 'NOT_EQUALS'].includes(form.operator) ? (
+                                <SourceValue id="rule-value" value={form.value} onChange={value => setForm(f => ({ ...f, value }))} />
                             ) : (
                                 <Input
                                     id="rule-value"

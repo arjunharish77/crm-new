@@ -1,6 +1,7 @@
-import { daysInFilter, lastDaysRange, resolveRelativeDateRange } from "@/lib/query-filters";
+import { daysInFilter, KNOWN_OPERATORS, lastDaysRange, resolveRelativeDateRange } from "@/lib/query-filters";
 import { DATE_TOKENS } from "@/components/views/smart-view-server-query";
 import { getDisplaySettingsSnapshot } from "@/lib/date-format";
+import { looseSource } from "@/lib/source-match";
 import { FilterCondition, FilterConfig } from "@/types/filters";
 
 export function applySmartViewFilters<T extends Record<string, any>>(records: T[], filters: FilterConfig): T[] {
@@ -13,6 +14,17 @@ export function applySmartViewFilters<T extends Record<string, any>>(records: T[
     });
 }
 
+/**
+ * The first condition that can't be told here: a field that is gone (this module doesn't offer it and no record has it), or
+ * an unknown operator. Left in, it would show every record or none, without a word. `offered`: the keys of the module's fields.
+ */
+export function unusableCondition(records: Record<string, any>[], filters: FilterConfig, offered: ReadonlySet<string>): FilterCondition | null {
+    return filters.conditions.find(({ field, operator, value }) =>
+        !KNOWN_OPERATORS.has(operator)
+        || ((operator === "in_last_days" || operator === "not_in_last_days") && daysInFilter(value) === null)
+        || (!offered.has(field) && !records.some((record) => readValue(record, field) !== undefined))) ?? null;
+}
+
 // "Today", "This week" and so on, by the same rule as a list filtered on the server: the workspace's days.
 function relativeDates({ operator, value }: FilterCondition) {
     const token = operator === "equals" && typeof value === "string" ? DATE_TOKENS[value] : undefined;
@@ -21,8 +33,7 @@ function relativeDates({ operator, value }: FilterCondition) {
 }
 
 function conditionMatches(record: Record<string, any>, condition: FilterCondition, dates: { start: number; end: number } | null) {
-    const actual = readValue(record, condition.field);
-    const expected = condition.value;
+    const [actual, expected] = looseSource(condition.field, readValue(record, condition.field), condition.value);
 
     if (condition.operator === "is_empty") return actual === null || actual === undefined || actual === "";
     if (condition.operator === "is_not_empty") return actual !== null && actual !== undefined && actual !== "";

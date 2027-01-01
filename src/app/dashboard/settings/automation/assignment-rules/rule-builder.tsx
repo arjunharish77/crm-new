@@ -63,7 +63,7 @@ const STRATEGY_HELP: Record<string, string> = {
 };
 
 const LEAD_BASE_FIELDS: ConditionFieldOption[] = [
-    { key: "source", label: "Source", type: "select", options: ["Partner", "Google Ads", "Website", "Referral", "Direct", "Portal", "FORM"] },
+    { key: "source", label: "Source", type: "select" },
     { key: "status", label: "Status", type: "select", options: [] },
     { key: "company", label: "Company", type: "text" },
     { key: "score", label: "Score", type: "number" },

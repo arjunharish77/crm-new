@@ -38,20 +38,22 @@ export type JourneyInput = {
   papersFirst?: boolean;
   formHref: string | null;
   interview?: SiteInterview | null;
+  /** The day it is by the workspace's clock, for questions about a date or an age. */
+  today?: string;
 };
 const percent = (done: number, of: number) => (of ? Math.round((done / of) * 100) : 100);
 
 export function journeyOf(input: JourneyInput): { cards: SiteCard[]; send: SiteSend | null } {
-  const { state, form, answers, files, documents, charges, editable } = input;
+  const { state, form, answers, files, documents, charges, editable, today } = input;
   if (state === "WITHDRAWN" || state === "CLOSED") return { cards: [], send: null };
   const steps = visibleSteps(form, answers), title = (id: string) => form.steps.find((step) => step.id === id)?.title ?? "", first = feesBeforeForm(charges), fees = unpaidFeesOf(charges);
-  const closed = closedSteps(form, answers, { files, unpaidFees: new Set(fees.map((fee) => fee.id)) }), changing = editable.size > 0 && !first.length;
-  const wrong = (step: (typeof steps)[number], wanted: "FILES" | "OTHERS") => step.fields.filter((field) => !NO_ANSWER_TYPES.has(field.type) && (field.type === "file") === (wanted === "FILES") && !!checkAnswer(field, answers[field.key], { files }).error);
+  const closed = closedSteps(form, answers, { files, unpaidFees: new Set(fees.map((fee) => fee.id)), today }), changing = editable.size > 0 && !first.length;
+  const wrong = (step: (typeof steps)[number], wanted: "FILES" | "OTHERS") => step.fields.filter((field) => !NO_ANSWER_TYPES.has(field.type) && (field.type === "file") === (wanted === "FILES") && !!checkAnswer(field, answers[field.key], { files, today }).error);
   const cards: SiteCard[] = [];
 
   // The form: its questions without the files, which have a card of their own.
   const asked = steps.flatMap((step) => step.fields).filter((field) => field.required && field.type !== "file" && !NO_ANSWER_TYPES.has(field.type)), unanswered = steps.filter((step) => wrong(step, "OTHERS").length);
-  const answered = asked.filter((field) => !checkAnswer(field, answers[field.key]).error).length, hold = steps.find((step) => closed.has(step.id)), isWritten = !unanswered.length && !input.needsProgramme && (asked.length > 0 || Object.keys(answers).length > 0);
+  const answered = asked.filter((field) => !checkAnswer(field, answers[field.key], { today }).error).length, hold = steps.find((step) => closed.has(step.id)), isWritten = !unanswered.length && !input.needsProgramme && (asked.length > 0 || Object.keys(answers).length > 0);
   const formCard = (now: SiteCard["state"], text: string): SiteCard => ({ kind: "FORM", state: now, done: answered, of: asked.length, progress: now === "DONE" ? 100 : asked.length ? percent(answered, asked.length) : 0, text, href: input.formHref });
   if (steps.length) cards.push(
     state === "SUBMITTED" ? formCard("DONE", "Sent in")

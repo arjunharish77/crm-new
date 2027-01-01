@@ -394,7 +394,7 @@ export default function GamificationSettingsPage() {
     };
     const stageOptions = opportunityTypes.flatMap((type) => (type.stages ?? []).map((stage: any) => ({ value: stage.id, label: `${type.name}: ${stage.name}` })));
     const conditionFields: ConditionFieldOption[] = [
-        { key: "lead.source", label: "Lead: Source", type: "select", options: ["Partner", "Google Ads", "Website", "Referral", "Direct", "Portal", "FORM"] },
+        { key: "lead.source", label: "Lead: Source", type: "select" },
         { key: "lead.status", label: "Lead: Status", type: "select", options: statusOptions },
         { key: "lead.score", label: "Lead: Score", type: "number" },
         { key: "lead.ownerId", label: "Lead: Owner / Partner", type: "select", options: partners.map((partner) => ({ value: partner.userId, label: partner.legalBusinessName })) },

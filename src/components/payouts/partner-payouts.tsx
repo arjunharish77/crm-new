@@ -563,7 +563,7 @@ export function PartnerPayouts() {
                         <div>
                             <p className="mb-1 text-xs font-medium text-muted-foreground">Included conversions</p>
                             {breakdown.ledgerEntries.length === 0 ? (
-                                <p className="break-words text-xs text-muted-foreground">No ledger entries in this cycle.</p>
+                                <p className="break-words text-xs text-muted-foreground">No commission entries in this payout.</p>
                             ) : (
                                 <div className="min-w-0 space-y-1.5">
                                     {breakdown.ledgerEntries.map((entry) => (

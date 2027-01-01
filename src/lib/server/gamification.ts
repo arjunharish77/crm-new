@@ -2,7 +2,7 @@ import { archiveItemForTenant } from "@/lib/server/archive-items";
 import { assertFeatureEnabled, isFeatureEnabledForTenant } from "@/lib/server/entitlements";
 import { randomUUID } from "crypto";
 import { createAuditLog, automationConditionMatches } from "@/lib/server/crm";
-import { conditionTimeZone } from "@/lib/server/date-format";
+import { conditionTimeZone, getTenantTodayRange } from "@/lib/server/date-format";
 import { userMatchesTargetingConfig, type ParticipantConfig } from "@/lib/server/partner-access";
 import { query, queryOne, jsonbParam, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
@@ -95,7 +95,7 @@ const DEFAULT_PARTICIPANT_CONFIG: ParticipantConfig = {
 
 // Unguarded reader for callers that already checked the module (e.g. the per-save hot path);
 // routes use getGamificationSettingsForTenant, which checks first.
-export async function readGamificationSettings(user: TenantUser) {
+export async function readGamificationSettings(user: TenantUser, client?: Queryable) {
   if (!user.tenantId) return null;
   const data = await queryOne<any>(
     `select id, "tenantId", levels, "leaderboardConfig", "redemptionCatalog", "antiGamingRules",
@@ -104,6 +104,7 @@ export async function readGamificationSettings(user: TenantUser) {
      where "tenantId" = $1
      limit 1`,
     [user.tenantId],
+    client,
   );
   return data ?? {
     levels: DEFAULT_LEVELS,
@@ -194,10 +195,10 @@ function normalizeParticipantConfig(config?: ParticipantConfig | null): Particip
   };
 }
 
-export async function isUserIncludedInGamification(user: TenantUser, targetUserId: string) {
+export async function isUserIncludedInGamification(user: TenantUser, targetUserId: string, client?: Queryable) {
   if (!user.tenantId) return false;
-  const settings = await readGamificationSettings(user);
-  return userMatchesTargetingConfig(user.tenantId, targetUserId, settings?.participantConfig, "ALL");
+  const settings = await readGamificationSettings(user, client);
+  return userMatchesTargetingConfig(user.tenantId, targetUserId, settings?.participantConfig, "ALL", client);
 }
 
 export async function listGamificationRulesForTenant(user: TenantUser) {
@@ -314,7 +315,8 @@ export function ruleMatchesAudience(rule: { audienceScope: string }, isPartnerUs
 
 export async function resolveMatchingGamificationRules(
   tenantId: string,
-  params: { triggerEventType: string; isPartnerUser: boolean; record: Record<string, unknown> }
+  params: { triggerEventType: string; isPartnerUser: boolean; record: Record<string, unknown> },
+  client?: Queryable,
 ) {
   const rules = await query<any>(
     `select id, "tenantId", name, "triggerEventType", "audienceScope", conditions, "pointsAwarded",
@@ -322,8 +324,9 @@ export async function resolveMatchingGamificationRules(
      from "GamificationRule"
      where "tenantId" = $1 and "triggerEventType" = $2 and "isActive" = true and "deletedAt" is null`,
     [tenantId, params.triggerEventType],
+    client,
   );
-  const timeZone = await conditionTimeZone(tenantId, rules.map((rule: any) => rule.conditions));
+  const timeZone = await conditionTimeZone(tenantId, rules.map((rule: any) => rule.conditions), client);
   return rules.filter(
     (rule: any) =>
       ruleMatchesAudience(rule, params.isPartnerUser) &&
@@ -376,6 +379,12 @@ export async function writeGamificationPointsLedgerEntry(
   return data;
 }
 
+// One at a time per person for everything that reads their points and then writes some: awards, the
+// daily cap, redemptions. Held until the transaction ends; the reads after it see what the others wrote.
+async function lockPointsOfPerson(tx: Queryable, tenantId: string, userId: string) {
+  await tx.query("select pg_advisory_xact_lock(hashtext($1))", [`redeem:${tenantId}:${userId}`]);
+}
+
 export function resolveTargetUserId(entityType: string, record: Record<string, any>): string | null {
   if (entityType === "ACTIVITY") return record.createdBy ?? null;
   return record.ownerId ?? null; // LEAD, OPPORTUNITY
@@ -384,21 +393,23 @@ export function resolveTargetUserId(entityType: string, record: Record<string, a
 // Trigger-time flow called from the "award_points" automation step. Resolves the record's owner
 // (or, for activities, whoever logged it), determines whether they're a partner, evaluates every
 // matching GamificationRule, and writes one ledger entry per match. No-op if there's no
-// resolvable target user. With `client` (the automation run's transaction) all writes happen in
-// that transaction; settings and rules are read from committed configuration.
+// resolvable target user. With `client` (the automation run's transaction) everything is read and
+// written on it: a second connection inside a transaction can stop the whole process once as many
+// runs are under way as the pool has connections (INT-16). Without one it opens its own transaction.
 export async function awardPointsForEvent(
   user: TenantUser,
   entityType: string,
   record: Record<string, any>,
   triggerEventType: string,
   options: { client?: Queryable } = {},
-) {
+): Promise<any[]> {
   const { client } = options;
   if (!user.tenantId) return [];
-  if (!(await isFeatureEnabledForTenant(user.tenantId, "gamificationEnabled"))) return [];
+  if (!client) return withTransaction(user as any, (tx) => awardPointsForEvent(user, entityType, record, triggerEventType, { client: tx }));
+  if (!(await isFeatureEnabledForTenant(user.tenantId, "gamificationEnabled", client))) return [];
   const targetUserId = resolveTargetUserId(entityType, record);
   if (!targetUserId) return [];
-  if (!(await isUserIncludedInGamification(user, targetUserId))) {
+  if (!(await isUserIncludedInGamification(user, targetUserId, client))) {
     await createAuditLog(user as any, "SKIP", "GAMIFICATION_POINTS_LEDGER", targetUserId, null, null, {
       reason: "USER_NOT_IN_GAMIFICATION_PARTICIPANTS",
       targetUserId,
@@ -418,14 +429,17 @@ export async function awardPointsForEvent(
     triggerEventType,
     isPartnerUser,
     record,
-  });
+  }, client);
+  if (!matchingRules.length) return [];
 
-  const settings = await readGamificationSettings(user);
+  const settings = await readGamificationSettings(user, client);
   const antiGamingRules = (settings?.antiGamingRules ?? {}) as {
     maxPointsPerUserPerDay?: number;
     duplicateEventWindowMinutes?: number;
     requireManagerReviewAbovePoints?: number;
   };
+  // From here to the end of the transaction: what was earned today and "the same event" are read, then written.
+  await lockPointsOfPerson(client, user.tenantId, targetUserId);
   const dailyCap = Number(antiGamingRules.maxPointsPerUserPerDay ?? 0);
   let remainingDailyPoints = dailyCap > 0 ? Math.max(dailyCap - await getPositivePointsEarnedToday(user, targetUserId, client), 0) : Number.POSITIVE_INFINITY;
   const duplicateWindowMinutes = Number(antiGamingRules.duplicateEventWindowMinutes ?? 0);
@@ -555,15 +569,14 @@ async function tellPointsApprovers(user: TenantUser, review: { id: string; userI
 
 async function getPositivePointsEarnedToday(user: TenantUser, targetUserId: string, client?: Queryable) {
   if (!user.tenantId) return 0;
-  const start = new Date();
-  start.setUTCHours(0, 0, 0, 0);
+  const { start } = await getTenantTodayRange(user.tenantId, new Date(), client); // the workspace's day
   // Points a manager approved aren't cut by the daily cap, and don't use it up for the rest of that day.
   const rows = await query<any>(
     `select l.points
      from "GamificationPointsLedger" l
      where l."tenantId" = $1 and l."userId" = $2 and l."createdAt" >= $3
        and not exists (select 1 from "GamificationPointsReview" r where r."tenantId" = l."tenantId" and r.id = l.id)`,
-    [user.tenantId, targetUserId, start.toISOString()],
+    [user.tenantId, targetUserId, start],
     client,
   );
   return rows.reduce((sum: number, entry: any) => {
@@ -714,7 +727,7 @@ export async function requestGamificationRedemption(user: TenantUser, input: Gam
   const now = new Date().toISOString();
   // Checked and spent in one go, one request at a time per person: two at once could spend the same points twice.
   return withTransaction(user as any, async (tx) => {
-    await tx.query("select pg_advisory_xact_lock(hashtext($1))", [`redeem:${user.tenantId}:${user.id}`]);
+    await lockPointsOfPerson(tx, user.tenantId!, user.id);
     const { redeemable, waiting } = await getPointsSummaryForUser(user, user.id, tx);
     if (redeemable < catalogItem.pointsCost) throw new Error(redeemable + waiting >= catalogItem.pointsCost ? "POINTS_WAITING_FOR_TARGET" : "INSUFFICIENT_POINTS");
 
@@ -765,53 +778,59 @@ export async function updateGamificationRedemptionStatus(
 ) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   await assertFeatureEnabled(user.tenantId, "gamificationEnabled", { isPlatformAdmin: user.isPlatformAdmin });
-  const existing = await queryOne<any>(
-    `select id, "tenantId", "userId", "redemptionType", "pointsRedeemed", "monetaryAmount",
-            "thirdPartyProvider", "thirdPartyReference", status, "catalogItemKey", "rewardName",
-            notes, "failureReason", "reviewedBy", "reviewedAt", "createdAt", "updatedAt"
-     from "GamificationRedemption"
-     where "tenantId" = $1 and id = $2
-     limit 1`,
-    [user.tenantId, id],
-  );
-  if (!existing) return null;
-  if (existing.status !== "REQUESTED") throw new Error("REDEMPTION_ALREADY_REVIEWED");
+  // The decision, the points back and the audit line are saved together or not at all.
+  return withTransaction(user as any, async (tx) => {
+    const existing = await queryOne<any>(
+      `select id, "tenantId", "userId", "redemptionType", "pointsRedeemed", "monetaryAmount",
+              "thirdPartyProvider", "thirdPartyReference", status, "catalogItemKey", "rewardName",
+              notes, "failureReason", "reviewedBy", "reviewedAt", "createdAt", "updatedAt"
+       from "GamificationRedemption"
+       where "tenantId" = $1 and id = $2
+       limit 1`,
+      [user.tenantId, id],
+      tx,
+    );
+    if (!existing) return null;
+    if (existing.status !== "REQUESTED") throw new Error("REDEMPTION_ALREADY_REVIEWED");
 
-  const now = new Date().toISOString();
-  const data = await queryOne<any>(
-    `update "GamificationRedemption"
-     set status = $1, "thirdPartyReference" = $2, "failureReason" = $3,
-         "reviewedBy" = $4, "reviewedAt" = $5, "updatedAt" = $5
-     where "tenantId" = $6 and id = $7 and status = 'REQUESTED'
-     returning id, "tenantId", "userId", "redemptionType", "pointsRedeemed", "monetaryAmount",
-               "thirdPartyProvider", "thirdPartyReference", status, "catalogItemKey", "rewardName",
-               notes, "failureReason", "reviewedBy", "reviewedAt", "createdAt", "updatedAt"`,
-    [
-      input.status,
-      input.thirdPartyReference || existing.thirdPartyReference || null,
-      input.status === "FAILED" ? input.failureReason || "Rejected by admin" : null,
-      user.id,
-      now,
-      user.tenantId,
-      id,
-    ],
-  );
-  if (!data) return null;
+    const now = new Date().toISOString();
+    const data = await queryOne<any>(
+      `update "GamificationRedemption"
+       set status = $1, "thirdPartyReference" = $2, "failureReason" = $3,
+           "reviewedBy" = $4, "reviewedAt" = $5, "updatedAt" = $5
+       where "tenantId" = $6 and id = $7 and status = 'REQUESTED'
+       returning id, "tenantId", "userId", "redemptionType", "pointsRedeemed", "monetaryAmount",
+                 "thirdPartyProvider", "thirdPartyReference", status, "catalogItemKey", "rewardName",
+                 notes, "failureReason", "reviewedBy", "reviewedAt", "createdAt", "updatedAt"`,
+      [
+        input.status,
+        input.thirdPartyReference || existing.thirdPartyReference || null,
+        input.status === "FAILED" ? input.failureReason || "Rejected by admin" : null,
+        user.id,
+        now,
+        user.tenantId,
+        id,
+      ],
+      tx,
+    );
+    // Somebody else decided it between the two statements.
+    if (!data) throw new Error("REDEMPTION_ALREADY_REVIEWED");
 
-  if (input.status === "FAILED") {
-    await writeGamificationPointsLedgerEntry(user, {
-      userId: existing.userId,
-      points: Number(existing.pointsRedeemed ?? 0),
-      entryType: "MANUAL_ADJUSTMENT",
-      sourceEntityType: "GAMIFICATION_REDEMPTION_REFUND",
-      sourceEntityId: existing.id,
-      triggerEvent: "REDEMPTION_FAILED_REFUND",
-      redemptionId: existing.id,
-    });
-  }
+    if (input.status === "FAILED") {
+      await writeGamificationPointsLedgerEntry(user, {
+        userId: existing.userId,
+        points: Number(existing.pointsRedeemed ?? 0),
+        entryType: "MANUAL_ADJUSTMENT",
+        sourceEntityType: "GAMIFICATION_REDEMPTION_REFUND",
+        sourceEntityId: existing.id,
+        triggerEvent: "REDEMPTION_FAILED_REFUND",
+        redemptionId: existing.id,
+      }, tx);
+    }
 
-  await createAuditLog(user as any, "UPDATE", "GAMIFICATION_REDEMPTION", data.id, existing, data, {
-    status: { before: existing.status, after: input.status },
+    await createAuditLog(user as any, "UPDATE", "GAMIFICATION_REDEMPTION", data.id, existing, data, {
+      status: { before: existing.status, after: input.status },
+    }, tx);
+    return data;
   });
-  return data;
 }

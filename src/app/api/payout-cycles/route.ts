@@ -1,31 +1,15 @@
-import { NextResponse } from "next/server";
 import { requireTenantAdmin } from "@/lib/server/auth";
+import { userMessage } from "@/lib/server/http";
 import { generateNextPayoutCycle, listPayoutCyclesForTenant } from "@/lib/server/payouts";
-import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
+import { route } from "@/lib/server/route";
 
-export async function GET(request: Request) {
-  try {
-    const user = await requireTenantAdmin(request);
-    const cycles = await listPayoutCyclesForTenant(user);
-    return NextResponse.json(cycles);
-  } catch (error) {
-    if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
-    if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
-    return serverError("Failed to fetch payout cycles", error);
-  }
-}
+export const GET = route({ guard: requireTenantAdmin, failed: "The payout cycles couldn't be loaded" }, ({ user }) => listPayoutCyclesForTenant(user));
 
-export async function POST(request: Request) {
-  try {
-    const user = await requireTenantAdmin(request);
-    const cycle = await generateNextPayoutCycle(user);
-    return NextResponse.json(cycle);
-  } catch (error) {
-    if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
-    if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
-    if (error instanceof Error && error.message === "PAYOUT_SETTINGS_NOT_CONFIGURED") {
-      return badRequest("Configure payout cycle settings before generating a cycle");
-    }
-    return serverError("Failed to generate payout cycle", error);
-  }
-}
+export const POST = route(
+  {
+    guard: requireTenantAdmin,
+    failed: "The next cycle couldn't be started",
+    onError: (error) => (error instanceof Error && error.message === "PAYOUT_SETTINGS_NOT_CONFIGURED" ? userMessage("Save your payout rules first, then start a cycle.") : null),
+  },
+  ({ user }) => generateNextPayoutCycle(user),
+);

@@ -7,7 +7,7 @@ import { getEffectiveModuleStates } from "@/lib/server/module-entitlements";
 import { platformModuleAvailability } from "@/lib/server/platform-modules";
 import { getTenantTimeZone, zonedWallClockParts } from "@/lib/server/date-format";
 import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
-import { CALL_FAILURES_SQL, FAILURE_WINDOW, callFailuresMessage, recentFailures, type RecentFailures } from "@/lib/server/recent-failures";
+import { CALL_FAILURES_SQL, FAILURE_WINDOW, callFailuresMessage, failedWords, recentFailures, type RecentFailures } from "@/lib/server/recent-failures";
 
 // Module health badges (Module 21; decisions confirmed 2026-09-29). Each module gets a derived
 // state beyond its entitlement status. Platform admins see every tenant; tenant admins see their
@@ -65,9 +65,9 @@ const outboxBacklog = (source: string): string =>
      and ((status = 'QUEUED' and "nextAttemptAt" <= now() - ${GRACE})
        or (status = 'SENDING' and "leaseExpiresAt" is not null and "leaseExpiresAt" <= now() - ${GRACE}))`;
 const outboxFailures = (source: string): string =>
-  `select count(*) filter (where status = 'FAILED')::int as failed, count(*) filter (where status = 'SENT')::int as succeeded
+  `select count(*) filter (where status in ('FAILED', 'UNKNOWN_ACCEPTANCE'))::int as failed, count(*) filter (where status = 'SENT')::int as succeeded, count(*) filter (where status = 'UNKNOWN_ACCEPTANCE')::int as unclear
    from "CommunicationOutbox"
-   where "tenantId" = $1 and ${source} and status in ('FAILED', 'SENT') and "updatedAt" > now() - ${FAILURE_WINDOW}`;
+   where "tenantId" = $1 and ${source} and status in ('FAILED', 'SENT', 'UNKNOWN_ACCEPTANCE') and "updatedAt" > now() - ${FAILURE_WINDOW}`;
 
 const PROVIDERS: Action = { label: "Check messaging providers", href: "/dashboard/settings/integrations" };
 
@@ -261,7 +261,7 @@ async function runCheck(tenantId: string, check: Check): Promise<ModuleHealthIss
     const failures = recentFailures(row);
     if (!failures) return null;
     const { failed, total } = failures;
-    const message = typeof check.noun === "string" ? `${failed} of ${total} ${check.noun} failed in the last 24 hours.` : check.noun(failures);
+    const message = typeof check.noun === "string" ? `${failed} of ${total} ${check.noun} ${failedWords(failures)} in the last 24 hours.` : check.noun(failures);
     return { kind: "CONNECTOR_FAILING", count: failed, message, action: check.action };
   }
   const count = Number(row?.count ?? 0);

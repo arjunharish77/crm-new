@@ -1,12 +1,13 @@
 import { z } from "zod";
+import { clockText, dayIn, dayText, momentOf, zoneName } from "@/lib/booking/times";
 
 // Interview times: which ones can be booked, worked out from the hours the interviewers gave. Pure, client-safe.
-// Everything is India's time (as every date of the CRM), which has no summer time, so a day is always 24 hours.
+// Hours are the workspace's own clock (`zone`), whoever looks; everything is counted in moments, so a day on which the
+// clock changes is right by itself.
 
-const DAY = 86_400_000, MINUTE = 60_000, OFFSET = 330 * MINUTE;
-export const dayOf = (at: Date | number) => new Date(+at + OFFSET).toISOString().slice(0, 10);
-export const minuteOf = (at: Date | number) => Math.floor(((+at + OFFSET) % DAY) / MINUTE);
-export const atMinute = (day: string, minute: number) => Date.parse(`${day}T00:00:00.000Z`) - OFFSET + minute * MINUTE;
+const DAY = 86_400_000, MINUTE = 60_000;
+export const dayOf = (at: Date | number, zone: string) => dayIn(+at, zone);
+export const atMinute = momentOf;
 export const nextDay = (day: string, days = 1) => new Date(Date.parse(`${day}T00:00:00.000Z`) + days * DAY).toISOString().slice(0, 10);
 /** 1 is Monday, 7 is Sunday. */
 export const weekdayOf = (day: string) => new Date(`${day}T00:00:00.000Z`).getUTCDay() || 7;
@@ -52,16 +53,19 @@ export function hoursOn(times: InterviewTime[], day: string): Range[] {
 
 type Rules = Pick<InterviewSettings, "minutes" | "gapMinutes" | "noticeHours" | "daysAhead">;
 /** Every time that can be booked now, earliest first, and who could hold it. */
-export function freeSlots(input: { times: InterviewTime[]; busy: Busy[]; now: number; rules: Rules }): Slot[] {
-  const { rules, now } = input, length = rules.minutes * MINUTE, gap = rules.gapMinutes * MINUTE, earliest = now + rules.noticeHours * 60 * MINUTE, slots = new Map<number, string[]>();
-  const byUser = new Map<string, InterviewTime[]>();
+export function freeSlots(input: { times: InterviewTime[]; busy: Busy[]; now: number; rules: Rules; zone: string }): Slot[] {
+  const { rules, now, zone } = input, length = rules.minutes * MINUTE, gap = rules.gapMinutes * MINUTE, earliest = now + rules.noticeHours * 60 * MINUTE, slots = new Map<number, string[]>();
+  // Where each day begins is asked once; on a day of 24 hours the rest is counting.
+  const begins = new Map<string, number>(), beginOf = (day: string) => { let at = begins.get(day); if (at === undefined) { at = atMinute(day, 0, zone); begins.set(day, at); } return at; };
+  const moment = (day: string, minute: number) => (beginOf(nextDay(day)) - beginOf(day) === DAY ? beginOf(day) + minute * MINUTE : atMinute(day, minute, zone));
+  const today = dayOf(now, zone), byUser = new Map<string, InterviewTime[]>();
   for (const time of input.times) byUser.set(time.userId, [...(byUser.get(time.userId) ?? []), time]);
   for (const [userId, times] of byUser) {
     const taken = input.busy.filter((entry) => entry.userId === userId).map((entry): Range => [+entry.startsAt, +entry.endsAt]);
-    for (let day = dayOf(now), left = rules.daysAhead; left >= 0; day = nextDay(day), left -= 1) {
+    for (let day = today, left = rules.daysAhead; left >= 0; day = nextDay(day), left -= 1) {
       for (const [from, to] of hoursOn(times, day)) {
-        const end = atMinute(day, to);
-        for (let at = atMinute(day, from); at + length <= end; at += length + gap) {
+        const end = moment(day, to);
+        for (let at = moment(day, from); at + length <= end; at += length + gap) {
           if (at < earliest || taken.some(([start, stop]) => at < stop + gap && at + length + gap > start)) continue;
           slots.set(at, [...(slots.get(at) ?? []), userId]);
         }
@@ -71,16 +75,17 @@ export function freeSlots(input: { times: InterviewTime[]; busy: Busy[]; now: nu
   return [...slots].sort((a, b) => a[0] - b[0]).map(([startsAt, userIds]) => ({ startsAt, userIds }));
 }
 /** Who gets it: whoever has the fewest that day, so that the work is spread. */
-export function fairOrder(userIds: string[], busy: Busy[], startsAt: number): string[] {
-  const day = dayOf(startsAt), load = (userId: string) => busy.filter((entry) => entry.userId === userId && dayOf(+entry.startsAt) === day).length;
+export function fairOrder(userIds: string[], busy: Busy[], startsAt: number, zone: string): string[] {
+  const day = dayOf(startsAt, zone), load = (userId: string) => busy.filter((entry) => entry.userId === userId && dayOf(entry.startsAt, zone) === day).length;
   return [...userIds].sort((a, b) => load(a) - load(b) || busy.filter((entry) => entry.userId === a).length - busy.filter((entry) => entry.userId === b).length || a.localeCompare(b));
 }
 
-const part = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", ...options });
-const DATE = part({ weekday: "long", day: "numeric", month: "long", year: "numeric" }), CLOCK = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", hour12: true });
-export const clockText = (at: Date | number) => CLOCK.format(+at).replace(/\u202f/g, " ");
+export { clockText };
+const INDIA = "Asia/Kolkata";
+/** "India time", or the zone's own name ("Gulf Standard Time"). */
+export const zoneLabel = (zone: string, at: Date | number = Date.now()) => (zone === INDIA ? "India time" : zoneName(zone, +at));
 /** "Monday 4 January 2027 at 3:30 pm (India time)" */
-export const whenText = (at: Date | number) => `${DATE.format(+at).replace(",", "")} at ${clockText(at)} (India time)`;
+export const whenText = (at: Date | number, zone: string) => `${dayText(+at, zone)} at ${clockText(+at, zone)} (${zoneLabel(zone, at)})`;
 export const hoursText = (hours: number) => (hours % 24 === 0 && hours >= 48 ? `${hours / 24} days` : `${hours} ${hours === 1 ? "hour" : "hours"}`);
 
 /** What the person may do with the one they booked, and why not. */

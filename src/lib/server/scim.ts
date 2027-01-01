@@ -184,7 +184,7 @@ export async function listScimUsers(ctx: ScimContext, opts: { filter?: string | 
   }
 
   const [rows, countRow] = await Promise.all([
-    query<any>(`${USER_SELECT}${clause} order by u."createdAt" asc limit ${count} offset ${startIndex - 1}`, values),
+    query<any>(`${USER_SELECT}${clause} order by u."createdAt" asc, u.id limit ${count} offset ${startIndex - 1}`, values),
     queryOne<{ count: string }>(`select count(*) as count from "User" u where u."tenantId"::text = $1 and u."deletedAt" is null${clause}`, values),
   ]);
 
@@ -393,7 +393,7 @@ export async function listScimGroups(ctx: ScimContext, opts: { filter?: string |
   if (displayNameMatch) { values.push(displayNameMatch[1]); clause = ` and lower(name) = lower($${values.length})`; }
 
   const [rows, countRow] = await Promise.all([
-    query<any>(`${GROUP_SELECT}${clause} order by "createdAt" asc limit ${count} offset ${startIndex - 1}`, values),
+    query<any>(`${GROUP_SELECT}${clause} order by "createdAt" asc, id limit ${count} offset ${startIndex - 1}`, values),
     queryOne<{ count: string }>(`select count(*) as count from "Team" where "tenantId"::text = $1${clause}`, values),
   ]);
   const resources = await Promise.all(rows.map(async (row) => scimGroupResource(row, await groupMembers(ctx.tenantId, row.id))));

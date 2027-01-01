@@ -18,7 +18,7 @@ export async function POST(request:Request) {
     if(!input.success)return badRequest(input.error.issues[0].message);
     const key=request.headers.get("idempotency-key");
     if(!key || !validIdempotencyKey(key))return badRequest("An Idempotency-Key of 1–200 printable characters is required");
-    const actor=await buildApiKeyWriteActor(apiKey,tenantId);
+    const actor={...(await buildApiKeyWriteActor(apiKey,tenantId)),newOptions:[]};
     // P3 WP-3M: the lead's do-not-contact flags, scoped by the key (apiKeyFlagAccess).
     const flags=prepareApiFlagIntake(input.data.lead,apiKeyFlagAccess(apiKey.permissions),{source:"USER",actor:{kind:"USER",userId:actor.id},sourceRef:`api-key:${apiKey.id}`});
     if(!flags.ok)return badRequest(flags.message);

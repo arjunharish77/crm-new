@@ -448,6 +448,11 @@ async function main() {
     });
     console.log("schema checks passed");
 
+    // The service is today's code, so it runs on today's database.
+    const today = migrate(buildTree("9999", "today"), urlFor(names.app, pw.app, DB), ownerUrl, true);
+    assert.equal(today.status, 0, `the later migrations failed: ${today.stderr.slice(-3000)}`);
+    await withClient(urlFor(null, null, DB), (db) => db.query(`grant select, insert, update, delete on all tables in schema public to "${names.runtime}"`));
+
     const appUrl = urlFor(names.app, pw.app, DB);
     const runtimeUrl = urlFor(names.runtime, pw.runtime, DB);
     assertGeneratedUrl(appUrl, names.app);

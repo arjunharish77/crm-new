@@ -18,9 +18,10 @@ export const cents = (value: number) => Math.round(value * 100) / 100;
 
 export async function sourceCosts(tenantId: string, { from, to }: CostPeriod, timeZone: string, now = new Date()): Promise<SourceCost[]> {
   const share = costShare("$2::date", "$3::date", "$4::date");
-  const rows = await query<{ id: string; name: string; kind: SourceKind; isActive: boolean; removed: boolean; settings: unknown; spent: number | null; made: number; priced: number }>(
-    `select source.id, source.name, source.kind, source."isActive", source."archivedAt" is not null as removed, source.settings, spent.amount::float8 as spent, coalesce(made.leads, 0)::int as made, coalesce(made.priced, 0)::int as priced
+  const rows = await query<{ id: string; name: string; kind: SourceKind; isActive: boolean; removed: boolean; settings: unknown; spent: number | null; made: number; priced: number; joinedTo: string | null }>(
+    `select source.id, source.name, source.kind, source."isActive", source."archivedAt" is not null as removed, source.settings, joined."intoName" as "joinedTo", spent.amount::float8 as spent, coalesce(made.leads, 0)::int as made, coalesce(made.priced, 0)::int as priced
        from "CaptureSource" source
+       left join "LeadSourceName" joined on joined."tenantId" = $1 and joined.state = 'JOINED' and joined.key = lower(btrim(coalesce(nullif(source.settings ->> 'leadSource', ''), source.name)))
        left join (select cost."sourceId", sum(${share.amount}) as amount from "CaptureSpend" cost where cost."tenantId" = $1 and ${share.falls} group by cost."sourceId") spent on spent."sourceId" = source.id
        left join (select event."sourceId", count(*) as leads, count(*) filter (where account."lastDay" is null or event."createdAt" >= (account."lastDay" + 1)::timestamp at time zone $5) as priced
                    from "CaptureEvent" event left join (select "sourceId", max("toDay") as "lastDay" from "CaptureSpend" where "tenantId" = $1 and origin <> 'TYPED' group by "sourceId") account on account."sourceId" = event."sourceId"
@@ -31,8 +32,8 @@ export async function sourceCosts(tenantId: string, { from, to }: CostPeriod, ti
       where source."tenantId" = $1`,
     [tenantId, from, to, workspaceDay(now, timeZone), timeZone],
   );
-  return rows.map(({ id, settings: stored, spent, made, priced, ...row }) => {
+  return rows.map(({ id, settings: stored, spent, made, priced, joinedTo, ...row }) => {
     const settings = readSourceSettings(stored), price = settings.pricePerLead;
-    return { sourceId: id, ...row, leadSource: settings.leadSource || row.name, newLeads: made, amount: spent === null && price === null ? null : cents((spent ?? 0) + (price ?? 0) * priced) };
+    return { sourceId: id, ...row, leadSource: joinedTo ?? (settings.leadSource || row.name), newLeads: made, amount: spent === null && price === null ? null : cents((spent ?? 0) + (price ?? 0) * priced) };
   });
 }

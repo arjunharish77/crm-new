@@ -31,6 +31,6 @@ export async function GET(request: Request) {
 }
 
 export const POST = route(
-  { guard: requireCurrentUser, body: noteCreate, maxBytes: 1024 * 1024, failed: "Failed to create note", onError: (error) => (error instanceof Error && error.message === "RECORD_NOT_FOUND" ? notFound("Record not found") : null) },
+  { guard: requireCurrentUser, body: noteCreate, maxBytes: 1024 * 1024, once: "NOTE_CREATE", failed: "Failed to create note", onError: (error) => (error instanceof Error && error.message === "RECORD_NOT_FOUND" ? notFound("Record not found") : null) },
   ({ user, body }) => createNoteForTenant(user, body.entityType, body.entityId, body.content, body.mentions ?? undefined),
 );

@@ -2,6 +2,7 @@
 
 import { automationRunStatusLabel, describeAutomationRunError, describeWebhookDelivery } from "@/lib/automation-run-errors";
 import { afterDayNote } from "@/lib/after-day-note";
+import { SourceValues } from "@/components/leads/source-values";
 import { TRIGGERS_NOTHING_STARTS, stepName } from "@/components/automations/trigger-types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,7 +22,7 @@ import type { AutomationBuilder } from "./use-automation-builder";
 
 // The builder's side panel (Designer, History and Steps tabs), moved here from page.tsx unchanged.
 export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
-    const { activePanel, nodes, selectedNode, setAddAfterNodeId, triggerType, setTriggerType, getAvailableTriggerTypes, tabValue, setTabValue, executions, activityTypes, opportunityTypes, triggerOpportunityTypeId, setTriggerOpportunityTypeId, triggerActivityTypeId, setTriggerActivityTypeId, triggerAppId, setTriggerAppId, triggerIncludeSuspected, setTriggerIncludeSuspected, triggerEventName, setTriggerEventName, availableAutomationApps, maxExecutionsPerRecord, setMaxExecutionsPerRecord, maxStepsPerRun, setMaxStepsPerRun, currentValues, setCurrentValues, currentValuesOffered, exitConditionLogic, setExitConditionLogic, exitConditions, onNodeClick, addNode, stepOutline, focusStep, updateExitCondition, addExitCondition, removeExitCondition, triggerScope, isOpportunityScopedTrigger, isActivityScopedTrigger, allConditionFields, fieldMetaForValue, fieldOptionsForValue } = s;
+    const { activePanel, nodes, selectedNode, setAddAfterNodeId, triggerType, setTriggerType, getAvailableTriggerTypes, tabValue, setTabValue, executions, activityTypes, opportunityTypes, triggerOpportunityTypeId, setTriggerOpportunityTypeId, triggerActivityTypeId, setTriggerActivityTypeId, triggerAppId, setTriggerAppId, triggerIncludeSuspected, setTriggerIncludeSuspected, triggerEventName, setTriggerEventName, availableAutomationApps, maxExecutionsPerRecord, setMaxExecutionsPerRecord, maxStepsPerRun, setMaxStepsPerRun, currentValues, setCurrentValues, currentValuesOffered, exitConditionLogic, setExitConditionLogic, exitConditions, onNodeClick, addNode, stepOutline, focusStep, updateExitCondition, addExitCondition, removeExitCondition, triggerScope, isOpportunityScopedTrigger, isActivityScopedTrigger, allConditionFields, fieldMetaForValue, fieldOptionsForValue, isLeadSource } = s;
     return (
         <>
                 {/* Sidebar - Node Palette & Config */}
@@ -257,7 +258,9 @@ export function BuilderSidebar({ s }: { s: AutomationBuilder }) {
                                                                     <SelectItem value="after">After</SelectItem>
                                                                 </SelectContent>
                                                             </Select>
-                                                            {options.length > 0 && !valueDisabled ? (
+                                                            {isLeadSource(condition.field) && !valueDisabled && condition.operator !== 'contains' ? (
+                                                                <SourceValues size="sm" ariaLabel="Value" value={condition.value} onChange={(value) => updateExitCondition(index, { value })} />
+                                                            ) : options.length > 0 && !valueDisabled ? (
                                                                 <MultiValueDropdown
                                                                     options={options}
                                                                     value={condition.value}

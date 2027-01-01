@@ -94,7 +94,7 @@ async function escalateLowScoreSurvey(response: any) {
   const targets = new Set<string>();
   if (caseRow.ownerId) {
     targets.add(caseRow.ownerId);
-    const owner = await queryOne<{ managerId: string | null }>('select "managerId" from "User" where id = $1', [caseRow.ownerId]);
+    const owner = await queryOne<{ managerId: string | null }>('select "managerId" from "User" where "tenantId" = $1 and id = $2', [caseRow.tenantId, caseRow.ownerId]);
     if (owner?.managerId) targets.add(owner.managerId);
   }
   for (const userId of targets) {

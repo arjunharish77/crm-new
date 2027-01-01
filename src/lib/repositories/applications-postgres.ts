@@ -96,7 +96,7 @@ export type ApplicationListOptions = {
     stageId?: string | null; stageName?: string | null; programId?: string | null; ownerId?: string | null; state?: 'OPEN' | 'CLOSED' | null; documents?: keyof typeof documentFilters | null;
     /** Conditions on the workspace's own fields: `customFields.<key>`. */
     fields?: unknown;
-    /** Refuse a condition that can't be applied instead of leaving it out. */
+    /** Refuse a condition without a value too, instead of leaving it out. One that can't be applied is always refused. */
     strictFields?: boolean;
 };
 /** An applicant is found and named only where this person can open the lead. `leadId` / `opportunityId`: that record's applications, with those of records merged into it. */
@@ -134,7 +134,7 @@ async function listWhere(user: ApplicationActor, search: string, options: Applic
     if (options.documents) clauses.push(documentFilters[options.documents]);
     if (options.fields) {
         const columns = customFilterColumns(user as any, 'applications', await customFieldFilterColumns(user.tenantId, 'APPLICATION', 'a', options.fields));
-        if (options.strictFields) assertFilterGroupsSupported(options.fields, columns);
+        assertFilterGroupsSupported(options.fields, columns, !!options.strictFields);
         buildGroupedFilterClause(clauses, values, options.fields as any, columns, await filterTimeZone(user.tenantId, options.fields, columns), user.tenantId);
     }
     return { where: clauses.join(' and '), values };

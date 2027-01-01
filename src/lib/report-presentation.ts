@@ -1,3 +1,4 @@
+import { addMoney } from "@/lib/money-sum";
 import { workspaceDateInputToIso } from "@/lib/date-format";
 import { CALL_REPORT_KEYS, isCallReportKey } from "@/lib/call-report-keys";
 import { CALL_PRESENTATIONS, firstResponseLimitText } from "@/lib/call-report-presentation";
@@ -221,7 +222,7 @@ export function pipelineStages(rows: Row[]): StageRow[] {
         const key = `${name.toLowerCase()}|${won}|${lost}`;
         const stage = stages.get(key) ?? { stage: name, count: 0, value: 0, ids: [], won, lost, reached: null };
         stage.count += n(row.count ?? row.openCount);
-        stage.value += n(row.value);
+        stage.value = addMoney(stage.value, n(row.value));
         if (typeof row.reached === "number") stage.reached = (stage.reached ?? 0) + row.reached;
         stage.ids.push(...(Array.isArray(row.stageIds) ? row.stageIds : [row.stageId]).filter((id: unknown): id is string => typeof id === "string"));
         stages.set(key, stage);
@@ -325,10 +326,10 @@ const REPORTS: Record<string, Present> = {
         const funnel = narrowingFunnel(stages);
         const total = n(report.totalOpportunities) || stages.reduce((all, stage) => all + stage.count, 0);
         const known = stages.some((stage) => stage.reached !== null);
-        const wonValue = report.wonValue ?? stages.filter((stage) => stage.won).reduce((all, stage) => all + stage.value, 0);
-        const lostValue = report.lostValue ?? stages.filter((stage) => stage.lost).reduce((all, stage) => all + stage.value, 0);
+        const wonValue = report.wonValue ?? stages.filter((stage) => stage.won).reduce((all, stage) => addMoney(all, stage.value), 0);
+        const lostValue = report.lostValue ?? stages.filter((stage) => stage.lost).reduce((all, stage) => addMoney(all, stage.value), 0);
         const open = stages.filter((stage) => !stage.won && !stage.lost);
-        const openValue = report.openValue ?? open.reduce((all, stage) => all + stage.value, 0);
+        const openValue = report.openValue ?? open.reduce((all, stage) => addMoney(all, stage.value), 0);
         const reached = new Map(funnel.steps.map((step) => [step.stage, step.reached]));
         const rows = stages.map((stage) => ({
             stage: stage.stage, state: stage.won ? "Won" : stage.lost ? "Lost" : "Open", count: stage.count, share: ratio(stage.count, total),

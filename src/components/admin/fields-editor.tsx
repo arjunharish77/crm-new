@@ -50,6 +50,8 @@ type Field = {
     options: string[];
     order: number;
     entityTypeId: string | null;
+    // New values from ads, the API, webhooks and files become options by themselves.
+    addNewValues?: boolean;
     // Validation rules and the dropdown this field's choices depend on (leads and opportunities; null when none).
     rules?: FieldRules | null;
     dependsOn?: FieldDependency | null;
@@ -277,6 +279,7 @@ function FieldDialog({ field, objectType, scope, existingKeys, allFields, onClos
     const [type, setType] = useState(storedType);
     const [required, setRequired] = useState(field?.required ?? false);
     const [options, setOptions] = useState((field?.options ?? []).join("\n"));
+    const [addNewValues, setAddNewValues] = useState(field?.addNewValues ?? false);
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [saving, setSaving] = useState(false);
     // Rules and dependent choices are for the fields of leads, opportunities and applications.
@@ -285,13 +288,13 @@ function FieldDialog({ field, objectType, scope, existingKeys, allFields, onClos
     const [rules, setRules] = useState<RulesDraft>(() => rulesDraftOf(field?.rules));
     const [parentId, setParentId] = useState(field?.dependsOn?.parentId ?? "");
     const [optionParents, setOptionParents] = useState<Record<string, string[]>>(() => field?.dependsOn?.optionParents ?? {});
-    const [opened] = useState(() => JSON.stringify([field?.label ?? "", field?.key ?? "", storedType, field?.required ?? false, (field?.options ?? []).join("\n"), rulesDraftOf(field?.rules), field?.dependsOn?.parentId ?? "", field?.dependsOn?.optionParents ?? {}]));
+    const [opened] = useState(() => JSON.stringify([field?.label ?? "", field?.key ?? "", storedType, field?.required ?? false, (field?.options ?? []).join("\n"), rulesDraftOf(field?.rules), field?.dependsOn?.parentId ?? "", field?.dependsOn?.optionParents ?? {}, field?.addNewValues ?? false]));
 
     const effectiveKey = keyTouched ? key : keyFromLabel(label);
     const optionList = optionLines(options);
     const hasRules = extras && !!fieldRuleKind(type);
     const canDepend = extras && isDropdownType(type);
-    const dirty = JSON.stringify([label, field ? field.key : key, type, required, options, rules, parentId, optionParents]) !== opened;
+    const dirty = JSON.stringify([label, field ? field.key : key, type, required, options, rules, parentId, optionParents, addNewValues]) !== opened;
 
     // A reworded option keeps what it is ticked for.
     const changeOptions = (text: string) => {
@@ -337,7 +340,9 @@ function FieldDialog({ field, objectType, scope, existingKeys, allFields, onClos
         }
         setSaving(true);
         try {
-            const body: Record<string, unknown> = { label: label.trim(), type, required, options: HAS_OPTIONS.has(type) ? optionList : null };
+            const body: Record<string, unknown> = { label: label.trim(), type, required, options: HAS_OPTIONS.has(type) ? optionList : null, addNewValues: HAS_OPTIONS.has(type) && addNewValues };
+            // What the list was when this opened: options that came in meanwhile are kept.
+            if (field) body.knownOptions = field.options ?? [];
             if (extras) {
                 body.rules = cleanedRules.rules;
                 body.dependsOn = canDepend && parentId ? { parentId, optionParents: cleanOptionParents(optionList, optionParents) } : null;
@@ -386,6 +391,11 @@ function FieldDialog({ field, objectType, scope, existingKeys, allFields, onClos
                         <Label htmlFor="field-options">Options, one per line</Label>
                         <Textarea id="field-options" rows={4} value={options} onChange={(event) => changeOptions(event.target.value)} aria-invalid={!!errors.options || undefined} aria-describedby={errors.options ? "field-options-error" : undefined} />
                         {errors.options ? <p id="field-options-error" className="text-sm text-destructive">{errors.options}</p> : null}
+                        <label className="flex items-center gap-2 pt-1 text-sm">
+                            <Switch checked={addNewValues} onCheckedChange={setAddNewValues} aria-describedby="field-add-new-help" />
+                            Add new values by themselves
+                        </label>
+                        <p id="field-add-new-help" className="text-sm text-muted-foreground">A new value that comes in from ads, the API, webhooks or a file becomes an option. Values from a screen, a form or an AI app are not added.</p>
                     </div>
                 ) : null}
                 <label className="flex items-center gap-2 text-sm">

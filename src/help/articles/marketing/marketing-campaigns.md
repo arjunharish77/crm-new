@@ -49,6 +49,10 @@ The usual reasons are no phone number, a [do-not-contact switch](messages/do-not
 
 Not after you asked for approval. Then another admin must do it.
 
+### Some messages wait for the provider's answer
+
+The provider didn't say whether it took the message. The CRM doesn't send it again by itself, so nobody gets it twice. Often the answer still comes, and the status changes.
+
 ### The campaign paused by itself
 
 WhatsApp may have refused more messages for now, or many messages failed. The page says why. Fix it and press **Resume**. If its template was rejected there is no **Resume**: cancel the campaign and start a new one with the corrected template.

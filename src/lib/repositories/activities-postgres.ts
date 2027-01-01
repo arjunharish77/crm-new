@@ -24,6 +24,7 @@ import { loadCustomFieldValues, saveCustomFieldValues } from "@/lib/repositories
 import { writeAuditRow } from "@/lib/server/audit-write";
 import { withTransaction } from "@/lib/db/transaction";
 import { cleanSource, messageProviderSource, userIdForWrite, type ChangeSource } from "@/lib/change-source";
+import type { NewOptions } from "@/lib/field-rules";
 
 type TenantUser = {
   id: string;
@@ -32,6 +33,8 @@ type TenantUser = {
   isImpersonating?: boolean;
   impersonatedBy?: string | null;
   changeSource?: ChangeSource | null;
+  // Only on the actor of an entrance from outside: see lib/server/new-options.ts.
+  newOptions?: NewOptions;
   teamId?: string | null;
   recordScopeActorId?: string | null;
   role?: { permissions?: any } | string | null;
@@ -172,7 +175,9 @@ export function applyActivityScopeClause(clauses: string[], values: unknown[], u
   );
 }
 
+/** A filter that can't be applied is refused, never skipped. */
 export function buildWhere(user: TenantUser, filters: ActivityFilterInput[] | ActivityFilterInput | null) {
+  assertFilterGroupsSupported(filters, ACTIVITY_FILTER_COLUMNS, false);
   const values: unknown[] = [];
   const clauses = [tenantWhere(user, values)];
   applyActivityScopeClause(clauses, values, user, user.tenantId ? values.length : null);
@@ -422,13 +427,13 @@ export async function listActivityIdsForTenant(user: TenantUser, filters: Activi
   const resolvedFilters = await substituteUserTokens(normalizeFilterGroups(filters) as ActivityFilterInput[], user);
   const where = buildWhere(user, resolvedFilters);
   const rows = await query<{ id: string }>(
-    `select id from "Activity" ${where.sql} order by "createdAt" desc limit $${where.values.length + 1}`,
+    `select id from "Activity" ${where.sql} order by "createdAt" desc, id desc limit $${where.values.length + 1}`,
     where.values.concat([cap + 1]),
   );
   return { ids: rows.slice(0, cap).map((row) => row.id), truncated: rows.length > cap, cap };
 }
 
-// strictFilters: refuse a filter that can't be applied instead of skipping it (Smart Views).
+// strictFilters: refuse a filter without a value too, instead of leaving it out (Smart Views).
 export type ActivityListOptions = { search?: string | null; sort?: { id: string; desc: boolean } | null; strictFilters?: boolean; extraWhere?: { sql: string; values: unknown[] } | null; };
 
 // Whitelisted sort columns only; anything else is newest first.
@@ -469,7 +474,7 @@ export async function listActivitiesForTenant(user: TenantUser, limit: number, f
   if (options.strictFilters) assertFilterGroupsSupported(resolvedFilters, ACTIVITY_FILTER_COLUMNS);
   const where = appendWhere(applyActivitySearch(buildWhere(user, resolvedFilters), options.search, user), options.extraWhere);
   const sortExpression = options.sort?.id && !isFieldHidden(user, "activities", options.sort.id) ? ACTIVITY_SORTS[options.sort.id] : undefined;
-  const orderBy = sortExpression ? `${sortExpression} ${options.sort!.desc ? "desc" : "asc"} nulls last, "createdAt" desc` : '"createdAt" desc';
+  const orderBy = sortExpression ? `${sortExpression} ${options.sort!.desc ? "desc" : "asc"} nulls last, "createdAt" desc, id desc` : '"createdAt" desc, id desc';
   const [countRow, activities] = await Promise.all([
     queryOne<{ count: number }>(`select count(*)::int as count from "Activity" ${where.sql}`, where.values),
     query<any>(
@@ -499,33 +504,40 @@ function customFieldInput(user: TenantUser, payload: Record<string, unknown>, ty
 
 // `system`: the CRM itself is logging this (a call, a sent message, a page visit), so a system
 // activity type is allowed. `linksChecked`: its caller has already decided which record it may be on. People, imports, automations and Next Best Action can't use one.
-export async function createActivityForTenant(user: TenantUser, payload: Record<string, unknown>, options: { system?: boolean; linksChecked?: boolean } = {}) {
+// `also`: written together with the activity, in one transaction (an import's note of the row it has done).
+export async function createActivityForTenant(user: TenantUser, payload: Record<string, unknown>, options: { system?: boolean; linksChecked?: boolean; also?: (client: Queryable, id: string) => Promise<void> } = {}) {
   if (!options.system) await assertActivityTypeSelectable(user, payload.typeId);
   if (!(options.system && options.linksChecked)) await assertActivityLinksAllowed(user, payload.leadId, payload.opportunityId, options.system);
   const objectId = await getObjectId(user);
   const { dueAt } = await withWorkspaceTimes(user.tenantId, { dueAt: payload.dueAt || null }, ["dueAt"]);
   const now = new Date().toISOString();
-  const activity = await queryOne<any>(
-    `insert into "Activity" (id, "tenantId", "objectId", "typeId", "leadId", "opportunityId", outcome, notes, "dueAt", "completedAt", "slaStatus", "slaTarget", "isRecurring", "recurrenceRule", "seriesId", "createdBy", "createdAt", "updatedAt", "createdSource")
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, null, 'PENDING', null, false, null, null, $10, $11, $11, $12)
-     returning ${ACTIVITY_COLUMNS}`,
-    [
-      randomUUID(),
-      user.tenantId,
-      objectId,
-      payload.typeId,
-      payload.leadId || null,
-      payload.opportunityId || null,
-      payload.outcome || null,
-      payload.notes || null,
-      dueAt,
-      user.id,
-      now,
-      cleanSource(user.changeSource),
-    ],
-  );
-  if (!activity) throw new Error("ACTIVITY_INSERT_FAILED");
-  if (user.tenantId) await saveCustomFieldValues(user.tenantId, "ACTIVITY", activity.id, activity.typeId, customFieldInput(user, payload, activity.typeId));
+  const write = async (client?: Queryable) => {
+    const activity = await queryOne<any>(
+      `insert into "Activity" (id, "tenantId", "objectId", "typeId", "leadId", "opportunityId", outcome, notes, "dueAt", "completedAt", "slaStatus", "slaTarget", "isRecurring", "recurrenceRule", "seriesId", "createdBy", "createdAt", "updatedAt", "createdSource")
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, null, 'PENDING', null, false, null, null, $10, $11, $11, $12)
+       returning ${ACTIVITY_COLUMNS}`,
+      [
+        randomUUID(),
+        user.tenantId,
+        objectId,
+        payload.typeId,
+        payload.leadId || null,
+        payload.opportunityId || null,
+        payload.outcome || null,
+        payload.notes || null,
+        dueAt,
+        user.id,
+        now,
+        cleanSource(user.changeSource),
+      ],
+      client,
+    );
+    if (!activity) throw new Error("ACTIVITY_INSERT_FAILED");
+    if (user.tenantId) await saveCustomFieldValues(user.tenantId, "ACTIVITY", activity.id, activity.typeId, customFieldInput(user, payload, activity.typeId), client, { rules: { newOptions: user.newOptions } });
+    await options.also?.(client!, activity.id);
+    return activity;
+  };
+  const activity = options.also ? await withTransaction(user as any, write) : await write();
   const [hydrated] = await hydrateActivities(user, [activity]);
   await createAuditLog(user, "CREATE", activity.id, null, hydrated, null);
   if (hydrated.leadId) {
@@ -646,7 +658,7 @@ export async function updateActivityForTenant(user: TenantUser, id: string, payl
     if (!locked) throw new Error("ACTIVITY_NOT_FOUND");
     const load = async () => (user.tenantId ? (await loadCustomFieldValues(user.tenantId, "ACTIVITY", [id], client)).get(id) ?? {} : {});
     const customBefore = await load();
-    if (user.tenantId && customInput) await saveCustomFieldValues(user.tenantId, "ACTIVITY", id, typeId, customInput, client);
+    if (user.tenantId && customInput) await saveCustomFieldValues(user.tenantId, "ACTIVITY", id, typeId, customInput, client, { rules: { newOptions: user.newOptions } });
     const customAfter = customInput ? await load() : customBefore;
     const changedColumns = Object.keys(patch).filter((column) => !sameValue(locked[column], patch[column]));
     const before = historySnapshot(locked, customBefore);

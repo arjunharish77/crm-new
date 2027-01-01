@@ -122,7 +122,7 @@ export function parseInWorkspaceZone(value: unknown, timeZone: string): Date | n
   return read ? typedDateMoment(read, timeZone) : null;
 }
 
-const TIME_LABELS: Record<string, string> = { dueAt: "Due at", completedAt: "Completed at", slaTarget: "Deadline", expectedCloseDate: "Expected close date" };
+const TIME_LABELS: Record<string, string> = { dueAt: "Due at", reminderAt: "Reminder", completedAt: "Completed at", slaTarget: "Deadline", expectedCloseDate: "Expected close date" };
 // Written the way the database reads by itself, whatever its settings: 2027-01-05, alone or with a time and a zone.
 const YEAR_FIRST_TEXT = /^\d{4}-\d{2}-\d{2}(?:$|[T ])/;
 
@@ -257,6 +257,6 @@ export function formatExportDateValue(value: unknown, timeZone = DEFAULT_SERVER_
 
 // Today in the workspace's time zone, as [start, end) ISO instants -- not the server's midnight
 // (the server usually runs in UTC, so "today" used to start at 5:30 am in India).
-export async function getTenantTodayRange(tenantId: string | null | undefined, now: Date = new Date()) {
-  return resolveRelativeDateRange("@today", await getTenantTimeZone(tenantId), now)!;
+export async function getTenantTodayRange(tenantId: string | null | undefined, now: Date = new Date(), client?: Queryable) {
+  return resolveRelativeDateRange("@today", await getTenantTimeZone(tenantId, client), now)!;
 }

@@ -154,6 +154,9 @@ async function main() {
     equal((await outboundRows())[0].ringSeconds, 12, "a later update without a ring time keeps it");
 
     // ---- A second call matched by the dialler's call id, from a form post; BUSY -> busy ----
+    // The same person and number again: only after 10 seconds (INT-19; scripts/second-press-smoke.ts).
+    await assert.rejects(buildClickToCallPayloadForTenant(rep, { phoneNumber: "9123456780", leadId: raviLeadId }), { code: "CALL_JUST_PLACED" }); checks++;
+    await q(`update "RequestIdempotencyKey" set "createdAt" = "createdAt" - interval '11 seconds' where "tenantId" = $1 and source = $2`, [tenantId, `call:${rep.id}`]);
     const second: any = await buildClickToCallPayloadForTenant(rep, { phoneNumber: "9123456780", leadId: raviLeadId });
     check(second.success && sent.length === 2, "the second call went through the dialler transport");
     response = await post("callid=MC-2&dialstatus=BUSY", "application/x-www-form-urlencoded");

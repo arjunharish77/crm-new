@@ -1,4 +1,4 @@
-import { query, queryOne } from "@/lib/db/query";
+import { query, queryOne, type Queryable } from "@/lib/db/query";
 import { isFeatureEnabledForTenant } from "@/lib/server/entitlements";
 
 type TenantUser = {
@@ -34,7 +34,7 @@ function unique(values: Array<string | null | undefined>) {
   return [...new Set(values.filter((value): value is string => !!value))];
 }
 
-export async function getPartnerProfileByUserId(tenantId: string, userId: string) {
+export async function getPartnerProfileByUserId(tenantId: string, userId: string, client?: Queryable) {
   return queryOne<any>(
     `select id, "tenantId", "userId", "partnerOrganizationId", "parentPartnerProfileId",
             "canAccessPayouts", "partnerLoginRole", status
@@ -42,11 +42,12 @@ export async function getPartnerProfileByUserId(tenantId: string, userId: string
      where "tenantId" = $1 and "userId" = $2
      limit 1`,
     [tenantId, userId],
+    client,
   );
 }
 
-export async function resolvePartnerRollupTarget(tenantId: string, userId: string): Promise<PartnerRollupTarget> {
-  const profile = await getPartnerProfileByUserId(tenantId, userId);
+export async function resolvePartnerRollupTarget(tenantId: string, userId: string, client?: Queryable): Promise<PartnerRollupTarget> {
+  const profile = await getPartnerProfileByUserId(tenantId, userId, client);
   if (!profile?.partnerOrganizationId) {
     return { partnerId: userId, partnerOrganizationId: null, memberUserIds: [userId] };
   }
@@ -56,6 +57,7 @@ export async function resolvePartnerRollupTarget(tenantId: string, userId: strin
      from "PartnerProfile"
      where "tenantId" = $1 and "partnerOrganizationId" = $2`,
     [tenantId, profile.partnerOrganizationId],
+    client,
   );
   const activeProfiles = orgProfiles.filter((row: any) => row.status !== "SUSPENDED");
   const primary = activeProfiles.find((row: any) => row.partnerLoginRole === "PRIMARY") ?? activeProfiles[0] ?? profile;
@@ -67,21 +69,21 @@ export async function resolvePartnerRollupTarget(tenantId: string, userId: strin
   };
 }
 
-export async function resolvePartnerRollupTargets(tenantId: string, userIds: string[]) {
+export async function resolvePartnerRollupTargets(tenantId: string, userIds: string[], client?: Queryable) {
   const targets = new Map<string, PartnerRollupTarget>();
   for (const userId of unique(userIds)) {
-    targets.set(userId, await resolvePartnerRollupTarget(tenantId, userId));
+    targets.set(userId, await resolvePartnerRollupTarget(tenantId, userId, client));
   }
   return targets;
 }
 
-async function getUserTeamId(tenantId: string, userId: string) {
-  const row = await queryOne<any>('select id, "teamId" from "User" where "tenantId" = $1 and id = $2 limit 1', [tenantId, userId]);
+async function getUserTeamId(tenantId: string, userId: string, client?: Queryable) {
+  const row = await queryOne<any>('select id, "teamId" from "User" where "tenantId" = $1 and id = $2 limit 1', [tenantId, userId], client);
   return row?.teamId ?? null;
 }
 
-async function getUserSalesGroupIds(tenantId: string, userId: string) {
-  const rows = await query<any>('select "groupId" from "SalesGroupMember" where "tenantId" = $1 and "userId" = $2', [tenantId, userId]);
+async function getUserSalesGroupIds(tenantId: string, userId: string, client?: Queryable) {
+  const rows = await query<any>('select "groupId" from "SalesGroupMember" where "tenantId" = $1 and "userId" = $2', [tenantId, userId], client);
   return rows.map((row: any) => row.groupId).filter(Boolean);
 }
 
@@ -89,7 +91,8 @@ export async function userMatchesTargetingConfig(
   tenantId: string,
   userId: string,
   config: PartnerVisibilityConfig | ParticipantConfig | null | undefined,
-  allMode: string
+  allMode: string,
+  client?: Queryable,
 ) {
   if (!config || config.mode === allMode) return true;
   if (config.mode !== "SELECTED") return true;
@@ -99,19 +102,19 @@ export async function userMatchesTargetingConfig(
 
   const teamIds = config.teamIds ?? [];
   if (teamIds.length > 0) {
-    const teamId = await getUserTeamId(tenantId, userId);
+    const teamId = await getUserTeamId(tenantId, userId, client);
     if (teamId && teamIds.includes(teamId)) return true;
   }
 
   const salesGroupIds = config.salesGroupIds ?? [];
   if (salesGroupIds.length > 0) {
-    const userSalesGroups = await getUserSalesGroupIds(tenantId, userId);
+    const userSalesGroups = await getUserSalesGroupIds(tenantId, userId, client);
     if (userSalesGroups.some((id) => salesGroupIds.includes(id))) return true;
   }
 
   const partnerOrganizationIds = config.partnerOrganizationIds ?? [];
   if (partnerOrganizationIds.length > 0) {
-    const profile = await getPartnerProfileByUserId(tenantId, userId);
+    const profile = await getPartnerProfileByUserId(tenantId, userId, client);
     if (profile?.partnerOrganizationId && partnerOrganizationIds.includes(profile.partnerOrganizationId)) return true;
   }
 

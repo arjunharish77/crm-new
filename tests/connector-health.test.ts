@@ -224,6 +224,9 @@ describe("getConnectorHealthForTenant", () => {
     const checks = await getConnectorHealthForTenant(user);
     expect(byKey(checks, "telephony")).toMatchObject({ status: "degraded", detail: "5 of 6 calls could not be started in the last 24 hours. The phone system did not accept the CRM's key: check it in the phone system's settings." });
     expect(byKey(checks, "channel_email")).toMatchObject({ status: "degraded", detail: "3 of 4 messages failed in the last 24 hours." });
+    // SVC-01: a provider that never says whether it took a message is trouble too, in its own words.
+    dbMocks.queryOne.mockImplementation(async (sql: string, args?: unknown[]) => (sql.includes("CommunicationOutbox") && sql.includes("UNKNOWN_ACCEPTANCE") && args?.[1] === "SMS" ? { failed: 4, succeeded: 1, unclear: 3 } : { ok: 1 }));
+    expect(byKey(await getConnectorHealthForTenant(user), "channel_sms")).toMatchObject({ status: "degraded", detail: "4 of 5 messages failed or got no answer in the last 24 hours." });
     // Two failures are too few to say anything; a switched-off channel says that it is off; an unreadable count changes nothing.
     expect(byKey(checks, "channel_sms")).toMatchObject({ status: "ok" });
     expect(byKey(checks, "channel_whatsapp")).toMatchObject({ detail: "Set up, but switched off" });

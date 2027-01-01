@@ -24,7 +24,7 @@ A rule can also give a fixed amount instead of a percentage.
 2. An automation runs when it reaches the right stage. It has the step **Calculate partner commission**.
 3. The CRM looks for the first commission rule that fits, starting with the highest priority.
 4. It writes the amount into the partner's **Commission ledger**.
-5. At the end of the period, all entries become one [payout](rewards/payouts).
+5. At the end of the period, all entries that were not paid yet become one [payout](rewards/payouts).
 
 ## Good to know
 

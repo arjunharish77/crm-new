@@ -7,6 +7,7 @@ import { FormField } from "@/components/common/form-field";
 import { RecordPicker } from "@/components/common/record-picker";
 import { SamplePayload, type SamplePayloadData } from "@/components/common/sample-payload";
 import { Section } from "@/components/common/section";
+import { SourceValue } from "@/components/leads/source-values";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -75,7 +76,7 @@ export function SourceSetup({ source, options, draft, onChange, onSource, disabl
             <Section layout="split" title="Source">
                 <div className="grid gap-3 md:grid-cols-2">
                     <FormField id="source-name" label="Name" required><Input value={draft.name} maxLength={120} disabled={disabled} onChange={(event) => onChange({ ...draft, name: event.target.value })} /></FormField>
-                    <FormField id="source-label" label="Source of its leads" help="Empty: the name of this source."><Input value={settings.leadSource} maxLength={120} placeholder={draft.name} disabled={disabled} onChange={(event) => set({ leadSource: event.target.value })} /></FormField>
+                    <FormField id="source-label" label="Source of its leads" help="Empty: the name of this source.">{disabled ? <Input value={settings.leadSource} placeholder={draft.name} disabled /> : <SourceValue value={settings.leadSource} placeholder={draft.name || undefined} onChange={(leadSource) => set({ leadSource: leadSource.slice(0, 120) })} />}</FormField>
                 </div>
                 <div className="flex items-center gap-3"><Switch id="source-on" checked={draft.isActive} disabled={disabled} onCheckedChange={(isActive) => onChange({ ...draft, isActive })} /><Label htmlFor="source-on">Take in leads from this source</Label></div>
             </Section>

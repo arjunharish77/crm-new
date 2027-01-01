@@ -1,3 +1,4 @@
+import { addMoney } from "@/lib/money-sum";
 import { query } from "@/lib/db/query";
 import { fieldPermissionMap } from "@/lib/server/field-permissions";
 import { NO_REPORT_FILTERS, andWhere, reportFilterWhere, reportRows, scopedRecordsSql, type ReportFilters } from "@/lib/server/report-scope";
@@ -138,11 +139,11 @@ export function groupDealResults(
     const amount = deal.amount ?? 0;
     if (deal.createdInPeriod) {
       row.opportunities += 1;
-      if (!deal.isClosed && !deal.isWon) row.pipelineValue += amount;
+      if (!deal.isClosed && !deal.isWon) row.pipelineValue = addMoney(row.pipelineValue, amount);
     }
     if (deal.closedInPeriod && deal.isWon) {
       row.wonOpportunities += 1;
-      row.wonValue += amount;
+      row.wonValue = addMoney(row.wonValue, amount);
     } else if (deal.closedInPeriod) row.lostOpportunities += 1;
   }
   for (const lead of leads) {

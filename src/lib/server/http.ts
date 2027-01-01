@@ -12,7 +12,7 @@ import { AccessDeniedError, ModuleAccessError } from "@/lib/server/module-access
 import { NetworkNotAllowedError } from "@/lib/server/network-not-allowed-error";
 import { PASSWORD_CHANGE_REQUIRED, PASSWORD_CHANGE_REQUIRED_MESSAGE, PasswordChangeRequiredError } from "@/lib/server/password-change-required";
 import { TaskLinkNotAllowedError } from "@/lib/server/task-link-error";
-import { UnsupportedFilterError } from "@/lib/query-filters";
+import { UnsupportedFilterError, unsupportedFilterMessage } from "@/lib/query-filters";
 import { DesignProblemError } from "@/lib/server/designed-reports/problem";
 import { ReportTooLargeError } from "@/lib/server/report-too-large";
 import { UserError } from "@/lib/user-error";
@@ -319,9 +319,9 @@ export function serverError(message = "Internal server error", error?: unknown) 
   if (error instanceof Error && error.message === "AUDIENCE_FILTER_UNSUPPORTED") {
     return NextResponse.json({ message: `This audience's view uses a filter (${(error as any).field ?? "unknown"}) that can't be applied to a send. Edit the view or choose another audience.`, code: "USER_MESSAGE", errorCode: error.message }, { status: 400 });
   }
-  // A strict filter (Smart Views) the server can't apply: say which, never widen the result.
+  // A filter the server can't apply: say which, never widen the result.
   if (error instanceof UnsupportedFilterError) {
-    return NextResponse.json({ message: `This filter can't be applied on the server: ${error.field} (${error.operator.replace(/_/g, " ")})`, code: "FILTER_UNSUPPORTED", field: error.field, operator: error.operator }, { status: 400 });
+    return NextResponse.json({ message: unsupportedFilterMessage(error), code: "FILTER_UNSUPPORTED", field: error.field, operator: error.operator }, { status: 400 });
   }
 
   // Same centralized-choke-point pattern as RateLimitExceededError above: assertNotImpersonating

@@ -19,10 +19,12 @@ import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
 import { withTransaction } from "../src/lib/db/transaction";
+import { runInWorkspace } from "../src/lib/db/tenant-context";
 import { bestEffort } from "../src/lib/db/transaction-safety";
 import { createAutomationForTenant, processAutomationEventBacklog, processDueAutomationJobsForTenant, queueAutomationEvent, runAutomationsForEvent } from "../src/lib/repositories/automations-postgres";
 import { processWebhookOutboxRow } from "../src/lib/server/webhook-outbox";
 import { createCommissionRuleForTenant } from "../src/lib/server/commission";
+import { awardPointsForEvent, createGamificationRuleForTenant } from "../src/lib/server/gamification";
 
 const require = createRequire(import.meta.url);
 const d = require("./db-utils.js");
@@ -38,7 +40,7 @@ async function main() {
     checks++;
   };
   const tenantId = randomUUID();
-  try {
+  try { await runInWorkspace(tenantId, async () => {
     await q(`insert into "Tenant" (id, name, "updatedAt") values ($1, 'Automation engine smoke', now())`, [tenantId]);
     const roleId = randomUUID();
     await q(`insert into "Role" (id, "tenantId", name, permissions, "updatedAt") values ($1, $2, 'Admin', '{"recordAccess":"ALL","modules":{"admin":"full"}}', now())`, [roleId, tenantId]);
@@ -63,7 +65,7 @@ async function main() {
     const live = (name: string, trigger: string, nodes: Array<{ id: string; data: Record<string, unknown> }>) =>
       createAutomationForTenant(admin, {
         name, trigger: { type: trigger },
-        workflow: { nodes: [{ id: "trigger", data: { type: "trigger" } }, ...nodes], edges: nodes.length ? [{ source: "trigger", target: nodes[0].id }] : [] },
+        workflow: { nodes: [{ id: "trigger", data: { type: "trigger" } }, ...nodes], edges: nodes.map((node, index) => ({ source: index ? nodes[index - 1].id : "trigger", target: node.id })) },
       });
 
     // BE-12: a swallowed error inside a transaction is no longer a silent "success".
@@ -119,6 +121,30 @@ async function main() {
     check((await queueState(poisonId)).status === "FAILED" && (await runsFor(poisonId, "FAILED")) === 3, "after three failures the step is FAILED, each attempt in run history");
     await processDueAutomationJobsForTenant(admin, 10);
     check((await queueState(poisonId)).attempts === 3, "a FAILED step is not picked up again");
+
+    // A notification for a person who isn't there any more doesn't stop the run.
+    const goneAutomation = await live("Tell somebody who left", "SMOKE_GONE", [{ id: "tell", data: { type: "notify_user", userId: randomUUID(), title: "Smoke" } }, { id: "u", data: { type: "update_lead", updates: [{ field: "company", value: "After the notice" }] } }]);
+    const leadGone = await newLead();
+    const goneRun = await runAutomationsForEvent(admin, "SMOKE_GONE", "LEAD", leadGone, { id: leadGone });
+    check(goneRun[0]?.status === "COMPLETED" && (await q(`select company from "Lead" where id = $1`, [leadGone])).rows[0].company === "After the notice", "a notification for somebody who left is skipped and the run goes on");
+    check(JSON.stringify((await q(`select * from "AutomationExecution" where "automationId" = $1`, [goneAutomation.id])).rows).includes("isn't there any more"), "and run history says so");
+
+    // Points: the record first, then the person. Something that holds the lead and then gives its owner points is waited for, not run into.
+    await q(`insert into "TenantConfig" (id, "tenantId", "featureFlags") values ($1, $2, '{"gamificationEnabled":true}')`, [randomUUID(), tenantId]);
+    await createGamificationRuleForTenant(admin, { name: "Smoke points", triggerEventType: "SMOKE_POINTS", pointsAwarded: 10 });
+    await live("Points, then a change", "SMOKE_POINTS", [{ id: "p", data: { type: "award_points" } }, { id: "u", data: { type: "update_lead", updates: [{ field: "company", value: "With points" }] } }]);
+    const leadPoints = await newLead();
+    await q(`update "Lead" set "ownerId" = $2 where id = $1`, [leadPoints, adminId]);
+    let pointsRun: Promise<any[]> = Promise.resolve([]);
+    await withTransaction(admin, async (tx) => {
+      await tx.query(`update "Lead" set email = 'first@smoke.invalid' where id = $1`, [leadPoints]);
+      pointsRun = runAutomationsForEvent(admin, "SMOKE_POINTS", "LEAD", leadPoints, { id: leadPoints, ownerId: adminId });
+      pointsRun.catch(() => undefined);
+      await new Promise((next) => setTimeout(next, 1500));
+      await awardPointsForEvent(admin, "LEAD", { id: leadPoints, ownerId: adminId }, "SMOKE_POINTS", { client: tx });
+    });
+    check((await pointsRun)[0]?.status === "COMPLETED", "two that want the same lead and the same person's points wait for each other");
+    check((await q(`select count(*)::int as n from "GamificationPointsLedger" where "tenantId" = $1`, [tenantId])).rows[0].n === 1, "and the same event gave the points once");
 
     // BE-3: an abandoned claim (the process died mid-run) is recovered.
     const abandonedId = await queueRow(notifyAutomation.id, "notify", { status: "RUNNING", attempts: 1, lease: true });
@@ -217,8 +243,8 @@ async function main() {
     check(stillQueued === 0 && updatedLeads === 3, "the queue is empty and every lead got the automation");
 
     console.log(`automation-engine-smoke: ${checks} checks passed`);
-  } finally {
-    // The commission ledger is append-only (a trigger blocks deletes): removed over the direct
+  }); } finally {
+    // The commission and points ledgers are append-only (a trigger blocks deletes): removed over the direct
     // connection with triggers skipped, as archive-items-smoke does.
     const { Client } = require("pg");
     const direct = new Client({ connectionString: d.directDatabaseUrl() });
@@ -227,6 +253,7 @@ async function main() {
       await direct.query("begin");
       await direct.query("set local session_replication_role = replica");
       await direct.query(`delete from "CommissionLedger" where "tenantId" = $1`, [tenantId]);
+      await direct.query(`delete from "GamificationPointsLedger" where "tenantId" = $1`, [tenantId]);
       await direct.query("commit");
     } finally {
       await direct.end();

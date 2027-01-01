@@ -13,6 +13,8 @@ const notificationMocks = vi.hoisted(() => ({ createUserNotification: vi.fn().mo
 
 vi.mock("@/lib/server/phone", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/server/phone")>(), getTenantPhoneCountry: vi.fn(async () => "IN") }));
 vi.mock("@/lib/db/query", () => dbMocks);
+// A row and its outcome are saved in one transaction (lib/server/import-rows.ts): `execute` answers 1, the run still holds its import.
+vi.mock("@/lib/db/transaction", () => ({ withTransaction: async (_user: unknown, work: (client: unknown) => unknown) => work({ query: async () => ({ rows: [] }) }) }));
 vi.mock("@/lib/repositories/leads-postgres", () => leadsRepoMocks);
 vi.mock("@/lib/repositories/auth-admin-postgres", () => authAdminMocks);
 vi.mock("@/lib/server/job-queue", () => jobQueueMocks);
@@ -43,6 +45,7 @@ describe("import governance", () => {
     // jsonbParam is a plain passthrough function, not a vi.fn() -- excluded from this reset
     // sweep since mockReset() only applies to actual mock functions.
     Object.entries(dbMocks).forEach(([key, mock]) => { if (key !== "jsonbParam") (mock as ReturnType<typeof vi.fn>).mockReset(); });
+    dbMocks.execute.mockResolvedValue(1);
     leadsRepoMocks.createLeadForTenant.mockReset();
     leadsRepoMocks.createAuditLog.mockReset().mockResolvedValue(undefined);
     authAdminMocks.getCurrentUserById.mockReset();
@@ -208,6 +211,54 @@ describe("import governance", () => {
       expect(finalParams[0][5]).toBe(2); // finishes only as the run that holds the claim
     });
 
+    // INT-21, audit Jan 2027. The real thing, with a program that is killed: scripts/import-resume-smoke.ts.
+    const runOf = (job: Record<string, unknown>, rowIsKept = false) => {
+      const final: unknown[][] = [];
+      dbMocks.queryOne.mockImplementation(async (sql: string, params: unknown[]) => {
+        const text = String(sql);
+        if (text.includes("set status = 'PROCESSING'")) return claimedJob(job);
+        if (text.includes("set progress = $2")) return { cancelRequested: false };
+        if (text.includes('from "RequestIdempotencyKey"')) return rowIsKept ? { id: "k1" } : null;
+        if (text.includes("set status = $1, stats = $2")) { final.push(params); return { id: "job-1", status: params[0] }; }
+        return null;
+      });
+      authAdminMocks.getCurrentUserById.mockResolvedValueOnce({ id: "user-1", tenantId: "tenant-a" });
+      return { stats: () => final[0][1], report: () => final[0][6] as { entries: unknown[][]; gaps: unknown[] } };
+    };
+
+    it("goes on after the last row an earlier run wrote, and takes over its outcomes", async () => {
+      const run = runOf({ attempts: 2 });
+      dbMocks.query.mockImplementation(async (sql: string) => String(sql).includes('"RequestIdempotencyKey"')
+        ? [{ row: "2", next: 0, kept: { entries: [[1, "F", null, "No name", null], [2, "C", "lead-2", null, null]], errors: [{ row: 1, message: "No name" }] } }] : []);
+      leadsRepoMocks.createLeadForTenant.mockResolvedValue({ id: "lead-3" });
+      await processImportJob("job-1");
+      expect(leadsRepoMocks.createLeadForTenant).toHaveBeenCalledTimes(1); // only row 3
+      expect(run.stats()).toMatchObject({ processed: 3, created: 2, failed: 1 });
+      expect(run.report().entries.map(([row, outcome, id]) => [row, outcome, id])).toEqual([[1, "F", null], [2, "C", "lead-2"], [3, "C", "lead-3"]]);
+      expect(run.report().entries[1][4]).toEqual(["The record was saved, but its assignment or automations may not have finished."]);
+      expect(run.report().gaps).toEqual([]);
+    });
+
+    it("counts a record as created when only a step after it failed", async () => {
+      const run = runOf({ rows: [{ email: "a@example.com" }] }, true);
+      leadsRepoMocks.createLeadForTenant.mockImplementation(async (_user: unknown, _payload: unknown, _key: unknown, unit: { afterCommit: Array<() => Promise<unknown>> }) => {
+        unit.afterCommit.push(async () => { throw new Error("step failed"); });
+        return { id: "lead-1" };
+      });
+      await processImportJob("job-1");
+      expect(run.stats()).toMatchObject({ created: 1, failed: 0 });
+      expect(run.report().entries).toEqual([[1, "C", "lead-1", null, ["The record was saved, but its assignment or automations may not have finished."]]]);
+    });
+
+    it("writes nothing more once another run holds the import", async () => {
+      runOf({});
+      dbMocks.execute.mockImplementation(async (sql: string) => (String(sql).includes('"RequestIdempotencyKey"') ? 0 : 1));
+      leadsRepoMocks.createLeadForTenant.mockResolvedValue({ id: "lead-1" });
+      expect(await processImportJob("job-1")).toBeNull();
+      expect(leadsRepoMocks.createLeadForTenant).toHaveBeenCalledTimes(1); // rolled back with its transaction
+      expect(notificationMocks.createUserNotification).not.toHaveBeenCalled();
+    });
+
     it("stops without finishing when a newer run has taken the job over", async () => {
       dbMocks.queryOne.mockImplementation(async (sql: string) => {
         const text = String(sql);
@@ -334,6 +385,7 @@ describe("import governance", () => {
 describe("imports name their file", () => {
   beforeEach(() => {
     Object.entries(dbMocks).forEach(([key, mock]) => { if (key !== "jsonbParam") (mock as ReturnType<typeof vi.fn>).mockReset(); });
+    dbMocks.execute.mockResolvedValue(1);
     leadsRepoMocks.createLeadForTenant.mockReset().mockResolvedValue({ id: "lead-1" });
     authAdminMocks.getCurrentUserById.mockReset().mockResolvedValue(user);
   });

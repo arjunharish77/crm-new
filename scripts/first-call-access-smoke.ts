@@ -7,6 +7,7 @@
 import { createRequire } from "module";
 import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
+import { middayZone } from "./lib/midday-zone";
 import { getPool } from "../src/lib/db/pool";
 import { runInWorkspace } from "../src/lib/db/tenant-context";
 import { FIRST_RULE } from "../src/lib/first-call/rules";
@@ -42,7 +43,7 @@ async function main() {
     for (const id of [tenantId, otherTenant]) {
       await q(`insert into "Tenant" (id, name, "updatedAt") values ($1, 'First call rights check', now())`, [id]);
       await q(`insert into "TenantModuleEntitlement" (id, "tenantId", "moduleKey", status) values ($1, $2, 'TELEPHONY', 'ENABLED')`, [randomUUID(), id]);
-      await q(`insert into "TenantConfig" (id, "tenantId", "featureFlags") values ($1, $2, $3)`, [randomUUID(), id, { advancedReporting: true, generalSettings: { timezone: "Asia/Kolkata", defaultPhoneCountry: "IN" } }]);
+      await q(`insert into "TenantConfig" (id, "tenantId", "featureFlags") values ($1, $2, $3)`, [randomUUID(), id, { advancedReporting: true, generalSettings: { timezone: middayZone(), defaultPhoneCountry: "IN" } }]);
       for (const name of ["lead", "opportunity", "activity"]) await q(`insert into "ObjectDefinition" (id, "tenantId", name, label, "updatedAt") values ($1, $2, $3, $3, now())`, [randomUUID(), id, name]);
     }
     const role = async (permissions: object, tenant = tenantId) => { const id = randomUUID(); await q(`insert into "Role" (id, "tenantId", name, permissions, "updatedAt") values ($1, $2, $3, $4, now())`, [id, tenant, `Role ${id.slice(0, 4)}`, permissions]); return id; };

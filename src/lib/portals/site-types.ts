@@ -57,7 +57,7 @@ export type SiteCharge = { id: string; submissionId: string; feeId: string; /** 
 export type SitePage = {
   /** Other pages come without their blocks; this says which one is for what. Missing in the builder, which has them all. */
   places?: PortalPlaces;
-  mode: SiteMode; portalId: string; pack: Pick<PortalPack, "key" | "words">; document: PortalDocument; pageId: string; param: string | null; language: string;
+  mode: SiteMode; portalId: string; /** The workspace's own clock: every day and hour on the page. */ timeZone: string; pack: Pick<PortalPack, "key" | "words">; document: PortalDocument; pageId: string; param: string | null; language: string;
   account: SiteAccount | null;
   /** A staff member looks at this as that person, or fills one in for them. */
   staff?: SiteStaff | null;

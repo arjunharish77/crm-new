@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { dayIn } from "@/lib/booking/times";
 
 // The forms of a portal: steps, questions, when a question shows, and where its answer goes in the CRM. Used by the
 // builder, the portal itself, the server's own check of what was sent in, and AI apps. Pure, client-safe.
@@ -133,8 +134,6 @@ function realDay(value: string) {
   const day = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value;
 }
-/** The day it is in India now, as everywhere on a portal: the UTC day is yesterday until 05:30. */
-const dayInIndia = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
 function ageOn(birth: string, today: string) {
   const [by, bm, bd] = birth.split("-").map(Number), [ty, tm, td] = today.split("-").map(Number);
   return ty - by - (tm < bm || (tm === bm && td < bd) ? 1 : 0);
@@ -142,14 +141,16 @@ function ageOn(birth: string, today: string) {
 
 export type CheckOptions = {
   /** Saving in between: only what is filled in is checked, nothing is asked for. */
-  partial?: boolean; today?: string;
+  partial?: boolean;
+  /** The day it is by the workspace's clock. Whoever knows the workspace passes it; without it, the day in India. */
+  today?: string;
   /** Files the person uploaded per question; the answers themselves never say which files there are. */
   files?: Record<string, number>;
 };
 
 /** One answer, cleaned, or what is wrong with it. Unknown shapes are refused, never guessed. */
 export function checkAnswer(field: PortalField, raw: unknown, options: CheckOptions = {}): { value?: unknown; error?: string } {
-  const today = options.today ?? dayInIndia();
+  const today = options.today ?? dayIn(Date.now(), "Asia/Kolkata");
   if (field.type === "file") {
     const count = options.files?.[field.key] ?? 0;
     return !options.partial && field.required && count === 0 ? { error: "Upload a file" } : {};
@@ -241,10 +242,10 @@ export function checkAnswers(form: Pick<PortalForm, "steps">, raw: unknown, opti
 }
 
 /** How far along somebody is: needed questions that are answered. */
-export function formProgress(form: Pick<PortalForm, "steps">, answers: Answers, files: Record<string, number> = {}): number {
+export function formProgress(form: Pick<PortalForm, "steps">, answers: Answers, files: Record<string, number> = {}, today?: string): number {
   const needed = visibleSteps(form, answers).flatMap((step) => step.fields).filter((field) => field.required && !NO_ANSWER_TYPES.has(field.type));
   if (!needed.length) return Object.keys(answers).length ? 100 : 0;
-  return Math.round((needed.filter((field) => !checkAnswer(field, answers[field.key], { files }).error).length / needed.length) * 100);
+  return Math.round((needed.filter((field) => !checkAnswer(field, answers[field.key], { files, today }).error).length / needed.length) * 100);
 }
 export const allFields = (form: Pick<PortalForm, "steps">): PortalField[] => form.steps.flatMap((step) => step.fields);
 

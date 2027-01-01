@@ -14,6 +14,7 @@ import { createRequire } from "module";
 import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
 import { getPool } from "../src/lib/db/pool";
+import { runInWorkspace } from "../src/lib/db/tenant-context";
 import { listLeadsForTenant } from "../src/lib/repositories/leads-postgres";
 import { listOpportunitiesForTenantByType } from "../src/lib/repositories/opportunities-postgres";
 import { listActivitiesForTenant } from "../src/lib/repositories/activities-postgres";
@@ -29,7 +30,7 @@ async function main() {
   let checks = 0;
   const check = (value: unknown, label: string) => { assert.ok(value, label); checks++; };
   const tenantId = randomUUID();
-  try {
+  try { await runInWorkspace(tenantId, async () => {
     await q(`insert into "Tenant" (id, name, "updatedAt") values ($1, 'Smart View smoke', now())`, [tenantId]);
     const roleId = randomUUID();
     await q(`insert into "Role" (id, "tenantId", name, permissions, "updatedAt") values ($1, $2, 'Manager', '{"recordAccess":"ALL"}', now())`, [roleId, tenantId]);
@@ -66,7 +67,12 @@ async function main() {
 
     await assert.rejects(() => list([{ logic: "AND", conditions: [{ field: "pendingNbaCount", operator: "greater_than", value: 0 }] }]), (error: any) => error?.message === "FILTER_UNSUPPORTED" && error.field === "pendingNbaCount");
     checks++; // a filter the server can't apply is refused, not skipped
-    check((await listLeadsForTenant(me, 1, 1, [{ logic: "AND", conditions: [{ field: "pendingNbaCount", operator: "greater_than", value: 0 }] } as any])).meta.total === 6000, "(without strict, the old lists still skip it as before)");
+    await assert.rejects(() => listLeadsForTenant(me, 1, 1, [{ logic: "AND", conditions: [{ field: "pendingNbaCount", operator: "greater_than", value: 0 }] } as any]), /FILTER_UNSUPPORTED/);
+    check((await listLeadsForTenant(me, 1, 1, [{ logic: "AND", conditions: [{ field: "score", operator: "greater_than", value: "" }] } as any])).meta.total === 6000, "(without strict, only a filter with no value yet is left out)");
+    await q(`update "Lead" set "createdAt" = date_trunc('day', now()) where "tenantId" = $1`, [tenantId]);
+    const seen = new Set<string>();
+    for (let page = 1; page <= 12; page++) for (const lead of (await listLeadsForTenant(me, page, 500, null)).data) seen.add(lead.id);
+    check(seen.size === 6000, "with one time on every lead, the pages still show each lead once");
 
     const searched = await list([partner.group], { search: "Lead 3" });
     check(searched.meta.total === 1 && searched.data[0].name === "Lead 3", "search narrows the server result");
@@ -129,7 +135,7 @@ async function main() {
     check(await deals("in_last_days", 7) === 0 && await deals("in_last_days", 30) === 1 && await deals("not_in_last_days", 7) === 1, "opportunities filter on their own last activity");
 
     console.log(`smart-view-server-smoke: ${checks} checks passed`);
-  } finally {
+  }); } finally {
     const tables = (await q(`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'tenantId'`)).rows.map((row) => row.table_name as string);
     for (let pass = 0; pass < 6; pass++) for (const table of tables) await q(`delete from "${table.replaceAll('"', '""')}" where "tenantId"::text = $1`, [tenantId]).catch(() => undefined);
     await q(`delete from "Tenant" where id = $1`, [tenantId]);

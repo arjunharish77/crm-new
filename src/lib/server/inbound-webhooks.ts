@@ -312,7 +312,7 @@ async function finishInboundEvent(eventId: string | null, input: { tenantId: str
 // Centralized here (not left inline in the route) so the "test payload" console below can
 // exercise the exact same path a real external caller hits.
 type InboundLeadResult = { duplicate: true; leadId: string | null } | { duplicate: false; leadId: string; lead: Record<string, any>; refused?: true };
-export async function captureInboundLead(tenantId: string, body: any, idempotencyKey?: string | null): Promise<InboundLeadResult> {
+export async function captureInboundLead(tenantId: string, body: any, idempotencyKey?: string | null, options: { test?: boolean } = {}): Promise<InboundLeadResult> {
   await assertModuleEnabled(tenantId, "DATA_PLATFORM");
   let eventId: string | null = null;
   if (idempotencyKey) {
@@ -346,7 +346,8 @@ export async function captureInboundLead(tenantId: string, body: any, idempotenc
     // Somebody who is a lead already is updated by the workspace's capture rules (docs/crm/LEAD_SOURCES_PLAN.md). Of
     // their record only its id goes back: the webhook is there to send leads, not to read them.
     const { answer } = await runCapture({
-      actor: { ...owner, changeSource: { kind: "INBOUND_WEBHOOK", label: "Inbound webhook" } }, origin: { way: "WEBHOOK" },
+      // A new value of a dropdown may become an option (new-options.ts), but not from a try.
+      actor: { ...owner, changeSource: { kind: "INBOUND_WEBHOOK", label: "Inbound webhook" }, ...(options.test ? {} : { newOptions: [] }) }, origin: { way: "WEBHOOK" },
       lead: { values: { ...body, source: body.source ?? "Inbound Webhook" }, ...(flags.ok && flags.intake ? { contactFlags: flags.intake } : {}) },
       answer: ({ lead, settings }) => {
         const contactFlagResults = flags.ok ? flags.results() : null;
@@ -387,7 +388,7 @@ export async function retryInboundWebhookEvent(user: TenantUser, eventId: string
   if (event.status !== "FAILED") throw new Error("INBOUND_WEBHOOK_EVENT_NOT_RETRYABLE");
   await createAuditLog(user, "UPDATE", "INBOUND_WEBHOOK_EVENT", eventId, null, null, { action: "retry" });
   // With its own key, so that the sender's own next try finds it done and doesn't make the lead again.
-  return captureInboundLead(user.tenantId, event.payload, event.idempotencyKey ?? `retry:${eventId}:${randomUUID()}`);
+  return captureInboundLead(user.tenantId, event.payload, event.idempotencyKey ?? `retry:${eventId}:${randomUUID()}`, { test: !!event.idempotencyKey?.startsWith("test:") });
 }
 
 // Test payload console: computes the exact timestamp + HMAC signature an external caller
@@ -409,7 +410,7 @@ export async function sendTestInboundWebhookPayload(user: TenantUser, payload: R
   let result: Awaited<ReturnType<typeof captureInboundLead>> | null = null;
   let error: string | null = null;
   try {
-    result = await captureInboundLead(user.tenantId, payload, `test:${randomUUID()}`);
+    result = await captureInboundLead(user.tenantId, payload, `test:${randomUUID()}`, { test: true });
   } catch (err) {
     error = err instanceof Error ? err.message : "Test payload failed";
   }

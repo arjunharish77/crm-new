@@ -21,7 +21,7 @@ export async function GET(request: Request) {
 
 export const POST = route(
   {
-    guard: requireInternalUser, body: caseCreate, maxBytes: 1024 * 1024, failed: "Failed to create case",
+    guard: requireInternalUser, body: caseCreate, maxBytes: 1024 * 1024, once: "CASE_CREATE", failed: "Failed to create case",
     onError: (error) => {
       const message = error instanceof Error ? error.message : "";
       if (message === "CASE_SUBJECT_REQUIRED") return badRequest("Case subject is required");

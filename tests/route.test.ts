@@ -201,6 +201,15 @@ describe("route() with `once`", () => {
     db.failOn = /^\s*update/i;
     expect((await POST(post({ name: "A" }, key()))).status).toBe(201);
   });
+  it("repeats only the record's id once the person's rights have changed: a field may be hidden from them by now", async () => {
+    const roles = (phone: string) => ({ ...user, permissionTemplates: [{ id: "p1", permissions: { fieldPermissions: { lead: { phone } } } }] });
+    let who = roles("editable");
+    const SAVED = route({ guard: async () => who, body: "json", once: "SAVED", failed: "Failed" }, async () => Response.json({ id: "l1", phone: "+919800000101", notes: "x", success: true }, { status: 201 }));
+    await SAVED(post({}, key()));
+    expect(await told(await SAVED(post({}, key())))).toEqual([201, { id: "l1", phone: "+919800000101", notes: "x", success: true }]);
+    who = roles("hidden");
+    expect(await told(await SAVED(post({}, key())))).toEqual([201, { id: "l1", success: true }]);
+  });
   it("never repeats an answer to somebody the guard now refuses, and doesn't look at the key before that", async () => {
     let allowed = true;
     const GUARDED = route({ guard: async () => { if (!allowed) throw new Error("FORBIDDEN"); return user; }, body: "json", once: "G", failed: "Failed" }, async () => ({ secret: 1 }));

@@ -88,7 +88,7 @@ function allSmartViewFields(module: SmartViewModule, references: SmartViewRefere
             { key: "email", label: "Email", type: "text" },
             { key: "company", label: "Company", type: "text" },
             { key: "status", label: "Status", type: "select", options: references.leadStatuses ?? [] },
-            { key: "source", label: "Source", type: "select", options: sourceOptions() },
+            { key: "source", label: "Source", type: "select", options: [] },
             { key: "score", label: "Score", type: "number" },
             { key: "predictiveScoreBand", label: "Predictive score band", type: "select", options: scoreBandOptions() },
             { key: "predictiveConversionProbability", label: "Conversion probability", type: "number" },
@@ -344,20 +344,6 @@ function priorityOptions() {
         { label: "Medium", value: "MEDIUM" },
         { label: "High", value: "HIGH" },
         { label: "Urgent", value: "URGENT" },
-    ];
-}
-
-function sourceOptions() {
-    return [
-        { label: "Website", value: "WEBSITE" },
-        { label: "Form", value: "FORM" },
-        { label: "Partner", value: "PARTNER" },
-        { label: "Referral", value: "REFERRAL" },
-        { label: "Import", value: "IMPORT" },
-        { label: "Manual", value: "MANUAL" },
-        { label: "Campaign", value: "CAMPAIGN" },
-        { label: "Social", value: "SOCIAL" },
-        { label: "Event", value: "EVENT" },
     ];
 }
 

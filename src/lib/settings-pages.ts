@@ -5,6 +5,7 @@ import { FileDown, LogIn } from "lucide-react"; // Sign-in activity, Export acti
 import { Hourglass } from "lucide-react"; // Held messages & calls (1 Jan 2027)
 import { UserSearch } from "lucide-react"; // Access check (25 Dec 2026)
 import { BotMessageSquare } from "lucide-react"; // AI apps and agents (26 Dec 2026)
+import { Signpost } from "lucide-react"; // Sources (1 Jan 2027)
 import { Target } from "lucide-react"; // Targets (27 Dec 2026)
 import { Combine } from "lucide-react"; // Capture rules (31 Dec 2026)
 import { CalendarClock, PhoneForwarded } from "lucide-react"; // Booking pages, first calls (31 Dec 2026)
@@ -40,7 +41,7 @@ export const SETTINGS_GROUPS: Array<{ key: SettingsGroupKey; title: string; desc
     { key: "workspace", title: "Workspace", description: "Company name, time zone, logo and the modules in your plan.", icon: Building2 },
     { key: "access", title: "Users & access", description: "People, teams, roles, partners and what each can see.", icon: Users },
     { key: "security", title: "Security & compliance", description: "Approvals, audit log, privacy requests, API keys and sign-in networks.", icon: ShieldCheck },
-    { key: "data", title: "Data model", description: "Fields, lead statuses, opportunity stages, activity types, duplicates and the recycle bin.", icon: Table2 },
+    { key: "data", title: "Data model", description: "Fields, sources, lead statuses, opportunity stages, activity types, duplicates and the recycle bin.", icon: Table2 },
     { key: "automation", title: "Sales automation", description: "Who gets new records, scoring, playbooks and task deadlines.", icon: GitBranch },
     { key: "calling", title: "Calling", description: "Phone system, call outcomes, scripts and calling campaigns.", icon: Headset },
     { key: "service", title: "Service desk", description: "Cases, the knowledge base, tickets between staff and payments on portals.", icon: LifeBuoy },
@@ -79,6 +80,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     { group: "security", title: "Held messages & calls", href: `${base}/security/held-contact`, icon: Hourglass, description: "What public forms and portals set off above your daily limits.", keywords: ["public entries", "daily limit", "spam", "bots", "flood", "release", "on hold", "waiting", "verification code countries"] },
 
     { group: "data", title: "Objects & fields", href: `${base}/data/fields`, icon: Table2, description: "Custom fields on leads, opportunities and activities, and fields per type.", keywords: ["custom fields", "fields", "validation rules", "dependent dropdown", "dependent picklist"] },
+    { group: "data", title: "Sources", href: `${base}/data/sources`, icon: Signpost, description: "Where leads come from: add, hide or join sources.", keywords: ["lead source", "source of leads", "source list", "join sources", "merge sources", "rename source", "hide source"] },
     { group: "data", title: "Record details", href: `${base}/data/record-details`, icon: PanelLeft, description: "Which fields the Lead Details and Opportunity Details boxes show on record pages.", keywords: ["key facts", "lead details", "opportunity details", "summary", "layout"] },
     { group: "data", title: "Lead statuses", href: `${base}/data/lead-statuses`, icon: Tags, description: "The statuses a lead moves through, and which count as converted or lost." },
     { group: "data", title: "Opportunity types & stages", href: `${base}/data/opportunity-types`, icon: Briefcase, description: "Opportunity types, their stages and win probability.", keywords: ["pipeline", "stages"] },

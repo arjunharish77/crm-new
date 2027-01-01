@@ -193,12 +193,15 @@ export async function resolveCommissionRule(
   return null;
 }
 
-export function calculateCommissionAmount(rule: { ruleType: string; value: number }, baseAmount: number) {
+// Rounded to two decimals here and nowhere else (INT-04). "value" comes from the driver as text. Through the 15 digits a
+// number holds exactly: 1.005% of 100 is 100.49999999999999 hundredths otherwise, and would round down.
+export function calculateCommissionAmount(rule: { ruleType: string; value: number | string }, baseAmount: number) {
+  const hundredths = (amount: number) => Math.round(Number(amount.toPrecision(15))) / 100;
   if (rule.ruleType === "FLAT") {
-    return rule.value;
+    return hundredths(Number(rule.value) * 100);
   }
   if (rule.ruleType === "PERCENTAGE") {
-    return Math.round(baseAmount * rule.value) / 100;
+    return hundredths(baseAmount * Number(rule.value));
   }
   throw new Error(`UNKNOWN_RULE_TYPE: ${rule.ruleType}`);
 }
@@ -289,8 +292,8 @@ export async function calculateAndRecordCommissionForOpportunity(
   options: { client?: Queryable } = {},
 ) {
   if (!user.tenantId || !opportunity?.ownerId) return null;
-  if (!(await isFeatureEnabledForTenant(user.tenantId, "payoutsEnabled"))) return null;
   const { client } = options;
+  if (!(await isFeatureEnabledForTenant(user.tenantId, "payoutsEnabled", client))) return null;
 
   const partnerProfile = await queryOne<any>(
     `select id, "userId", status

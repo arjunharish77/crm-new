@@ -9,7 +9,7 @@ export async function POST(request: Request) {
     const user = await requireTenantAdmin(request);
     const { body, refused } = await readImportBody(request);
     if (refused) return refused;
-    const preview = await previewImportForTenant(user, body);
+    const preview = await previewImportForTenant(user, body, { newOptions: true });
     return NextResponse.json(preview);
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();

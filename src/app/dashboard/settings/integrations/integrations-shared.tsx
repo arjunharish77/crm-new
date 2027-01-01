@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import type { PlannedOptions } from "@/lib/new-options";
 import { humanizeEnum, type StatusTone } from "@/lib/display/status";
 
 // G5 §3.6: never the secret itself; it is shown once at create/rotate, then only through Reveal.
@@ -148,6 +149,8 @@ export interface ImportPreview {
     flagCellsSkipped?: number;
     // Phones written without "+" read as international numbers (21 Dec 2026).
     phonesReadAsInternational?: number;
+    // What dropdowns that take new values by themselves would get (1 Jan 2027).
+    newOptions?: PlannedOptions[];
     sampleWarnings?: { row: number; message: string }[];
 }
 
@@ -238,7 +241,9 @@ export type TemplateApprovalStatus = 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' |
 export interface CommunicationOutboxItem {
     id: string;
     channel: CommunicationChannel;
-    recipientAddress: string;
+    recipient: string;
+    /** Waiting for the provider's answer: a person may send it again. */
+    canSendAgain?: boolean;
     subject?: string;
     status: string;
     attempts: number;

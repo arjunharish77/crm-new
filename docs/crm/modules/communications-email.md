@@ -91,6 +91,7 @@ MSG91, Plivo, Twilio and any provider with an HTTP address, set up by the worksp
 
 | Item | Status | Release |
 |---|---|---|
+| **A message whose sending is unclear is never sent again by itself (owner, 1 Jan 2027):** when the provider gave no answer, the message shows "Waiting for the provider's answer". Its delivery report settles it, or a person presses "Send again" (`src/lib/server/unclear-send.ts`, `send-again.ts`). A clear failure is tried again as before. An MSG91 SMS without an answer can only be settled by a person | reviewed, 1 Jan 2027 (release C of the audit) | not deployed |
 | P0 B01–B21, G2 role + signing module, G5 keyring, B07 ID-only notifications, S3 driver + copy tool | deployed | `c606f5e` (13 Dec), `0373aa6`, `sha-7eafaae` (15 Dec) |
 | P0 exit recorded 15 Dec (G5 steps 1–5, B2-6, B07; restore test with new roles passed same evening) | production accepted (owner) | 15 Dec |
 | P1 WP-1…WP-10, WP-12A producer (invitations, reset, MFA notice), P1-4.7 platform email console (route switch, canary, quarantine, suppressions, manual decisions TREAT_AS_SENT/FAILED), simulator acceptance script, claim release, M-3 fence (0183), review fixes, nonce purge | deployed | `sha-7eafaae` + comm `sha-f0458a2` (15 Dec) |

@@ -45,4 +45,4 @@ Import or add the student as a lead first, with the same phone number or email. 
 
 ### Can I import into my own fields?
 
-Yes. Give a column the name of the field. The window tells you which of your own fields it found in the file.
+Yes. Give a column the name of the field. The window tells you which of your own fields it found in the file. Under **New options this import will add** it names values that a dropdown doesn't have yet, when the field [adds new values by itself](settings/fields).

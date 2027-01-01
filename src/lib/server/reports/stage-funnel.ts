@@ -1,3 +1,4 @@
+import { addMoney } from "@/lib/money-sum";
 import { query } from "@/lib/db/query";
 import { fieldPermissionMap } from "@/lib/server/field-permissions";
 import { NO_REPORT_FILTERS, scopedRecordsSql, type ReportFilters } from "@/lib/server/report-scope";
@@ -65,10 +66,10 @@ export function calculateStageFunnel(deals: FunnelDeal[], stages: FunnelStage[],
   for (const deal of deals) {
     const amount = Number(deal.amount ?? 0);
     const current = deal.stageId ? stageById.get(deal.stageId) : undefined;
-    values.totalValue += amount;
-    if (current?.isWon) values.wonValue += amount;
-    else if (current && isLostStage(current)) values.lostValue += amount;
-    else values.openValue += amount;
+    values.totalValue = addMoney(values.totalValue, amount);
+    if (current?.isWon) values.wonValue = addMoney(values.wonValue, amount);
+    else if (current && isLostStage(current)) values.lostValue = addMoney(values.lostValue, amount);
+    else values.openValue = addMoney(values.openValue, amount);
 
     const currentRow = current ? rows.get(keyOf(current)) : undefined;
     if (!current || !currentRow) {
@@ -77,11 +78,11 @@ export function calculateStageFunnel(deals: FunnelDeal[], stages: FunnelStage[],
         isWon: false, isClosed: false, isLost: false, entered: 0, reachedAfter: 0, reachedBefore: 0,
       };
       unassigned.count += 1;
-      unassigned.value += amount;
+      unassigned.value = addMoney(unassigned.value, amount);
       continue;
     }
     currentRow.count += 1;
-    currentRow.value += amount;
+    currentRow.value = addMoney(currentRow.value, amount);
     if (currentRow.isLost) currentRow.reached += 1;
 
     const path = pathByType.get(current.opportunityTypeId) ?? [];

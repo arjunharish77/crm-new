@@ -144,7 +144,7 @@ export async function finishSignUp(site: SiteContext, challenge: string | null, 
     await noteOnLead(await standIn(site.tenantId, site.portal, [site.settings.lead.ownerId]), invitation.leadId, null, `Signed up on the portal "${site.portal.name}" with the link that was sent.`, invitation.id);
   }
   // The account is there whatever happens next; the worker makes the lead when this didn't.
-  if (!site.isTest) await ensureLead(account, { ...site.portal, settings: site.settings }).catch(() => null);
+  if (!site.isTest) await ensureLead(account, { ...site.portal, settings: site.settings, timeZone: site.timeZone }).catch(() => null);
   return { ...session, account: shownAccount(account) };
 }
 

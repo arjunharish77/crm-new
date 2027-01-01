@@ -278,6 +278,10 @@ const operationalEntries = makeRegistry({
     isTenantScoped: false,
     description: "Removes ended sessions, used reset links, old idempotency keys, old failed-job records, old webhook and app deliveries and month-old voice bot test calls, ended codes of visitors, held messages and calls half a year after the decision, steps of form visits older than 180 days and record history older than 400 days, clears the rows of imports that failed, were rejected or were cancelled 14 days ago, and closes voice bot conversations that were never reported (round-2 plan B14; rules in housekeeping.ts).",
   },
+  "workspaceLinks.check": {
+    name: "workspaceLinks.check", queueClass: "operational", isRecurring: true, repeatMs: 24 * 60 * 60 * 1000, isTenantScoped: false,
+    description: "Once a day: looks for records that point at a record of another workspace, and reports them. It changes nothing (lib/server/workspace-links.ts).",
+  },
   "firstCalls.advance": {
     name: "firstCalls.advance", queueClass: "realtime", isRecurring: true, repeatMs: 5_000, isTenantScoped: false,
     description: "Moves first calls on: countdowns that ran out, the next person to ask, tries that are due and leads that waited for working time (docs/crm/FIRST_CONTACT_PLAN.md).",

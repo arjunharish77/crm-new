@@ -17,6 +17,7 @@ import { TableSkeleton } from "@/components/common/skeletons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { DatePreview } from "@/components/imports/date-preview";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { NONE_VALUE, WEBHOOK_EVENT_OPTIONS, webhookEventLabel } from "./integrations-shared";
@@ -340,6 +341,7 @@ export default function IntegrationsSettingsPage() {
                                     </AlertDescription>
                                 </Alert>
                             )}
+                            <DatePreview dates={s.importDates} />
 
                             <div className="space-y-1.5">
                                 <Label htmlFor="integrations-save-this-mapping-as-a-reusable-template-optional-1">Save this mapping as a reusable template (optional)</Label>

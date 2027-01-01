@@ -24,7 +24,7 @@ You come back from an education fair with 200 names in a sheet. Import the sheet
 3. **Map columns**: check that each column goes to the right field. Choose “Don’t import” for a column you don't need.
    ![Each column of your file goes to a field](sales-import-map)
 4. **Duplicates**: choose what happens when the email is already in the CRM. Capitals and spaces around the email make no difference.
-5. **Preview**: read how many leads will be created, updated and skipped, and which rows have errors. Dates in your file? Look at **How dates will be read**. **Warnings** names rows that come in with a change.
+5. **Preview**: read how many leads will be created, updated and skipped, and which rows have errors. Dates in your file? Look at **How dates will be read**. **Warnings** names rows that come in with a change. **New options this import will add** names values that a dropdown doesn't have yet, when the field [adds new values by itself](settings/fields#let-a-dropdown-grow-by-itself).
 6. **Import**: start it. It runs by itself, so you can leave the page.
 
 At the end you see how many were created, updated, skipped and failed. Press **Download row report** to see the reason for each row.
@@ -81,6 +81,10 @@ They follow your [assignment rules](settings/assignment-rules).
 ### What does a warning about an email or a name mean?
 
 The row is still imported. An email that isn't a valid address is left out, and a name of more than 200 characters is shortened. Correct the file first if you need them. The row report lists these rows too.
+
+### The report says that assignment or automations may not have finished
+
+The import was interrupted just after this lead was saved, and then went on by itself. The lead is there once. Check that it has an owner.
 
 ### My phone numbers have no country code
 

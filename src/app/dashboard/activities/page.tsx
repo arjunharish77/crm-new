@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { CheckCircle2, Filter as FilterIcon, MoreHorizontal } from "lucide-react";
 import { Activity } from "@/types/activities";
 import { PaginatedResponse } from "@/types/common";
+import { listErrorMessage } from "@/lib/error-utils";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
@@ -124,7 +125,7 @@ export default function ActivitiesPage() {
             setTotalItems(Number(response?.meta?.total ?? 0));
         } catch (error) {
             if (isAbortError(error)) return;
-            setFetchError("Activities couldn't be loaded.");
+            setFetchError(listErrorMessage(error, "Activities couldn't be loaded."));
         } finally {
             if (!signal.aborted) setLoading(false);
         }

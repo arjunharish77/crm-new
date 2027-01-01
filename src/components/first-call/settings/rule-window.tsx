@@ -30,7 +30,7 @@ const emptyRule = (): RuleInput => ({ name: "", isActive: false, module: "LEAD",
 const draftOf = (rule: RuleShown | null): RuleInput => (rule ? { name: rule.name, isActive: rule.isActive, module: rule.module, opportunityTypeId: rule.opportunityTypeId, starts: rule.starts, conditions: rule.conditions, settings: rule.settings } : emptyRule());
 
 /** What a condition can look at: the usual fields and the workspace's own. */
-function useFields(module: RuleInput["module"], conditions: CrmCondition[], sources: string[]): ConditionFieldOption[] {
+function useFields(module: RuleInput["module"], conditions: CrmCondition[]): ConditionFieldOption[] {
     const statuses = useLeadStatusOptions(conditions), [own, setOwn] = useState<ConditionFieldOption[]>([]);
     useEffect(() => {
         let left = false;
@@ -40,10 +40,8 @@ function useFields(module: RuleInput["module"], conditions: CrmCondition[], sour
     }, [module]);
     return useMemo(() => {
         if (module === "OPPORTUNITY") return [{ key: "amount", label: "Amount", type: "number" as const }, { key: "priority", label: "Priority", type: "select" as const, options: ["LOW", "MEDIUM", "HIGH"].map((value) => ({ value, label: value[0] + value.slice(1).toLowerCase() })) }, ...own];
-        // A source a saved condition names stays to be chosen, also when no lead has it any more.
-        const named = conditions.filter((one) => one.field === "source").flatMap((one) => (Array.isArray(one.value) ? one.value : typeof one.value === "string" && one.value ? [one.value] : [])), all = [...new Set([...sources, ...named])];
-        return [all.length ? { key: "source", label: "Source", type: "select" as const, options: all } : { key: "source", label: "Source", type: "text" as const }, { key: "status", label: "Status", type: "select" as const, options: statuses }, { key: "email", label: "Email", type: "text" as const }, { key: "company", label: "Company", type: "text" as const }, ...own];
-    }, [module, own, sources, statuses, conditions]);
+        return [{ key: "source", label: "Source", type: "select" as const }, { key: "status", label: "Status", type: "select" as const, options: statuses }, { key: "email", label: "Email", type: "text" as const }, { key: "company", label: "Company", type: "text" as const }, ...own];
+    }, [module, own, statuses]);
 }
 
 export function RuleWindow({ rule, options, onClose, onSaved }: { rule: RuleShown | null; options: FirstCallOptions; onClose: () => void; onSaved: () => unknown }) {
@@ -63,7 +61,7 @@ export function RuleWindow({ rule, options, onClose, onSaved }: { rule: RuleShow
 }
 
 function Editor({ draft, onChange, options, errors, tab, setTab }: { draft: RuleInput; onChange: (draft: RuleInput) => void; options: FirstCallOptions; errors: Record<string, string>; tab: Tab; setTab: (tab: Tab) => void }) {
-    const { settings } = draft, set = (change: Partial<RuleSettings>) => onChange({ ...draft, settings: { ...settings, ...change } }), wrong = (key: string) => errors[`settings.${key}`], fields = useFields(draft.module, draft.conditions as CrmCondition[], options.sources);
+    const { settings } = draft, set = (change: Partial<RuleSettings>) => onChange({ ...draft, settings: { ...settings, ...change } }), wrong = (key: string) => errors[`settings.${key}`], fields = useFields(draft.module, draft.conditions as CrmCondition[]);
     // A refusal opens the tab it is about.
     const marked = new Set(Object.keys(errors).map(tabOf));
     useEffect(() => { const first = TABS.find((one) => Object.keys(errors).some((path) => tabOf(path) === one.value)); if (first) setTab(first.value); }, [errors, setTab]);

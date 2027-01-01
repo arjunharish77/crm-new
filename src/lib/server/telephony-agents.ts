@@ -2,7 +2,7 @@ import { query, queryOne } from "@/lib/db/query";
 import { formatPhone, phoneKey, type CountryCode } from "@/lib/phone";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { normalizeUserAgentMappings } from "@/lib/telephony-config";
-import { liveLead } from "@/lib/server/live-lead";
+import { leadIdsWithNumberSql } from "@/lib/server/telephony-lead-match";
 
 export type ResolvedAgent = { userId: string; name: string; email: string; phone: string; agentId: string };
 
@@ -114,7 +114,7 @@ export async function callerLeadOwner(tenantId: string, callerE164: string): Pro
             (u.status = 'ACTIVE' and u."deletedAt" is null) as "ownerActive", u.name as "ownerName", u.phone as "ownerPhone"
        from "Lead" l
        left join "User" u on u.id::text = l."ownerId"::text and u."tenantId"::text = l."tenantId"::text
-      where l."tenantId" = $1 and ${liveLead("l")} and regexp_replace(coalesce(l.phone, ''), '\\D', '', 'g') = $2
+      where l."tenantId" = $1 and l.id = any(${leadIdsWithNumberSql()})
       order by l."updatedAt" desc
       limit 20`,
     [tenantId, digits(callerE164)],

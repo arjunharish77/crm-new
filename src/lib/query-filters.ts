@@ -1,4 +1,6 @@
+import { sourceKeysSql, sourceKeySql } from "@/lib/source-match";
 import { DEFAULT_SERVER_TIME_ZONE } from "@/lib/timezone";
+import { OPERATORS_BY_TYPE } from "@/types/filters";
 
 // Gap checklist Module 10's "universal advanced filter drawer" -- a single, correct operator ->
 // SQL mapping shared by every module's own filter-condition builder, replacing three near-
@@ -11,7 +13,8 @@ import { DEFAULT_SERVER_TIME_ZONE } from "@/lib/timezone";
 // a date field or "Is empty" on any field got an unfiltered result set with no error or
 // indication anything was wrong.
 
-export type FilterValueKind = "text" | "number" | "date" | "select" | "tags" | "boolean" | "user";
+// "source": a lead's source, compared without regard to capitals and outer spaces (lib/source-match.ts).
+export type FilterValueKind = "source" | "text" | "number" | "date" | "select" | "tags" | "boolean" | "user";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 export const MAX_FILTER_DAYS = 3650;
@@ -187,7 +190,8 @@ export function applyFilterCondition(
   timeZone: string = DEFAULT_SERVER_TIME_ZONE,
   expression?: string,
 ) {
-  const quoted = expression ?? `"${column}"`;
+  const plain = expression ?? `"${column}"`;
+  const quoted = kind === "source" ? sourceKeySql(plain) : plain;
   const op = operator ?? "equals";
 
   if (op === "is_empty") {
@@ -243,10 +247,22 @@ export function applyFilterCondition(
     }
   }
 
+  // Yes or no not chosen yet: no condition, instead of a database error.
+  if (kind === "boolean" && !(Array.isArray(rawValue) ? rawValue.length > 0 : ["true", "false"].includes(String(rawValue)))) return;
+
   if (kind === "tags" && (op === "includes" || op === "includes_all" || op === "includes_any")) {
     const arr = (Array.isArray(rawValue) ? rawValue : [rawValue]).map(String);
     if (!arr.length) return;
     pushClause(clauses, values, op === "includes_all" ? `${quoted} @> ?::text[]` : `${quoted} && ?::text[]`, arr);
+    return;
+  }
+
+  if (kind === "source" && ["equals", "not_equals", "not_equals_or_empty", "in", "not_in"].includes(op)) {
+    const list = Array.isArray(rawValue), is = op === "equals" || op === "in";
+    if (!list && (op === "in" || op === "not_in")) return;
+    const value = list ? (rawValue as unknown[]).map(String) : String(rawValue ?? "");
+    const test = `${quoted} ${is ? "=" : "<>"} ${list ? `${is ? "any" : "all"}(${sourceKeysSql("?")})` : sourceKeySql("?")}`;
+    pushClause(clauses, values, op === "not_equals_or_empty" ? `(${quoted} is null or ${test})` : test, value);
     return;
   }
 
@@ -284,20 +300,37 @@ export function applyFilterCondition(
   }
 }
 
+export const KNOWN_OPERATORS = new Set<string>([...Object.values(OPERATORS_BY_TYPE).flat().map(({ value }) => value), "gte", "lte", "not_equals_or_empty"]);
+
 type ConditionLike = { field?: string; operator?: string; value?: unknown };
 
 // buildGroupedFilterClause skips a condition it can't apply (unknown field, operator or value),
-// which widens the result. Callers that must not show a widened result as the answer (Smart
-// Views) check first and get this error naming the condition instead.
+// which widens the result: a list, a file or a bulk action would take in more records than were asked
+// for. So every list checks first and gets this error naming the condition instead.
 export class UnsupportedFilterError extends Error {
   constructor(public field: string, public operator: string) {
     super("FILTER_UNSUPPORTED");
   }
 }
 
+/** What the person reads in place of the list. */
+export function unsupportedFilterMessage({ field, operator }: Pick<UnsupportedFilterError, "field" | "operator">) {
+  const name = field.replace(/^customFields\./, "").replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_.]+/g, " ").toLowerCase().slice(0, 80);
+  return `Nothing is shown because one filter can't be used: "${name}" (${operator.replace(/_/g, " ").slice(0, 40)}). Change or remove it.`;
+}
+
+/** A row of the filter window whose value isn't filled in yet: no condition, as the window shows it. */
+function isUnfinished(condition: ConditionLike) {
+  const blank = (value: unknown) => value === undefined || value === null || value === "";
+  if (!KNOWN_OPERATORS.has(condition.operator ?? "equals")) return false;
+  return Array.isArray(condition.value) ? condition.value.every(blank) || (condition.operator === "between" && condition.value.some(blank)) : blank(condition.value);
+}
+
+/** `strict`: a condition without a value is refused too (Smart Views, audiences, AI apps). */
 export function assertFilterGroupsSupported(
   groups: unknown,
   columnMap: Map<string, FilterColumnEntry>,
+  strict = true,
   timeZone: string = DEFAULT_SERVER_TIME_ZONE,
 ) {
   for (const group of normalizeFilterGroups(groups)) {
@@ -308,6 +341,7 @@ export function assertFilterGroupsSupported(
       const entry = columnMap.get(condition.field);
       const probe: string[] = [];
       if (entry) applyFilterCondition(probe, [], entry.column, condition.operator, condition.value, entry.kind, timeZone, entry.subquery ? undefined : entry.expression);
+      if (entry && probe.length === 0 && !strict && isUnfinished(condition)) continue;
       if (!entry || probe.length === 0) throw new UnsupportedFilterError(condition.field, String(condition.operator ?? "equals"));
     }
   }

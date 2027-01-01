@@ -35,7 +35,8 @@ import { fieldLabel, getSmartViewFields, isSmartViewModule, isSmartViewModuleEna
 import { useSmartViewFeatures } from "@/components/views/use-smart-view-features";
 import { ViewTabStrip } from "@/components/views/view-tab-strip";
 import { defaultViewId } from "@/components/views/view-tabs";
-import { applySmartViewFilters } from "@/components/views/smart-view-filtering";
+import { applySmartViewFilters, unusableCondition } from "@/components/views/smart-view-filtering";
+import { unsupportedFilterMessage } from "@/lib/query-filters";
 import { SERVER_FILTERED_PATHS, serverListUrl, serverSortKey, toServerQuery, type ServerGroup } from "@/components/views/smart-view-server-query";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useUrlState } from "@/hooks/use-url-state";
@@ -309,6 +310,8 @@ export default function ViewsPage() {
                 return { records: [], total: Number(response?.meta?.total ?? 0) };
             }
             const { records, coverage } = await fetchRecordsForTab(tab, currentUser, canListUsers);
+            const unusable = unusableCondition(records, tab.filters ?? EMPTY_FILTERS, new Set(getSmartViewFields(tab.module, { modelScoringOn: true }).map((field) => field.key)));
+            if (unusable) return { records: [], error: unsupportedFilterMessage(unusable) };
             return { records: applySmartViewFilters(records, tab.filters ?? EMPTY_FILTERS), coverage: coverage.checked < coverage.total ? coverage : undefined };
         } catch (error: any) {
             if (isServerTab(tab.id) && fallBackToBrowser(tab.id, error)) return null; // loaded again, filtered here

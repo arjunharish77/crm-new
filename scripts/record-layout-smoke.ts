@@ -18,6 +18,7 @@ import { getPool } from "../src/lib/db/pool";
 import { runWithTenantContext } from "../src/lib/db/tenant-context";
 import { getRecordLayoutForTenant, updateRecordLayoutForTenant } from "../src/lib/server/record-layout";
 import { updateGeneralSettingsForTenant } from "../src/lib/repositories/admin-modules-postgres";
+import { dismissOnboardingChecklistForTenant } from "../src/lib/repositories/onboarding-readiness-postgres";
 import { DEFAULT_DETAIL_KEYS } from "../src/lib/record-details";
 
 const require = createRequire(import.meta.url);
@@ -58,6 +59,24 @@ async function main() {
     await runWithTenantContext({ tenantId: withConfig, userId: userA.id, roleId: null, requestId: null }, () =>
       updateGeneralSettingsForTenant(userA as any, { companyName: "Record layout smoke A", timezone: "Asia/Dubai", currency: "AED" }));
     equal(await getRecordLayoutForTenant(userA), afterDisposition, "saving General settings afterwards keeps the layout");
+
+    // Only what was sent is written (audit January 2027, INT-18).
+    const as = <T,>(work: () => Promise<T>) => runWithTenantContext({ tenantId: withConfig, userId: userA.id, roleId: null, requestId: null }, work);
+    const renamed = await as(() => updateGeneralSettingsForTenant(userA as any, { companyName: "Record layout smoke A2" }));
+    equal([renamed.companyName, renamed.timezone, renamed.currency, renamed.defaultPhoneCountry], ["Record layout smoke A2", "Asia/Dubai", "AED", "IN"], "a change of the name alone keeps the time zone, the currency and the phone country");
+    await assert.rejects(as(() => updateGeneralSettingsForTenant(userA as any, { timezone: "Mars/Base" })), /time zone/i); checks++;
+    const rounds = 12;
+    for (let round = 0; round < rounds; round++) {
+      await Promise.all([
+        as(() => updateGeneralSettingsForTenant(userA as any, { currency: round % 2 ? "INR" : "USD" })),
+        as(() => updateGeneralSettingsForTenant(userA as any, { timezone: round % 2 ? "Asia/Tokyo" : "Europe/Paris" })),
+        updateRecordLayoutForTenant(userA, { leadDetails: round % 2 ? ["status"] : ["company"] }),
+        as(() => dismissOnboardingChecklistForTenant(userA as any)),
+      ]);
+      const now = (await q(`select "featureFlags" from "TenantConfig" where "tenantId" = $1`, [withConfig])).rows[0].featureFlags;
+      equal([now.generalSettings.currency, now.generalSettings.timezone, now.generalSettings.defaultPhoneCountry, now.recordLayout.leadDetails, now.onboarding, now.other],
+        [round % 2 ? "INR" : "USD", round % 2 ? "Asia/Tokyo" : "Europe/Paris", "IN", [round % 2 ? "status" : "company"], { dismissed: true }, { keep: true }], "four settings saved at the same moment: all four are kept");
+    }
 
     equal(await getRecordLayoutForTenant(userB), fresh, "another workspace still reads the defaults");
     const created = await updateRecordLayoutForTenant(userB, { opportunityDetails: ["stage"] });

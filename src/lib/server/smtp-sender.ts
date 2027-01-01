@@ -1,5 +1,7 @@
+import type { Readable } from "node:stream";
 import nodemailer, { type Transporter } from "nodemailer";
 import { assertSafeSmtpDestination } from "@/lib/server/outbound-request-guard";
+import { UnclearSendError } from "@/lib/server/unclear-send";
 
 // Workspace SMTP connectors. nodemailer does STARTTLS (required on 25/587/2525, implicit TLS on
 // 465), dot stuffing, MIME and header encoding (Hindi/Tamil subjects), and adds Date and
@@ -110,6 +112,13 @@ async function getTransport(provider: SmtpProvider): Promise<Transporter> {
     disableFileAccess: true,
     disableUrlAccess: true,
   });
+  // Each try of an email reads it from a stream of its own, and only after the server's "go on": sendSmtpEmail looks at them.
+  transporter.use("stream", (mail, done) => {
+    const { onStream } = mail.data as unknown as { onStream?: (stream: Readable) => void };
+    const open = mail.message.createReadStream.bind(mail.message);
+    if (onStream) mail.message.createReadStream = (options) => { const stream = open(options); onStream(stream); return stream; };
+    done();
+  });
   transports.set(provider.id, { key, transporter, createdAt: Date.now() });
   return transporter;
 }
@@ -137,8 +146,11 @@ export async function sendSmtpEmail(provider: SmtpProvider, sender: SmtpSender, 
   const fromName = sender?.name ? headerSafe(String(sender.name)) : "";
 
   const transporter = await getTransport(provider);
+  const streams: Readable[] = [];
+  const watch = { onStream: (stream: Readable) => { streams.push(stream); } };
   try {
     const info = await transporter.sendMail({
+      ...watch,
       from: fromName ? { name: fromName, address: fromAddress } : fromAddress,
       to: recipient,
       subject: headerSafe(String(message.subject ?? "")),
@@ -149,6 +161,8 @@ export async function sendSmtpEmail(provider: SmtpProvider, sender: SmtpSender, 
   } catch (error) {
     const code = (error as { code?: string })?.code;
     if (code && RECONNECT_CODES.has(code)) closeSmtpTransport(provider.id);
+    // The server's own answer (4xx, 5xx) says it took nothing. Without one, an email whose words were on their way may have gone out.
+    if (streams.some((stream) => stream.readableDidRead) && !(Number((error as { responseCode?: number })?.responseCode) >= 400)) throw new UnclearSendError("SMTP_UNCONFIRMED: the connection ended before the mail server said whether it took the email");
     throw mapSmtpError(error);
   }
 }

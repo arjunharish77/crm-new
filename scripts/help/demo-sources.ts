@@ -135,4 +135,12 @@ async function build(admin: { id: string; tenantId: string }) {
     await read(instagram, "META", ["77", "June intake"], (n) => 380 + ((n * 37) % 240));
     await read(search, "GOOGLE_ADS", ["4410", "B.Tech search"], (n) => 450 + ((n * 53) % 300));
     await addSpend(admin, agency.id, { fromDay: dayAgo(30), toDay: dayAgo(1), amount: 3000, note: "Monthly fee" });
+
+    // ---- Other spellings of two sources, for the page Sources.
+    await otherSpelling("Meta lead ads", "Meta Ads", 8);
+    await otherSpelling("Website", "website", 6);
 }
+
+/** The oldest leads of a source that came in by hand get another spelling of it. */
+const otherSpelling = (from: string, to: string, count: number) => sql(
+    `update "Lead" set source = $3 where id in (select l.id from "Lead" l where l."tenantId" = $1 and l.source = $2 and not exists (select 1 from "CaptureEvent" e where e."leadId" = l.id) order by l."createdAt", l.id limit $4)`, [tenantId, from, to, count]);

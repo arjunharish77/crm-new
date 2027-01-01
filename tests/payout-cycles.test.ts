@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { FixtureDb } from "./helpers/supabase-mock";
 
-const fixture = vi.hoisted(() => ({ db: {} as FixtureDb }));
+const fixture = vi.hoisted(() => ({ db: {} as FixtureDb, approval: {} as Record<string, unknown>, written: [] as Array<[string, any[]]> }));
 
 function setFixtureDb(db: FixtureDb) {
   fixture.db = db;
@@ -27,14 +27,6 @@ vi.mock("@/lib/db/query", () => ({
         .filter((row) => row.tenantId === params[0])
         .sort((a, b) => String(b.startDate ?? "").localeCompare(String(a.startDate ?? "")));
     }
-    if (sql.includes('from "CommissionLedger"')) {
-      return rows("CommissionLedger").filter(
-        (row) => row.tenantId === params[0] && row.createdAt >= params[1] && row.createdAt < params[2],
-      );
-    }
-    if (sql.includes('from "Payout"') && sql.includes('"payoutCycleId" = $2')) {
-      return rows("Payout").filter((row) => row.tenantId === params[0] && row.payoutCycleId === params[1]);
-    }
     if (sql.includes('from "User"')) {
       const ids = params[1] ?? [];
       return rows("User").filter((row) => row.tenantId === params[0] && ids.includes(row.id));
@@ -46,6 +38,7 @@ vi.mock("@/lib/db/query", () => ({
     return [];
   },
   queryOne: async (sql: string, params: any[] = []) => {
+    if (sql.includes('as "addsUp"')) return { endDate: "2026-02-01T00:00:00.000Z", ended: true, toPay: true, belowMinimum: false, addsUp: true, ...fixture.approval };
     if (sql.includes('from "PartnerPayoutSettings"')) {
       return rows("PartnerPayoutSettings").find((row) => row.tenantId === params[0]) ?? null;
     }
@@ -55,27 +48,10 @@ vi.mock("@/lib/db/query", () => ({
     if (sql.includes('from "Payout"')) {
       return rows("Payout").find((row) => row.tenantId === params[0] && row.id === params[1]) ?? null;
     }
-    if (sql.includes('insert into "Payout"')) {
-      const row = {
-        id: params[0],
-        tenantId: params[1],
-        payoutCycleId: params[2],
-        partnerId: params[3],
-        partnerOrganizationId: params[4],
-        totalCommissionAmount: params[5],
-        status: params[6],
-        approvedAt: params[7],
-        approvedBy: params[8],
-        createdAt: params[9],
-        updatedAt: params[9],
-      };
-      rows("Payout").push(row);
-      return row;
-    }
-    if (sql.includes('update "Payout"') && sql.includes('"totalCommissionAmount" = $1')) {
+    if (sql.includes('update "Payout"') && sql.includes('"totalCommissionAmount" = "totalCommissionAmount" + $1')) {
       const row = rows("Payout").find((payout) => payout.tenantId === params[2] && payout.id === params[3]);
       if (!row) return null;
-      Object.assign(row, { totalCommissionAmount: params[0], updatedAt: params[1] });
+      Object.assign(row, { totalCommissionAmount: row.totalCommissionAmount + params[0], updatedAt: params[1] });
       return row;
     }
     if (sql.includes('update "Payout"') && sql.includes('"isHeld" = true')) {
@@ -90,20 +66,6 @@ vi.mock("@/lib/db/query", () => ({
       Object.assign(row, { isHeld: false, releasedAt: params[0], releasedBy: params[1], updatedAt: params[0] });
       return row;
     }
-    if (sql.includes('update "Payout"') && sql.includes('where id = $8')) {
-      const row = rows("Payout").find((payout) => payout.id === params[7]);
-      if (!row) return null;
-      Object.assign(row, {
-        partnerId: params[0],
-        partnerOrganizationId: params[1],
-        totalCommissionAmount: params[2],
-        status: params[3],
-        approvedAt: params[4],
-        approvedBy: params[5],
-        updatedAt: params[6],
-      });
-      return row;
-    }
     if (sql.includes('update "Payout"')) {
       const row = rows("Payout").find((payout) => payout.tenantId === params.at(-2) && payout.id === params.at(-1));
       if (!row) return null;
@@ -112,7 +74,7 @@ vi.mock("@/lib/db/query", () => ({
     }
     return null;
   },
-  execute: async () => ({ rowCount: 0 }),
+  execute: async (sql: string, params: any[] = []) => { fixture.written.push([sql, params]); return 1; },
 }));
 
 // F15 fix (WP10): transitionPayoutStatus/holdPayout/releasePayoutHold now run their read-lock-
@@ -173,7 +135,6 @@ vi.mock("@/lib/server/commission", () => ({
 
 import {
   computeNextCycleWindow,
-  computePayoutsForCycle,
   approvePayout,
   markPayoutPaid,
   createPayoutAdjustment,
@@ -182,170 +143,67 @@ import {
 const TENANT = "tenant-a";
 const adminUser = { id: "admin-1", tenantId: TENANT };
 const PARTNER_A = "partner-a";
-const PARTNER_B = "partner-b";
 
 beforeEach(() => {
   setFixtureDb({});
+  fixture.approval = {};
+  fixture.written = [];
   partnerAccessMocks.rollups.clear();
   partnerAccessMocks.resolvePartnerRollupTargets.mockClear();
   commissionMocks.writeCommissionLedgerEntry.mockClear();
 });
 
-describe("computeNextCycleWindow — pure calendar math", () => {
-  it("MONTHLY: first cycle starts now, ends one calendar month later", () => {
-    const now = new Date("2026-01-15T00:00:00.000Z");
-    const { startDate, endDate } = computeNextCycleWindow({ cycleFrequency: "MONTHLY" }, null, now);
-    expect(startDate.toISOString()).toBe("2026-01-15T00:00:00.000Z");
-    expect(endDate.toISOString()).toBe("2026-02-15T00:00:00.000Z");
-  });
-
-  it("MONTHLY: subsequent cycle starts exactly where the previous one ended (gapless)", () => {
-    const previousEnd = new Date("2026-02-15T00:00:00.000Z");
-    const { startDate, endDate } = computeNextCycleWindow({ cycleFrequency: "MONTHLY" }, previousEnd);
-    expect(startDate.toISOString()).toBe(previousEnd.toISOString());
-    expect(endDate.toISOString()).toBe("2026-03-15T00:00:00.000Z");
-  });
-
-  it("MONTHLY: correctly rolls across a leap-year February", () => {
-    const previousEnd = new Date("2028-01-31T00:00:00.000Z"); // 2028 is a leap year
-    const { endDate } = computeNextCycleWindow({ cycleFrequency: "MONTHLY" }, previousEnd);
-    // JS Date's setUTCMonth on Jan 31 + 1 month overflows into March 2/3 since Feb has
-    // only 29 days in 2028 — documenting the actual (overflow) behavior here so a
-    // future change to this function has to consciously decide to change it.
-    expect(endDate.getUTCMonth()).toBe(2); // March (0-indexed)
-  });
-
-  it("BIWEEKLY: adds exactly 14 days", () => {
-    const previousEnd = new Date("2026-03-01T00:00:00.000Z");
-    const { endDate } = computeNextCycleWindow({ cycleFrequency: "BIWEEKLY" }, previousEnd);
-    expect(endDate.toISOString()).toBe("2026-03-15T00:00:00.000Z");
-  });
-
-  it("CUSTOM_DAYS: adds the configured interval", () => {
-    const previousEnd = new Date("2026-03-01T00:00:00.000Z");
-    const { endDate } = computeNextCycleWindow({ cycleFrequency: "CUSTOM_DAYS", customIntervalDays: 45 }, previousEnd);
-    expect(endDate.toISOString()).toBe("2026-04-15T00:00:00.000Z");
-  });
-
-  it("CUSTOM_DAYS: falls back to 30 days if no interval is configured", () => {
-    const previousEnd = new Date("2026-03-01T00:00:00.000Z");
-    const { endDate } = computeNextCycleWindow({ cycleFrequency: "CUSTOM_DAYS", customIntervalDays: null }, previousEnd);
-    expect(endDate.toISOString()).toBe("2026-03-31T00:00:00.000Z");
-  });
-});
-
-describe("computePayoutsForCycle", () => {
-  const cycle = {
-    id: "cycle-1",
-    tenantId: TENANT,
-    cycleLabel: "Jan 2026",
-    startDate: "2026-01-01T00:00:00.000Z",
-    endDate: "2026-02-01T00:00:00.000Z",
-    status: "OPEN",
+describe("computeNextCycleWindow", () => {
+  const india = "Asia/Kolkata", newYork = "America/New_York";
+  const monthly = (cycleAnchorDay = 1) => ({ cycleFrequency: "MONTHLY" as const, cycleAnchorDay });
+  /** The first and the last day by the workspace's clock, after a check that both borders are its midnights. */
+  const days = (window: { startDate: Date; endDate: Date; cycleLabel: string }, zone: string) => {
+    const clock = (at: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
+    expect([clock(window.startDate), clock(window.endDate)]).toEqual(["00:00", "00:00"]);
+    return window.cycleLabel;
   };
 
-  it("sums EARNED ledger entries per partner within the cycle's date range", async () => {
-    setFixtureDb({
-      PayoutCycle: [cycle],
-      CommissionLedger: [
-        { id: "l1", tenantId: TENANT, partnerId: PARTNER_A, commissionAmount: 100, entryType: "EARNED", createdAt: "2026-01-05T00:00:00.000Z" },
-        { id: "l2", tenantId: TENANT, partnerId: PARTNER_A, commissionAmount: 200, entryType: "EARNED", createdAt: "2026-01-20T00:00:00.000Z" },
-        { id: "l3", tenantId: TENANT, partnerId: PARTNER_B, commissionAmount: 50, entryType: "EARNED", createdAt: "2026-01-10T00:00:00.000Z" },
-        // Outside the cycle window — must be excluded.
-        { id: "l4", tenantId: TENANT, partnerId: PARTNER_A, commissionAmount: 999, entryType: "EARNED", createdAt: "2026-02-01T00:00:00.000Z" },
-        { id: "l5", tenantId: TENANT, partnerId: PARTNER_A, commissionAmount: 999, entryType: "EARNED", createdAt: "2025-12-31T23:59:59.000Z" },
-      ],
-    });
-
-    const payouts = await computePayoutsForCycle(adminUser, "cycle-1");
-    const byPartner = new Map(payouts!.map((p: any) => [p.partnerId, p.totalCommissionAmount]));
-    expect(byPartner.get(PARTNER_A)).toBe(300);
-    expect(byPartner.get(PARTNER_B)).toBe(50);
+  it("monthly: the first cycle is the period that holds today, from the anchor day", () => {
+    const now = new Date("2026-01-15T06:00:00.000Z");
+    expect(days(computeNextCycleWindow(monthly(1), null, now, india), india)).toBe("01/01/2026 to 31/01/2026");
+    expect(days(computeNextCycleWindow(monthly(15), null, now, india), india)).toBe("15/01/2026 to 14/02/2026");
+    expect(days(computeNextCycleWindow(monthly(16), null, now, india), india)).toBe("16/12/2025 to 15/01/2026");
   });
 
-  it("subtracts CORRECTION_DEBIT entries from the partner's total", async () => {
-    setFixtureDb({
-      PayoutCycle: [cycle],
-      CommissionLedger: [
-        { id: "l1", tenantId: TENANT, partnerId: PARTNER_A, commissionAmount: 300, entryType: "EARNED", createdAt: "2026-01-05T00:00:00.000Z" },
-        { id: "l2", tenantId: TENANT, partnerId: PARTNER_A, commissionAmount: 50, entryType: "CORRECTION_DEBIT", createdAt: "2026-01-06T00:00:00.000Z" },
-      ],
-    });
-
-    const payouts = await computePayoutsForCycle(adminUser, "cycle-1");
-    expect(payouts![0].totalCommissionAmount).toBe(250);
+  it("today is the workspace's day, in India and west of Greenwich", () => {
+    const now = new Date("2026-01-31T20:00:00.000Z"); // 1 Feb 01:30 in India, 31 Jan 15:00 in New York
+    expect(days(computeNextCycleWindow(monthly(), null, now, india), india)).toBe("01/02/2026 to 28/02/2026");
+    expect(days(computeNextCycleWindow(monthly(), null, now, newYork), newYork)).toBe("01/01/2026 to 31/01/2026");
   });
 
-  it("never overwrites a payout that's already past DRAFT (re-running is safe after approval)", async () => {
-    setFixtureDb({
-      PayoutCycle: [cycle],
-      CommissionLedger: [
-        { id: "l1", tenantId: TENANT, partnerId: PARTNER_A, commissionAmount: 100, entryType: "EARNED", createdAt: "2026-01-05T00:00:00.000Z" },
-      ],
-      Payout: [
-        { id: "payout-1", tenantId: TENANT, payoutCycleId: "cycle-1", partnerId: PARTNER_A, totalCommissionAmount: 999, status: "APPROVED", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" },
-      ],
-    });
-
-    const payouts = await computePayoutsForCycle(adminUser, "cycle-1");
-    expect(payouts![0].totalCommissionAmount).toBe(999); // unchanged, not recomputed to 100
-    expect(payouts![0].status).toBe("APPROVED");
+  it("monthly: on the 31st it takes the last day of a short month, and comes back to the 31st", () => {
+    const names: string[] = [];
+    let end: Date | null = null;
+    for (let i = 0; i < 4; i++) {
+      const window = computeNextCycleWindow(monthly(31), end, new Date("2028-01-31T10:00:00.000Z"), india);
+      if (end) expect(window.startDate).toEqual(end);
+      names.push(days(window, india));
+      end = window.endDate;
+    }
+    expect(names).toEqual(["31/01/2028 to 28/02/2028", "29/02/2028 to 30/03/2028", "31/03/2028 to 29/04/2028", "30/04/2028 to 30/05/2028"]);
   });
 
-  it("returns an empty array when there are no ledger entries in range", async () => {
-    setFixtureDb({ PayoutCycle: [cycle], CommissionLedger: [] });
-    expect(await computePayoutsForCycle(adminUser, "cycle-1")).toEqual([]);
+  it("follows an old cycle that ended at an odd hour, up to the next border", () => {
+    const oddEnd = new Date("2026-10-14T08:17:31.000Z");
+    const window = computeNextCycleWindow(monthly(), oddEnd, undefined, india);
+    expect([window.startDate, window.endDate.toISOString(), window.cycleLabel]).toEqual([oddEnd, "2026-10-31T18:30:00.000Z", "14/10/2026 to 31/10/2026"]);
+    expect(computeNextCycleWindow({ cycleFrequency: "BIWEEKLY" }, oddEnd, undefined, india).endDate.toISOString()).toBe("2026-10-27T18:30:00.000Z");
   });
 
-  it("auto-approves computed payouts when configured below the threshold and above the minimum", async () => {
-    setFixtureDb({
-      PartnerPayoutSettings: [
-        {
-          id: "settings-1",
-          tenantId: TENANT,
-          cycleFrequency: "MONTHLY",
-          approvalMode: "AUTO_BELOW_THRESHOLD",
-          minimumPayoutAmount: 100,
-          autoApproveBelowAmount: 500,
-        },
-      ],
-      PayoutCycle: [cycle],
-      CommissionLedger: [
-        { id: "l1", tenantId: TENANT, partnerId: PARTNER_A, commissionAmount: 250, entryType: "EARNED", createdAt: "2026-01-05T00:00:00.000Z" },
-        { id: "l2", tenantId: TENANT, partnerId: PARTNER_B, commissionAmount: 50, entryType: "EARNED", createdAt: "2026-01-05T00:00:00.000Z" },
-      ],
-    });
-
-    const payouts = await computePayoutsForCycle(adminUser, "cycle-1");
-    const byPartner = new Map(payouts!.map((p: any) => [p.partnerId, p]));
-    expect(byPartner.get(PARTNER_A).status).toBe("APPROVED");
-    expect(byPartner.get(PARTNER_A).approvedBy).toBe(adminUser.id);
-    expect(byPartner.get(PARTNER_B).status).toBe("DRAFT");
-  });
-
-  it("rolls up multiple partner logins into one partner-organization payout", async () => {
-    const orgTarget = { partnerId: PARTNER_A, partnerOrganizationId: "org-1", memberUserIds: [PARTNER_A, "partner-a-finance"] };
-    partnerAccessMocks.rollups.set(PARTNER_A, orgTarget);
-    partnerAccessMocks.rollups.set("partner-a-finance", orgTarget);
-    setFixtureDb({
-      PayoutCycle: [cycle],
-      PartnerProfile: [
-        { id: "profile-primary", tenantId: TENANT, userId: PARTNER_A, partnerOrganizationId: "org-1", partnerLoginRole: "PRIMARY", status: "ACTIVE" },
-        { id: "profile-finance", tenantId: TENANT, userId: "partner-a-finance", partnerOrganizationId: "org-1", partnerLoginRole: "FINANCE", status: "ACTIVE" },
-      ],
-      CommissionLedger: [
-        { id: "l1", tenantId: TENANT, partnerId: PARTNER_A, commissionAmount: 100, entryType: "EARNED", createdAt: "2026-01-05T00:00:00.000Z" },
-        { id: "l2", tenantId: TENANT, partnerId: "partner-a-finance", commissionAmount: 75, entryType: "EARNED", createdAt: "2026-01-20T00:00:00.000Z" },
-      ],
-    });
-
-    const payouts = await computePayoutsForCycle(adminUser, "cycle-1");
-    expect(payouts).toHaveLength(1);
-    expect(payouts![0].partnerId).toBe(PARTNER_A);
-    expect(payouts![0].partnerOrganizationId).toBe("org-1");
-    expect(payouts![0].totalCommissionAmount).toBe(175);
+  it("two weeks and custom lengths count days of the calendar, also over a change of the clock", () => {
+    const start = new Date("2026-03-01T05:00:00.000Z"); // midnight in New York; the clock goes forward on 8 March
+    expect(days(computeNextCycleWindow({ cycleFrequency: "BIWEEKLY" }, start, undefined, newYork), newYork)).toBe("01/03/2026 to 14/03/2026");
+    expect(days(computeNextCycleWindow({ cycleFrequency: "CUSTOM_DAYS", customIntervalDays: 45 }, start, undefined, newYork), newYork)).toBe("01/03/2026 to 14/04/2026");
+    expect(days(computeNextCycleWindow({ cycleFrequency: "CUSTOM_DAYS", customIntervalDays: null }, start, undefined, newYork), newYork)).toBe("01/03/2026 to 30/03/2026");
   });
 });
+
+// Which entries a payout gets and what they add up to is worked out by the database: scripts/payouts-paid-once-smoke.ts.
 
 describe("Payout status transitions", () => {
   function draftPayout(overrides: Record<string, unknown> = {}) {
@@ -367,6 +225,20 @@ describe("Payout status transitions", () => {
     const updated = await approvePayout(adminUser, "payout-1");
     expect(updated?.status).toBe("APPROVED");
     expect(updated?.approvedBy).toBe(adminUser.id);
+  });
+
+  it("is approved only after the end of its cycle, when its entries add up and there is enough to pay (INT-01)", async () => {
+    const said = async (approval: Record<string, unknown>) => {
+      setFixtureDb({ Payout: [draftPayout()] });
+      fixture.approval = approval;
+      const error: any = await approvePayout(adminUser, "payout-1").then(() => null, (refusal) => refusal);
+      expect(fixture.db.Payout[0].status).toBe("DRAFT");
+      return [error.code, error.message];
+    };
+    expect(await said({ ended: false, endDate: new Date("2026-01-31T18:30:00.000Z"), addsUp: false })).toEqual(["PAYOUT_CYCLE_RUNNING", "This payout can be approved from 01/02/2026, when its cycle has ended."]);
+    expect((await said({ addsUp: false }))[0]).toBe("PAYOUT_NOT_ADDING_UP");
+    expect((await said({ toPay: false }))[0]).toBe("PAYOUT_NOTHING_TO_PAY");
+    expect((await said({ belowMinimum: true }))[0]).toBe("PAYOUT_BELOW_MINIMUM");
   });
 
   it("DRAFT -> PAID is rejected (must go through APPROVED first)", async () => {
@@ -435,6 +307,13 @@ describe("Payout adjustments", () => {
     expect(result?.payout.totalCommissionAmount).toBe(425);
     expect(result?.ledgerEntry.entryType).toBe("CORRECTION_DEBIT");
     expect(result?.ledgerEntry.commissionAmount).toBe(75);
+    // The correction belongs to the payout, so that its entries still add up.
+    expect(fixture.written).toEqual([[expect.stringContaining('insert into "PayoutEntry"'), ["ledger-adjustment-1", TENANT, "payout-1"]]]);
+  });
+
+  it("takes at most two decimals (INT-03)", async () => {
+    for (const amount of [10.005, 0.001, 1e12]) await expect(createPayoutAdjustment(adminUser, "payout-1", { direction: "CREDIT", amount, reason: "Bonus" })).rejects.toMatchObject({ code: "ADJUSTMENT_AMOUNT_NOT_EXACT" });
+    expect(commissionMocks.writeCommissionLedgerEntry).not.toHaveBeenCalled();
   });
 
   it("blocks adjustments once a payout is invoiced", async () => {

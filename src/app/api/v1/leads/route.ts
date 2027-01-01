@@ -56,7 +56,8 @@ export async function POST(request: Request) {
       if (!validIdempotencyKey(idempotencyKey)) return badRequest("Invalid Idempotency-Key (maximum 200 printable characters)");
       const parsed = apiLeadCreate.safeParse(body);
       if (!parsed.success) return badRequest(parsed.error.issues[0].message);
-      const actor = await buildApiKeyWriteActor(apiKey,tenantId);
+      // New values of its dropdowns may become options (lib/server/new-options.ts).
+      const actor = { ...(await buildApiKeyWriteActor(apiKey,tenantId)), newOptions: [] };
       // P3 WP-3M: the key's own scope decides whether it may set the do-not-contact flags (apiKeyFlagAccess).
       const flags = prepareApiFlagIntake(parsed.data, apiKeyFlagAccess(apiKey.permissions), { source: "USER", actor: { kind: "USER", userId: actor.id }, sourceRef: `api-key:${apiKey.id}` });
       if (!flags.ok) return badRequest(flags.message);

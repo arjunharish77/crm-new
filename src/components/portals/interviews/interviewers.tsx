@@ -16,7 +16,8 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Segmented } from "@/components/ui/segmented";
-import { hoursText, WEEKDAYS } from "@/lib/portals/interviews";
+import { getDisplaySettings } from "@/lib/date-format";
+import { hoursText, WEEKDAYS, zoneLabel } from "@/lib/portals/interviews";
 import { FormWindow, LoadFailed, refuse, useAnswer, useDoing } from "../payments/shared";
 import { interviewsApi, minuteOfText, setupPath, timeLines, type Interviewer, type SetupAnswer, type TimeInput } from "./interviews-api";
 
@@ -35,7 +36,7 @@ export function Interviewers({ portalId }: { portalId: string }) {
     return (
         <>
             {settings.on ? null : <p className="rounded-md bg-status-warning px-2.5 py-1.5 text-xs text-status-warning-foreground">Interviews are off for this portal, so nobody can book a time yet. {can.manage ? <Link className="font-medium underline" href={`/dashboard/portals/${encodeURIComponent(portalId)}?tab=settings`}>Switch them on in Settings, under Interviews.</Link> : "Somebody who manages the portal can switch them on."}</p>}
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"><p className="min-w-0 flex-1 basis-72 text-sm text-muted-foreground">People can book {settings.minutes} minutes within these times, at least {hoursText(settings.noticeHours)} ahead. All times are India time.</p>{interviewers.length ? add : null}</div>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"><p className="min-w-0 flex-1 basis-72 text-sm text-muted-foreground">People can book {settings.minutes} minutes within these times, at least {hoursText(settings.noticeHours)} ahead. All times are {zoneLabel(getDisplaySettings().timezone)}.</p>{interviewers.length ? add : null}</div>
             {interviewers.length ? (
                 <ul className="divide-y rounded-lg border bg-card">
                     {interviewers.map((who) => {

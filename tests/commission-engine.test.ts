@@ -204,6 +204,12 @@ describe("calculateCommissionAmount", () => {
     expect(calculateCommissionAmount({ ruleType: "PERCENTAGE", value: 5.5 }, 333)).toBe(18.32);
   });
 
+  it("rounds a half up where a float falls just short of it, and takes the value as the driver gives it (INT-04)", () => {
+    expect(calculateCommissionAmount({ ruleType: "PERCENTAGE", value: 1.005 }, 100)).toBe(1.01); // 100.49999999999999 hundredths
+    expect(calculateCommissionAmount({ ruleType: "PERCENTAGE", value: "8" }, 1234.56)).toBe(98.76);
+    expect(calculateCommissionAmount({ ruleType: "FLAT", value: "500.005" }, 1)).toBe(500.01);
+  });
+
   it("throws on an unknown rule type rather than silently returning 0", () => {
     expect(() => calculateCommissionAmount({ ruleType: "TIERED", value: 1 }, 100)).toThrow("UNKNOWN_RULE_TYPE");
   });

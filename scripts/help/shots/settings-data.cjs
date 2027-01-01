@@ -32,6 +32,16 @@ module.exports = [
       await dialog(page).getByText('Still used in:').waitFor();
     }, clip: dialog,
   },
+  { id: 'settings-sources', path: `${data}/sources`, ready: (page) => page.getByText('Meta Ads', { exact: true }).first(), clip: content },
+  {
+    id: 'settings-source-join', path: `${data}/sources`, ready: (page) => page.getByText('Meta Ads', { exact: true }).first(),
+    steps: async (page, { pick }) => {
+      await page.getByRole('button', { name: 'Actions for Meta Ads' }).click();
+      await page.getByRole('menuitem', { name: 'Join to another source' }).click();
+      await pick(page, dialog(page).getByLabel('Join to', { exact: true }), 'Meta lead ads');
+      await dialog(page).getByText(/get the source/).waitFor();
+    }, clip: dialog,
+  },
   { id: 'settings-record-details', path: `${data}/record-details`, ready: (page) => page.getByText('Shown, in this order').first(), clip: content },
   { id: 'settings-lead-statuses', path: `${data}/lead-statuses`, ready: (page) => page.getByText('Counts as').first(), clip: content },
   {

@@ -48,7 +48,7 @@ export function campaignWaitingMessage(waiting: { reason?: string; until?: strin
 }
 
 const FIGURES: Array<[string, string]> = [
-    ["recipients", "Audience"], ["queued", "Waiting to send"], ["sent", "Sent"], ["opened", "Opened"], ["clicked", "Clicked"], ["replied", "Replied"],
+    ["recipients", "Audience"], ["queued", "Waiting to send"], ["unclear", "Waiting for the provider's answer"], ["sent", "Sent"], ["opened", "Opened"], ["clicked", "Clicked"], ["replied", "Replied"],
     ["failed", "Failed"], ["bounced", "Bounced"], ["suppressed", "Skipped (opted out)"], ["unsubscribed", "Unsubscribed"],
 ];
 

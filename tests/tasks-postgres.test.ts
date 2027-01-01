@@ -46,6 +46,16 @@ describe("direct Postgres tasks repository", () => {
     expect(queryMock.mock.calls[0][0]).toContain('"dueAt" >= $3');
   });
 
+  it("reads a typed due date day first, and refuses one it can't read", async () => {
+    queryOneMock.mockResolvedValue(null);
+    const { createTaskForTenant } = await import("@/lib/repositories/tasks-postgres");
+    const user = { id: "user-1", tenantId: "tenant-1" } as never;
+    await createTaskForTenant(user, { title: "Call", dueAt: "05/01/2027", reminderAt: "2027-01-04T04:30:00.000Z" }).catch(() => undefined);
+    const insert = queryOneMock.mock.calls.find(([sql]) => String(sql).includes('insert into "Task"'))!;
+    expect([insert[1][11], insert[1][12]]).toEqual(["2027-01-05", "2027-01-04T04:30:00.000Z"]);
+    await expect(createTaskForTenant(user, { title: "Call", dueAt: "31/02/2027" })).rejects.toThrow("Write dates as 2027-01-05 or 05/01/2027.");
+  });
+
   it("processes due reminders and clears reminderAt", async () => {
     queryMock.mockResolvedValueOnce([{ id: "task-1" }, { id: "task-2" }, { id: "task-3" }]);
     // Another run took task-3 first: its claim gives no row, so it isn't sent twice.

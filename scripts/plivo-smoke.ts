@@ -7,6 +7,9 @@
  *   - an unanswered outbound call ends "no-answer", and a later hangup doesn't turn it "completed";
  *   - two callbacks for a new inbound call arriving together make one call log and one Activity;
  *   - an inbound call that rang and was then missed goes to the missed-callback queue;
+ *   - updates of one call that arrive at the same moment (Plivo's and another phone system's): one does the outcome
+ *     steps, a late "ringing" never takes an ended call back, Plivo's first outcome stays, and what only adds data
+ *     (recording, duration) to an ended call is saved;
  *   - used nonces are cleared by housekeeping after 2 days.
  * A temporary tenant, removed afterwards.
  * Run: tsx scripts/plivo-smoke.ts
@@ -19,6 +22,7 @@ import { runInWorkspace } from "../src/lib/db/tenant-context";
 import { encryptSecretAtRest } from "../src/lib/server/secret-encryption";
 import { plivoV3SignedString, syncPlivoEvent as syncPlivoEventNow } from "../src/lib/server/plivo";
 import { recordTelephonyCallEvent as recordTelephonyCallEventNow } from "../src/lib/server/telephony-webhook";
+import { createAutomationForTenant } from "../src/lib/repositories/automations-postgres";
 import { HOUSEKEEPING_RULES } from "../src/lib/server/housekeeping";
 import { POST } from "../src/app/api/integrations/telephony/plivo/[tenantId]/[action]/route";
 import { withTemporaryTenantRole } from "./lib/temporary-tenant-role";
@@ -126,6 +130,72 @@ async function main() {
     await syncPlivoEvent(tenantId, new URLSearchParams({ ...inboundParams, DialStatus: "timeout" }), "dial-status", inbound);
     const [missedIn] = await call(inbound);
     equal([missedIn.status, missedIn.queueId, missedIn.queueType], ["no-answer", teamId, "MISSED_CALLBACK"], "a missed inbound call goes to the missed-callback queue");
+
+    // ---- Updates of one call at the same moment -------------------------------------------------------------------
+    for (const [name, event] of [["After a call", "CALL_COMPLETED"], ["After a missed call", "CALL_MISSED"]]) {
+      await asRequest(() => createAutomationForTenant({ id: agentId, tenantId, isTenantAdmin: true } as any, {
+        name, trigger: { type: event }, isActive: true, asDraft: false,
+        workflow: { nodes: [{ id: "trigger", type: "trigger", position: { x: 0, y: 0 }, data: { label: event } }, { id: "note", type: "action", position: { x: 0, y: 100 }, data: { type: "create_task", title: name } }], edges: [{ id: "e1", source: "trigger", target: "note" }] },
+      } as any))();
+    }
+    const followUps = async (title: string) => Number((await q(`select count(*)::int as n from "Task" where "tenantId" = $1 and title = $2`, [tenantId, title])).rows[0].n);
+    const callOf = async (provider: string, callId: string) => (await q(`select c.*, a.outcome from "TelephonyCallLog" c left join "Activity" a on a.id::text = c."activityId"::text where c."tenantId" = $1 and c.provider = $2 and c."callId" = $3`, [tenantId, provider, callId])).rows[0];
+    // All of them have read the call before any of them can write it: the row is held until they wait for it.
+    const together = async (id: string, updates: Array<() => Promise<unknown>>) => {
+      const holder = await pool.connect();
+      try {
+        await holder.query("begin");
+        await holder.query(`select 1 from "TelephonyCallLog" where id = $1 for update`, [id]);
+        const running: Array<Promise<unknown>> = [];
+        for (const update of updates) {
+          running.push(update()); // the next one starts when this one waits, so they write in this order
+          for (let waited = 0; waited < 100; waited++) {
+            const blocked = Number((await q(`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query like '%TelephonyCallLog%'`)).rows[0].n);
+            if (blocked >= running.length) break;
+            await new Promise((resolve) => setTimeout(resolve, 30));
+          }
+        }
+        await holder.query("commit");
+        await Promise.all(running);
+      } finally { holder.release(); }
+    };
+    for (const provider of ["custom", "plivo"]) {
+      const callId = randomUUID(), tell = (status: string, extra: Record<string, unknown> = {}) => () => recordTelephonyCallEvent(tenantId, { provider, callId, direction: "OUTBOUND", toNumber: "+919000000099", leadId, status, ...extra }, agent);
+      const made = await tell("ringing")() as { id: string };
+      const before = await followUps("After a call");
+      await together(made.id, [tell("completed", { duration: 42 }), tell("completed", { duration: 42 }), tell("completed", { duration: 42 })]);
+      equal(await followUps("After a call") - before, 1, `${provider}: the same end told three times at once has its steps done once`);
+      const ended = await callOf(provider, callId);
+      equal([ended.status, ended.duration, ended.outcome], ["completed", 42, "SUCCESS"], `${provider}: and the call and its activity say so`);
+
+      await tell("ringing", { metadata: { late: true } })();
+      await tell("completed", { recordingUrl: "https://recordings.smoke.invalid/1.mp3", duration: 43 })();
+      const filled = await callOf(provider, callId);
+      equal([filled.status, filled.metadata.late, filled.recordingUrl, filled.duration], ["completed", true, "https://recordings.smoke.invalid/1.mp3", 43], `${provider}: what comes after the end is added to it`);
+      equal(await followUps("After a call") - before, 1, `${provider}: and starts nothing again`);
+
+      const lateId = randomUUID(), late = (status: string, extra: Record<string, unknown> = {}) => () => recordTelephonyCallEvent(tenantId, { provider, callId: lateId, direction: "OUTBOUND", toNumber: "+919000000099", leadId, status, ...extra }, agent);
+      const ringing = await late("dialing")() as { id: string };
+      await together(ringing.id, [late("completed", { duration: 7 }), late("ringing"), late("ringing")]);
+      const kept = await callOf(provider, lateId);
+      equal([kept.status, kept.duration, kept.outcome], ["completed", 7, "SUCCESS"], `${provider}: a late "ringing" beside the end doesn't take the call back`);
+
+      // A call nobody was linked to ends; then two updates name its lead at once.
+      const looseId = randomUUID(), loose = (extra: Record<string, unknown> = {}) => () => recordTelephonyCallEvent(tenantId, { provider, callId: looseId, direction: "OUTBOUND", toNumber: "+919000000099", status: "completed", ...extra }, agent);
+      const unlinked = await loose()() as { id: string };
+      const beforeLink = await followUps("After a call");
+      await together(unlinked.id, [loose({ leadId }), loose({ leadId })]);
+      equal(await followUps("After a call") - beforeLink, 1, `${provider}: a lead named for an ended call starts its steps once`);
+    }
+    // Plivo's two legs report at once: one end wins, and it is the only one that counts.
+    const legs = randomUUID();
+    const leg = (status: string, outcomeReason?: string) => () => recordTelephonyCallEvent(tenantId, { provider: "plivo", callId: legs, direction: "OUTBOUND", toNumber: "+919000000099", leadId, status, ...(outcomeReason ? { metadata: { outcomeReason } } : {}) }, agent);
+    const legCall = await leg("ringing")() as { id: string };
+    const [callsBefore, missedBefore] = [await followUps("After a call"), await followUps("After a missed call")];
+    await together(legCall.id, [leg("completed"), leg("no-answer", "AGENT_HUNG_UP")]);
+    const [afterCall, afterMissed, legRow] = [await followUps("After a call") - callsBefore, await followUps("After a missed call") - missedBefore, await callOf("plivo", legs)];
+    equal(afterCall + afterMissed, 1, "two different ends at once: the steps of one");
+    equal([legRow.status, legRow.metadata.outcomeReason ?? null], afterCall ? ["completed", null] : ["no-answer", "AGENT_HUNG_UP"], "and the call, its reason and the steps agree");
 
     // Switched off: the same 403 as a bad signature.
     await q(`update "IntegrationSetting" set "isActive" = false where "tenantId" = $1`, [tenantId]);

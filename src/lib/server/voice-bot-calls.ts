@@ -12,7 +12,7 @@ import {
     plivoHangupXml, plivoRingTimeout, plivoSpeakXml, publicPlivoBaseUrl, syncPlivoEvent, type PlivoConfig,
 } from "@/lib/server/plivo";
 import { loadAgentLimits } from "@/lib/server/agent-limits";
-import { liveLead } from "@/lib/server/live-lead";
+import { leadIdsWithNumberSql } from "@/lib/server/telephony-lead-match";
 import { inTeamsSql } from "@/lib/server/team-lists";
 import { checkTelephonyComplianceForCall, recordTelephonyCallEvent } from "@/lib/server/telephony-webhook";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
@@ -828,13 +828,14 @@ function transcriptText(transcript: Array<{ role: string; text: string; at?: num
 }
 
 // A number has one lead from its calls (SVC-06), whatever the workspace's duplicate rules look at and however many leads
-// share the number: the oldest one, as the capture step takes it. One call of a number at a time.
+// share the number: the oldest one, as the capture step takes it. One call of a number at a time. A number that only a
+// merged-away lead had is the kept lead's, whose own number (and its review mark) may be another.
 class KnownCaller extends Error { constructor(readonly leadId: string) { super("KNOWN_CALLER"); } }
 async function findCaller(tx: Queryable, tenantId: string, phone: string) {
     if (!phone.startsWith("+")) return;
     await tx.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`voice-bot-caller:${tenantId}:${phone}`]);
     const lead = await queryOne<{ id: string }>(
-        `select t.id from "Lead" t where t."tenantId" = $1 and ${liveLead("t")} and t."phoneReviewReason" is null and ${duplicateFieldSql("phone")} = $2 order by t."createdAt" asc limit 1`,
+        `select t.id from "Lead" t where t."tenantId" = $1 and t.id = any(${leadIdsWithNumberSql()}) and (t."phoneReviewReason" is null or ${duplicateFieldSql("phone")} is distinct from $2) order by t."createdAt" asc limit 1`,
         [tenantId, digitsOf(phone)], tx,
     );
     if (lead) throw new KnownCaller(lead.id);

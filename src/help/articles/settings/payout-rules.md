@@ -27,11 +27,17 @@ These rules decide how commission becomes a payment. Set them once, before you p
 
 > Important: Fill in **Billing identity** first. A partner can't make an invoice without it.
 
+## Cycles
+
+- A cycle is made of whole days in the time zone of your workspace.
+- A monthly cycle starts on the day of the month that you set. In a month that is too short, it starts on the last day.
+- Two cycles never share a day.
+
 ## Approvals
 
 - **Manual approval** means an admin approves every payout.
-- **Auto below threshold** approves payouts up to the amount in **Auto-approve below** by itself.
-- **Minimum payout amount** stops payouts that are too small.
+- **Auto below threshold** approves payouts up to the amount in **Auto-approve below** by itself, once the cycle has ended.
+- **Minimum payout amount** stops payouts that are too small. Their commission moves to the next cycle.
 - **Require invoice before payment** means a payout can be marked as paid only when it has an invoice.
 - **Allow partner self-invoice** lets partners make the invoice themselves.
 

@@ -1,3 +1,4 @@
+import { addMoney } from "@/lib/money-sum";
 import { canUseModule } from "@/lib/module-access";
 import { deniedTypeIds } from "@/lib/template-actions";
 import { query, type Queryable } from "@/lib/db/query";
@@ -25,6 +26,7 @@ import { hidePhoneColumnsFor } from "@/lib/server/field-permissions";
 import { assertFiltersOpen } from "@/lib/server/report-hidden-filters";
 import { APPLICATION_REPORT_FIELDS, NO_APPLICATIONS, readApplicationRows, type ApplicationRows } from "@/lib/server/application-report-rows";
 import type { ReportValueType } from "@/lib/report-format";
+import { oneSpelling, sourceKey } from "@/lib/source-match";
 
 export type ReportObject =
   | "lead"
@@ -433,7 +435,7 @@ export async function executeMetricQueryForTenant(user: TenantUser, definition: 
     const total = collectFigures(contexts, root, aggregateField, () => "").get("");
     return { value: aggregateValues(aggregation, total?.count ?? 0, total?.values ?? []), ...note };
   }
-  const groups = [...collectFigures(contexts, root, aggregateField, (context) => groupLabelOf(context, groupBy))]
+  const groups = [...collectFigures(contexts, root, aggregateField, groupLabels(contexts, groupBy))]
     .map(([key, figures]) => ({ key, label: key, value: aggregateValues(aggregation, figures.count, figures.values) }));
   return { groups, ...note };
 }
@@ -490,9 +492,10 @@ export async function executePivotQueryForTenant(user: TenantUser, definition: P
   await assertFiltersOpen(user as any, filters, "metric");
   const { contexts, partial } = await loadContexts(user, definition.root, neededObjects, await phoneAwareFilters(user, filters), scope, [aggregateField, rowGroupBy, columnGroupBy, ...filters]);
   const cellKey = (row: string, column: string) => JSON.stringify([row, column]);
-  const rowLabels = [...new Set(contexts.map((context) => groupLabelOf(context, rowGroupBy)))];
-  const columnLabels = [...new Set(contexts.map((context) => groupLabelOf(context, columnGroupBy)))];
-  const figures = collectFigures(contexts, definition.root, aggregateField, (context) => cellKey(groupLabelOf(context, rowGroupBy), groupLabelOf(context, columnGroupBy)));
+  const rowOf = groupLabels(contexts, rowGroupBy), columnOf = groupLabels(contexts, columnGroupBy);
+  const rowLabels = [...new Set(contexts.map(rowOf))];
+  const columnLabels = [...new Set(contexts.map(columnOf))];
+  const figures = collectFigures(contexts, definition.root, aggregateField, (context) => cellKey(rowOf(context), columnOf(context)));
 
   const cells: Record<string, Record<string, number>> = {};
   for (const row of rowLabels) {
@@ -508,9 +511,16 @@ export async function executePivotQueryForTenant(user: TenantUser, definition: P
 
 export const NO_GROUP_VALUE = "(none)";
 
-function groupLabelOf(context: JoinContext, ref: { object: ReportObject; field: string }) {
-  const raw = context[ref.object]?.[ref.field];
-  return raw === null || raw === undefined || raw === "" ? NO_GROUP_VALUE : String(raw);
+const isLeadSource = (ref: { object: string; field: string }) => ref.object === "lead" && ref.field === "source";
+
+/** The group each row belongs to. Spellings of one source are one group. */
+function groupLabels(contexts: JoinContext[], ref: { object: ReportObject; field: string }) {
+  const valueOf = (context: JoinContext) => context[ref.object]?.[ref.field];
+  const sourceName = isLeadSource(ref) ? oneSpelling(contexts.map(valueOf)) : null;
+  return (context: JoinContext) => {
+    const raw = sourceName ? sourceName(valueOf(context)) : valueOf(context);
+    return raw === null || raw === undefined || raw === "" ? NO_GROUP_VALUE : String(raw);
+  };
 }
 
 // The records and numbers behind each group. A lead with three calls is three joined rows, but it is
@@ -549,8 +559,8 @@ function collectFigures(
 function aggregateValues(aggregation: MetricAggregation, contextCount: number, values: number[]): number {
   if (aggregation === "COUNT") return contextCount;
   if (!values.length) return 0;
-  if (aggregation === "SUM") return values.reduce((total, value) => total + value, 0);
-  if (aggregation === "AVG") return values.reduce((total, value) => total + value, 0) / values.length;
+  if (aggregation === "SUM") return values.reduce(addMoney, 0);
+  if (aggregation === "AVG") return values.reduce(addMoney, 0) / values.length;
   return values.reduce((best, value) => (aggregation === "MIN" ? Math.min(best, value) : Math.max(best, value)));
 }
 
@@ -1267,6 +1277,7 @@ async function phoneAwareFilters<T extends Array<{ object: string; field: string
 function matchesFilters(context: JoinContext, filters: Required<ReportQueryDefinition>["filters"]) {
   return filters.every((filter) => {
     const value = context[filter.object]?.[filter.field] ?? null;
+    if (isLeadSource(filter)) return compareValue(sourceKey(value), filter.operator ?? "equals", sourceKey(filter.value));
     return compareValue(value, filter.operator ?? "equals", filter.value);
   });
 }

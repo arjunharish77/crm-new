@@ -17,6 +17,7 @@ import { entryAuditMark, entryOriginOfRecord, withEntryOrigin } from "@/lib/serv
 import { createUserNotification } from "@/lib/server/notifications";
 import { enqueueWebhookEvent, type WebhookEventType } from "@/lib/server/webhook-outbox";
 import { enqueueAppEvent } from "@/lib/server/marketplace-events";
+import { lockDefaultOf } from "@/lib/server/one-default";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { requesterFromLead, type CaseCreateOptions } from "@/lib/case-defaults";
 import { actorUserId, isSystemActor } from "@/lib/server/system-actor";
@@ -70,21 +71,30 @@ export const CASE_COLUMNS = `id, "tenantId", "caseNumber", subject, description,
 // Service Desk module, mirroring seedDefaultOpportunityType's "new tenant needs at least
 // one usable config row" convention -- but lazy (on first access) rather than only at
 // tenant-creation time, since this module ships after many tenants already exist. Guarded
-// on CaseType existing at all so it only ever runs once in the common case; a genuinely
-// concurrent first-ever access could double-seed the un-uniqued CaseSlaPolicy row, which is
-// an accepted, low-stakes race (one-time bootstrap, not a hot path) rather than something
-// worth an advisory lock over.
+// on CaseType existing at all so it only ever runs once. Several people opening the module for the first time together wait
+// for each other, so the list is made once; all of it or nothing.
 export async function ensureCaseDefaultsForTenant(tenantId: string) {
-  const existing = await queryOne<{ id: string }>('select id from "CaseType" where "tenantId" = $1 limit 1', [tenantId]);
-  if (existing) return;
+  const seeded = (client?: Queryable) => queryOne<{ id: string }>('select id from "CaseType" where "tenantId" = $1 limit 1', [tenantId], client);
+  if (await seeded()) return;
+  await withTransaction({ id: "", tenantId }, async (client) => {
+    await lockDefaultOf(client, "case-status", tenantId);
+    if (!(await seeded(client))) await addCaseDefaults(tenantId, client);
+  });
+}
 
+async function addCaseDefaults(tenantId: string, client: Queryable) {
   const now = new Date().toISOString();
+  // A workspace that deleted its last case type keeps the lists it has, with their defaults.
+  const has = async (table: "CaseStatus" | "CasePriority" | "CaseQueue" | "CaseSlaPolicy") =>
+    !!(await queryOne<{ id: string }>(`select id from "${table}" where "tenantId" = $1 and "isDefault" = true limit 1`, [tenantId], client));
+  const hasStatus = await has("CaseStatus"), hasPriority = await has("CasePriority");
 
   await execute(
     `insert into "CaseType" (id, "tenantId", name, description, "order", "isActive", "createdAt", "updatedAt")
      values ($1, $2, 'General Inquiry', null, 0, true, $3, $3)
      on conflict ("tenantId", "name") do nothing`,
     [randomUUID(), tenantId, now],
+    client,
   );
 
   const statuses: Array<[string, string, number, boolean, boolean]> = [
@@ -98,7 +108,8 @@ export async function ensureCaseDefaultsForTenant(tenantId: string) {
       `insert into "CaseStatus" (id, "tenantId", name, category, "order", "isDefault", "isClosedStatus", "createdAt", "updatedAt")
        values ($1, $2, $3, $4, $5, $6, $7, $8, $8)
        on conflict ("tenantId", "name") do nothing`,
-      [randomUUID(), tenantId, name, category, order, isDefault, isClosedStatus, now],
+      [randomUUID(), tenantId, name, category, order, isDefault && !hasStatus, isClosedStatus, now],
+      client,
     );
   }
 
@@ -113,21 +124,25 @@ export async function ensureCaseDefaultsForTenant(tenantId: string) {
       `insert into "CasePriority" (id, "tenantId", name, level, color, "isDefault", "createdAt", "updatedAt")
        values ($1, $2, $3, $4, $5, $6, $7, $7)
        on conflict ("tenantId", "name") do nothing`,
-      [randomUUID(), tenantId, name, level, color, isDefault, now],
+      [randomUUID(), tenantId, name, level, color, isDefault && !hasPriority, now],
+      client,
     );
   }
 
   await execute(
     `insert into "CaseQueue" (id, "tenantId", name, description, "isDefault", "roundRobinCursor", "createdAt", "updatedAt")
-     values ($1, $2, 'General', 'Default catch-all queue', true, -1, $3, $3)
+     values ($1, $2, 'General', 'Default catch-all queue', $4, -1, $3, $3)
      on conflict ("tenantId", "name") do nothing`,
-    [randomUUID(), tenantId, now],
+    [randomUUID(), tenantId, now, !(await has("CaseQueue"))],
+    client,
   );
 
+  if (await has("CaseSlaPolicy")) return;
   await execute(
     `insert into "CaseSlaPolicy" (id, "tenantId", name, "caseTypeId", "casePriorityId", "firstResponseMinutes", "resolutionMinutes", "isDefault", "isActive", "createdAt", "updatedAt")
      values ($1, $2, 'Standard SLA', null, null, 60, 1440, true, true, $3, $3)`,
     [randomUUID(), tenantId, now],
+    client,
   );
 }
 
@@ -742,42 +757,53 @@ export async function listCaseStatusesForTenant(user: TenantUser) {
   return query<any>('select id, "tenantId", name, category, "order", "isDefault", "isClosedStatus", "createdAt", "updatedAt" from "CaseStatus" where "tenantId" = $1 order by "order" asc', [tenantId]);
 }
 
-async function clearOtherDefaultCaseStatuses(tenantId: string, exceptId?: string) {
+async function clearOtherDefaultCaseStatuses(tenantId: string, client: Queryable, exceptId?: string) {
+  await lockDefaultOf(client, "case-status", tenantId);
   const clauses = ['"tenantId" = $1', '"isDefault" = true'];
   const values: unknown[] = [tenantId];
   if (exceptId) {
     values.push(exceptId);
     clauses.push(`id <> $${values.length}`);
   }
-  await execute(`update "CaseStatus" set "isDefault" = false where ${clauses.join(" and ")}`, values);
+  await execute(`update "CaseStatus" set "isDefault" = false where ${clauses.join(" and ")}`, values, client);
 }
 
 export async function createCaseStatusForTenant(user: TenantUser, input: { name: string; category: string; order?: number; isDefault?: boolean; isClosedStatus?: boolean }) {
   const tenantId = await assertServiceDeskEnabled(user);
   if (!input.name?.trim()) throw new UserError("CASE_STATUS_NAME_REQUIRED", "Give the status a name.");
   const isDefault = input.isDefault === true;
-  if (isDefault) await clearOtherDefaultCaseStatuses(tenantId);
   const now = new Date().toISOString();
-  return queryOne<any>(
-    `insert into "CaseStatus" (id, "tenantId", name, category, "order", "isDefault", "isClosedStatus", "createdAt", "updatedAt")
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$8) returning id, "tenantId", name, category, "order", "isDefault", "isClosedStatus", "createdAt", "updatedAt"`,
-    [randomUUID(), tenantId, input.name.trim(), input.category, input.order ?? 0, isDefault, input.isClosedStatus === true, now],
-  );
+  return withTransaction(user, async (client) => {
+    if (isDefault) await clearOtherDefaultCaseStatuses(tenantId, client);
+    return queryOne<any>(
+      `insert into "CaseStatus" (id, "tenantId", name, category, "order", "isDefault", "isClosedStatus", "createdAt", "updatedAt")
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$8) returning id, "tenantId", name, category, "order", "isDefault", "isClosedStatus", "createdAt", "updatedAt"`,
+      [randomUUID(), tenantId, input.name.trim(), input.category, input.order ?? 0, isDefault, input.isClosedStatus === true, now],
+      client,
+    );
+  });
 }
 
 export async function updateCaseStatusForTenant(user: TenantUser, id: string, input: { name?: string; category?: string; order?: number; isDefault?: boolean; isClosedStatus?: boolean }) {
   const tenantId = await assertServiceDeskEnabled(user);
-  if (input.isDefault === true) await clearOtherDefaultCaseStatuses(tenantId, id);
   const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
   for (const key of ["name", "category", "order", "isDefault", "isClosedStatus"] as const) {
     if (input[key] !== undefined) patch[key] = input[key];
   }
   const columns = Object.keys(patch);
   const assignments = columns.map((column, index) => `"${column}" = $${index + 1}`).join(", ");
-  return queryOne<any>(
-    `update "CaseStatus" set ${assignments} where "tenantId" = $${columns.length + 1} and id = $${columns.length + 2} returning id, "tenantId", name, category, "order", "isDefault", "isClosedStatus", "createdAt", "updatedAt"`,
-    [...columns.map((column) => patch[column]), tenantId, id],
-  );
+  return withTransaction(user, async (client) => {
+    if (input.isDefault === true) {
+      // One that isn't there must not take the default away from the one that is.
+      if (!(await queryOne('select id from "CaseStatus" where "tenantId" = $1 and id = $2', [tenantId, id], client))) return null;
+      await clearOtherDefaultCaseStatuses(tenantId, client, id);
+    }
+    return queryOne<any>(
+      `update "CaseStatus" set ${assignments} where "tenantId" = $${columns.length + 1} and id = $${columns.length + 2} returning id, "tenantId", name, category, "order", "isDefault", "isClosedStatus", "createdAt", "updatedAt"`,
+      [...columns.map((column) => patch[column]), tenantId, id],
+      client,
+    );
+  });
 }
 
 export async function deleteCaseStatusForTenant(user: TenantUser, id: string) {
@@ -814,42 +840,53 @@ export async function listCaseCreateOptions(user: TenantUser): Promise<Omit<Case
   return { types, priorities, statuses, queues, defaultTypeId: await getDefaultCaseTypeId(tenantId), defaultPriorityId: await getDefaultCasePriorityId(tenantId) };
 }
 
-async function clearOtherDefaultCasePriorities(tenantId: string, exceptId?: string) {
+async function clearOtherDefaultCasePriorities(tenantId: string, client: Queryable, exceptId?: string) {
+  await lockDefaultOf(client, "case-priority", tenantId);
   const clauses = ['"tenantId" = $1', '"isDefault" = true'];
   const values: unknown[] = [tenantId];
   if (exceptId) {
     values.push(exceptId);
     clauses.push(`id <> $${values.length}`);
   }
-  await execute(`update "CasePriority" set "isDefault" = false where ${clauses.join(" and ")}`, values);
+  await execute(`update "CasePriority" set "isDefault" = false where ${clauses.join(" and ")}`, values, client);
 }
 
 export async function createCasePriorityForTenant(user: TenantUser, input: { name: string; level?: number; color?: string | null; isDefault?: boolean }) {
   const tenantId = await assertServiceDeskEnabled(user);
   if (!input.name?.trim()) throw new UserError("CASE_PRIORITY_NAME_REQUIRED", "Give the priority a name.");
   const isDefault = input.isDefault === true;
-  if (isDefault) await clearOtherDefaultCasePriorities(tenantId);
   const now = new Date().toISOString();
-  return queryOne<any>(
-    `insert into "CasePriority" (id, "tenantId", name, level, color, "isDefault", "createdAt", "updatedAt")
-     values ($1,$2,$3,$4,$5,$6,$7,$7) returning id, "tenantId", name, level, color, "isDefault", "createdAt", "updatedAt"`,
-    [randomUUID(), tenantId, input.name.trim(), input.level ?? 1, input.color || null, isDefault, now],
-  );
+  return withTransaction(user, async (client) => {
+    if (isDefault) await clearOtherDefaultCasePriorities(tenantId, client);
+    return queryOne<any>(
+      `insert into "CasePriority" (id, "tenantId", name, level, color, "isDefault", "createdAt", "updatedAt")
+       values ($1,$2,$3,$4,$5,$6,$7,$7) returning id, "tenantId", name, level, color, "isDefault", "createdAt", "updatedAt"`,
+      [randomUUID(), tenantId, input.name.trim(), input.level ?? 1, input.color || null, isDefault, now],
+      client,
+    );
+  });
 }
 
 export async function updateCasePriorityForTenant(user: TenantUser, id: string, input: { name?: string; level?: number; color?: string | null; isDefault?: boolean }) {
   const tenantId = await assertServiceDeskEnabled(user);
-  if (input.isDefault === true) await clearOtherDefaultCasePriorities(tenantId, id);
   const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
   for (const key of ["name", "level", "color", "isDefault"] as const) {
     if (input[key] !== undefined) patch[key] = input[key];
   }
   const columns = Object.keys(patch);
   const assignments = columns.map((column, index) => `"${column}" = $${index + 1}`).join(", ");
-  return queryOne<any>(
-    `update "CasePriority" set ${assignments} where "tenantId" = $${columns.length + 1} and id = $${columns.length + 2} returning id, "tenantId", name, level, color, "isDefault", "createdAt", "updatedAt"`,
-    [...columns.map((column) => patch[column]), tenantId, id],
-  );
+  return withTransaction(user, async (client) => {
+    if (input.isDefault === true) {
+      // One that isn't there must not take the default away from the one that is.
+      if (!(await queryOne('select id from "CasePriority" where "tenantId" = $1 and id = $2', [tenantId, id], client))) return null;
+      await clearOtherDefaultCasePriorities(tenantId, client, id);
+    }
+    return queryOne<any>(
+      `update "CasePriority" set ${assignments} where "tenantId" = $${columns.length + 1} and id = $${columns.length + 2} returning id, "tenantId", name, level, color, "isDefault", "createdAt", "updatedAt"`,
+      [...columns.map((column) => patch[column]), tenantId, id],
+      client,
+    );
+  });
 }
 
 export async function deleteCasePriorityForTenant(user: TenantUser, id: string) {
@@ -1100,7 +1137,7 @@ export async function processCaseSlaEscalations(limit = 200, now = new Date()) {
 
       const priority = await queryOne<{ level: number }>('select level from "CasePriority" where "tenantId" = $1 and id = $2', [caseRow.tenantId, caseRow.priorityId]);
       if (priority && priority.level >= 3 && caseRow.ownerId) {
-        const owner = await queryOne<{ managerId: string | null }>('select "managerId" from "User" where id = $1', [caseRow.ownerId]);
+        const owner = await queryOne<{ managerId: string | null }>('select "managerId" from "User" where "tenantId" = $1 and id = $2', [caseRow.tenantId, caseRow.ownerId]);
         if (owner?.managerId) {
           await execute('update "Case" set "escalatedAt" = $1, "escalatedToId" = $2 where "tenantId" = $3 and id = $4', [nowIso, owner.managerId, caseRow.tenantId, caseRow.id]);
           await execute(

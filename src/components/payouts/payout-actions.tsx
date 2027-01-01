@@ -10,19 +10,22 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StandardDialog } from "@/components/common/standard-dialog";
+import { formatWorkspaceDate } from "@/lib/date-format";
 import { currencySymbol, formatMoney } from "@/lib/display/format";
 import { InvoiceHistoryDialog } from "./invoice-list";
 
 export type Payout = {
     id: string;
     partnerId: string;
-    totalCommissionAmount: number;
+    totalCommissionAmount: number | string;
     status: "DRAFT" | "APPROVED" | "INVOICED" | "PAID";
     paymentReference: string | null;
     invoiceId: string | null;
     isHeld: boolean;
     holdReason: string | null;
     cycleLabel?: string;
+    /** Midnight after the last day of its cycle: from then on it can be approved. */
+    cycleEndDate?: string | null;
     partner: { name?: string; email?: string; legalBusinessName?: string | null } | null;
 };
 
@@ -36,14 +39,17 @@ export const PAYOUT_STATUS: Record<Payout["status"], { label: string; tone: "neu
 };
 
 export const partnerLabel = (payout: Payout) => payout.partner?.legalBusinessName || payout.partner?.name || payout.partner?.email || "Unknown partner";
-export const formatPayoutAmount = (amount: number) => formatMoney(amount);
+export const formatPayoutAmount = (amount: number | string) => formatMoney(amount);
+/** The day from which a draft can be approved, while its cycle still runs; null once it has ended. */
+export const approvableFrom = (payout: Payout) => (payout.cycleEndDate && new Date(payout.cycleEndDate) > new Date() ? formatWorkspaceDate(payout.cycleEndDate) : null);
 
 // One payout as a row: who, how much, where it stands, and the next steps it allows. The same
-// rules as before: only unheld drafts can be approved; only approved payouts get an invoice;
+// rules as before: only unheld drafts of a cycle that has ended can be approved; only approved payouts get an invoice;
 // approved or invoiced payouts can be marked paid; a held payout is released before anything else.
 export function PayoutRow({ payout, actions, leading }: { payout: Payout; actions: ReturnType<typeof usePayoutActions>; leading?: React.ReactNode }) {
     const status = PAYOUT_STATUS[payout.status];
     const busy = actions.busyId === payout.id;
+    const waitsUntil = payout.status === "DRAFT" && !payout.isHeld ? approvableFrom(payout) : null;
     return (
         <li className="p-3">
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
@@ -69,7 +75,8 @@ export function PayoutRow({ payout, actions, leading }: { payout: Payout; action
                     <Button size="sm" variant="outline" isLoading={busy} onClick={() => actions.releaseHold(payout)}>Release hold</Button>
                 ) : (
                     <>
-                        {payout.status === "DRAFT" ? <Button size="sm" isLoading={busy} onClick={() => actions.approve(payout)}>Approve</Button> : null}
+                        {payout.status === "DRAFT" ? <Button size="sm" isLoading={busy} disabled={!!waitsUntil} onClick={() => actions.approve(payout)}>Approve</Button> : null}
+                        {waitsUntil ? <span className="text-xs text-muted-foreground">Can be approved from {waitsUntil}, when its cycle has ended</span> : null}
                         {payout.status === "APPROVED" ? (
                             <Button size="sm" variant="outline" isLoading={busy} onClick={() => actions.generateInvoice(payout)}><Receipt className="size-4" />Generate invoice</Button>
                         ) : null}
@@ -263,7 +270,7 @@ export function usePayoutActions(reasons: PayoutReasons, onChanged: () => void) 
                         </div>
                         <div className="space-y-1.5">
                             <Label htmlFor="payout-adjust-amount">Amount ({currencySymbol()})</Label>
-                            <Input id="payout-adjust-amount" type="number" inputMode="decimal" min={0} value={adjustmentAmount} onChange={(e) => setAdjustmentAmount(e.target.value)} />
+                            <Input id="payout-adjust-amount" type="number" inputMode="decimal" min={0} step="0.01" value={adjustmentAmount} onChange={(e) => setAdjustmentAmount(e.target.value)} />
                         </div>
                     </div>
                     <ReasonPicker id="payout-adjust-reason" label="Reason" reasons={reasons.adjustmentReasons} value={adjustmentReason} onChange={setAdjustmentReason} />

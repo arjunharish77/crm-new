@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { asNumber, parseJson, safeCode, temporaryStatus, text, type SmsAdapter, type SmsProblem, type SmsReport, type SmsRequest } from "./types";
+import { asNumber, parseJson, safeCode, temporaryStatus, text, unclearProblem, unclearStatus, type SmsAdapter, type SmsProblem, type SmsReport, type SmsRequest } from "./types";
 
 // Twilio. Not tried with a real account yet.
 //  - Send, and the statuses: https://www.twilio.com/docs/messaging/api/message-resource
@@ -48,6 +48,7 @@ export const twilio: SmsAdapter = {
     if (temporaryStatus(status) || (code && TEMPORARY.has(code))) return problem(true, "it can't take SMS now");
     if (status === 401 || status === 403) return problem(false, "the account SID or the auth token isn't right");
     if (failedAtOnce) return problem(false, (code && REPORT_REASONS[code]) || "it couldn't be sent");
+    if (unclearStatus(status)) return { providerMessageId: null, error: unclearProblem(status >= 500 ? code ?? String(status) : null) };
     return problem(false, parsed ? "it gave no reason we know" : "its answer couldn't be read");
   },
   report(payload): SmsReport | null {

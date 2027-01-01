@@ -26,6 +26,12 @@ describe("direct Postgres activities repository", () => {
     executeMock.mockReset();
   });
 
+  it("refuses a filter on a field it doesn't know, and asks the database nothing", async () => {
+    const { listActivitiesForTenant } = await import("@/lib/repositories/activities-postgres");
+    await expect(listActivitiesForTenant({ id: "user-1", tenantId: "tenant-1", role: { permissions: { recordAccess: "ALL" } } } as any, 25, [{ field: "name; drop table Lead", operator: "equals", value: "bad" }])).rejects.toThrow("FILTER_UNSUPPORTED");
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+
   it("lists activities with tenant scope and whitelisted filters", async () => {
     queryOneMock.mockResolvedValueOnce({ count: 1 });
     queryMock
@@ -44,7 +50,6 @@ describe("direct Postgres activities repository", () => {
         {
           conditions: [
             { field: "notes", operator: "contains", value: "call" },
-            { field: "notes; drop table Activity", operator: "equals", value: "bad" },
           ],
         },
       ],

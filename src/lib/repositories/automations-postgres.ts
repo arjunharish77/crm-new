@@ -55,6 +55,7 @@ import { entryKindOf, giveBackEntry, heldOfRun, holdContact, takeEntry, tellAdmi
 import { currentEntryOrigin, entryMark, readEntryOrigin, withEntryOrigin, type EntryOrigin } from "@/lib/server/entry-origin";
 import type { PublicEntry } from "@/lib/public-entry";
 import { isSystemActor } from "@/lib/server/system-actor";
+import { looseSource } from "@/lib/source-match";
 import { runWithTenantContext } from "@/lib/db/tenant-context";
 import {
   AutomationFieldNotWritableError,
@@ -212,8 +213,7 @@ export function automationConditionMatches(record: Record<string, unknown>, node
     const checks = conditions.map((condition) => automationConditionMatches(record, condition as Record<string, unknown>, timeZone));
     return logic === "OR" ? checks.some(Boolean) : checks.every(Boolean);
   }
-  const actual = valueAtPath(record, String(nodeData.field ?? ""));
-  const expected = nodeData.value;
+  const [actual, expected] = looseSource(nodeData.field, valueAtPath(record, String(nodeData.field ?? "")), nodeData.value);
   const operator = String(nodeData.operator ?? "equals");
   const expectedValues = Array.isArray(expected) ? expected.map(String) : [];
   if (!nodeData.field) return true;
@@ -628,8 +628,9 @@ export async function resolveAutomationActor(user: TenantUser, automationId: str
 
 // The triggering record as it is now in this run's transaction (earlier steps may have changed the
 // owner, stage, amount...), over the copy taken when the event fired.
+const RECORD_TABLES: Record<string, string> = { LEAD: '"Lead"', OPPORTUNITY: '"Opportunity"', ACTIVITY: '"Activity"' };
 async function loadCurrentRecord(user: TenantUser, entityType: string, entityId: string, record: Record<string, unknown>, client?: Queryable) {
-  const table = ({ LEAD: '"Lead"', OPPORTUNITY: '"Opportunity"', ACTIVITY: '"Activity"' } as Record<string, string>)[entityType];
+  const table = RECORD_TABLES[entityType];
   if (!table || !user.tenantId) return record;
   const row = await queryOne<Record<string, unknown>>(`select * from ${table} where id = $1 and "tenantId" = $2 limit 1`, [entityId, user.tenantId], client);
   return row ? { ...record, ...row } : record;
@@ -916,12 +917,15 @@ async function executeAutomationAction(
 
   if (type === "award_points" || type === "evaluate_badges") {
     if (!user.tenantId) return;
-    if (!(await isFeatureEnabledForTenant(user.tenantId, "gamificationEnabled"))) return "Skipped (Gamification is off)";
+    if (!(await isFeatureEnabledForTenant(user.tenantId, "gamificationEnabled", client))) return "Skipped (Gamification is off)";
     const current = await loadCurrentRecord(user, entityType, entityId, record, client);
     const actor = await resolveAutomationActor(user, automationId, client);
     // Dynamic imports: gamification.ts and badges.ts import crm.ts, which imports this file.
     if (type === "award_points") {
       const { awardPointsForEvent } = await import("@/lib/server/gamification");
+      // The record first, then the person's points: a run that changed this record already has them in that order.
+      const table = RECORD_TABLES[entityType];
+      if (table && client) await client.query(`select 1 from ${table} where id = $1 and "tenantId" = $2 for no key update`, [entityId, user.tenantId]);
       const entries = await awardPointsForEvent(actor, entityType, current, triggerEventType, { client });
       const total = entries.reduce((sum: number, entry: any) => sum + Number(entry?.points ?? 0), 0);
       return entries.length ? `Points awarded: ${total}` : "No points awarded now (no rule matched, a limit was reached, or they wait for approval)";
@@ -1464,7 +1468,7 @@ async function executeAutomationAction(
     if (entityType !== "CASE") return didNothing(NOT_A_CASE);
     const caseRow = await queryOne<any>('select * from "Case" where "tenantId" = $1 and id = $2', [user.tenantId, entityId], client);
     if (!caseRow?.ownerId) return didNothing("the case has no owner");
-    const owner = await queryOne<{ managerId: string | null }>('select "managerId" from "User" where id = $1', [caseRow.ownerId], client);
+    const owner = await queryOne<{ managerId: string | null }>('select "managerId" from "User" where "tenantId" = $1 and id = $2', [user.tenantId, caseRow.ownerId], client);
     const escalateToId = String(nodeData.escalateToId ?? "") || owner?.managerId;
     if (!escalateToId) return didNothing("nobody is chosen in the step, and the owner of the case has no manager");
     await execute('update "Case" set "escalatedAt" = $1, "escalatedToId" = $2 where "tenantId" = $3 and id = $4', [new Date().toISOString(), escalateToId, user.tenantId, entityId], client);
@@ -1530,9 +1534,9 @@ async function executeAutomationAction(
   }
 
   if (type === "notify_user") {
-    await execute(
+    const written = await execute(
       `insert into "Notification" (id, "tenantId", "userId", title, message, data, "isRead", "createdAt", "readAt")
-       values ($1, $2, $3, $4, $5, $6, false, $7, null)`,
+       select $1, u."tenantId", u.id, $4, $5, $6::jsonb, false, $7::timestamptz, null from "User" u where u."tenantId" = $2 and u.id = $3`,
       [
         randomUUID(),
         user.tenantId,
@@ -1544,6 +1548,7 @@ async function executeAutomationAction(
       ],
       client,
     );
+    if (written === 0) return didNothing("the person to tell isn't there any more");
     return;
   }
 
@@ -1793,7 +1798,7 @@ export async function executeAutomationWorkflow(
   const visitedAutomationIds = options.visitedAutomationIds ?? new Set<string>([automation.id]);
   // Everything this run writes (record fields, activities, tasks, messages) is shown as made by
   // this automation or journey, not by the user it runs under.
-  user = { ...user, changeSource: (await automationChangeSource(user.tenantId, automation, options.client)) ?? user.changeSource ?? null };
+  user = { ...user, changeSource: (await automationChangeSource(user.tenantId, automation, options.client)) ?? user.changeSource ?? null, newOptions: undefined } as typeof user;
   const run: AutomationRunRef = options.run ?? { executionId: null, idempotencyBase: randomUUID() };
   // Started by another automation, the record may carry that one's values: this one's own setting decides.
   record = user.tenantId && usesCurrentValues(entityType, automation.workflow, record)

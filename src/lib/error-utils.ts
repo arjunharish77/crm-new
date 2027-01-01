@@ -119,3 +119,8 @@ export function getFieldError(error: any, fieldName: string): string {
     }
     return `Invalid ${fieldName}`;
 }
+
+/** Why a list is empty: a filter that can't be used is named, anything else gets the list's own words. */
+export function listErrorMessage(error: any, fallback: string): string {
+    return error?.body?.code === "FILTER_UNSUPPORTED" && error.message ? error.message : fallback;
+}

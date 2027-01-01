@@ -2,7 +2,8 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import type { PortalNode } from "@/lib/portals/blocks";
-import { dayOf } from "@/lib/portals/interviews";
+import { isZone } from "@/lib/booking/times";
+import { atMinute, dayOf } from "@/lib/portals/interviews";
 import type { SiteInterview } from "@/lib/portals/site-types";
 import { portalCall, usePortalSite } from "../context";
 import { SAMPLE_INTERVIEW, SAMPLE_TIMES } from "./sample";
@@ -11,22 +12,41 @@ import { BlockTitle, goSignIn, Loading, Problem, troubleOf, useSay, useSubmissio
 // The online interview of one application: choosing a time, and the one that is booked. In the card of the page with
 // everything to do, and as a block of its own. Which times there are and what may still be changed says the server.
 
-/** Days and hours of an interview, in the visitor's language and always India's time. */
+/** Days and hours of an interview, in the visitor's language and by the workspace's clock. */
 export function useWhen() {
-  const { language } = usePortalSite();
+  const { language, timeZone } = usePortalSite(), own = useOwnZone();
   return useMemo(() => {
-    const made = (options: Intl.DateTimeFormatOptions) => { const format = new Intl.DateTimeFormat(language === "en" ? "en-GB" : language, { ...options, timeZone: "Asia/Kolkata" }); return (value: string) => format.format(new Date(value)).replace(/\u202f/g, " "); };
+    const made = (options: Intl.DateTimeFormatOptions) => { const format = new Intl.DateTimeFormat(language === "en" ? "en-GB" : language, { timeZone, ...options }); return (value: string) => format.format(new Date(value)).replace(/\u202f/g, " "); };
     const day = made({ weekday: "long", day: "numeric", month: "long", year: "numeric" }), short = made({ weekday: "long", day: "numeric", month: "long" }), time = made({ hour: "numeric", minute: "2-digit", hour12: true });
-    return { day, short, time, both: (value: string) => `${day(value)}, ${time(value)}` };
-  }, [language]);
+    // Somebody elsewhere reads their own clock beside it, with the day when that is another one.
+    const clock: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit", hour12: true }, mine = own ? made({ ...clock, timeZone: own }) : null, mineWithDay = own ? made({ ...clock, weekday: "short", day: "numeric", month: "short", timeZone: own }) : null;
+    const ownTime = (value: string) => { if (!own || !mine || !mineWithDay) return null; const at = new Date(value); return offsetAt(at, own) === offsetAt(at, timeZone) ? null : dayOf(at, own) === dayOf(at, timeZone) ? mine(value) : mineWithDay(value); };
+    return { ownTime, day, short, time, both: (value: string) => `${day(value)}, ${time(value)}` };
+  }, [language, timeZone, own]);
+}
+const offsetAt = (at: Date, zone: string) => atMinute(dayOf(at, zone), 0, "UTC") - atMinute(dayOf(at, zone), 0, zone);
+/** The zone the visitor's device is set to; null until the page is theirs, and where it isn't known. */
+function useOwnZone(): string | null {
+  const [zone, setZone] = useState<string | null>(null);
+  useEffect(() => { const own = Intl.DateTimeFormat().resolvedOptions().timeZone; if (isZone(own)) setZone(own); }, []);
+  return zone;
+}
+/** "India time", translated as before, or the zone's own name in the visitor's language. */
+function useZoneWords() {
+  const { language, timeZone } = usePortalSite(), say = useSay();
+  return useMemo(() => {
+    if (timeZone === "Asia/Kolkata") return { zone: say("indiaTime"), choose: say("chooseTime") };
+    const zone = new Intl.DateTimeFormat(language === "en" ? "en-GB" : language, { timeZone, timeZoneName: "long" }).formatToParts(new Date()).find((part) => part.type === "timeZoneName")?.value ?? timeZone;
+    return { zone, choose: say("chooseTimeIn", { zone }) };
+  }, [language, timeZone, say]);
 }
 
 type About = { submission: { id: string; interview: SiteInterview | null }; reload: () => Promise<void>; /** The card around it says the day already. */ inCard?: boolean };
 export function InterviewPanel({ submission, reload, inCard }: About) {
-  const site = usePortalSite(), say = useSay(), when = useWhen(), { interview } = submission, booking = interview?.booking ?? null;
+  const site = usePortalSite(), say = useSay(), when = useWhen(), words = useZoneWords(), { interview } = submission, booking = interview?.booking ?? null;
   const [choosing, setChoosing] = useState(false), [asking, setAsking] = useState(false), [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
   if (!interview) return null;
-  const words = interview.text ? <p style={{ whiteSpace: "pre-line" }}>{site.t("settings.interviewText", interview.text)}</p> : null;
+  const text = interview.text ? <p style={{ whiteSpace: "pre-line" }}>{site.t("settings.interviewText", interview.text)}</p> : null;
   const trouble = problem ? <p className="p-notice" data-tone="danger" role="alert">{site.said(problem)}</p> : null;
   const done = async () => { setChoosing(false); setAsking(false); setProblem(null); await reload(); };
   async function cancel() {
@@ -39,18 +59,19 @@ export function InterviewPanel({ submission, reload, inCard }: About) {
   if (interview.state === "OPEN") return (
     <div className="p-stack" data-gap="small">
       <p>{say("interviewAbout", { minutes: interview.minutes })}</p>
-      {words}
+      {text}
       {interview.canBook ? <Choose submissionId={submission.id} label={say("bookTime")} onDone={done} /> : null}
     </div>
   );
   if (!booking || interview.state !== "BOOKED") return booking ? <p className="p-muted">{when.both(booking.startsAt)}</p> : null;
+  const own = when.ownTime(booking.startsAt);
   return (
     <div className="p-stack" data-gap="small">
       <div role="status">
         {inCard ? <span className="p-hidden-text">{when.both(booking.startsAt)}</span> : <p className="p-strong">{when.both(booking.startsAt)}</p>}
-        <p className="p-small p-muted">{[say("indiaTime"), say("minutesLong", { minutes: interview.minutes }), booking.with ? say("interviewWith", { name: booking.with }) : ""].filter(Boolean).join(" · ")}</p>
+        <p className="p-small p-muted">{[words.zone, own ? say("yourTime", { time: own }) : "", say("minutesLong", { minutes: interview.minutes }), booking.with ? say("interviewWith", { name: booking.with }) : ""].filter(Boolean).join(" · ")}</p>
       </div>
-      {words}
+      {text}
       <div className="p-inline">
         {booking.meetingUrl ? <a className="p-button" data-size="small" href={booking.meetingUrl} target="_blank" rel="noopener noreferrer">{say("joinInterview")}<span className="p-hidden-text"> {say("newTab")}</span></a> : null}
         {site.isReal ? <a className="p-button" data-look="outline" data-size="small" href={`/api/portal/submissions/${encodeURIComponent(submission.id)}/interview/calendar`} download>{say("addToCalendar")}</a> : null}
@@ -71,7 +92,7 @@ export function InterviewPanel({ submission, reload, inCard }: About) {
 
 /** The free times: a day, then the times of that day. */
 function Choose({ submissionId, label, onDone, onBack }: { submissionId: string; label: string; onDone: () => Promise<void>; onBack?: () => void }) {
-  const site = usePortalSite(), say = useSay(), when = useWhen(), id = useId(), path = `submissions/${encodeURIComponent(submissionId)}/interview`;
+  const site = usePortalSite(), say = useSay(), when = useWhen(), words = useZoneWords(), id = useId(), path = `submissions/${encodeURIComponent(submissionId)}/interview`;
   const [loaded, setLoaded] = useState<{ times: string[] | null; trouble: Trouble | null }>(() => ({ times: site.isReal ? null : SAMPLE_TIMES, trouble: null })), [round, setRound] = useState(0);
   const [picked, setPicked] = useState<{ day: string; time: string }>({ day: "", time: "" }), [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null), [requestKey, setRequestKey] = useState("");
   useEffect(() => {
@@ -80,7 +101,7 @@ function Choose({ submissionId, label, onDone, onBack }: { submissionId: string;
     portalCall<{ times: string[] }>(path, { signal: stop.signal }).then(({ times }) => setLoaded({ times, trouble: null }), (error) => { if ((error as Error).name === "AbortError") return; const trouble = troubleOf(error); if (!goSignIn(site, trouble)) setLoaded({ times: null, trouble }); });
     return () => stop.abort();
   }, [site, path, round]);
-  const days = useMemo(() => { const all = new Map<string, string[]>(); for (const time of loaded.times ?? []) { const day = dayOf(new Date(time)); all.set(day, [...(all.get(day) ?? []), time]); } return all; }, [loaded.times]);
+  const days = useMemo(() => { const all = new Map<string, string[]>(); for (const time of loaded.times ?? []) { const day = dayOf(new Date(time), site.timeZone); all.set(day, [...(all.get(day) ?? []), time]); } return all; }, [loaded.times, site.timeZone]);
   const day = days.has(picked.day) ? picked.day : [...days.keys()][0] ?? "", times = days.get(day) ?? [], time = times.includes(picked.time) ? picked.time : "";
   const pick = (next: { day: string; time: string }) => { setPicked(next); setProblem(null); setRequestKey(crypto.randomUUID()); };
   async function book() {
@@ -99,9 +120,10 @@ function Choose({ submissionId, label, onDone, onBack }: { submissionId: string;
     <div className="p-stack" data-gap="small">
       <div className="p-field"><label className="p-label" htmlFor={`${id}-day`}>{say("chooseDate")}</label><select className="p-input" id={`${id}-day`} value={day} disabled={busy} onChange={(event) => pick({ day: event.target.value, time: "" })}>{[...days].map(([key, all]) => <option key={key} value={key}>{when.short(all[0])}</option>)}</select></div>
       <fieldset className="p-fieldset" disabled={busy}>
-        <legend>{say("chooseTime")}</legend>
+        <legend>{words.choose}</legend>
         <div className="p-times">{times.map((entry) => <label className="p-time" key={entry}><input type="radio" name={`${id}-time`} value={entry} checked={time === entry} onChange={() => pick({ day, time: entry })} /><span>{when.time(entry)}</span></label>)}</div>
       </fieldset>
+      {time && when.ownTime(time) ? <p className="p-small p-muted">{say("yourTime", { time: when.ownTime(time)! })}</p> : null}
       {trouble}
       <div className="p-inline"><button type="button" className="p-button" disabled={busy || !time || !site.isReal} aria-busy={busy} onClick={() => void book()}>{busy ? say("sending") : label}</button>{back}</div>
     </div>

@@ -21,8 +21,8 @@ export async function checkCommunicationWorker({ target, runtimeRole, a, b }: { 
   const empty = <T>(work: () => Promise<T>) => runWithTenantContext({ tenantId: null, userId: null, roleId: null }, work);
   const seed = async (tenantId = a.tenantId, payload: unknown = quiet, status = "QUEUED") => {
     const id = randomUUID(); messages.push(id);
-    await target.query(`insert into "CommunicationOutbox" (id,"tenantId",channel,recipient,body,payload,status,"nextAttemptAt","leaseExpiresAt")
-      values ($1,$2,'SMS','+919876543210','Generated B10',$3,$4,$5,case when $4='SENDING' then $5::timestamptz end)`, [id, tenantId, payload, status, due]);
+    await target.query(`insert into "CommunicationOutbox" (id,"tenantId",channel,recipient,body,payload,status,"nextAttemptAt","leaseExpiresAt","claimId")
+      values ($1,$2,'SMS','+919876543210','Generated B10',$3,$4,$5,case when $4='SENDING' then $5::timestamptz end,case when $4='SENDING' then $1 end)`, [id, tenantId, payload, status, due]);
     return id;
   };
   const row = (id: string) => one('select * from "CommunicationOutbox" where id=$1', [id]);

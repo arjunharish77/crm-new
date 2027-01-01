@@ -150,6 +150,8 @@ const OPERATORS: Record<RoutingFieldType, readonly string[]> = {
   number: ["equals", "not_equals", "greater_than", "greater_than_or_equal", "less_than", "less_than_or_equal", "contains_data", "not_contains_data"],
   select: ["equals", "not_equals", "in", "not_in", "contains_data", "not_contains_data"],
 };
+// The screen offers the workspace's sources as a list; a part of the name can still be typed.
+const SOURCE = "lead.source";
 const NO_VALUE = new Set(["contains_data", "not_contains_data"]);
 
 export type RoutingConditionsError = { ok: false; code: "CONDITIONS_INVALID"; detail: string };
@@ -170,14 +172,14 @@ export function parseRoutingConditions(input: unknown, logicInput?: unknown): { 
     if (extra.length) return fail("SHAPE");
     const definition = typeof field === "string" ? FIELD_BY_KEY.get(field) : undefined;
     if (!definition) return fail("FIELD");
-    if (typeof operator !== "string" || !OPERATORS[definition.type].includes(operator)) return fail("OPERATOR");
+    if (typeof operator !== "string" || !(OPERATORS[definition.type].includes(operator) || (definition.key === SOURCE && OPERATORS.select.includes(operator)))) return fail("OPERATOR");
     if (NO_VALUE.has(operator)) {
       conditions.push({ field: definition.key, operator });
       continue;
     }
     const tooLong = (text: string) => text.length > ROUTING_LIMITS.valueLength;
     if (Array.isArray(value)) {
-      if (definition.type !== "select") return fail("VALUE");
+      if (definition.type !== "select" && (definition.key !== SOURCE || operator === "contains")) return fail("VALUE");
       if (!value.length || value.length > ROUTING_LIMITS.valuesPerCondition) return fail("VALUE");
       const values = value.map(entry => (typeof entry === "string" || typeof entry === "number" ? String(entry).trim() : null));
       if (values.some(entry => entry === null || entry === "" || tooLong(entry))) return fail("VALUE");

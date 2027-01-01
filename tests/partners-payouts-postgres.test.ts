@@ -35,55 +35,17 @@ describe("direct Postgres partners, payouts, and invoices", () => {
     readPrivateFileMock.mockReset();
   });
 
-  it("rolls multiple partner logins into one organization payout", async () => {
-    queryOneMock
-      .mockResolvedValueOnce({
-        id: "settings-1",
-        approvalMode: "MANUAL",
-        minimumPayoutAmount: 0,
-        autoApproveBelowAmount: null,
-      })
-      .mockResolvedValueOnce({
-        id: "cycle-1",
-        tenantId: "tenant-1",
-        startDate: "2026-07-01T00:00:00.000Z",
-        endDate: "2026-08-01T00:00:00.000Z",
-      })
-      .mockResolvedValueOnce({ userId: "partner-primary", partnerOrganizationId: "org-1", status: "ACTIVE" })
-      .mockResolvedValueOnce({ userId: "partner-finance", partnerOrganizationId: "org-1", status: "ACTIVE" })
-      .mockResolvedValueOnce({
-        id: "payout-1",
-        partnerId: "partner-primary",
-        partnerOrganizationId: "org-1",
-        totalCommissionAmount: 300,
-        status: "DRAFT",
-      });
-
-    queryMock
-      .mockResolvedValueOnce([
-        { partnerId: "partner-primary", commissionAmount: 200, entryType: "EARNED" },
-        { partnerId: "partner-finance", commissionAmount: 100, entryType: "EARNED" },
-      ])
-      .mockResolvedValueOnce([
-        { userId: "partner-primary", partnerLoginRole: "PRIMARY", status: "ACTIVE" },
-        { userId: "partner-finance", partnerLoginRole: "FINANCE", status: "ACTIVE" },
-      ])
-      .mockResolvedValueOnce([
-        { userId: "partner-primary", partnerLoginRole: "PRIMARY", status: "ACTIVE" },
-        { userId: "partner-finance", partnerLoginRole: "FINANCE", status: "ACTIVE" },
-      ])
-      .mockResolvedValueOnce([]);
-
-    const { computePayoutsForCycle } = await import("@/lib/server/payouts");
-    const payouts = await computePayoutsForCycle({ id: "admin-1", tenantId: "tenant-1" }, "cycle-1");
-
-    expect(payouts).toHaveLength(1);
-    expect(payouts?.[0]).toMatchObject({
-      partnerId: "partner-primary",
-      partnerOrganizationId: "org-1",
-      totalCommissionAmount: 300,
-    });
-    expect(queryOneMock.mock.calls.at(-1)?.[0]).toContain('insert into "Payout"');
+  it("rolls multiple partner logins into one organization, on the caller's transaction", async () => {
+    queryOneMock.mockImplementation(async (_sql: string, [, userId]: string[]) => ({ userId, partnerOrganizationId: "org-1", status: "ACTIVE" }));
+    queryMock.mockResolvedValue([
+      { userId: "partner-primary", partnerLoginRole: "PRIMARY", status: "ACTIVE" },
+      { userId: "partner-finance", partnerLoginRole: "FINANCE", status: "ACTIVE" },
+    ]);
+    const { resolvePartnerRollupTargets } = await import("@/lib/server/partner-access");
+    const client = { query: vi.fn() };
+    const targets = await resolvePartnerRollupTargets("tenant-1", ["partner-finance", "partner-primary"], client);
+    expect([...targets.values()].map((target) => [target.partnerId, target.partnerOrganizationId])).toEqual([["partner-primary", "org-1"], ["partner-primary", "org-1"]]);
+    for (const call of [...queryMock.mock.calls, ...queryOneMock.mock.calls]) expect(call[2]).toBe(client);
   });
 
   it("returns local invoice PDF bytes in Postgres mode", async () => {
@@ -104,6 +66,14 @@ describe("direct Postgres partners, payouts, and invoices", () => {
     expect(result).toMatchObject({ partnerId: "partner-primary", contentType: "application/pdf" });
     expect((result as any).file.toString()).toBe("%PDF-1.4");
     expect(readPrivateFileMock).toHaveBeenCalledWith("partner-invoices/tenant-1/partner-primary/invoice-1.pdf");
+  });
+
+  it("gives no file, and draws none, for somebody whose invoice it isn't", async () => {
+    queryOneMock.mockResolvedValueOnce({ id: "invoice-1", partnerId: "partner-primary", invoiceNumber: "INV-1", pdfStoragePath: null });
+    const { getPartnerInvoicePdfSignedUrl } = await import("@/lib/server/partner-invoices");
+    expect(await getPartnerInvoicePdfSignedUrl({ id: "partner-other", tenantId: "tenant-1" }, "invoice-1")).toMatchObject({ partnerId: "partner-primary", file: null });
+    expect(queryOneMock).toHaveBeenCalledTimes(1);
+    expect(readPrivateFileMock).not.toHaveBeenCalled();
   });
 
   it("matches payout targeting by team and sales group without Supabase", async () => {

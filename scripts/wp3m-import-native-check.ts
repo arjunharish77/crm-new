@@ -64,7 +64,7 @@ const createdDatabases: string[] = [];
 let preexistingDatabases: string[] = [];
 const trees: string[] = [];
 
-function buildTree(upgrade: boolean) {
+function buildTree(upgrade: boolean, whole = false) {
   const base = process.env.P3M_TREE_ROOT ? resolve(process.env.P3M_TREE_ROOT) : tmpdir();
   mkdirSync(base, { recursive: true });
   const dir = mkdtempSync(join(base, `p3m-tree-${upgrade ? "up" : "pre"}-`));
@@ -74,7 +74,7 @@ function buildTree(upgrade: boolean) {
   for (const file of ["db-migrate-local.js", "db-utils.js", "normalize-phone-data.js"]) copyFileSync(join(ROOT, "scripts", file), join(dir, "scripts", file));
   for (const file of readdirSync(join(ROOT, "migrations"))) {
     if (!file.endsWith(".sql") || SKIP.has(file)) continue;
-    if (upgrade ? file <= MIGRATION : file < MIGRATION) copyFileSync(join(ROOT, "migrations", file), join(dir, "migrations", file));
+    if (whole || (upgrade ? file <= MIGRATION : file < MIGRATION)) copyFileSync(join(ROOT, "migrations", file), join(dir, "migrations", file));
   }
   for (const link of ["node_modules", "src", "db-bootstrap", "tsconfig.json", "package.json"]) symlinkSync(join(ROOT, link), join(dir, link));
   return dir;
@@ -340,6 +340,13 @@ async function main() {
       await db.query(`delete from "Tenant" where id = 'p3m_shape'`);
     });
     ok("0203 applied by the non-superuser owner; still HARDENED (check 20 ok); skipped on a rerun; idempotent file; nullable jsonb + shape check");
+
+    // The service checks run today's code, which needs the later files too.
+    const rest = migrate(buildTree(true, true), pw.app, urlFor(names.owner, pw.owner, names.db), true);
+    assert.equal(rest.status, 0, `the files after 0203 as the non-superuser owner failed: ${rest.stderr.slice(-3000)}`);
+    const latest = hardened();
+    assert.deepEqual([latest.last, latest.failures], ["HARDENED", []]);
+    ok("every later file applied by the non-superuser owner; still HARDENED");
 
     await withClient(urlFor(null, null, names.db), createRuntimeLogin);
     Object.assign(process.env, {

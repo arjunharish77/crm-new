@@ -11,14 +11,12 @@ import { writeAuditRow } from "@/lib/server/audit-write";
 import { isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { newsTemplates } from "@/lib/server/portals/news";
 import { portalInputError } from "@/lib/server/portals/errors";
-import { isFieldHidden } from "@/lib/server/record-privacy";
 import { telephonyProviderKind } from "@/lib/telephony-config";
 import { whatsAppState } from "@/lib/server/whatsapp/access";
 import type { Staff } from "./access";
 import { peopleFor } from "./people";
 import { ruleFor, type StoredRule } from "./start";
 import { FirstCallError, loadCallSettings, loadClock, openCallOf } from "./store";
-import { liveLead } from "@/lib/server/live-lead";
 
 // Settings › Calling › First calls: the rules, their order, what counts for the whole workspace, and the test with a
 // real lead. For admins only: the routes ask for that.
@@ -40,9 +38,8 @@ async function phoneState(tenantId: string): Promise<FirstCallOptions["phone"]> 
   return !row?.isActive ? "OFF" : kind === "plivo" || row.url ? "DIALS" : "BY_HAND";
 }
 
-/** `reader`: whoever sees them. Nobody from whom the lead's source is hidden gets the names of the sources; a check doesn't need them. */
-async function firstCallOptions(tenantId: string, reader?: Staff): Promise<FirstCallOptions> {
-  const [teams, people, opportunityTypes, bots, templates, phone, sms, whatsapp, counts, sources] = await Promise.all([
+async function firstCallOptions(tenantId: string): Promise<FirstCallOptions> {
+  const [teams, people, opportunityTypes, bots, templates, phone, sms, whatsapp, counts] = await Promise.all([
     query<{ id: string; name: string }>(`select id::text as id, name from "Team" where "tenantId" = $1 and "isActive" order by name limit 1000`, [tenantId]),
     query<{ id: string; name: string }>(`select u.id, ${PERSON} as name from "User" u where u."tenantId" = $1 and ${CAN_CALL} order by 2 limit 2000`, [tenantId]),
     query<{ id: string; name: string }>(`select id, name from "OpportunityType" where "tenantId" = $1 and "isActive" order by name limit 500`, [tenantId]),
@@ -50,9 +47,8 @@ async function firstCallOptions(tenantId: string, reader?: Staff): Promise<First
     newsTemplates(tenantId), phoneState(tenantId), smsReady(tenantId).catch(() => false),
     withTransaction({ id: "", tenantId }, async (tx) => (await whatsAppState(tx, tenantId)) === "ON").catch(() => false),
     queryOne<{ pages: number; holidays: number }>(`select (select count(*)::int from "BookingPage" where "tenantId" = $1 and "isActive") as pages, (select count(*)::int from "VoiceBotHoliday" where "tenantId" = $1 and date >= current_date) as holidays`, [tenantId]),
-    !reader || isFieldHidden(reader as never, "leads", "source") ? [] : query<{ source: string }>(`select trim(source) as source from "Lead" where "tenantId" = $1 and ${liveLead()} and nullif(trim(source), '') is not null group by 1 order by count(*) desc, 1 limit 100`, [tenantId]),
   ]);
-  return { sources: sources.map((row) => row.source), teams, people, opportunityTypes, bots, templates, phone, sms, whatsapp, bookingPages: !!counts?.pages, holidays: counts?.holidays ?? 0 };
+  return { teams, people, opportunityTypes, bots, templates, phone, sms, whatsapp, bookingPages: !!counts?.pages, holidays: counts?.holidays ?? 0 };
 }
 
 const MESSAGES = [["missed", "After a call nobody answered"], ["afterHours", "After hours"], ["bot", "With the voice bot"]] as const;
@@ -93,7 +89,7 @@ function shown(row: RuleRow, options: FirstCallOptions): RuleShown {
 
 export async function firstCallSetup(user: Staff): Promise<FirstCallSetup> {
   const { tenantId } = user;
-  const [rows, row, options] = await Promise.all([loadRules(tenantId), queryOne<{ settings: unknown; version: number }>(`select settings, version from "FirstCallSetting" where "tenantId" = $1`, [tenantId]), firstCallOptions(tenantId, user)]);
+  const [rows, row, options] = await Promise.all([loadRules(tenantId), queryOne<{ settings: unknown; version: number }>(`select settings, version from "FirstCallSetting" where "tenantId" = $1`, [tenantId]), firstCallOptions(tenantId)]);
   return { rules: rows.map((rule) => shown(rule, options)), settings: readCallSettings(row?.settings), settingsVersion: row?.version ?? 0, options };
 }
 

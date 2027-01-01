@@ -1,10 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const dbMocks = vi.hoisted(() => ({ query: vi.fn(), queryOne: vi.fn(), execute: vi.fn() }));
+// The transaction's own connection: every statement of a merge has to be given it.
+const txMocks = vi.hoisted(() => { const tx = { query: vi.fn() }; return { tx, withTransaction: vi.fn((_user: unknown, run: (client: unknown) => unknown) => run(tx)) }; });
 const crmMocks = vi.hoisted(() => ({ createAuditLog: vi.fn().mockResolvedValue(undefined), leadStatusNames: vi.fn().mockResolvedValue((key: string) => `Status ${key}`) }));
 
 vi.mock("@/lib/db/query", () => dbMocks);
+vi.mock("@/lib/db/transaction", () => ({ withTransaction: txMocks.withTransaction }));
 vi.mock("@/lib/server/crm", () => crmMocks);
+const automationMocks = vi.hoisted(() => ({ runAutomationsForEvent: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("@/lib/repositories/automations-postgres", () => automationMocks);
 
 import {
   listDedupeMatchRulesForTenant,
@@ -219,12 +224,34 @@ function mockLeadRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
+type Row = Record<string, unknown>;
+/** The two records as the merge locks them, and what each moved table answers. */
+const arrangeRecords = (records: Row[], moved: (sql: string, values: unknown[]) => Row[] = () => []) =>
+  dbMocks.query.mockImplementation((sql: string, values: unknown[] = []) => Promise.resolve(sql.includes("order by id for update") ? records : moved(sql, values)));
+const arrangeMerge = (survivor: Row, loser: Row, moved?: (sql: string, values: unknown[]) => Row[]) => {
+  const records = [mockLeadRow({ id: "lead-1", ...survivor }), mockLeadRow({ id: "lead-2", ...loser })];
+  dbMocks.queryOne
+    .mockResolvedValueOnce({ id: "match-1", entityType: "LEAD", recordIds: ["lead-1", "lead-2"], status: "MERGED" })
+    .mockResolvedValueOnce(mockLeadRow({ id: "lead-1" }));
+  arrangeRecords(records, moved);
+};
+/** The columns and values of an update of the kept record, without its time. */
+const writeOf = (call: unknown[] | undefined) => {
+  const columns = [...String(call![0]).split(" where ")[0].matchAll(/"(\w+)" = \$\d+/g)].map((match) => match[1]);
+  const write = Object.fromEntries(columns.map((column, index) => [column, (call![1] as unknown[])[index]]));
+  delete write.updatedAt;
+  return write;
+};
+const keptWrite = (table = "Lead") => writeOf(dbMocks.queryOne.mock.calls.find((c) => String(c[0]).startsWith(`update "${table}" set`)));
+const auditRow = () => { const values = dbMocks.execute.mock.calls.find((c) => String(c[0]).includes('insert into "MergeAudit"'))![1]; return { loser: values[5], before: values[6], wrote: values[7], rows: values[8] }; };
+
 describe("mergeRecordsForTenant", () => {
   beforeEach(() => {
     dbMocks.query.mockReset().mockResolvedValue([]);
     dbMocks.queryOne.mockReset();
     dbMocks.execute.mockReset().mockResolvedValue(undefined);
     crmMocks.createAuditLog.mockReset().mockResolvedValue(undefined);
+    txMocks.withTransaction.mockClear();
   });
 
   it("throws DEDUPE_MATCH_NOT_PENDING when the atomic claim fails", async () => {
@@ -232,58 +259,73 @@ describe("mergeRecordsForTenant", () => {
     await expect(mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1" })).rejects.toThrow("DEDUPE_MATCH_NOT_PENDING");
   });
 
-  it("throws SURVIVOR_NOT_IN_MATCH and reopens the match when the survivor id isn't part of the group", async () => {
+  // The transaction puts the match back when anything throws: nothing is reopened by hand.
+  it("throws SURVIVOR_NOT_IN_MATCH when the survivor id isn't part of the group", async () => {
     dbMocks.queryOne.mockResolvedValueOnce({ id: "match-1", entityType: "LEAD", recordIds: ["lead-1", "lead-2"], status: "MERGED" });
     await expect(mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-999" })).rejects.toThrow("SURVIVOR_NOT_IN_MATCH");
-    expect(dbMocks.execute).toHaveBeenCalledWith(expect.stringContaining("status = 'PENDING'"), expect.arrayContaining(["match-1"]));
+    expect(dbMocks.execute).not.toHaveBeenCalled();
   });
 
-  it("throws RECORD_NOT_FOUND and reopens the match when a matched record no longer exists", async () => {
-    dbMocks.queryOne
-      .mockResolvedValueOnce({ id: "match-1", entityType: "LEAD", recordIds: ["lead-1", "lead-2"], status: "MERGED" })
-      .mockResolvedValueOnce(null); // survivor lookup fails
+  it("throws RECORD_NOT_FOUND when a matched record is gone or merged already", async () => {
+    dbMocks.queryOne.mockResolvedValueOnce({ id: "match-1", entityType: "LEAD", recordIds: ["lead-1", "lead-2"], status: "MERGED" });
+    arrangeRecords([mockLeadRow({ id: "lead-2" })]);
     await expect(mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1" })).rejects.toThrow("RECORD_NOT_FOUND");
+    expect(dbMocks.execute).not.toHaveBeenCalled();
+  });
+
+  // INT-08: about forty statements without a transaction; a failure left half a merge behind.
+  it("runs every statement in one transaction, and the automations of a case after it", async () => {
+    const order: string[] = [];
+    txMocks.withTransaction.mockImplementationOnce(async (_user, run) => { const result = await run(txMocks.tx); order.push("saved"); return result; });
+    automationMocks.runAutomationsForEvent.mockImplementationOnce(async () => { order.push("automations"); });
+    dbMocks.queryOne.mockResolvedValueOnce({ id: "match-1", entityType: "CASE", recordIds: ["a", "b"], status: "MERGED" }).mockResolvedValueOnce({ id: "a", subject: "Fees" });
+    arrangeRecords([{ id: "a", subject: "Fees", updatedAt: "2026-01-01T00:00:00.000Z" }, { id: "b", subject: "Fees", updatedAt: "2026-02-01T00:00:00.000Z" }]);
+    await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "a" });
+    expect(order).toEqual(["saved", "automations"]);
+    arrangeMerge({}, { doNotCall: true });
+    txMocks.tx.query.mockReset().mockResolvedValue({ rows: [] });
+    await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1" });
+    expect(txMocks.withTransaction).toHaveBeenCalledTimes(2);
+    for (const call of [...dbMocks.query.mock.calls, ...dbMocks.queryOne.mock.calls, ...dbMocks.execute.mock.calls]) expect(call[2], String(call[0]).replace(/\s+/g, " ").slice(0, 80)).toBe(txMocks.tx);
+    expect(txMocks.tx.query).toHaveBeenCalled(); // the do-not-contact flags, on the same connection
+    for (const call of crmMocks.createAuditLog.mock.calls) expect(call[7]).toBe(txMocks.tx);
+  });
+
+  it("locks both records lowest id first, and marks the other one merged before it writes the kept one", async () => {
+    arrangeMerge({ updatedAt: "2026-01-01T00:00:00.000Z" }, { phone: "+12025550123" });
+    await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1", keepFrom: { phone: "lead-2" } });
+    const lock = dbMocks.query.mock.calls.findIndex((c) => /"mergedIntoId" is null and "deletedAt" is null order by id for update$/.test(String(c[0])));
+    const gone = dbMocks.execute.mock.calls.findIndex((c) => String(c[0]).includes('"mergedIntoId" = $1'));
+    const written = dbMocks.queryOne.mock.calls.findIndex((c) => String(c[0]).startsWith('update "Lead" set'));
+    expect(dbMocks.query.mock.invocationCallOrder[lock]).toBeLessThan(dbMocks.execute.mock.invocationCallOrder[gone]);
+    expect(dbMocks.execute.mock.invocationCallOrder[gone]).toBeLessThan(dbMocks.queryOne.mock.invocationCallOrder[written]);
   });
 
   it("merges two leads: applies survivorship, repoints child rows, records a MergeAudit, and writes an AuditLog", async () => {
-    dbMocks.queryOne
-      .mockResolvedValueOnce({ id: "match-1", entityType: "LEAD", recordIds: ["lead-1", "lead-2"], status: "MERGED" })
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1", name: "Survivor Name", updatedAt: "2026-01-01T00:00:00.000Z" })) // survivor
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-2", name: "Loser Name", email: "loser@x.com", updatedAt: "2026-02-01T00:00:00.000Z" })) // loser (newer!)
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1", name: "Loser Name", email: "loser@x.com" })); // updated survivor returned by the field-write
-
-    dbMocks.query.mockImplementation((sql: string) => {
+    // The loser is newer.
+    arrangeMerge({ name: "Survivor Name", updatedAt: "2026-01-01T00:00:00.000Z" }, { name: "Loser Name", email: "loser@x.com", updatedAt: "2026-02-01T00:00:00.000Z" }, (sql) => {
       // Every repoint UPDATE ... RETURNING id call: simulate one row moved.
-      if (sql.startsWith('update "') && sql.includes("returning id") && !sql.includes("LeadListMember") && !sql.includes("RecordScore")) {
-        return Promise.resolve([{ id: "child-1" }]);
-      }
-      if (sql.includes('update "LeadListMember"')) return Promise.resolve([{ id: "member-1" }]);
-      if (sql.includes('delete from "LeadListMember"')) return Promise.resolve([]);
-      if (sql.includes('update "RecordScore"')) return Promise.resolve([]);
-      if (sql.includes('delete from "RecordScore"')) return Promise.resolve([{ id: "score-1" }]); // survivor already had one -- dropped
-      if (sql.includes('update "RecordScoreHistory"')) return Promise.resolve([{ id: "history-1" }]);
-      return Promise.resolve([]);
+      if (sql.startsWith('update "') && sql.includes("returning id") && !sql.includes("LeadListMember") && !sql.includes("RecordScore")) return [{ id: "child-1" }];
+      if (sql.includes('update "LeadListMember"')) return [{ id: "member-1" }];
+      if (sql.includes('delete from "RecordScore"')) return [{ id: "score-1" }]; // survivor already had one -- dropped
+      if (sql.includes('update "RecordScoreHistory"')) return [{ id: "history-1" }];
+      return [];
     });
 
     const result = await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1" });
 
     expect(result.mergeAuditId).toBeTruthy();
     // Loser was updated more recently, so its non-null fields win by default survivorship.
-    const survivorUpdateCall = dbMocks.queryOne.mock.calls.find((c) => String(c[0]).startsWith('update "Lead" set "name"'));
-    expect(survivorUpdateCall?.[1]).toContain("Loser Name");
-    expect(survivorUpdateCall?.[1]).toContain("loser@x.com");
+    // Nothing else is written: what somebody else saved on the kept lead meanwhile is not overwritten.
+    expect(keptWrite()).toEqual({ name: "Loser Name", email: "loser@x.com" });
 
-    const mergeAuditInsert = dbMocks.execute.mock.calls.find((c) => String(c[0]).includes('insert into "MergeAudit"'));
-    expect(mergeAuditInsert).toBeTruthy();
-    const auditParams = mergeAuditInsert![1];
-    const loserSnapshot = auditParams[5];
-    const survivorBefore = auditParams[6];
-    const repointedRows = auditParams[8];
-    expect(loserSnapshot.id).toBe("lead-2");
-    expect(survivorBefore.id).toBe("lead-1");
-    expect(repointedRows.deleted).toEqual(expect.arrayContaining([expect.objectContaining({ table: "RecordScore" })]));
+    const audit = auditRow();
+    expect(audit.loser.id).toBe("lead-2");
+    expect(audit.before.id).toBe("lead-1");
+    expect(audit.wrote).toEqual({ name: "Loser Name", email: "loser@x.com" });
+    expect(audit.rows.deleted).toEqual(expect.arrayContaining([expect.objectContaining({ table: "RecordScore" })]));
 
-    expect(crmMocks.createAuditLog).toHaveBeenCalledWith(user, "MERGE", "LEAD", "lead-1", expect.anything(), expect.anything(), expect.objectContaining({ loserId: "lead-2" }));
+    expect(crmMocks.createAuditLog).toHaveBeenCalledWith(user, "MERGE", "LEAD", "lead-1", expect.anything(), expect.anything(), expect.objectContaining({ loserId: "lead-2" }), txMocks.tx);
 
     const mergedFlagCall = dbMocks.execute.mock.calls.find((c) => String(c[0]).includes('"mergedIntoId" = $1'));
     expect(mergedFlagCall?.[1]).toEqual(["lead-1", expect.any(String), "tenant-a", "lead-2"]);
@@ -292,59 +334,49 @@ describe("mergeRecordsForTenant", () => {
   // Review 24 Dec 2026: a disposition left on the merged-away lead kept its promised callback where
   // no later call could reach it, so the call reports counted it as missed for ever.
   it("moves the merged-away lead's dispositions to the lead that stays, and records them for un-merging", async () => {
-    dbMocks.queryOne
-      .mockResolvedValueOnce({ id: "match-1", entityType: "LEAD", recordIds: ["lead-1", "lead-2"], status: "MERGED" })
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1" }))
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-2" }))
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1" }));
-    dbMocks.query.mockImplementation((sql: string) => Promise.resolve(sql.includes('update "CallDisposition"') ? [{ id: "disposition-1" }] : []));
+    arrangeMerge({}, {}, (sql) => (sql.includes('update "CallDisposition"') ? [{ id: "disposition-1" }] : []));
 
     await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1" });
 
     const moved = dbMocks.query.mock.calls.find((c) => String(c[0]).includes('update "CallDisposition" t set "leadId" = $1'));
     expect(moved?.[1]).toEqual(["lead-1", "lead-2", "tenant-a"]);
-    const audit = dbMocks.execute.mock.calls.find((c) => String(c[0]).includes('insert into "MergeAudit"'));
-    expect(audit![1][8].repointed).toEqual(expect.arrayContaining([{ table: "CallDisposition", column: "leadId", ids: ["disposition-1"] }]));
+    expect(auditRow().rows.repointed).toEqual(expect.arrayContaining([{ table: "CallDisposition", column: "leadId", ids: ["disposition-1"] }]));
+  });
+
+  it("keeps one place per call campaign, the one that has got further, and saves the other whole", async () => {
+    const place = (id: string, campaignId: string, leadId: string, status: string) => ({ row: { id, campaignId, leadId, status, tenantId: "tenant-a" } });
+    arrangeMerge({}, {}, (sql) => sql.includes('from "CallCampaignMember"') ? [
+      place("own-1", "c1", "lead-1", "PENDING"), place("their-1", "c1", "lead-2", "CALLBACK_SCHEDULED"),
+      place("own-2", "c2", "lead-1", "COMPLETED"), place("their-2", "c2", "lead-2", "PENDING"),
+      place("own-3", "c3", "lead-1", "DO_NOT_CALL"), place("their-3", "c3", "lead-2", "DO_NOT_CALL"),
+      place("their-4", "c4", "lead-2", "PENDING"),
+    ] : sql.includes('update "VoiceBotCall"') ? [{ id: "their-2" }] : sql.includes('update "CallCampaignMember"') ? [{ id: "their-1" }, { id: "their-4" }] : []);
+    await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1" });
+    const gone = dbMocks.execute.mock.calls.find((c) => String(c[0]).startsWith('delete from "CallCampaignMember"'));
+    expect(gone?.[1]).toEqual(["tenant-a", ["own-1", "their-2", "their-3"]]);
+    const { rows } = auditRow();
+    expect(rows.removed.map((row: Row) => [row.id, row.leadId, row.status])).toEqual([["own-1", "lead-1", "PENDING"], ["their-2", "lead-2", "PENDING"], ["their-3", "lead-2", "DO_NOT_CALL"]]);
+    expect(rows.repointed).toEqual(expect.arrayContaining([{ table: "CallCampaignMember", column: "leadId", ids: ["their-1", "their-4"] }]));
   });
 
   it("keeps the value of the record chosen for a field, over the newer record's", async () => {
-    dbMocks.queryOne
-      .mockResolvedValueOnce({ id: "match-1", entityType: "LEAD", recordIds: ["lead-1", "lead-2"], status: "MERGED" })
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1", name: "Survivor Name", updatedAt: "2026-02-01T00:00:00.000Z" }))
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-2", name: "Loser Name", updatedAt: "2026-01-01T00:00:00.000Z" }))
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1", name: "Loser Name" }));
-    dbMocks.query.mockResolvedValue([]);
-
+    arrangeMerge({ name: "Survivor Name", updatedAt: "2026-02-01T00:00:00.000Z" }, { name: "Loser Name", updatedAt: "2026-01-01T00:00:00.000Z" });
     await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1", keepFrom: { name: "lead-2", email: "someone-else", mergedIntoId: "lead-2" } });
-
-    const survivorUpdateCall = dbMocks.queryOne.mock.calls.find((c) => String(c[0]).startsWith('update "Lead" set "name"'));
-    expect(survivorUpdateCall?.[1]).toContain("Loser Name");
-    expect(survivorUpdateCall?.[1]).not.toContain("someone-else"); // not one of the two records: the usual choice stands
-    expect(String(survivorUpdateCall?.[0])).not.toContain("mergedIntoId");
+    // An id that is not one of the two records: the usual choice stands.
+    expect(keptWrite()).toEqual({ name: "Loser Name" });
   });
 
   it("writes the phone parts of the surviving phone to the survivor", async () => {
-    dbMocks.queryOne
-      .mockResolvedValueOnce({ id: "match-1", entityType: "LEAD", recordIds: ["lead-1", "lead-2"], status: "MERGED" })
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1", phone: "+919876543210", phoneCountryCode: "91", phoneNational: "9876543210" }))
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-2", phone: "+12025550123", phoneCountryCode: "1", phoneNational: "2025550123" }))
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1" }));
-    dbMocks.query.mockResolvedValue([]);
-
+    arrangeMerge({ phone: "+919876543210", phoneCountryCode: "91", phoneNational: "9876543210" }, { phone: "+12025550123", phoneCountryCode: "1", phoneNational: "2025550123" });
     await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1", keepFrom: { phone: "lead-2" } });
-
-    const call = dbMocks.queryOne.mock.calls.find((c) => String(c[0]).startsWith('update "Lead" set "name"'));
-    expect(String(call![0])).toMatch(/"phoneCountryCode" = \$\d+, "phoneNational" = \$\d+/);
-    expect(call![1]).toEqual(expect.arrayContaining(["+12025550123", "1", "2025550123"]));
+    expect(keptWrite()).toEqual({ phone: "+12025550123", phoneCountryCode: "1", phoneNational: "2025550123", phoneReviewReason: null });
   });
 
   it("never returns the phone parts, but audits the raw survivor row", async () => {
     dbMocks.queryOne
       .mockResolvedValueOnce({ id: "match-1", entityType: "LEAD", recordIds: ["lead-1", "lead-2"], status: "MERGED" })
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1" }))
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-2" }))
       .mockResolvedValueOnce(mockLeadRow({ id: "lead-1", phone: "+12025550123", phoneCountryCode: "1", phoneNational: "2025550123" }));
-    dbMocks.query.mockResolvedValue([]);
+    arrangeRecords([mockLeadRow({ id: "lead-1" }), mockLeadRow({ id: "lead-2" })]);
 
     const result: any = await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1", keepFrom: { phone: "lead-2" } });
 
@@ -355,63 +387,35 @@ describe("mergeRecordsForTenant", () => {
   });
 
   it("nulls the parts when the surviving phone is a legacy value that is not E.164", async () => {
-    dbMocks.queryOne
-      .mockResolvedValueOnce({ id: "match-1", entityType: "LEAD", recordIds: ["lead-1", "lead-2"], status: "MERGED" })
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1" }))
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-2", phone: "555-1234" }))
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1" }));
-    dbMocks.query.mockResolvedValue([]);
-
+    arrangeMerge({ phone: "+919876543210" }, { phone: "555-1234" });
     await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1", keepFrom: { phone: "lead-2" } });
-
-    const call = dbMocks.queryOne.mock.calls.find((c) => String(c[0]).startsWith('update "Lead" set "name"'));
-    expect(call![1]).toEqual(expect.arrayContaining(["555-1234", null, null]));
+    expect(keptWrite()).toMatchObject({ phone: "555-1234", phoneCountryCode: null, phoneNational: null });
   });
 
   // Old parked minor (final-review messaging M-8): the "needs review" mark stayed with the lead, not
   // with the number, so a merge could leave an undiallable number unmarked or a good number marked.
-  const mergedLeadWrite = () => {
-    const call = dbMocks.queryOne.mock.calls.find((c) => String(c[0]).startsWith('update "Lead" set "name"'))!;
-    const columns = [...String(call[0]).matchAll(/"(\w+)" = \$\d+/g)].map((match) => match[1]);
-    return Object.fromEntries(columns.map((column, index) => [column, (call[1] as unknown[])[index]]));
-  };
-  const arrangeMerge = (survivor: Record<string, unknown>, loser: Record<string, unknown>) => {
-    dbMocks.queryOne
-      .mockResolvedValueOnce({ id: "match-1", entityType: "LEAD", recordIds: ["lead-1", "lead-2"], status: "MERGED" })
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1", ...survivor }))
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-2", ...loser }))
-      .mockResolvedValueOnce(mockLeadRow({ id: "lead-1" }));
-    dbMocks.query.mockResolvedValue([]);
-  };
-
   it("marks the kept lead for review when it takes a number that can't be dialled, with that number's reason", async () => {
     arrangeMerge({ phone: "+919876543210", phoneCountryCode: "91", phoneNational: "9876543210", phoneReviewReason: null }, { phone: "555-1234", phoneReviewReason: "Checked by hand: old landline" });
     await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1", keepFrom: { phone: "lead-2" } });
-    expect(mergedLeadWrite()).toMatchObject({ phone: "555-1234", phoneCountryCode: null, phoneNational: null, phoneReviewReason: "Checked by hand: old landline" });
+    expect(keptWrite()).toMatchObject({ phone: "555-1234", phoneCountryCode: null, phoneNational: null, phoneReviewReason: "Checked by hand: old landline" });
   });
 
   it("marks it with the standard reason when the undiallable number's own lead had none", async () => {
     arrangeMerge({ phone: "+919876543210", phoneReviewReason: null }, { phone: "555-1234", phoneReviewReason: null });
     await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1", keepFrom: { phone: "lead-2" } });
-    expect(String(mergedLeadWrite().phoneReviewReason)).toMatch(/Invalid or ambiguous phone number/);
+    expect(String(keptWrite().phoneReviewReason)).toMatch(/Invalid or ambiguous phone number/);
   });
 
   it("clears the kept lead's review mark when it takes the other lead's good number", async () => {
     arrangeMerge({ phone: "555-1234", phoneReviewReason: "Invalid or ambiguous phone number. Confirm the country and number." }, { phone: "+12025550123", phoneCountryCode: "1", phoneNational: "2025550123", phoneReviewReason: null });
     await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1", keepFrom: { phone: "lead-2" } });
-    expect(mergedLeadWrite()).toMatchObject({ phone: "+12025550123", phoneCountryCode: "1", phoneNational: "2025550123", phoneReviewReason: null });
+    expect(keptWrite()).toMatchObject({ phone: "+12025550123", phoneCountryCode: "1", phoneNational: "2025550123", phoneReviewReason: null });
   });
 
-  it("keeps the kept lead's own mark when its own undiallable number stays", async () => {
+  it("leaves the kept lead's own number and its mark alone when they stay", async () => {
     arrangeMerge({ phone: "555-1234", phoneReviewReason: "Needs a country" }, { phone: "+12025550123", phoneReviewReason: null });
     await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1", keepFrom: { phone: "lead-1" } });
-    expect(mergedLeadWrite()).toMatchObject({ phone: "555-1234", phoneReviewReason: "Needs a country" });
-  });
-
-  it("a lead left without a phone has no review mark", async () => {
-    arrangeMerge({ phone: null, phoneReviewReason: null }, { phone: null, phoneReviewReason: null });
-    await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "lead-1" });
-    expect(mergedLeadWrite()).toMatchObject({ phone: null, phoneReviewReason: null });
+    expect(keptWrite()).toEqual({});
   });
 });
 
@@ -449,12 +453,11 @@ describe("comparing two duplicates before a merge", () => {
     const result = await compareDedupeMatchForTenant(user, { matchId: "match-1", survivorId: "a", loserId: "b" });
     expect(result.fields.find((field) => field.key === "stageId")).toMatchObject({ fixed: true, keep: "a" });
 
-    dbMocks.query.mockReset().mockResolvedValue([]);
-    dbMocks.queryOne.mockReset().mockResolvedValueOnce(match("OPPORTUNITY")).mockResolvedValueOnce(rows[0]).mockResolvedValueOnce(rows[1]).mockResolvedValueOnce(rows[0]);
+    dbMocks.query.mockReset();
+    arrangeRecords(rows);
+    dbMocks.queryOne.mockReset().mockResolvedValueOnce(match("OPPORTUNITY")).mockResolvedValueOnce(rows[0]);
     await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "a", keepFrom: { stageId: "b" } });
-    const written = dbMocks.queryOne.mock.calls.find((call) => String(call[0]).startsWith('update "Opportunity"'))![1];
-    expect(written).toContain("s1");
-    expect(written).not.toContain("s2");
+    expect(keptWrite("Opportunity")).toEqual({ title: "B" });
   });
 
   it("never shows or lets them choose a field that is hidden from them", async () => {
@@ -468,9 +471,10 @@ describe("comparing two duplicates before a merge", () => {
   });
 
   it("merges the pair that was compared in a group of three, and refuses a record outside it", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce(match("LEAD", ["a", "b", "c"])).mockResolvedValueOnce(mockLeadRow({ id: "a" })).mockResolvedValueOnce(mockLeadRow({ id: "c" })).mockResolvedValueOnce(mockLeadRow({ id: "a" }));
+    dbMocks.queryOne.mockResolvedValueOnce(match("LEAD", ["a", "b", "c"])).mockResolvedValueOnce(mockLeadRow({ id: "a" }));
+    arrangeRecords([mockLeadRow({ id: "a" }), mockLeadRow({ id: "c" })]);
     await mergeRecordsForTenant(user, { matchId: "match-1", survivorId: "a", loserId: "c" });
-    expect(dbMocks.queryOne.mock.calls[2][1]).toEqual(["tenant-a", "c"]);
+    expect(dbMocks.query.mock.calls[0][1]).toEqual(["tenant-a", ["a", "c"]]);
     dbMocks.queryOne.mockReset().mockResolvedValue(match("LEAD"));
     await expect(compareDedupeMatchForTenant(user, { matchId: "match-1", survivorId: "a", loserId: "z" })).rejects.toThrow("SURVIVOR_NOT_IN_MATCH");
   });
@@ -478,11 +482,18 @@ describe("comparing two duplicates before a merge", () => {
 
 describe("unmergeForTenant", () => {
   beforeEach(() => {
-    dbMocks.query.mockReset();
+    dbMocks.query.mockReset().mockResolvedValue([]);
     dbMocks.queryOne.mockReset();
     dbMocks.execute.mockReset().mockResolvedValue(undefined);
     crmMocks.createAuditLog.mockReset().mockResolvedValue(undefined);
   });
+  const MERGED_AT = "2026-06-01T10:00:00.000Z";
+  /** A merge of lead-2 into lead-1, and how lead-1 is today. */
+  const arrangeUnmerge = (audit: Row, today: Row, answer: (sql: string) => Row[] = () => []) => {
+    dbMocks.queryOne.mockResolvedValueOnce({ id: "audit-1", entityType: "LEAD", survivorId: "lead-1", loserId: "lead-2", unmergedAt: null, createdAt: MERGED_AT, repointedRows: { repointed: [], deleted: [] }, ...audit });
+    arrangeRecords([mockLeadRow({ id: "lead-1", ...today }), mockLeadRow({ id: "lead-2", mergedIntoId: "lead-1" })], (sql) => (sql.includes("with recursive onwards") ? [{ id: "lead-1" }, { id: "lead-9" }] : answer(sql)));
+  };
+  const keptPutBack = (table = "Lead") => writeOf(dbMocks.execute.mock.calls.find((c) => String(c[0]).startsWith(`update "${table}" set`) && !String(c[0]).includes("mergedIntoId")));
 
   it("throws MERGE_AUDIT_NOT_FOUND when the audit row doesn't exist", async () => {
     dbMocks.queryOne.mockResolvedValueOnce(null);
@@ -494,61 +505,97 @@ describe("unmergeForTenant", () => {
     await expect(unmergeForTenant(user, "audit-1")).rejects.toThrow("ALREADY_UNMERGED");
   });
 
-  it("restores the loser, restores the survivor's pre-merge fields, and reverses every repointed child row -- reporting what's not recoverable", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce({
-      id: "audit-1",
-      entityType: "LEAD",
-      survivorId: "lead-1",
-      loserId: "lead-2",
-      unmergedAt: null,
-      survivorSnapshotBefore: mockLeadRow({ id: "lead-1", name: "Survivor Name" }),
+  it("changes nothing when the record that was merged in no longer exists", async () => {
+    dbMocks.queryOne.mockResolvedValueOnce({ id: "audit-1", entityType: "LEAD", survivorId: "lead-1", loserId: "lead-2", unmergedAt: null });
+    arrangeRecords([mockLeadRow({ id: "lead-1" })]);
+    await expect(unmergeForTenant(user, "audit-1")).rejects.toThrow("RECORD_NOT_FOUND");
+    expect(dbMocks.execute).not.toHaveBeenCalled();
+  });
+
+  it("restores the loser and every repointed child row that is still where the merge put it -- reporting what's not recoverable", async () => {
+    arrangeUnmerge({
+      survivorSnapshotBefore: mockLeadRow({ id: "lead-1" }), fieldChoices: {},
       repointedRows: {
         repointed: [{ table: "Activity", column: "leadId", ids: ["activity-1", "activity-2"] }],
         deleted: [{ table: "RecordScore", column: "recordId", ids: ["score-1"] }],
       },
-    });
+    }, {});
 
     const result = await unmergeForTenant(user, "audit-1");
 
     expect(result.reversed).toHaveLength(1);
     expect(result.notRecoverable).toHaveLength(1);
     expect(result.notRecoverable[0].table).toBe("RecordScore");
+    expect(result.kept).toEqual([]);
 
     const restoreLoserCall = dbMocks.execute.mock.calls.find((c) => String(c[0]).includes('"mergedIntoId" = null'));
     expect(restoreLoserCall?.[1]).toEqual(expect.arrayContaining(["lead-2"]));
 
+    // Also when the kept lead was itself merged into another one (lead-9) since.
     const reverseActivityCall = dbMocks.execute.mock.calls.find((c) => String(c[0]).includes('update "Activity" set "leadId"'));
-    expect(reverseActivityCall?.[1]).toEqual(["lead-2", "tenant-a", ["activity-1", "activity-2"]]);
+    expect(reverseActivityCall?.[1]).toEqual(["lead-2", "tenant-a", ["activity-1", "activity-2"], ["lead-1", "lead-9"]]);
 
-    expect(crmMocks.createAuditLog).toHaveBeenCalledWith(user, "UNMERGE", "LEAD", "lead-1", null, null, expect.objectContaining({ loserId: "lead-2" }));
+    expect(crmMocks.createAuditLog).toHaveBeenCalledWith(user, "UNMERGE", "LEAD", "lead-1", null, null, expect.objectContaining({ loserId: "lead-2" }), txMocks.tx);
+    for (const call of [...dbMocks.query.mock.calls, ...dbMocks.queryOne.mock.calls, ...dbMocks.execute.mock.calls]) expect(call[2]).toBe(txMocks.tx);
   });
 
-  it("gives dispositions and calls back to the restored lead; a call's uuid id is matched as text", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce({
-      id: "audit-1", entityType: "LEAD", survivorId: "lead-1", loserId: "lead-2", unmergedAt: null,
-      survivorSnapshotBefore: mockLeadRow({ id: "lead-1" }),
+  it("gives dispositions and calls back to the restored lead; a call's uuid ids are matched as text", async () => {
+    arrangeUnmerge({
+      survivorSnapshotBefore: mockLeadRow({ id: "lead-1" }), fieldChoices: {},
       repointedRows: { repointed: [{ table: "CallDisposition", column: "leadId", ids: ["disposition-1"] }, { table: "TelephonyCallLog", column: "leadId", ids: ["0b1f3c1e-0000-4000-8000-000000000001"] }], deleted: [] },
-    });
+    }, {});
 
     await unmergeForTenant(user, "audit-1");
 
     const back = dbMocks.execute.mock.calls.find((c) => String(c[0]).includes('update "CallDisposition" set "leadId"'));
-    expect(back?.[1]).toEqual(["lead-2", "tenant-a", ["disposition-1"]]);
+    expect(back?.[1].slice(0, 3)).toEqual(["lead-2", "tenant-a", ["disposition-1"]]);
     const call = dbMocks.execute.mock.calls.find((c) => String(c[0]).includes('update "TelephonyCallLog" set "leadId"'));
-    expect(String(call![0])).toContain("id::text = any($3::text[])");
+    expect(String(call![0])).toContain(`id::text = any($3::text[]) and "leadId"::text = any($4::text[])`);
   });
 
-  it("restores the survivor's phone parts from its restored phone, even from an older snapshot without them", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce({
-      id: "audit-1", entityType: "LEAD", survivorId: "lead-1", loserId: "lead-2", unmergedAt: null,
-      survivorSnapshotBefore: mockLeadRow({ id: "lead-1", phone: "+919876543210" }),
-      repointedRows: { repointed: [], deleted: [] },
-    });
+  // INT-09: every field went back to the day of the merge, whatever people had done since.
+  it("puts back only what the merge changed and nobody changed since, and names the rest without its value", async () => {
+    arrangeUnmerge({
+      survivorSnapshotBefore: mockLeadRow({ id: "lead-1", name: "Before", email: "before@x.com", phone: "+919876543210", status: "NEW", company: "Same" }),
+      fieldChoices: { name: "Merged", email: "merged@x.com", phone: "+12025550123", phoneCountryCode: "1", phoneNational: "2025550123", phoneReviewReason: null },
+    }, { name: "Merged", email: "typed@x.com", phone: "+12025550123", phoneCountryCode: "1", phoneNational: "2025550123", status: "WON", company: "Same" });
+    const result = await unmergeForTenant(user, "audit-1");
+    expect(keptPutBack()).toEqual({ name: "Before", phone: "+919876543210", phoneCountryCode: "91", phoneNational: "9876543210", phoneReviewReason: null });
+    expect(result.kept).toEqual([{ key: "email", label: "Email" }, { key: "status", label: "Status" }]);
+    expect(JSON.stringify([result, crmMocks.createAuditLog.mock.calls[0][6]])).not.toContain("typed@x.com");
+  });
 
-    await unmergeForTenant(user, "audit-1");
+  it("does not name a field that somebody put back by hand already", async () => {
+    arrangeUnmerge({ survivorSnapshotBefore: mockLeadRow({ id: "lead-1", name: "Before" }), fieldChoices: { name: "Merged" } }, { name: "Before" });
+    expect((await unmergeForTenant(user, "audit-1")).kept).toEqual([]);
+    expect(keptPutBack()).toEqual({});
+  });
 
-    const call = dbMocks.execute.mock.calls.find((c) => String(c[0]).startsWith('update "Lead" set "name"'));
-    expect(String(call![0])).toMatch(/"phoneCountryCode" = \$\d+, "phoneNational" = \$\d+/);
-    expect(call![1]).toEqual(expect.arrayContaining(["+919876543210", "91", "9876543210"]));
+  it("reads an older merge record, which holds every field and a phone without its parts", async () => {
+    const before = mockLeadRow({ id: "lead-1", name: "Before", phone: "+919876543210", company: "Acme" });
+    arrangeUnmerge({
+      survivorSnapshotBefore: before,
+      fieldChoices: { name: "Before", email: null, phone: "555-1234", company: "Other", source: null, status: "NEW", ownerId: null, tags: [], phoneCountryCode: null, phoneNational: null, phoneReviewReason: "Needs a country" },
+    }, { name: "Before", phone: "555-1234", phoneReviewReason: "Needs a country", company: "Typed later", status: "NEW" });
+    const result = await unmergeForTenant(user, "audit-1");
+    expect(keptPutBack()).toEqual({ phone: "+919876543210", phoneCountryCode: "91", phoneNational: "9876543210", phoneReviewReason: null });
+    expect(result.kept).toEqual([{ key: "company", label: "Company" }]);
+  });
+
+  it("knows an amount and a closing date again, though the merge record holds them as text", async () => {
+    dbMocks.queryOne.mockResolvedValueOnce({ id: "audit-1", entityType: "OPPORTUNITY", survivorId: "a", loserId: "b", unmergedAt: null, createdAt: MERGED_AT, repointedRows: { repointed: [], deleted: [] },
+      survivorSnapshotBefore: { id: "a", amount: 1000, expectedCloseDate: "2026-07-01T00:00:00.000Z", title: "MBA" }, fieldChoices: { amount: 2500, expectedCloseDate: "2026-08-01T00:00:00.000Z" } });
+    arrangeRecords([{ id: "a", amount: "2500.00", expectedCloseDate: new Date("2026-08-01T00:00:00.000Z"), title: "MBA" }, { id: "b" }], (sql) => (sql.includes("onwards") ? [{ id: "a" }] : []));
+    const result = await unmergeForTenant(user, "audit-1");
+    expect(keptPutBack("Opportunity")).toEqual({ amount: 1000, expectedCloseDate: "2026-07-01T00:00:00.000Z" });
+    expect(result.kept).toEqual([]);
+  });
+
+  it("leaves a custom field that was changed since with the record it was changed on", async () => {
+    arrangeUnmerge({ survivorSnapshotBefore: mockLeadRow({ id: "lead-1" }), fieldChoices: {}, repointedRows: { repointed: [{ table: "CustomFieldValue", column: "recordId", ids: ["v1", "v2"] }], deleted: [] } }, {},
+      (sql) => (sql.includes('from "CustomFieldValue"') ? [{ id: "v2", key: "course", label: "Course wanted" }] : []));
+    const result = await unmergeForTenant(user, "audit-1");
+    expect(result.kept).toEqual([{ key: "customFields.course", label: "Course wanted" }]);
+    expect(dbMocks.execute.mock.calls.find((c) => String(c[0]).includes('update "CustomFieldValue"'))?.[1]).toEqual(["lead-2", "tenant-a", ["v1"], ["lead-1", "lead-9"]]);
   });
 });

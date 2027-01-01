@@ -40,10 +40,10 @@ async function groups(env: MoreEnv, sourceHidden: boolean) {
         select min(history."changedAt") as at from "ApplicationStageHistory" history join "ApplicationStage" stage on stage.id = history."toStageId" and stage."isWon"
         where history."tenantId" = ${tenant} and history."applicationId" = apps.id and apps.enrolled) won on true
     )
-    select grouping("programId") as "noProgram", grouping("intakeId") as "noIntake", grouping("ownerId") as "noOwner", ${sourceHidden ? "1" : "grouping(source)"} as "noSource",
-           "programId", "intakeId", "ownerId", ${sourceHidden ? "null" : "source"} as source, ${COUNTS},
+    select grouping("programId") as "noProgram", grouping("intakeId") as "noIntake", grouping("ownerId") as "noOwner", ${sourceHidden ? "1" : "grouping(lower(source))"} as "noSource",
+           "programId", "intakeId", "ownerId", ${sourceHidden ? "null" : "mode() within group (order by source)"} as source, ${COUNTS},
            (percentile_cont(0.5) within group (order by extract(epoch from "enrolledAt" - "createdAt") / 86400) filter (where "enrolledAt" >= "createdAt"))::float8 as "medianDaysToEnrol"
-    from placed group by grouping sets ((), ("programId"), ("programId", "intakeId"), ("ownerId")${sourceHidden ? "" : ", (source)"})`);
+    from placed group by grouping sets ((), ("programId"), ("programId", "intakeId"), ("ownerId")${sourceHidden ? "" : ", (lower(source))"})`);
 }
 
 // How many applications got to each stage or further, from the stage history. A stage that closes an

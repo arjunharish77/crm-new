@@ -5,6 +5,7 @@ import { withTransaction } from "@/lib/db/transaction";
 import { dayOf, MEETING_URL, whenText, type InterviewTime } from "@/lib/portals/interviews";
 import { packOf } from "@/lib/portals/packs";
 import { readPortalSettings } from "@/lib/portals/settings";
+import { getTenantTimeZone } from "@/lib/server/date-format";
 import { assertPortals, findPortal, mayUsePortals, submissionScopeSql, type PortalUser } from "./access";
 import { PortalError, portalInputError } from "./errors";
 import { afterCancel, afterTime, endInterview, interviewById, latestInterview, slotsFor, usualLink, writeTime, type InterviewRow, oneAtATime } from "./interviews";
@@ -25,12 +26,12 @@ const checked = <T>(schema: z.ZodType<T>, raw: unknown): T => { const result = s
 
 export type Interviewer = { userId: string; name: string; isActive: boolean; hasLeft: boolean; meetingUrl: string | null; ahead: number; times: Array<InterviewTime & { id: string }>; canChange: boolean };
 export async function interviewSetup(user: PortalUser, portalId: string) {
-  const tenantId = await assertPortals(user), portal = await findPortal(tenantId, portalId), all = manages(user);
+  const tenantId = await assertPortals(user), portal = await findPortal(tenantId, portalId), zone = await getTenantTimeZone(tenantId), all = manages(user);
   const [rows, times, people] = await Promise.all([
     query<Omit<Interviewer, "times" | "canChange">>(`select w."userId", coalesce(nullif(trim(u.name), ''), u.email) as name, w."isActive", (u.status <> 'ACTIVE' or u."deletedAt" is not null) as "hasLeft", w."meetingUrl",
         (select count(*)::int from "PortalInterview" i where i."tenantId" = $1 and i."portalId" = $2 and i."interviewerId" = w."userId" and i.status = 'BOOKED' and not i."isTest" and i."endsAt" > now()) as ahead
        from "PortalInterviewer" w join "User" u on u.id = w."userId" and u."tenantId" = w."tenantId" where w."tenantId" = $1 and w."portalId" = $2 order by name`, [tenantId, portalId]),
-    query<InterviewTime & { id: string }>(`select id, "userId", kind, "fromDate"::text as "fromDate", "untilDate"::text as "untilDate", weekday, "startMinute", "endMinute" from "PortalInterviewTime" where "tenantId" = $1 and "portalId" = $2 and ("untilDate" is null or "untilDate" >= (now() at time zone 'Asia/Kolkata')::date) order by kind desc, weekday nulls last, "fromDate", "startMinute"`, [tenantId, portalId]),
+    query<InterviewTime & { id: string }>(`select id, "userId", kind, "fromDate"::text as "fromDate", "untilDate"::text as "untilDate", weekday, "startMinute", "endMinute" from "PortalInterviewTime" where "tenantId" = $1 and "portalId" = $2 and ("untilDate" is null or "untilDate" >= (now() at time zone $3)::date) order by kind desc, weekday nulls last, "fromDate", "startMinute"`, [tenantId, portalId, zone]),
     all ? query<{ id: string; name: string }>(`select u.id, coalesce(nullif(trim(u.name), ''), u.email) as name from "User" u left join "Role" r on r.id = u."roleId" where u."tenantId" = $1 and u.status = 'ACTIVE' and u."deletedAt" is null and coalesce(r.permissions->>'isPartnerRole', 'false') <> 'true' order by 2 limit 2000`, [tenantId]) : Promise.resolve([]),
   ]);
   const interviewers = rows.map((row): Interviewer => ({ ...row, times: times.filter((time) => time.userId === row.userId), canChange: all || row.userId === user.id }));
@@ -79,7 +80,7 @@ const timeInput = z.discriminatedUnion("kind", [
 ]);
 const MOST_TIMES = 200;
 export async function addTimes(user: PortalUser, portalId: string, raw: unknown) {
-  const tenantId = await assertPortals(user), input = checked(timeInput, raw), today = dayOf(Date.now());
+  const tenantId = await assertPortals(user), input = checked(timeInput, raw), today = dayOf(Date.now(), await getTenantTimeZone(tenantId));
   await findPortal(tenantId, portalId);
   assertOwnOrManager(user, input.userId);
   if (input.endMinute <= input.startMinute) throw new PortalError("The end has to be after the start.", 400, { fields: { endMinute: "Later than the start" } });
@@ -120,18 +121,19 @@ export async function listInterviews(user: PortalUser, params: URLSearchParams) 
   if (params.get("interviewerId")) add((at) => `i."interviewerId" = ${at}`, params.get("interviewerId"));
   if (params.get("mine") === "1") where.push(`i."interviewerId" = $2`);
   const base = where.join(" and "), when = (Object.keys(WHEN) as Array<keyof typeof WHEN>).find((key) => key === params.get("when")) ?? "AHEAD", page = Math.max(1, Math.min(10_000, Number(params.get("page")) || 1));
-  const [rows, counts, interviewers] = await Promise.all([
+  const [zone, rows, counts, interviewers] = await Promise.all([
+    getTenantTimeZone(tenantId),
     query<any>(`select i.*, s.number, s.title, s."packKey", p.name as "portalName", a.name as "personName", a.email as "personEmail", a.phone as "personPhone", coalesce(nullif(trim(u.name), ''), u.email, 'Somebody who left') as "interviewerName", (u.id is null or u.status <> 'ACTIVE' or u."deletedAt" is not null) as "hasLeft", ${scope} as "canOpen"
         ${FROM} where ${base} and ${WHEN[when]} order by i."startsAt" ${when === "AHEAD" || when === "OPEN" ? "" : "desc"}, i.id limit ${PAGE} offset ${(page - 1) * PAGE}`, values),
     queryOne<Record<string, number>>(`select ${Object.entries(WHEN).map(([key, sql]) => `count(*) filter (where ${sql})::int as "${key}"`).join(", ")} ${FROM} where ${base}`, values),
     query<{ id: string; name: string }>(`select distinct u.id, coalesce(nullif(trim(u.name), ''), u.email) as name ${FROM} where i."tenantId" = $1 and (i."interviewerId" = $2 or ${scope}) and u.id is not null order by 2 limit 500`, values.slice(0, highest(scope, 2))),
   ]);
-  return { interviews: rows.map((row): StaffInterview => shown(user, row)), counts: counts ?? {}, total: counts?.[when] ?? 0, page, pageSize: PAGE, interviewers };
+  return { interviews: rows.map((row): StaffInterview => shown(user, row, zone)), counts: counts ?? {}, total: counts?.[when] ?? 0, page, pageSize: PAGE, interviewers };
 }
 const highest = (sql: string, least: number) => Math.max(least, ...[...sql.matchAll(/\$(\d+)/g)].map((found) => Number(found[1])));
-const shown = (user: PortalUser, row: any): StaffInterview => ({
+const shown = (user: PortalUser, row: any, zone: string): StaffInterview => ({
   id: row.id, portalId: row.portalId, portalName: row.portalName, submissionId: row.submissionId, number: row.number, about: row.title, word: packOf(row.packKey).words.one, person: shownPerson(user, { name: row.personName, email: row.personEmail, phone: row.personPhone }),
-  interviewer: { id: row.interviewerId, name: row.interviewerName, hasLeft: row.hasLeft }, startsAt: row.startsAt, endsAt: row.endsAt, when: whenText(row.startsAt), meetingUrl: row.meetingUrl, status: row.status, note: row.note, mayRebook: row.mayRebook, endedBy: row.endedBy, isTest: row.isTest, canOpen: row.canOpen, canChange: row.canOpen || row.interviewerId === user.id,
+  interviewer: { id: row.interviewerId, name: row.interviewerName, hasLeft: row.hasLeft }, startsAt: row.startsAt, endsAt: row.endsAt, when: whenText(row.startsAt, zone), meetingUrl: row.meetingUrl, status: row.status, note: row.note, mayRebook: row.mayRebook, endedBy: row.endedBy, isTest: row.isTest, canOpen: row.canOpen, canChange: row.canOpen || row.interviewerId === user.id,
 });
 
 /** One this person may work on: their own, or of something sent in that they can open. */
@@ -154,7 +156,7 @@ const ahead = (startsAt: Date) => { if (+startsAt <= Date.now()) throw new Porta
 export async function timesForStaff(user: PortalUser, submissionId: string) {
   const now = await queryOne<{ id: string }>(`select id from "PortalInterview" where "tenantId" = $1 and "submissionId" = $2 and status = 'BOOKED' and "interviewerId" = $3`, [user.tenantId, submissionId, user.id]);
   const submission = now ? (await openInterview(user, now.id)).submission : await openSubmission(user, submissionId), last = await latestInterview(submission.tenantId, submission.id), settings = await settingsOf(submission.tenantId, submission.portalId);
-  const { slots } = await slotsFor(submission, settings, last?.status === "BOOKED" ? last.id : null);
+  const { slots } = await slotsFor(submission, settings, await getTenantTimeZone(submission.tenantId), last?.status === "BOOKED" ? last.id : null);
   const interviewers = await query<{ id: string; name: string }>(`select u.id, coalesce(nullif(trim(u.name), ''), u.email) as name from "PortalInterviewer" w join "User" u on u.id = w."userId" and u."tenantId" = w."tenantId" and u.status = 'ACTIVE' and u."deletedAt" is null where w."tenantId" = $1 and w."portalId" = $2 and w."isActive" order by 2`, [submission.tenantId, submission.portalId]);
   return { slots: slots.map((slot) => ({ startsAt: new Date(slot.startsAt).toISOString(), userIds: slot.userIds })), interviewers, minutes: settings.minutes, on: settings.on };
 }
@@ -173,7 +175,7 @@ export async function bookByStaff(user: PortalUser, submissionId: string, raw: u
     if (last?.status === "BOOKED") throw new PortalError("There is an interview booked already. Change that one.", 409);
     await assertInterviewer(tenantId, submission.portalId, input.interviewerId, tx);
     const row = await writeTime(tx, submission, null, { interviewerId: input.interviewerId, startsAt, endsAt: new Date(+startsAt + (input.minutes ?? settings.minutes) * 60_000), meetingUrl: input.meetingUrl ?? await usualLink(tenantId, submission.portalId, input.interviewerId, tx) }, "STAFF", { stageDue: !submission.isTest && !!settings.bookedStageId });
-    await addEvent(tx, submission, "INTERVIEW_BOOKED", actorOf(user), true, { note: whenText(row.startsAt), interviewId: row.id });
+    await addEvent(tx, submission, "INTERVIEW_BOOKED", actorOf(user), true, { note: whenText(row.startsAt, await getTenantTimeZone(tenantId, tx)), interviewId: row.id });
     return { submission, row };
   });
   await afterTime(done.submission, done.row, null, "STAFF");
@@ -203,7 +205,7 @@ export async function changeInterview(user: PortalUser, interviewId: string, raw
     if (row.status !== "BOOKED") throw new PortalError("This interview is over.", 409);
     if (input.do === "CANCEL") {
       await endInterview(tx, row, "CANCELLED", "STAFF", { note: input.reason ?? null });
-      await addEvent(tx, submission, "INTERVIEW_CANCELLED", actorOf(user), true, { note: whenText(row.startsAt), interviewId: row.id });
+      await addEvent(tx, submission, "INTERVIEW_CANCELLED", actorOf(user), true, { note: whenText(row.startsAt, await getTenantTimeZone(tenantId, tx)), interviewId: row.id });
       return () => afterCancel(submission, row, "STAFF", input.reason ?? null);
     }
     const startsAt = input.startsAt ? new Date(input.startsAt) : row.startsAt, interviewerId = input.interviewerId ?? row.interviewerId, length = input.minutes ? input.minutes * 60_000 : +row.endsAt - +row.startsAt;
@@ -214,7 +216,7 @@ export async function changeInterview(user: PortalUser, interviewId: string, raw
     if (interviewerId !== row.interviewerId) await assertInterviewer(tenantId, row.portalId, interviewerId, tx);
     const next = await writeTime(tx, submission, row, { interviewerId, startsAt, endsAt: new Date(+startsAt + length), meetingUrl }, "STAFF", { stageDue: row.stageDue });
     // Another person holds it at the same time: nothing the visitor has to be told twice about, but the link is another.
-    if (isMoved) await addEvent(tx, submission, "INTERVIEW_MOVED", actorOf(user), +startsAt !== +row.startsAt, { note: whenText(next.startsAt), interviewId: row.id });
+    if (isMoved) await addEvent(tx, submission, "INTERVIEW_MOVED", actorOf(user), +startsAt !== +row.startsAt, { note: whenText(next.startsAt, await getTenantTimeZone(tenantId, tx)), interviewId: row.id });
     return () => afterTime(submission, next, row, "STAFF", !isMoved);
   });
   await after?.();

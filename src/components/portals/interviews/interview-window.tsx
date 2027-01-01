@@ -13,8 +13,8 @@ import { Input } from "@/components/ui/input";
 import { SelectItem } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { SelectField } from "@/components/voice-bots/builder/select-field";
-import { formatWorkspaceDateTimeInput, workspaceDateTimeInputToIso } from "@/lib/date-format";
-import { clockText, dayOf } from "@/lib/portals/interviews";
+import { formatWorkspaceDateTimeInput, getDisplaySettings, workspaceDateTimeInputToIso } from "@/lib/date-format";
+import { clockText, dayOf, zoneLabel } from "@/lib/portals/interviews";
 import { dayText, FormWindow, LoadFailed, refuse, SwitchRow, typedNumber, useAnswer } from "../payments/shared";
 import { INTERVIEW_STATES, interviewsApi, timesPath, type StaffInterview, type TimesAnswer } from "./interviews-api";
 
@@ -79,7 +79,8 @@ function TimeForm({ data, submissionId, now, onClose, onSaved }: { data: TimesAn
     const length = now ? Math.round((Date.parse(now.endsAt) - Date.parse(now.startsAt)) / 60_000) : data.minutes, people = now && !data.interviewers.some((person) => person.id === now.interviewer.id) ? [now.interviewer, ...data.interviewers] : data.interviewers;
     const [first] = useState({ interviewerId: now?.interviewer.id ?? (people.length === 1 ? people[0].id : ""), day: now ? KEEP : "", time: "", own: now ? formatWorkspaceDateTimeInput(now.startsAt) : "", minutes: String(length), link: now?.meetingUrl ?? "" }), [values, setValues] = useState(first);
     const set = (change: Partial<typeof first>) => setValues((old) => ({ ...old, ...change })), other = !!now && values.interviewerId !== now.interviewer.id;
-    const days = useMemo(() => { const all = new Map<string, string[]>(); for (const slot of data.slots) if (slot.userIds.includes(values.interviewerId)) { const day = dayOf(new Date(slot.startsAt)); all.set(day, [...(all.get(day) ?? []), slot.startsAt]); } return all; }, [data.slots, values.interviewerId]);
+    const zone = getDisplaySettings().timezone;
+    const days = useMemo(() => { const all = new Map<string, string[]>(); for (const slot of data.slots) if (slot.userIds.includes(values.interviewerId)) { const day = dayOf(new Date(slot.startsAt), zone); all.set(day, [...(all.get(day) ?? []), slot.startsAt]); } return all; }, [data.slots, values.interviewerId, zone]);
     const times = days.get(values.day) ?? [], isOwn = values.day === OWN, isPicked = days.has(values.day);
     const save = async () => {
         const startsAt = values.day === KEEP ? now!.startsAt : isOwn ? workspaceDateTimeInputToIso(values.own) : times.includes(values.time) ? values.time : null, minutes = isOwn ? typedNumber(values.minutes) : length;
@@ -92,7 +93,7 @@ function TimeForm({ data, submissionId, now, onClose, onSaved }: { data: TimesAn
         await onSaved();
     };
     return (
-        <FormWindow title={now ? "Change the interview" : "Book an interview"} subtitle="The person and the interviewer get a message. India time." saveLabel={now ? "Save" : "Book it"} dirty={JSON.stringify(values) !== JSON.stringify(first)} onClose={onClose} save={save}>
+        <FormWindow title={now ? "Change the interview" : "Book an interview"} subtitle={`The person and the interviewer get a message. ${zoneLabel(zone)}.`} saveLabel={now ? "Save" : "Book it"} dirty={JSON.stringify(values) !== JSON.stringify(first)} onClose={onClose} save={save}>
             {(errors) => <>
                 {people.length ? null : <p className="rounded-md bg-status-warning px-2.5 py-1.5 text-xs text-status-warning-foreground">This portal has no interviewers yet. Add them on the portal&apos;s Interviews tab.</p>}
                 <SelectField id="interview-who" label="Interviewer" required value={values.interviewerId || undefined} onValueChange={(interviewerId) => set({ interviewerId, time: "", ...(isPicked ? { day: "" } : {}), ...(now && values.link === first.link && interviewerId !== now.interviewer.id ? { link: "" } : now && !values.link && interviewerId === now.interviewer.id ? { link: first.link } : {}) })} placeholder="Choose an interviewer" error={errors.interviewerId}>{people.map((person) => <SelectItem key={person.id} value={person.id}>{person.name}</SelectItem>)}</SelectField>
@@ -100,7 +101,7 @@ function TimeForm({ data, submissionId, now, onClose, onSaved }: { data: TimesAn
                     <SelectField id="interview-day" label="Day" required value={values.day || undefined} onValueChange={(day) => set({ day, time: "" })} placeholder="Choose a day" error={errors.day} help={values.interviewerId && !days.size ? "They have no free times." : undefined}>
                         {now ? <SelectItem value={KEEP}>As it is</SelectItem> : null}{[...days.keys()].map((day) => <SelectItem key={day} value={day}>{dayText(day)}</SelectItem>)}<SelectItem value={OWN}>Another time</SelectItem>
                     </SelectField>
-                    {isPicked ? <SelectField id="interview-time" label="Time" required value={values.time || undefined} onValueChange={(time) => set({ time })} placeholder="Choose a time" error={errors.startsAt}>{times.map((time) => <SelectItem key={time} value={time}>{clockText(new Date(time))}</SelectItem>)}</SelectField> : null}
+                    {isPicked ? <SelectField id="interview-time" label="Time" required value={values.time || undefined} onValueChange={(time) => set({ time })} placeholder="Choose a time" error={errors.startsAt}>{times.map((time) => <SelectItem key={time} value={time}>{clockText(Date.parse(time), zone)}</SelectItem>)}</SelectField> : null}
                     {isOwn ? <FormField id="interview-minutes" label="Minutes" required error={errors.minutes}><Input inputMode="numeric" maxLength={3} value={values.minutes} onChange={(event) => set({ minutes: event.target.value })} /></FormField> : null}
                 </div>
                 {isOwn ? <FormField id="interview-own" label="Day and time" required error={errors.startsAt} help="It doesn't have to be one of their set times. Two interviews at once aren't possible."><Input type="datetime-local" value={values.own} onChange={(event) => set({ own: event.target.value })} /></FormField> : null}

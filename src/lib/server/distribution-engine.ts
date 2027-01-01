@@ -19,6 +19,7 @@ import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { loadAgentLimits } from "@/lib/server/agent-limits";
 import { personName } from "@/lib/person-name";
 import { liveLead } from "@/lib/server/live-lead";
+import { looseSource } from "@/lib/source-match";
 
 type TenantUser = {
   id: string;
@@ -153,16 +154,21 @@ function conditionMatches(actual: unknown, operator: string, expected: unknown, 
   }
 }
 
+function meets(record: Record<string, unknown>, condition: { field: string; operator: string; value?: unknown }, timeZone: string) {
+  const [actual, expected] = looseSource(condition.field, valueAt(record, condition.field), condition.value);
+  return conditionMatches(actual, condition.operator, expected, timeZone);
+}
+
 function ruleMatches(bundle: RuleBundle, record: Record<string, unknown>, phoneCountry: CountryCode, timeZone: string) {
   const conditions = normalizePhoneConditionValues(bundle.conditions, phoneCountry);
-  return conditions.every((condition) => conditionMatches(valueAt(record, condition.field), condition.operator, condition.value, timeZone));
+  return conditions.every((condition) => meets(record, condition, timeZone));
 }
 
 /** Whether a record meets conditions written with the same builder as an assignment rule's (first call rules). */
 export async function meetsConditions(tenantId: string, conditions: Array<{ field: string; operator: string; value?: unknown }>, record: Record<string, unknown>, client?: Queryable): Promise<boolean> {
   if (!conditions.length) return true;
   const normalized = normalizePhoneConditionValues(conditions, await getTenantPhoneCountry(tenantId, client)), timeZone = await conditionTimeZone(tenantId, conditions, client);
-  return normalized.every((condition) => conditionMatches(valueAt(record, condition.field), condition.operator, condition.value, timeZone));
+  return normalized.every((condition) => meets(record, condition, timeZone));
 }
 
 // Optional dates of a rule (DistributionAvailability.activeFrom/activeUntil, plain dates): with neither

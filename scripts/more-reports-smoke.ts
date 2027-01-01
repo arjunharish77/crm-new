@@ -224,7 +224,6 @@ async function main() {
         const payout = pick(payouts);
         const status = pick(["OPEN", "RESOLVED", "DISMISSED"]);
         const createdAt = ago(random() * 100);
-        // As the app writes them: a UTC time into a column without a zone.
         return { id: randomUUID(), tenantId: tenant, payoutId: payout.id, partnerId: payout.partnerId, reason: "Amount looks low", status, resolvedBy: status === "OPEN" ? null : admin, createdAt: createdAt.toISOString(), resolvedAt: status === "OPEN" ? null : new Date(createdAt.getTime() + random() * 86_400_000).toISOString() };
       }));
       return { admin, boss, manager, rep, junior, lead, finance, financeAll, partners, owners, teams };
@@ -416,7 +415,7 @@ async function main() {
       if (!money) await assert.rejects(report(user, "payout_disputes", filters), /REPORT_ACCESS_DENIED/).then(() => { checks++; });
       else {
         const disputes = await report(user, "payout_disputes", filters);
-        const raised = await one(`select count(*)::int as raised, count(*) filter (where status = 'OPEN')::int as open, count(*) filter (where status = 'RESOLVED')::int as resolved, count(*) filter (where status = 'DISMISSED')::int as dismissed from "PayoutDispute" where "tenantId" = $1 and ($2::text[] is null or true) and ${during(`("createdAt" at time zone 'UTC')`)}`);
+        const raised = await one(`select count(*)::int as raised, count(*) filter (where status = 'OPEN')::int as open, count(*) filter (where status = 'RESOLVED')::int as resolved, count(*) filter (where status = 'DISMISSED')::int as dismissed from "PayoutDispute" where "tenantId" = $1 and ($2::text[] is null or true) and ${during(`"createdAt"`)}`);
         same("disputes", disputes.totals, raised, ["raised", "open", "resolved", "dismissed"]);
         sums(label("disputes by partner"), disputes.partners, disputes.totals, ["raised", "open", "resolved", "dismissed"]);
         sums(label("disputes by decider"), disputes.people, disputes.totals, ["resolved", "dismissed"]);

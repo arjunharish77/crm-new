@@ -9,7 +9,7 @@ import { createRequire } from "module";
 import { randomUUID } from "crypto";
 import assert from "node:assert/strict";
 import { runWithTenantContext } from "../src/lib/db/tenant-context";
-import { atMinute, dayOf, nextDay, weekdayOf } from "../src/lib/portals/interviews";
+import { atMinute as minuteIn, dayOf as dayFor, nextDay, weekdayOf } from "../src/lib/portals/interviews";
 import { newId } from "../src/lib/portals/blocks";
 import { createTenantWithAdmin, getCurrentUserById } from "../src/lib/repositories/auth-admin-postgres";
 import { erasePortalPerson, portalDataAbout } from "../src/lib/server/portals/erase";
@@ -22,6 +22,8 @@ import * as store from "../src/lib/server/portals/store";
 import { saveAnswers, sendIn, startSubmission, withdraw } from "../src/lib/server/portals/submissions";
 import { accountById } from "../src/lib/server/portals/sync";
 import { deletePrivateFile } from "../src/lib/storage/file-storage";
+
+const atMinute = (day: string, minute: number) => minuteIn(day, minute, "Asia/Kolkata"), dayOf = (at: number) => dayFor(at, "Asia/Kolkata");
 
 process.env.TENANT_CUSTOM_DOMAINS_ENABLED = "true";
 const require = createRequire(import.meta.url);
@@ -245,6 +247,16 @@ async function main() {
       await as(one, (user) => team.changeInterview(user, held.id, { do: "MISSED", mayRebook: true }));
       await refused(times(turned), /can't be booked/, "nor can they book again after they missed it");
     }
+
+    // ---- A workspace elsewhere: the same hours by its own clock
+    const elsewhere = (zone: string | null) => q(`insert into "TenantConfig" (id, "tenantId", "featureFlags") values ($1, $2, $3) on conflict ("tenantId") do update set "featureFlags" = case when $4::text is null then coalesce("TenantConfig"."featureFlags", '{}'::jsonb) - 'generalSettings' else coalesce("TenantConfig"."featureFlags", '{}'::jsonb) || $3 end`, [randomUUID(), tenantId, { generalSettings: { timezone: zone } }, zone]);
+    await elsewhere("Asia/Dubai");
+    const dubaiTen = minuteIn(day, 600, "Asia/Dubai"), there = await times(law);
+    equal([dubaiTen - ten, there.includes(dubaiTen), there.includes(ten)], [90 * 60_000, true, false], "ten o'clock of a workspace in Dubai is ten o'clock there");
+    await book(law, dubaiTen);
+    equal([(await mails(law, "Your interview is booked")).length, (await as(one, (user) => team.listInterviews(user, new URLSearchParams({ submissionId: law.id })))).interviews[0].when.endsWith("at 10:00 am (Gulf Standard Time)")], [1, true], "and everybody reads it with the name of that clock");
+    await as(one, async (user) => team.changeInterview(user, (await rows(law))[0].id, { do: "CANCEL" }));
+    await elsewhere(null);
 
     // ---- Switched off, somebody who left, and a privacy request
     await settings({ on: false });

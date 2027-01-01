@@ -66,6 +66,8 @@ async function listPendingPayouts(user: TenantUser): Promise<ApprovalInboxItem[]
      from "Payout" po
      left join "User" u on u.id = po."partnerId"
      where po."tenantId" = $1 and po.status = 'DRAFT' and po."isHeld" = false
+       -- Only after the cycle has ended can a payout be approved; until then it is a preview.
+       and exists (select 1 from "PayoutCycle" c where c.id = po."payoutCycleId" and c."endDate" <= now())
      order by po."createdAt" asc`,
     [user.tenantId],
   );

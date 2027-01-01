@@ -52,6 +52,10 @@ async function main() {
       const payoutId = randomUUID();
       await q(`insert into "Payout" (id, "tenantId", "payoutCycleId", "partnerId", "totalCommissionAmount", status, "isHeld", "holdReason") values ($1, $2, $3, $4, $5, $6, $7, $8)`,
         [payoutId, id, cycleId, partnerId, amount, status, isHeld, isHeld ? "Finance review" : null]);
+      // What it was made from: a payout is only approved when its entries add up to its total.
+      const entryId = randomUUID();
+      await q(`insert into "CommissionLedger" (id, "tenantId", "partnerId", "entryType", "commissionAmount") values ($1, $2, $3, 'EARNED', $4)`, [entryId, id, partnerId, amount]);
+      await q(`insert into "PayoutEntry" ("ledgerEntryId", "tenantId", "payoutId") values ($1, $2, $3)`, [entryId, id, payoutId]);
       return payoutId;
     };
 
@@ -100,6 +104,18 @@ async function main() {
 
     console.log(`payout-queues-smoke: ${checks} checks passed`);
   } finally {
+    // The commission ledger is append-only (a trigger blocks deletes): removed over the direct connection with triggers skipped.
+    const { Client } = require("pg");
+    const direct = new Client({ connectionString: d.directDatabaseUrl() });
+    await direct.connect();
+    try {
+      await direct.query("begin");
+      await direct.query("set local session_replication_role = replica");
+      for (const table of ["PayoutEntry", "CommissionLedger"]) await direct.query(`delete from "${table}" where "tenantId" = any($1::text[])`, [[tenantId, otherTenantId]]);
+      await direct.query("commit");
+    } finally {
+      await direct.end();
+    }
     const tables = (await q(`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'tenantId'`)).rows.map((row) => row.table_name as string);
     for (const id of [tenantId, otherTenantId]) {
       for (let pass = 0; pass < 6; pass++) for (const table of tables) await q(`delete from "${table.replaceAll('"', '""')}" where "tenantId" = $1`, [id]).catch(() => undefined);

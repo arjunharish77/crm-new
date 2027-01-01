@@ -6,6 +6,7 @@ import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { humanizeEnum } from "@/lib/display/status";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { SendAgainButton } from "@/components/communications/send-again-button";
 import { StatusBadge } from "@/components/common/status-badge";
 import { ErrorState } from "@/components/common/error-state";
 import { ListPager, usePagedList } from "@/components/common/list-pager";
@@ -14,13 +15,13 @@ import { RecordingButton } from "@/components/telephony/recording-button";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
-type Message = { id: string; channel: string; eventType: string; subject: string | null; body: string | null; recipient: string | null; occurredAt: string };
+type Message = { id: string; channel: string; eventType: string; subject: string | null; body: string | null; recipient: string | null; occurredAt: string; outboxId?: string | null; canSendAgain?: boolean };
 type Call = { id: string; direction: string; status: string; duration: number | null; startedAt: string; hasRecording: boolean; isExpired: boolean };
 
 const CHANNEL_LABEL: Record<string, string> = { EMAIL: "Email", SMS: "SMS", WHATSAPP: "WhatsApp" };
 const CHANNEL_ICON: Record<string, typeof Mail> = { WHATSAPP: MessageSquareText, SMS: Send };
 
-export function MessageRow({ message }: { message: Message }) {
+export function MessageRow({ message, onSentAgain }: { message: Message; onSentAgain?: () => void }) {
     const Icon = CHANNEL_ICON[message.channel] ?? Mail;
     const channel = CHANNEL_LABEL[message.channel] ?? humanizeEnum(message.channel);
     return (
@@ -34,6 +35,7 @@ export function MessageRow({ message }: { message: Message }) {
                 {message.body ? <p className="line-clamp-2 whitespace-pre-wrap break-words text-sm text-muted-foreground">{message.body}</p> : null}
                 <p className="break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">{[message.subject ? channel : null, message.recipient, formatWorkspaceDateTime(message.occurredAt)].filter(Boolean).join(" · ")}</p>
             </div>
+            {message.canSendAgain && message.outboxId && onSentAgain ? <SendAgainButton messageId={message.outboxId} name={message.subject || channel} onDone={onSentAgain} /> : null}
         </li>
     );
 }
@@ -96,7 +98,7 @@ export function RecordCommunications({ entityType, entityId }: { entityType: "LE
                 </div>
                 {failed.messages ? <ErrorState variant="inline" description="Messages couldn't be loaded." onRetry={refresh} /> : null}
                 {!messages ? (failed.messages ? null : skeleton)
-                    : messages.length ? <ul className="divide-y rounded-lg border">{messagePages.items.map((message) => <MessageRow key={message.id} message={message} />)}</ul>
+                    : messages.length ? <ul className="divide-y rounded-lg border">{messagePages.items.map((message) => <MessageRow key={message.id} message={message} onSentAgain={refresh} />)}</ul>
                         : <p className="text-sm text-muted-foreground">No emails, SMS or WhatsApp messages yet.</p>}
                 <ListPager paging={messagePages} label="Messages" />
             </section>

@@ -8,7 +8,10 @@
  *   - a badge with a window is given once in it, also when several events come at the same moment;
  *   - with Gamification off nothing is listed and nothing can be approved;
  *   - the leaderboard obeys who is ranked, the period and hidden partner names; levels count points earned;
- *   - a voucher code reaches the person who redeemed, and no other person's list.
+ *   - a voucher code reaches the person who redeemed, and no other person's list;
+ *   - events at the same moment never pass the daily cap, and the same event counts once; as many at once as the
+ *     pool has connections don't stop the process; the day of the cap is the workspace's day;
+ *   - a declined reward and its points back are one step, done once, whoever presses and whatever fails.
  * Run it on a DISPOSABLE cluster, once as is and once with ENFORCE_TENANT_RLS=true and a restricted
  * TENANT_DATABASE_URL (scripts/db-setup-tenant-role-local.js). Temporary workspaces, removed afterwards.
  * Run: npx tsx scripts/gamification-smoke.ts
@@ -204,6 +207,61 @@ async function main() {
     const ledger = await as(rep, () => listGamificationPointsLedgerForUser(rep, rep.id));
     const level = levelFor(LEVELS, pointsEarned(ledger));
     equal([await balance(rep), pointsEarned(ledger), level?.current?.name, level?.next?.name, level?.toNext], [2560, 2600, "Climber", "Top", 2400], "spending lowers the balance, not the level");
+
+    // ---- events at the same moment -------------------------------------------------------------------------------
+    const counsellor = (name: string) => person(tenantId, name, repRole);
+    const pointsOf = async (id: string) => (await q(`select coalesce(sum(points), 0)::int as n from "GamificationPointsLedger" where "tenantId" = $1 and "userId" = $2`, [tenantId, id])).rows[0].n as number;
+    const busyId = await counsellor("Demo Counsellor 3");
+    const poolSize = Number(process.env.DATABASE_POOL_MAX) || 10;
+    const startedAt = Date.now();
+    const burst = await Promise.allSettled(Array.from({ length: poolSize }, () => award("LEAD_CREATED", busyId)));
+    equal(burst.flatMap((result) => (result.status === "rejected" ? [String(result.reason?.message)] : [])), [], "as many events at once as the pool has connections: none fails");
+    assert.ok(Date.now() - startedAt < 8_000, "and nothing waits for a connection that can't come"); checks++;
+    equal(await pointsOf(busyId), 100, "they give the daily cap and not more");
+    const twiceId = await counsellor("Demo Counsellor 4");
+    const sameLead = randomUUID();
+    await Promise.all([1, 2, 3].map(() => award("LEAD_CREATED", twiceId, sameLead)));
+    equal(await pointsOf(twiceId), 60, "the same event three times at the same moment counts once");
+
+    // ---- the day of the cap is the workspace's --------------------------------------------------------------------
+    const makeOlder = async (id: string, at: Date) => {
+      const connection = await owner.connect();
+      try {
+        await connection.query("begin");
+        await connection.query("set local session_replication_role = replica");
+        await connection.query(`update "GamificationPointsLedger" set "createdAt" = $2 where "tenantId" = $3 and "userId" = $1`, [id, at.toISOString(), tenantId]);
+        await connection.query("commit");
+      } finally { connection.release(); }
+    };
+    // A zone in which the day began one to two hours ago, or (just after midnight UTC) one in which it ends soon:
+    // in both, points from a few hours ago are on another side of midnight than in UTC.
+    const utcHour = new Date().getUTCHours();
+    const ownDay = utcHour >= 4 ? { shift: utcHour <= 12 ? 1 - utcHour : 25 - utcHour, today: false } : { shift: -(utcHour + 2), today: true };
+    const zone = `Etc/GMT${ownDay.shift > 0 ? "-" : "+"}${Math.abs(ownDay.shift)}`; // POSIX signs: GMT-5 is five hours ahead
+    await q(`insert into "TenantConfig" (id, "tenantId", "featureFlags") values ($1, $2, $3)`, [randomUUID(), tenantId, { generalSettings: { timezone: zone } }]);
+    const nightId = await counsellor("Demo Counsellor 5");
+    await award("LEAD_CREATED", nightId);
+    await makeOlder(nightId, new Date(Date.now() - 4 * 3_600_000));
+    await award("LEAD_CREATED", nightId);
+    equal(await pointsOf(nightId), ownDay.today ? 100 : 120, `points of four hours ago count for the day they were earned in (${zone})`);
+
+    // ---- a declined reward ----------------------------------------------------------------------------------------
+    const ask = () => as(rep, () => requestGamificationRedemption(rep, { catalogItemKey: "voucher" })) as Promise<any>;
+    const decline = (id: string) => as(admin, () => updateGamificationRedemptionStatus(admin, id, { status: "FAILED" }));
+    const before = await balance(rep);
+    const declined = await ask();
+    const presses = await Promise.allSettled([decline(declined.id), decline(declined.id), decline(declined.id)]);
+    equal(presses.filter((result) => result.status === "fulfilled").length, 1, "declined once");
+    equal(presses.flatMap((result) => (result.status === "rejected" ? [result.reason.message] : [])), ["REDEMPTION_ALREADY_REVIEWED", "REDEMPTION_ALREADY_REVIEWED"], "the others are told it is decided");
+    equal(await balance(rep), before, "and the points are back once");
+    const halfway = await ask();
+    await q(`create or replace function rewards_check_refuse() returns trigger language plpgsql as $f$ begin if new."triggerEvent" = 'REDEMPTION_FAILED_REFUND' and new."tenantId" = '${tenantId}' then raise exception 'refund stopped'; end if; return new; end $f$`);
+    await q(`create trigger rewards_check_refuse before insert on "GamificationPointsLedger" for each row execute function rewards_check_refuse()`);
+    try { await refused(decline(halfway.id), /refund stopped/, "the points can't be given back"); }
+    finally { await q(`drop trigger rewards_check_refuse on "GamificationPointsLedger"`); await q(`drop function rewards_check_refuse()`); }
+    equal((await q(`select status from "GamificationRedemption" where id = $1`, [halfway.id])).rows[0].status, "REQUESTED", "then the request is still open");
+    await decline(halfway.id);
+    equal(await balance(rep), before, "and declining it again gives them back");
     console.log(`Gamification smoke: ${checks} checks passed (${process.env.ENFORCE_TENANT_RLS === "true" ? "restricted role" : "owner pool"}).`);
   } finally {
     // The ledger refuses DELETE; the direct (owner) connection skips its trigger for this cleanup only.

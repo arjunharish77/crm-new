@@ -332,9 +332,11 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
     const written = userNotes(activity.notes, call ? "call" : message ? "message" : null, comm ? null : message);
     const notes = disposition && activity.outcomeLabel ? dispositionNotes(written) : written;
     const agent = call?.agentId ? ctx.users.get(call.agentId)?.name ?? null : null;
-    const outcome = activity.outcomeLabel ? { label: activity.outcomeLabel, tone: "neutral" }
+    // Its activity says "Queued" until there is an answer (SVC-01).
+    const waiting = message && !comm && message.status === "UNKNOWN_ACCEPTANCE" ? statusDisplay("delivery", message.status) : null;
+    const outcome = waiting ?? (activity.outcomeLabel ? { label: activity.outcomeLabel, tone: "neutral" }
       : activity.outcome ? statusDisplay(message ? "delivery" : "outcome", activity.outcome)
-        : call ? (callStatusLabel(call.status) ? { label: callStatusLabel(call.status)!, tone: "neutral" } : null) : null;
+        : call ? (callStatusLabel(call.status) ? { label: callStatusLabel(call.status)!, tone: "neutral" } : null) : null);
     const added = actorOf(activity.createdSource, activity.createdBy, ctx);
     const modified = lastModified(activity, ctx);
     const custom = Object.entries(activity.customFields ?? {}).flatMap(([key, value]) => {

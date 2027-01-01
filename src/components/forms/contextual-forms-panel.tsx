@@ -39,6 +39,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useRecordAccess } from "@/hooks/use-record-access";
 import { canUseModule } from "@/lib/module-access";
+import { looseSource } from "@/lib/source-match";
 import { storageGet, storageSet, storageRemove, userScopedKey } from "@/lib/storage";
 import { useAuth } from "@/providers/auth-provider";
 
@@ -199,8 +200,7 @@ function placementRuleMatches(form: any, placement: string, entityData?: Record<
 }
 
 function placementConditionMatches(entityData: Record<string, any>, condition: any) {
-    const value = readEntityValue(entityData, String(condition.field ?? ""));
-    const expected = condition.value;
+    const [value, expected] = looseSource(condition.field, readEntityValue(entityData, String(condition.field ?? "")), condition.value);
     switch (condition.operator) {
         case "not_equals":
             return String(value ?? "") !== String(expected ?? "");

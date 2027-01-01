@@ -399,7 +399,7 @@ describe("telephony webhook security", () => {
         if (text.includes('from "User" where "tenantId" = $1 order by "createdAt"')) return { id: "owner-1", tenantId: TENANT_ID };
         if (text.includes('from "TelephonyCallLog" where "tenantId" = $1 and provider'))
           return { id: "log-1", status: "ringing", activityId: null };
-        if (text.includes('update "TelephonyCallLog"')) return { id: "log-1", status: "completed", activityId: "activity-1" };
+        if (text.includes('update "TelephonyCallLog"')) return { id: "log-1", status: "completed", activityId: null };
         return null;
       });
       crmMocks.createActivityForTenant.mockResolvedValueOnce({ id: "activity-1" });
@@ -532,6 +532,30 @@ describe("telephony webhook security", () => {
         await recordTelephonyCallEvent(TENANT_ID, { provider: "twilio", callId: "call-6", status: "completed", leadId: "lead-1" });
 
         expect(automationsMocks.runAutomationsForEvent).not.toHaveBeenCalled();
+      });
+
+      // INT-10: both read "ringing"; the other one ended the call in between.
+      it("leaves the outcome steps to the update that ended the call", async () => {
+        const updates: string[] = [];
+        dbMocks.queryOne.mockImplementation(async (sql: string) => {
+          const text = String(sql);
+          if (text.includes("from \"IntegrationSetting\"")) return { id: "setting-1", config: { defaultCallQueueTeamId: "team-1" }, isActive: true };
+          if (text.includes('from "User" where "tenantId" = $1 order by "createdAt"')) return { id: "owner-1", tenantId: TENANT_ID };
+          if (text.includes('from "TelephonyCallLog" where "tenantId" = $1 and provider'))
+            return { id: "log-1", status: "ringing", direction: "INBOUND", leadId: "lead-1", opportunityId: null, activityId: "activity-1" };
+          if (text.includes('update "TelephonyCallLog"')) {
+            updates.push(text);
+            return text.includes("and not (status = any(") ? null : { id: "log-1", leadId: "lead-1", status: "no-answer", duration: 9, activityId: "activity-1" };
+          }
+          return null;
+        });
+
+        const result = await recordTelephonyCallEvent(TENANT_ID, { provider: "custom", callId: "call-twice", status: "no-answer", duration: 9 });
+
+        expect(result).toMatchObject({ id: "log-1", duration: 9, deduped: true }); // what it brings is saved
+        expect(updates).toHaveLength(2);
+        expect(automationsMocks.runAutomationsForEvent).not.toHaveBeenCalled();
+        expect(callQueuesMocks.queueTelephonyCall).not.toHaveBeenCalled();
       });
 
       it("does not fire automations for a call with no linked lead or opportunity", async () => {

@@ -31,7 +31,8 @@ import { buildLeadWhere, listLeadIdsForTenant } from "@/lib/repositories/leads-p
 import { buildWhere as buildOpportunityWhere, listOpportunityIdsForTenant, listOpportunityTypesForTenant } from "@/lib/repositories/opportunities-postgres";
 import { writeAuditRow } from "@/lib/server/audit-write";
 import { updateLeadForTenant, updateOpportunityForTenant } from "@/lib/server/crm";
-import { getTenantTimeZone, isWallClockText } from "@/lib/server/date-format";
+import { getTenantTimeZone, isWallClockText, parseInWorkspaceZone } from "@/lib/server/date-format";
+import { typedDateHint } from "@/lib/typed-date";
 import { fieldRuleModeFor } from "@/lib/server/field-rules";
 import { errorDetail, logEvent } from "@/lib/server/logger";
 import { AccessDeniedError } from "@/lib/server/module-access-error";
@@ -214,6 +215,7 @@ async function prepareChange(user: BulkUser, ref: FieldRef, raw: unknown): Promi
       value = customValueAsStored(definition, raw, { phoneCountry: ref.input === "PHONE" ? await getTenantPhoneCountry(tenantId) : undefined, timeZone: isWallClockText(raw) ? await getTenantTimeZone(tenantId) : undefined });
     } catch (error) {
       if (error instanceof PhoneValidationError) throw new BulkFieldError(400, error.message);
+      if (ref.input === "DATE" || ref.input === "DATETIME") throw new BulkFieldError(400, `${ref.label}: this date can't be read. ${typedDateHint()}`);
       throw new BulkFieldError(400, `That isn't a value ${ref.label} can hold.`);
     }
     const label = typeof value === "boolean" ? (value ? "Yes" : "No")
@@ -253,8 +255,8 @@ async function prepareChange(user: BulkUser, ref: FieldRef, raw: unknown): Promi
     return { ref, value: number, valueLabel: String(number), send: number, stage: null };
   }
   if (ref.input === "DATE") {
-    const date = new Date(String(raw));
-    if (Number.isNaN(date.getTime())) throw new BulkFieldError(400, `Choose a date for ${ref.label.toLowerCase()}.`);
+    const date = parseInWorkspaceZone(raw, isWallClockText(raw) ? await getTenantTimeZone(tenantId) : "UTC");
+    if (!date) throw new BulkFieldError(400, `${ref.label}: this date can't be read. ${typedDateHint()}`);
     return { ref, value: date.toISOString(), valueLabel: date.toISOString(), send: date.toISOString(), stage: null };
   }
   const text = String(raw).trim().slice(0, TEXT_MAX);

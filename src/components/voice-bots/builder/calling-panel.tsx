@@ -2,11 +2,12 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Plus, X } from "lucide-react";
+import { X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { isPhoneCountry, PHONE_COUNTRIES, phoneCountry, type CountryCode } from "@/lib/phone-client";
 import { WEEKDAYS, type VoiceBotConfig } from "@/lib/voice-bot-config";
 import { ChoiceList } from "@/components/targets/choice-list";
+import { PickOrType } from "@/components/records/pick-or-type";
 import { Section } from "@/components/common/section";
 import { FormField } from "@/components/common/form-field";
 import { SelectField } from "./select-field";
@@ -14,7 +15,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { SelectItem } from "@/components/ui/select";
-import { Button } from "@/components/ui/button";
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, Number.isFinite(value) ? value : min));
 
@@ -153,19 +153,18 @@ function CallCountries({ config, update, className }: { config: VoiceBotConfig; 
 function EnquiryCalls({ config, update, className }: { config: VoiceBotConfig; update: (patch: Partial<VoiceBotConfig>) => void; className?: string }) {
     const enquiry = config.enquiryCalls;
     const [known, setKnown] = useState<Array<{ source: string; count: number }> | null>(null);
-    const [other, setOther] = useState("");
     useEffect(() => {
         apiFetch<{ sources: Array<{ source: string; count: number }> }>("/voice-bots/lead-sources").then((data) => setKnown(data.sources ?? [])).catch(() => setKnown([]));
     }, []);
     const chosen = new Set(enquiry.sources.map((source) => source.toLowerCase()));
     const setSources = (sources: string[]) => update({ enquiryCalls: { ...enquiry, sources } });
     const toggle = (source: string) => setSources(chosen.has(source.toLowerCase()) ? enquiry.sources.filter((item) => item.toLowerCase() !== source.toLowerCase()) : [...enquiry.sources, source]);
-    const addOther = () => {
-        const value = other.trim().slice(0, 120);
+    const addOther = (source: string) => {
+        const value = source.trim().slice(0, 120);
         if (value && !chosen.has(value.toLowerCase())) setSources([...enquiry.sources, value]);
-        setOther("");
     };
-    const unlisted = enquiry.sources.filter((source) => !(known ?? []).some((item) => item.source.toLowerCase() === source.toLowerCase()));
+    const shown = (known ?? []).slice(0, 40);
+    const unlisted = enquiry.sources.filter((source) => !shown.some((item) => item.source.toLowerCase() === source.toLowerCase()));
     return (
         <Section id="calling-enquiries" className={className} title="New enquiries" description="New leads from the sources you choose get a call within about a minute of arriving, before other waiting calls.">
             <div className="flex items-start justify-between gap-3">
@@ -181,7 +180,7 @@ function EnquiryCalls({ config, update, className }: { config: VoiceBotConfig; u
                     {known === null ? <p className="text-sm text-muted-foreground" role="status">Loading sources…</p> : null}
                     {known !== null && !known.length && !unlisted.length ? <p className="text-sm text-muted-foreground">No lead has a source yet. Add the source your forms or integrations use below.</p> : null}
                     <div className="flex flex-wrap gap-1.5">
-                        {(known ?? []).map((item) => {
+                        {shown.map((item) => {
                             const on = chosen.has(item.source.toLowerCase());
                             return (
                                 <button key={item.source} type="button" aria-pressed={on} onClick={() => toggle(item.source)}
@@ -197,10 +196,7 @@ function EnquiryCalls({ config, update, className }: { config: VoiceBotConfig; u
                             </span>
                         ))}
                     </div>
-                    <form className="flex max-w-96 gap-2" onSubmit={(event) => { event.preventDefault(); addOther(); }}>
-                        <Input aria-label="Another lead source" placeholder="Another source, as leads will have it" value={other} onChange={(event) => setOther(event.target.value)} maxLength={120} />
-                        <Button type="submit" variant="outline" disabled={!other.trim()}><Plus className="size-4" />Add</Button>
-                    </form>
+                    <PickOrType className="max-w-72" ariaLabel="Another lead source" placeholder="Another source" value="" options={(known ?? []).map((item) => item.source).filter((source) => !chosen.has(source.toLowerCase()))} onChange={addOther} />
                     {!enquiry.sources.length ? <p className="text-xs text-destructive">Choose at least one source, or no enquiry is called.</p> : null}
                 </fieldset>
             ) : null}

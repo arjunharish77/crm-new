@@ -4,6 +4,7 @@ import { runInWorkspace } from "@/lib/db/tenant-context";
 import { formatMoney } from "@/lib/portals/payments";
 import { packOf } from "@/lib/portals/packs";
 import { readPortalSettings } from "@/lib/portals/settings";
+import { getTenantTimeZone, timeZoneFromFeatureFlags } from "@/lib/server/date-format";
 import { logEvent } from "@/lib/server/logger";
 import { dropDeletedAssets } from "./assets";
 import { startPortalAutomations } from "./automation-events";
@@ -74,14 +75,13 @@ const missingLeads = async () => each(await queryAsSystem<{ id: string; tenantId
   if (account && portal) await ensureLead(account, portal);
 });
 
-const hourInIndia = () => Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
-/** Started and not sent in, or complete and not paid: by day only, once per chosen day, and never for what was left long before. */
+const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", hourCycle: "h23" }).format(new Date()));
+/** Started and not sent in, or complete and not paid: by day only (9 to 20 by the workspace's clock), once per chosen day, and never for what was left long before. */
 export async function remind(force = false): Promise<number> {
-  const hour = hourInIndia();
-  if (!force && (hour < 9 || hour >= 20)) return 0;
-  const portals = await queryAsSystem<{ id: string; tenantId: string; settings: unknown }>(`select p.id, p."tenantId", p.settings from "Portal" p join "Tenant" t on t.id = p."tenantId" and t.status = 'ACTIVE' where p.status = 'ACTIVE' and p."liveVersionId" is not null`, []);
+  const portals = await queryAsSystem<{ id: string; tenantId: string; settings: unknown; general: unknown }>(`select p.id, p."tenantId", p.settings, (select c."featureFlags"->'generalSettings' from "TenantConfig" c where c."tenantId" = p."tenantId" limit 1) as general from "Portal" p join "Tenant" t on t.id = p."tenantId" and t.status = 'ACTIVE' where p.status = 'ACTIVE' and p."liveVersionId" is not null`, []);
+  const isDay = (general: unknown) => { const hour = hourIn(timeZoneFromFeatureFlags({ generalSettings: general })); return hour >= 9 && hour < 20; };
   let sent = 0;
-  await each(portals, async (portal) => {
+  await each(force ? portals : portals.filter((portal) => isDay(portal.general)), async (portal) => {
     const days = [...readPortalSettings(portal.settings).messages.reminderDays].sort((a, b) => b - a);
     for (const [at, day] of days.entries()) {
       const until = at === 0 ? day + 3 : days[at - 1];
@@ -139,7 +139,7 @@ async function paymentChanged(change: PaymentChange): Promise<void> {
   } else if (change.event === "REFUNDED") { await say("REFUNDED", `We returned ${amount}`, [`${amount} for "${change.name}" is on its way back to you. Banks take up to seven working days.`, "You can see it on this page:"]); if (!row.isTest) await onLead(row, `Returned ${amount} for "${change.name}".`, key); }
   else if (change.event === "LATE") await say("FEE_DUE", "A fee is past its day", [`"${change.name}" (${amount}) was due${change.dueOn ? ` on ${change.dueOn.split("-").reverse().join("-")}` : ""} and is still open.`, "You can pay it here:"]);
   else if (change.event === "CHARGED" && row.status !== "IN_PROGRESS") await say("FEE_DUE", "There is a new fee to pay", [`"${change.name}": ${amount}${change.dueOn ? `, to pay by ${change.dueOn.split("-").reverse().join("-")}` : ""}.`, "You can pay it here:"]);
-  if (await markTold(change) && SHOWN[change.event] === "PAID") await count({ tenantId, portalId: row.portalId, isTest: row.isTest }, "PAID", change.feeId ?? "");
+  if (await markTold(change) && SHOWN[change.event] === "PAID") await count({ tenantId, portalId: row.portalId, isTest: row.isTest, timeZone: site?.timeZone ?? await getTenantTimeZone(tenantId) }, "PAID", change.feeId ?? "");
 }
 async function onLead(row: SubmissionRow, words: string, key: string) {
   const portal = row.leadId ? await portalInfo(row.tenantId, row.portalId) : null;

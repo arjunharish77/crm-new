@@ -14,6 +14,7 @@ import { useTeams } from "@/components/records/use-teams";
 import { canFilterByOwnerTeam, OWNER_TEAM_FIELD } from "@/lib/owner-team-filter";
 import { isPartnerUser } from "@/lib/navigation-access";
 import { useAuth } from "@/providers/auth-provider";
+import { listErrorMessage } from "@/lib/error-utils";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
 import { DataTable } from "@/components/ui/data-table";
@@ -196,7 +197,7 @@ export default function OpportunitiesPage() {
             }
         } catch (error) {
             if (isAbortError(error)) return;
-            setFetchError("Opportunities couldn't be loaded.");
+            setFetchError(listErrorMessage(error, "Opportunities couldn't be loaded."));
         } finally {
             if (!signal.aborted) setLoading(false);
         }

@@ -31,7 +31,7 @@ export const interviewsApi = {
 
 export const INTERVIEW_STATES: Record<StaffInterview["status"], { label: string; tone: "info" | "neutral" | "success" | "warning" }> = { BOOKED: { label: "Booked", tone: "info" }, DONE: { label: "Held", tone: "success" }, MISSED: { label: "Missed", tone: "warning" }, CANCELLED: { label: "Cancelled", tone: "neutral" } };
 /** 600 as "10:00 am"; the end of the day is midnight. */
-export const minuteText = (minute: number) => clockText(Date.UTC(2027, 0, 1, 0, minute % 1440) - 330 * 60_000);
+export const minuteText = (minute: number) => clockText(Date.UTC(2027, 0, 1, 0, minute % 1440), "UTC");
 /** The times as they were added: one line for the days of a week that have the same hours. */
 export function timeLines(times: SetTime[]): Array<{ ids: string[]; kind: SetTime["kind"]; days: string; hours: string }> {
     const groups = new Map<string, SetTime[]>();

@@ -15,6 +15,7 @@ import { EmptyState } from "@/components/common/empty-state";
 import { ErrorState } from "@/components/common/error-state";
 import { Section } from "@/components/common/section";
 import { StandardDialog } from "@/components/common/standard-dialog";
+import { SendAgainButton } from "@/components/communications/send-again-button";
 import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 import { outboxStatusLabel } from "@/lib/communication-copy/codes";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -47,7 +48,7 @@ const PROVIDER_TYPE_LABEL: Record<string, string> = {
     ...Object.fromEntries(SMS_CONNECTORS.map((type) => [type, SMS_PROVIDERS[type].label])),
 };
 const channelLabel = (channel: string) => CHANNELS.find((item) => item.value === channel)?.label ?? channel;
-const OUTBOX_TONE: Record<string, "success" | "danger" | "info" | "neutral"> = { SENT: "success", DELIVERED: "success", FAILED: "danger", QUEUED: "info", SENDING: "info", PROCESSING: "info" };
+const OUTBOX_TONE: Record<string, "success" | "danger" | "info" | "warning" | "neutral"> = { SENT: "success", DELIVERED: "success", FAILED: "danger", QUEUED: "info", SENDING: "info", PROCESSING: "info", UNKNOWN_ACCEPTANCE: "warning" };
 
 type ShownWebhook = { providerId: string; value: string; once: boolean };
 
@@ -116,7 +117,9 @@ export function useChannelMessaging() {
             .catch(() => setState('error'));
     }, []);
     useEffect(() => { void load(); }, [load]);
-    return { providers, setProviders, templates, setTemplates, outbox, state, load, shownWebhook, setShownWebhook };
+    // Only the messages: the window they are shown in stays open.
+    const loadOutbox = useCallback(() => apiFetch('/communications/outbox').then((rows) => setOutbox(Array.isArray(rows) ? rows : [])).catch(() => undefined), []);
+    return { providers, setProviders, templates, setTemplates, outbox, loadOutbox, state, load, shownWebhook, setShownWebhook };
 }
 export type ChannelMessaging = ReturnType<typeof useChannelMessaging>;
 
@@ -289,8 +292,8 @@ export function ChannelProviders({ channel, m, title = "Provider", description }
                         <TableBody>
                             {deliveries.map((item) => (
                                 <TableRow key={item.id}>
-                                    <TableCell className="max-w-[320px] truncate" title={item.recipientAddress}>{item.recipientAddress}</TableCell>
-                                    <TableCell><StatusBadge tone={OUTBOX_TONE[item.status] ?? 'neutral'} label={outboxStatusLabel(item.status)} /></TableCell>
+                                    <TableCell className="max-w-[320px] truncate" title={item.recipient}>{item.recipient}</TableCell>
+                                    <TableCell><div className="flex flex-wrap items-center gap-2"><StatusBadge tone={OUTBOX_TONE[item.status] ?? 'neutral'} label={outboxStatusLabel(item.status)} />{item.canSendAgain ? <SendAgainButton messageId={item.id} name={item.recipient} onDone={() => void m.loadOutbox()} /> : null}</div></TableCell>
                                 </TableRow>
                             ))}
                         </TableBody>

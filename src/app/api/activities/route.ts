@@ -53,7 +53,7 @@ function refused(error: unknown) {
 }
 
 export const POST = route(
-  { guard: requireCurrentUser, body: activityCreate, maxBytes: 1024 * 1024, failed: "Failed to create activity", onError: refused },
+  { guard: requireCurrentUser, body: activityCreate, maxBytes: 1024 * 1024, once: "ACTIVITY_CREATE", failed: "Failed to create activity", onError: refused },
   async ({ user, body: payload }) => {
     // Permission template actions: Create for this activity type.
     await assertTypedAction(user, "activities", "create", [payload.typeId]);

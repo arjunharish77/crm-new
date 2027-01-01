@@ -374,7 +374,7 @@ Owner, 1 Jan 2027 (SVC-10): "Workspace chooses".
 - Rollback: an older version ignores `HELD` rows, so nothing held goes out; it can't confirm them either.
 - Checks: `scripts/mcp-contact-hold-smoke.ts` (walks the everyday tools that change records), `scripts/mcp-contact-decide-smoke.ts` (who decides, hidden fields, branches that meet), `tests/ai-origin.test.ts`, `tests/mcp-everyday-tools.test.ts`.
 
-- Release B of the audit (1 Jan 2027, locally tested, not deployed): AI apps use the same lengths and the same email rule as the API ([integrations-api](integrations-api.md#done)); a wrong email is left out and the tool's answer says so.
+- Release B of the audit (deployed 1 Jan 2027, `sha-488722ca`): AI apps use the same lengths and the same email rule as the API ([integrations-api](integrations-api.md#done)); a wrong email is left out and the tool's answer says so.
 
 ## Pending
 

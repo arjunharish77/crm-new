@@ -25,7 +25,7 @@ Each workspace can show its own logo and compact icon in the workspace menu/mobi
 
 | Item | Status | Release |
 |---|---|---|
-| **A new or removed client address takes up to 5 seconds to work (ATK-08):** the list of addresses is kept that long in the web process | locally tested, 1 Jan 2027 (release B of the audit) | not deployed |
+| **A new or removed client address takes up to 5 seconds to work (ATK-08):** the list of addresses is kept that long in the web process | deployed 1 Jan 2027 (release B of the audit) | `sha-488722ca` |
 | Tenant branding editor/resolver, branded links, domain DNS/HTTPS wizard, Caddy permission endpoint and host guards (0198), Workspace profile reflow, regional-settings contract cleanup (UI-01, UI-02, UI-03) | deployed | `sha-7eafaae` (15 Dec); Caddy recreated with the new Caddyfile (validate OK, `sharp` OK in web) |
 | Custom subdomains switched on: flag true, web recreated, Caddy reloaded; checks: web healthy, public allow endpoint 404, health/login/unnatividya.com 200, public pages stay put | deployed | 16 Dec 2026 ~17:24 IST |
 

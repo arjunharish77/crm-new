@@ -17,7 +17,7 @@ A rule says who calls a lead that just came in. One open first call per lead (`F
 - **Kept** 400 days after the end.
 
 Screens: Call center › New leads, the offer window (`providers/first-call-gate.tsx`, in every tab), a line on the lead and opportunity page, Settings › Calling › First calls. Report: First calls (`reports/more/first-calls.ts`), for managers.
-- After a form entry or portal enquiry that nobody proved with a code, a first call counts against the workspace's 200 calls a day, and its messages against the 500 messages. Above that they wait for an admin ([automations](automations.md#done)). Locally tested, 1 Jan 2027 (release B of the audit), not deployed.
+- After a form entry or portal enquiry that nobody proved with a code, a first call counts against the workspace's 200 calls a day, and its messages against the 500 messages. Above that they wait for an admin ([automations](automations.md#done)). Deployed 1 Jan 2027, `sha-488722ca` (release B of the audit).
 
 ## Alerts on a phone or computer
 
@@ -30,7 +30,7 @@ One page per team or person (`/book/<address>`), phone calls and online meetings
 - **Limits** (`booking/limits.ts`): codes by SMS and WhatsApp 60 an hour and 300 a day per workspace, only to numbers of its own country; email 2,000 and 5,000. Strangers: 5 bookings a day per connection, 30 an hour and 200 a day per page, 3 coming per person.
 - The answer is the same for a blocked address and for somebody who is a lead already.
 - A booked phone call becomes a first call at its time, without a rule: three minutes for the person who was booked, then their team.
-- Codes of booking pages go through the shared engine for visitors' codes since 1 Jan 2027 (release B of the audit; locally tested, not deployed): 15 wrong codes a day per address and page, and the same limits for codes by SMS and WhatsApp ([security-secrets](security-secrets.md#done)).
+- Codes of booking pages go through the shared engine for visitors' codes since 1 Jan 2027 (release B of the audit; deployed the same day, `sha-488722ca`): 15 wrong codes a day per address and page, and the same limits for codes by SMS and WhatsApp ([security-secrets](security-secrets.md#done)).
 
 ## Calls that go on by themselves in campaigns
 

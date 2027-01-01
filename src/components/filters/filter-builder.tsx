@@ -29,6 +29,8 @@ import {
     isDaysOperator,
 } from "@/types/filters";
 import { DaysInput } from "@/components/filters/days-input";
+import { SourceValues } from "@/components/leads/source-values";
+import { isSourceField } from "@/lib/source-match";
 import { formatWorkspaceDateInput, workspaceDateInputToIso } from "@/lib/date-format";
 
 interface FilterBuilderProps {
@@ -105,6 +107,10 @@ export function FilterBuilder({ fields, value, onChange }: FilterBuilderProps) {
                     <RecordMultiPicker entity={entity} value={valueArray(condition.value)} onChange={(ids) => updateCondition(condition.id, { value: ids })} placeholder={`Search ${entity}s`} />
                 </div>
             );
+        }
+
+        if (fieldType === "select" && isSourceField(condition.field)) {
+            return <SourceValues size="sm" className="sm:w-[220px] sm:flex-none" ariaLabel="Sources" value={condition.value} onChange={(values) => updateCondition(condition.id, { value: values })} />;
         }
 
         if (fieldType === "select" && fieldOptions.length > 0) {

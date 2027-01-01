@@ -34,7 +34,7 @@ A new portal has a place for the interview on its pages already. If yours doesn'
 3. Press **Add times**. Choose **Every week** for fixed hours, or **On certain days** for a few dates.
 4. In the menu of the row, press **Change the meeting link** and paste the address of the person's own meeting room, for example from Google Meet, Zoom or Teams.
 
-All times are India time. If several interviewers are free at the same time, the one with the fewest interviews that day gets it.
+All times are by the clock of your workspace (**Settings > Workspace profile**), for example India time. The page and the messages name it. Somebody whose device is set to another time zone sees their own time beside it. If several interviewers are free at the same time, the one with the fewest interviews that day gets it.
 
 | In the menu of a row | What it does |
 |---|---|

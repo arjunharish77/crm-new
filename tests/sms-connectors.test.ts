@@ -18,6 +18,7 @@ import { plivoSms } from "@/lib/server/sms/plivo";
 import { twilio, twilioSignature } from "@/lib/server/sms/twilio";
 import { NO_DLT } from "@/lib/server/sms/types";
 import { isPermanentSendError } from "@/lib/server/smtp-sender";
+import { isUnclearSendError } from "@/lib/server/unclear-send";
 
 const secret = () => randomUUID().replaceAll("-", "");
 const TO = "+919800000001";
@@ -119,7 +120,6 @@ describe("errors", () => {
     ["MSG91", 200, { type: "error", message: BODY, code: "211" }, true],
     ["MSG91", 200, { type: "error", message: BODY, code: "301" }, false],
     ["MSG91", 200, { type: "error", message: BODY }, true],
-    ["MSG91", 500, { type: "error", message: BODY }, false],
     ["PLIVO", 400, { error: BODY }, true],
     ["PLIVO", 401, { error: BODY }, true],
     ["PLIVO", 404, { error: BODY }, true],
@@ -131,7 +131,6 @@ describe("errors", () => {
     ["TWILIO", 429, { code: 20429, message: BODY, status: 429 }, false],
     ["TWILIO", 400, { code: 21611, message: BODY, status: 400 }, false],
     ["TWILIO", 201, { sid: "SM1", status: "failed", error_code: 30007, body: BODY }, true],
-    ["TWILIO", 502, { message: BODY }, false],
   ];
   it.each(cases)("%s %i %o", async (type, status, body, permanent) => {
     answers(status, noisy(type, body));
@@ -144,11 +143,11 @@ describe("errors", () => {
   it.each(SMS_CONNECTORS)("%s: an answer that isn't readable, and no answer", async (type) => {
     answers(200, `<html>${BODY}</html>`);
     const strange = await failure(send(type));
-    expect(isPermanentSendError(strange)).toBe(true); // It may have gone out: sending again could send it twice.
+    expect([isPermanentSendError(strange), isUnclearSendError(strange)]).toEqual([false, true]); // It may have gone out: sending again could send it twice.
     expectNothingLeaks(type, strange);
     smsTransport.fetch = (async () => { throw new Error(`connect failed ${BODY} ${Object.values(setups[type].secretConfig)[0]}`); }) as unknown as typeof smsTransport.fetch;
     const silent = await failure(send(type));
-    expect(isPermanentSendError(silent)).toBe(false);
+    expect([isPermanentSendError(silent), isUnclearSendError(silent)]).toEqual([false, true]);
     expect(silent.cause).toBeUndefined();
     expectNothingLeaks(type, silent);
   });

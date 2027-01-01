@@ -146,7 +146,7 @@ async function main() {
     check(partly.body.hiddenColumns === 1 && !JSON.stringify(partly.body).includes("company"), "a column hidden from this admin isn't shown");
     check((await press(approveRoute.POST, admin, own.importId)).status === 403, "a field its preparer can't fill any more: not started");
     await q(`update "ImportJob" set mapping = jsonb_set(mapping, '{fields}', '[{"source":"name","target":"name"}]') where id = $1`, [own.importId]);
-    await q(`update "User" set status = 'SUSPENDED' where id = $1`, [second.id]);
+    await q(`update "User" set status = 'INACTIVE' where id = $1`, [second.id]);
     const left = await press(approveRoute.POST, admin, own.importId);
     check(left.status === 403 && /can't import leads any more/.test(left.body.message) && (await job(own.importId)).status === "PENDING_APPROVAL", "its preparer has left: not started");
     check((await press(rejectRoute.POST, admin, own.importId)).status === 200 && (await job(own.importId)).rows === null, "rejected: the rows are gone");
@@ -223,7 +223,7 @@ async function main() {
     // --- The preparer has left: the window says so, and gives no results ---
     const orphan = await works(pass.second, "prepare_lead_import", { listName: "Orphan", columns: ["name"], rows: [{ values: ["Kiran Import"] }] });
     await refuses(pass.admin, "prepare_lead_import", { listName: "Mine", columns: ["name"], rows: [{ values: ["Kiran Import"] }] }, /the same list is waiting already, as "Orphan"/, "a list another admin has waiting");
-    await q(`update "User" set status = 'SUSPENDED' where id = $1`, [second.id]);
+    await q(`update "User" set status = 'INACTIVE' where id = $1`, [second.id]);
     const stuck = await press(rowsRoute.GET, admin, orphan.importId, "GET");
     check(stuck.status === 200 && /can't import leads any more/.test(stuck.body.cannotStart) && stuck.body.check.add === 0 && stuck.body.rows.length === 1, "an import nobody can start says why");
     await settle(orphan.importId);

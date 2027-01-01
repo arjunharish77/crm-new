@@ -299,6 +299,21 @@ describe("native Plivo connector", () => {
     expect(telephony.fireRecordingAvailableAutomation).toHaveBeenCalledWith("tenant", "11111111-1111-1111-1111-111111111111");
   });
 
+  // INT-10: Plivo told the CRM twice at the same moment; both had read the call before either had saved.
+  it("starts the recording's automation only from the message that stored it", async () => {
+    db.queryOne
+      .mockResolvedValueOnce({ isActive: true, config: { provider: "plivo", plivoAuthId: "AUTH", plivoAuthTokenEncrypted: "encrypted", plivoRecordingEnabled: true } })
+      .mockResolvedValueOnce({ id: "11111111-1111-1111-1111-111111111111", recordingUrl: null, metadata: {}, startedAt: "2026-10-27T10:00:00.000Z", activityId: null })
+      .mockResolvedValueOnce(null) // the other one stored it
+      .mockResolvedValueOnce({ id: "11111111-1111-1111-1111-111111111111" });
+    const audio = new Uint8Array([0x49, 0x44, 0x33]);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, headers: new Headers({ "content-length": "3" }), body: new ReadableStream({ start(controller) { controller.enqueue(audio); controller.close(); } }) }));
+    telephony.fireRecordingAvailableAutomation.mockClear();
+    expect(await savePlivoRecording("tenant", new URLSearchParams({ RecordingID: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" }), "call")).toEqual({ stored: true, alreadyStored: true });
+    expect(String(db.queryOne.mock.calls.at(-2)?.[0])).toContain(`"recordingUrl" not like 'vps://%'`);
+    expect(telephony.fireRecordingAvailableAutomation).not.toHaveBeenCalled();
+  });
+
   it("does not download or store a recording when the switch is off", async () => {
     db.queryOne
       .mockResolvedValueOnce({ isActive: true, config: { provider: "plivo", plivoAuthId: "AUTH", plivoAuthTokenEncrypted: "encrypted", plivoRecordingEnabled: false } })

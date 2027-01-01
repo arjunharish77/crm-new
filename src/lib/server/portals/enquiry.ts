@@ -11,7 +11,7 @@ import { sendVisitorCodeMail } from "@/lib/server/visitor-codes/mail";
 import { PortalError, portalInputError } from "./errors";
 import { leadFor, phoneFor, portalSource } from "./people";
 import type { SiteContext } from "./site";
-import { hashToken, activePartner } from "./site";
+import { hashToken, activePartner, todayOf } from "./site";
 import { leadAnswers } from "./sync";
 import { answersShown, tellStaffOfLead } from "./submissions";
 
@@ -51,8 +51,8 @@ async function codesNow(site: SiteContext, form: PortalForm) {
   const find = () => entryCodes(site.tenantId, check, enquiryQuestions(form)), codes = always || flooded ? await find() : null;
   return { flooded, codes, asks: !!codes?.ways.length, cannotAsk: async () => (codes ?? (await find())).cannot };
 }
-function checkedAnswers({ form, answers: given }: Enquiry) {
-  const { answers, errors } = checkAnswers(form, given);
+function checkedAnswers(site: SiteContext, { form, answers: given }: Enquiry) {
+  const { answers, errors } = checkAnswers(form, given, { today: todayOf(site) });
   if (Object.keys(errors).length) throw new PortalError("Check the marked fields.", 422, { code: "INCOMPLETE", fields: errors });
   return answers;
 }
@@ -67,7 +67,7 @@ export async function sendEnquiry(site: SiteContext, raw: unknown, ip: string): 
     await countTry(site, ip);
     await within(limits, peekRateLimit);
   } else await within(limits, checkRateLimit);
-  const answers = checkedAnswers(enquiry);
+  const answers = checkedAnswers(site, enquiry);
   // A program gets the same thanks as a person, and nothing is kept.
   if (byProgram(enquiry) || site.isTest) return thanks;
   const said = leadAnswers({ form, answers });
@@ -103,7 +103,7 @@ export async function sendEnquiryCode(site: SiteContext, raw: unknown, ip: strin
   if (byProgram(enquiry)) return { challenge: randomBytes(32).toString("base64url") };
   const { asks, codes } = await codesNow(site, enquiry.form);
   if (!asks) throw codeNotNeeded();
-  const typed = await typedOf(site, leadAnswers({ form: enquiry.form, answers: checkedAnswers(enquiry) })), { signIn, messages } = site.settings;
+  const typed = await typedOf(site, leadAnswers({ form: enquiry.form, answers: checkedAnswers(site, enquiry) })), { signIn, messages } = site.settings;
   return { challenge: await sendEntryCode(codePlace(site), codes!, { way: (raw as { way?: unknown }).way, typed, connection: connectionOf(ip) }, {
     smsTemplateId: signIn.smsTemplateId, whatsappTemplateId: signIn.whatsappTemplateId,
     email: (id, to, code) => sendVisitorCodeMail({ tenantId: site.tenantId, workspace: site.document.site.title || site.portal.name, senderId: messages.senderId, source: portalSource(site.portal), sourceId: site.portalId, id, to, code, log: "visitor" }),

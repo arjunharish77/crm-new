@@ -13,6 +13,7 @@ vi.mock("@/lib/db/transaction", () => ({ withTransaction: async (_context: unkno
 vi.mock("@/lib/db/query", () => ({
   queryAsSystem: async (sql: string) => sql.includes('from "ReportEmailDelivery"') ? [] : [{ id: "outbox-a", tenantId: "tenant-a" }],
   query: async () => [],
+  execute: async () => 1,
   queryOne: async (sql: string) => {
     state.reads.push(sql);
     if (sql.includes("/* communication worker target */")) return state.pauseAfterClaim && state.claimed ? null : { id: "tenant-a" };

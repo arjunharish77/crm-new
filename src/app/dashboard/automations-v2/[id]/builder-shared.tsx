@@ -76,7 +76,7 @@ export const LEAD_FIELDS = [
     { key: "email", label: "Email", type: "EMAIL" },
     { key: "phone", label: "Phone" },
     { key: "company", label: "Company" },
-    { key: "source", label: "Source", type: "SELECT", options: ["FORM", "WEBSITE", "REFERRAL", "IMPORT", "MANUAL", "CAMPAIGN"] },
+    { key: "source", label: "Source", type: "SELECT", leadSource: true },
     { key: "status", label: "Status", type: "SELECT" },
     { key: "ownerId", label: "Owner" },
     { key: "score", label: "Score", type: "NUMBER" },

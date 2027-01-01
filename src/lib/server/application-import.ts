@@ -14,7 +14,9 @@ import { getTenantTimeZone } from "@/lib/server/date-format";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { isFieldHidden, maskLinkedColumns } from "@/lib/server/record-privacy";
 import { fieldRuleModeFor } from "@/lib/server/field-rules";
-import { describeFieldRuleErrors } from "@/lib/field-rules";
+import { describeFieldRuleErrors, type NewOption } from "@/lib/field-rules";
+import { plannedOptions } from "@/lib/new-options";
+import { addNewOptions } from "@/lib/server/new-options";
 import { fieldPermissionMap } from "@/lib/field-permission-map";
 import { checkCustomFieldWrite, customFieldCheckContext, listCustomFieldDefinitions, type CustomFieldDefinition } from "@/lib/repositories/custom-field-values-postgres";
 import { applicationFieldLabels, insertImportedValues } from "@/lib/server/application-fields";
@@ -62,12 +64,12 @@ async function readPeople(tenantId: string, found: Array<{ id: string; email: st
 
 /** Checks what the file has for the fields of one programme, and gives it as it is stored. Keys and choices are asked once per programme. */
 function fieldReader(user: Importer, tx?: Queryable) {
-    // An import is held to the field rules like every other writer from outside.
-    const writer = { ...user, changeSource: { kind: "IMPORT" as const } };
+    // An import is held to the field rules like every other writer from outside, and its new values may become options.
+    const writer = { ...user, changeSource: { kind: "IMPORT" as const }, newOptions: [] as NewOption[] };
     const access = fieldPermissionMap(user as any, "applications");
     const known = new Map<string, Promise<{ definitions: CustomFieldDefinition[]; context: Awaited<ReturnType<typeof customFieldCheckContext>> }>>();
-    return async (programId: string, input: Record<string, string>): Promise<{ values: Record<string, unknown> } | { problem: string }> => {
-        if (!Object.keys(input).length) return { values: {} };
+    return async (programId: string, input: Record<string, string>): Promise<{ values: Record<string, unknown>; newOptions: NewOption[]; definitions: CustomFieldDefinition[] } | { problem: string }> => {
+        if (!Object.keys(input).length) return { values: {}, newOptions: [], definitions: [] };
         if (!known.has(programId)) known.set(programId, (async () => {
             const definitions = await listCustomFieldDefinitions(user.tenantId!, "APPLICATION", programId, tx);
             return { definitions, context: await customFieldCheckContext(user.tenantId!, definitions, tx) };
@@ -81,8 +83,8 @@ function fieldReader(user: Importer, tx?: Queryable) {
             if (read.value !== null) values[field.key] = read.value;
         }
         try {
-            const { refusal, after } = checkCustomFieldWrite({ definitions, values, current: {}, mode: fieldRuleModeFor(writer as any, "applications"), ...context });
-            return refusal ? { problem: describeFieldRuleErrors(definitions, refusal.errors) } : { values: after };
+            const { refusal, after, newOptions = [] } = checkCustomFieldWrite({ definitions, values, current: {}, mode: fieldRuleModeFor(writer as any, "applications"), ...context });
+            return refusal ? { problem: describeFieldRuleErrors(definitions, refusal.errors) } : { values: after, newOptions, definitions };
         } catch (error) {
             if (error instanceof PhoneValidationError) return { problem: "One of the phone numbers in your own fields isn't a phone number" };
             if (error instanceof Error && error.message === "CUSTOM_FIELD_VALUE_INVALID") return { problem: "A value in one of your own fields is of the wrong kind" };
@@ -92,7 +94,7 @@ function fieldReader(user: Importer, tx?: Queryable) {
 }
 
 /** `tx`: the check made while saving. It knows the people from the check before it, so it needs no second connection. */
-async function check(user: Importer, input: unknown, people: Map<string, Person>, lines: unknown, tx?: Queryable): Promise<{ result: ApplicationImportCheck; ready: Ready[] }> {
+async function check(user: Importer, input: unknown, people: Map<string, Person>, lines: unknown, tx?: Queryable): Promise<{ result: ApplicationImportCheck; ready: Ready[]; news: NewOption[] }> {
     const parsed = rowsSchema.safeParse(input);
     if (!parsed.success) {
         const { path, message, code } = parsed.error.issues[0];
@@ -136,10 +138,11 @@ async function check(user: Importer, input: unknown, people: Map<string, Person>
     const stagesByName = inProgram(stages), coursesByName = inProgram(courses), intakesByName = inProgram(intakes);
     const usedNumbers = new Map<string, number>(), usedLeads = new Map<string, Array<{ intakeId: string | null; row: number }>>();
     const ready: Ready[] = [];
+    const news: NewOption[] = [], newsFields = new Map<string, CustomFieldDefinition>();
     const readFields = fieldReader(user, tx);
     const rows: ApplicationImportRow[] = [];
     for (const [index, row] of cells.entries()) rows.push(await checkRow(row, index));
-    return { result: { rows, ready: ready.length, problems: rows.length - ready.length }, ready };
+    return { result: { rows, ready: ready.length, problems: rows.length - ready.length, newOptions: plannedOptions([...newsFields.values()], news) }, ready, news };
 
     async function checkRow(row: (typeof cells)[number], index: number): Promise<ApplicationImportRow> {
         const place = places[index];
@@ -212,6 +215,7 @@ async function check(user: Importer, input: unknown, people: Map<string, Person>
         const own = await readFields(program.id, row.fields);
         if ("problem" in own) return no(own.problem);
         shown.fields = Object.keys(own.values).length;
+        if (own.newOptions.length) { news.push(...own.newOptions); for (const field of own.definitions) newsFields.set(field.id, field); }
 
         if (number) usedNumbers.set(plain(number), place);
         usedLeads.set(key, [...(usedLeads.get(key) ?? []), { intakeId: intake?.id ?? null, row: place }]);
@@ -276,10 +280,12 @@ export async function applyApplicationImport(user: Importer, input: unknown, fil
     const metadata = { ...auditMetadataFor(user), importId };
     const people = new Map<string, Person>();
     await check(user, input, people, lines);
+    let news: NewOption[] = [];
     try {
-        return await withTransaction({ id: user.id, tenantId }, async (tx) => {
+        const saved = await withTransaction({ id: user.id, tenantId }, async (tx) => {
             await query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [lockName(tenantId)], tx);
-            const { result, ready } = await check(user, input, people, lines, tx as Queryable);
+            const { result, ready, ...found } = await check(user, input, people, lines, tx as Queryable);
+            news = found.news;
             if (!ready.length) throw new ApplicationError(400, "No row can be saved. Correct the file and choose it again.");
             const numbers = await giveNumbers(tenantId, ready, tx as Queryable);
             const records = ready.map((item) => ({ ...item, id: randomUUID(), historyId: randomUUID(), auditId: randomUUID(), applicationNumber: numbers.get(item.row)!, requestKey: `import:${importId}:${item.row}`, after: { applicationNumber: numbers.get(item.row)!, programId: item.programId, ownerId: item.ownerId } }));
@@ -296,6 +302,8 @@ export async function applyApplicationImport(user: Importer, input: unknown, fil
                 [randomUUID(), tenantId, user.id, importId, JSON.stringify({ created: ready.length, leftOut: result.problems, fileName: typeof fileName === "string" ? fileName.slice(0, 200) : null }), JSON.stringify(auditMetadataFor(user) ?? {})], tx as Queryable);
             return { ...result, rows: result.rows.map((row) => (row.problem ? row : { ...row, number: numbers.get(row.row) ?? row.number })), importId };
         });
+        await addNewOptions({ ...user, tenantId, changeSource: { kind: "IMPORT", id: importId, label: typeof fileName === "string" ? fileName.slice(0, 200) : null }, newOptions: news });
+        return saved;
     } catch (error: any) {
         if (error?.code === "23505" && /applicationNumber/.test(`${error.message} ${error.cause?.error?.constraint}`)) throw new ApplicationError(409, "Somebody created an application with one of these numbers just now. Choose the file again.");
         throw error;

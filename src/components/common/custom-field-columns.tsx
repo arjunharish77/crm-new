@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { sharedGet } from "@/lib/shared-lists";
-import { fetchCached } from "@/lib/views-metadata-cache";
+import { fetchCached, SHORT_AGE_MS } from "@/lib/views-metadata-cache";
 import { formatWorkspaceDate, formatWorkspaceDateTime } from "@/lib/date-format";
 import { formFieldType } from "@/lib/custom-field-types";
 import { PhoneText } from "@/components/common/phone-text";
@@ -15,7 +15,7 @@ export function useCustomFieldDefinitions(objectType: "LEAD" | "OPPORTUNITY" | "
     const [fields, setFields] = useState<CustomFieldDefinition[]>([]);
     useEffect(() => {
         let active = true;
-        fetchCached(`custom-fields:${objectType}`, () => sharedGet<CustomFieldDefinition[]>(`/custom-fields?objectType=${objectType}`))
+        fetchCached(`custom-fields:${objectType}`, () => sharedGet<CustomFieldDefinition[]>(`/custom-fields?objectType=${objectType}`), SHORT_AGE_MS)
             .then((rows) => {
                 if (!active) return;
                 setFields((Array.isArray(rows) ? rows : []).filter((field) => field.isActive !== false).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)));

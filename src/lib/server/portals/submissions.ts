@@ -4,24 +4,25 @@ import { execute, jsonbParam, query, queryAsSystem, queryOne, type Queryable } f
 import { runInWorkspace } from "@/lib/db/tenant-context";
 import { withTransaction } from "@/lib/db/transaction";
 import { allFields, checkAnswers, closedSteps, formProgress, NO_ANSWER_TYPES, visibleSteps, type Answers, type PortalForm, type StepWaits } from "@/lib/portals/forms";
-import { dayOf } from "@/lib/portals/interviews";
+import { dayIn } from "@/lib/booking/times";
 import { packOf } from "@/lib/portals/packs";
 import { feesBeforeForm, feesBeforeSending, opensAfterFees, unpaidFeesOf, waitWords } from "@/lib/portals/journey";
 import type { SiteCharge, SiteSubmissionState } from "@/lib/portals/site-types";
 import { formWithout, lockedKeys, marksAfter, NO_LOCKS, withoutHidden, type Locks, type StaffAnswers } from "@/lib/portals/staff-access";
+import { getTenantTimeZone } from "@/lib/server/date-format";
 import { logEvent } from "@/lib/server/logger";
 import { createUserNotification } from "@/lib/server/notifications";
 import { createTaskForTenant } from "@/lib/server/tasks";
 import { PortalError, portalInputError } from "./errors";
 import { accountPageLink, tellPerson } from "./mail";
 import { filesOf } from "./files";
-import { packServer } from "./packs";
+import { packServer, type PackSite } from "./packs";
 import { missingPapers, papersFirst, papersOf } from "./papers";
 import { chargesForSubmission, closeSubmissionPayments, ensureCharges, unpaidNeeded } from "./payments/charges";
 import { closePagesAtGateway } from "./payments/orders";
 import { currentLead, standIn } from "./people";
 import { accountForPartner, saveConsent } from "./accounts";
-import { siteForPortal, type AccountRow, type SiteContext } from "./site";
+import { siteForPortal, todayOf, type AccountRow, type SiteContext } from "./site";
 import { actorOfAccount, addEvent, count, fileCounts, ownSubmission, ownSubmissions, sideOf, SUBMISSION_COLS, submissionById, SYSTEM_ACTOR, type EventActor, type Side, type SubmissionRow, type Subject, type Waiting } from "./submission-row";
 import { locksOf } from "./staff-session";
 import { accountById, markForSync, portalInfo, syncSubmission, tellAdmins, newsId } from "./sync";
@@ -36,17 +37,17 @@ const startInput = z.object({
   person: z.object({ name: z.string().trim().min(1, "Write the name").max(120), email: z.string().trim().toLowerCase().max(254), phone: z.string().trim().max(30).nullish() }).nullish(),
 });
 export const startForms = (site: Pick<SiteContext, "document">) => site.document.forms.filter((form) => form.purpose === "SUBMISSION");
-const packSite = (site: SiteContext) => ({ tenantId: site.tenantId, settings: site.settings });
+const packSite = (site: SiteContext) => ({ tenantId: site.tenantId, settings: site.settings, timeZone: site.timeZone });
 
 /** What is already known goes into the form: the person's name and contact, and what they chose before. */
-function firstAnswers(form: PortalForm, account: Pick<AccountRow, "name" | "email" | "phone">, subject: Subject): Answers {
+function firstAnswers(site: SiteContext, form: PortalForm, account: Pick<AccountRow, "name" | "email" | "phone">, subject: Subject): Answers {
   const [first, ...rest] = account.name.trim().split(/\s+/), known: Record<string, unknown> = { "lead.name": account.name, "lead.firstName": first, "lead.lastName": rest.join(" "), "lead.email": account.email, "lead.phone": account.phone };
   const answers: Answers = {};
   for (const field of allFields(form)) {
     const value = field.type === "programme" ? subject.programId : field.type === "intake" ? subject.intakeId : field.mapTo ? known[field.mapTo] : null;
     if (value) answers[field.key] = value;
   }
-  return checkAnswers(form, answers, { partial: true }).answers;
+  return checkAnswers(form, answers, { partial: true, today: todayOf(site) }).answers;
 }
 
 export async function startSubmission(site: SiteContext, account: AccountRow, raw: unknown): Promise<{ id: string; existing: boolean }> {
@@ -69,13 +70,13 @@ export async function startSubmission(site: SiteContext, account: AccountRow, ra
     if (same) return { id: same.id, existing: true };
     if (before.filter((row) => row.status === "IN_PROGRESS" || row.status === "WAITING_PAYMENT").length >= site.settings.pack.maxOpen) throw new PortalError(account.staff ? `There are ${site.settings.pack.maxOpen} open ${words.many} for this person already. Go on with one of those.` : `You have ${site.settings.pack.maxOpen} open ${words.many} already. Send one in or withdraw it first.`, 409, { code: "TOO_MANY_OPEN" });
     const numbered = await queryOne<{ number: number }>(`update "Portal" set "nextSubmission" = "nextSubmission" + 1 where "tenantId" = $1 and id = $2 returning "nextSubmission" - 1 as number`, [site.tenantId, site.portalId], tx);
-    const answers = firstAnswers(form, person, subject), newId = randomUUID();
+    const answers = firstAnswers(site, form, person, subject), newId = randomUUID();
     // What staff chose for them, not what was known already.
-    const { marks } = marksAfter({}, firstAnswers(form, person, {}), answers, byStaff(account), new Date().toISOString());
+    const { marks } = marksAfter({}, firstAnswers(site, form, person, {}), answers, byStaff(account), new Date().toISOString());
     await execute(
       `insert into "PortalSubmission" (id, "tenantId", "portalId", "accountId", "isTest", number, "packKey", "formId", "versionId", form, title, subject, answers, progress, "leadId", "partnerId", "partnerAccountId", "syncStatus", "nextSyncAt", "requestKey", "staffAnswers")
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12::jsonb, $13::jsonb, $14, $15, $16, $17, case when $5 then 'DONE' else 'PENDING' end, case when $5 then null else now() + interval '1 minute' end, $18, $19::jsonb)`,
-      [newId, site.tenantId, site.portalId, person.id, site.isTest, numbered!.number, site.portal.packKey, form.id, site.version.id, jsonbParam(form), title, jsonbParam(subject), jsonbParam(answers), formProgress(form, answers), person.leadId, partner?.partnerId ?? null, partner?.id ?? null, input.requestKey, jsonbParam(marks)], tx);
+      [newId, site.tenantId, site.portalId, person.id, site.isTest, numbered!.number, site.portal.packKey, form.id, site.version.id, jsonbParam(form), title, jsonbParam(subject), jsonbParam(answers), formProgress(form, answers, {}, todayOf(site)), person.leadId, partner?.partnerId ?? null, partner?.id ?? null, input.requestKey, jsonbParam(marks)], tx);
     const row = (await submissionById(site.tenantId, newId, tx))!;
     await addEvent(tx, row, "STARTED", actorOfAccount(account), true);
     await ensureCharges(tx, row, "START");
@@ -107,8 +108,8 @@ export function assertFeeFirst(charges: SiteCharge[]) {
   if (first.length) throw new PortalError(opensAfterFees(first.map((charge) => charge.name)), 409, { code: "FEE_FIRST", extra: { charges: first } });
 }
 /** The step waits for a fee or for another step. Refuses, and says for what. */
-export function assertStepOpen(form: PortalForm, stepId: string, answers: Answers, files: Record<string, number>, charges: SiteCharge[]) {
-  const waits = closedSteps(form, answers, { files, unpaidFees: new Set(unpaidFeesOf(charges).map((fee) => fee.id)) }).get(stepId);
+export function assertStepOpen(form: PortalForm, stepId: string, answers: Answers, files: Record<string, number>, charges: SiteCharge[], today: string) {
+  const waits = closedSteps(form, answers, { files, today, unpaidFees: new Set(unpaidFeesOf(charges).map((fee) => fee.id)) }).get(stepId);
   if (waits) throw stepClosed(form, waits, charges);
 }
 const stepClosed = (form: PortalForm, waits: StepWaits, charges: SiteCharge[]) => new PortalError(waitWords(waits, unpaidFeesOf(charges), titleOf(form)), 409, { code: "STEP_CLOSED" });
@@ -118,7 +119,7 @@ const stepClosed = (form: PortalForm, waits: StepWaits, charges: SiteCharge[]) =
  * are in the form (staff get it without the ones they can't answer). A step that waits is
  * closed; one whose wait ends with this very save is open.
  */
-function taken(row: Pick<SubmissionRow, "form" | "answers">, given: Answers, open: ReadonlySet<string>, facts: { files: Record<string, number>; unpaidFees: ReadonlySet<string> }): Answers {
+function taken(row: Pick<SubmissionRow, "form" | "answers">, given: Answers, open: ReadonlySet<string>, facts: { files: Record<string, number>; unpaidFees: ReadonlySet<string>; today: string }): Answers {
   const { steps } = row.form, over = (closed: ReadonlyMap<string, unknown>) => {
     const mine = new Set(steps.filter((step) => open.has(step.id) && !closed.has(step.id)).flatMap((step) => step.fields.map((field) => field.key)));
     return { ...Object.fromEntries(Object.entries(row.answers).filter(([key]) => !mine.has(key))), ...Object.fromEntries(Object.entries(given).filter(([key]) => mine.has(key))) };
@@ -145,13 +146,13 @@ export async function saveAnswers(site: SiteContext, account: AccountRow, submis
     assertEditable(row, account);
     const locks = locksOf(account, row, site.settings), kept = lockedKeys(locks);
     if (row.revision !== revision) throw newerElsewhere(row, locks);
-    const open = editableSteps(row, sideOf(account)), form = row.form, files = await fileCounts(site.tenantId, row.id, tx), charges = await chargesForSubmission(tx, site.tenantId, row.id);
+    const today = todayOf(site), open = editableSteps(row, sideOf(account)), form = row.form, files = await fileCounts(site.tenantId, row.id, tx), charges = await chargesForSubmission(tx, site.tenantId, row.id);
     const isClosed = feesBeforeForm(charges).length > 0, unpaidFees = new Set(unpaidFeesOf(charges).map((fee) => fee.id));
     // Closed by a fee: nothing is taken but another choice of programme or intake, so that nobody has to pay for one chosen by mistake.
     const asked = formWithout(form, kept), choices = new Set(form.steps.filter((step) => open.has(step.id)).flatMap((step) => step.fields.filter((field) => field.type === "programme" || field.type === "intake").map((field) => field.key)).filter((key) => !kept.has(key)));
-    const given: Answers = isClosed ? { ...row.answers, ...Object.fromEntries(Object.entries(checked.data.answers).filter(([key]) => choices.has(key))) } : taken({ form: asked, answers: row.answers }, checked.data.answers, open, { files, unpaidFees });
+    const given: Answers = isClosed ? { ...row.answers, ...Object.fromEntries(Object.entries(checked.data.answers).filter(([key]) => choices.has(key))) } : taken({ form: asked, answers: row.answers }, checked.data.answers, open, { files, unpaidFees, today });
     if (row.applicationId && row.subject.programId) for (const field of allFields(form)) if (field.type === "programme") given[field.key] = row.subject.programId;
-    const { answers, errors: wrong } = checkAnswers(form, given, { partial: true });
+    const { answers, errors: wrong } = checkAnswers(form, given, { partial: true, today });
     let { subject, title } = row;
     const wanted = packServer(row.packKey).subjectFrom(form, answers, subject);
     if (JSON.stringify([wanted.programId ?? null, wanted.intakeId ?? null, wanted.courseId ?? null]) !== JSON.stringify([subject.programId ?? null, subject.intakeId ?? null, subject.courseId ?? null])) {
@@ -159,16 +160,16 @@ export async function saveAnswers(site: SiteContext, account: AccountRow, submis
       subject = { ...(subject.notedKey ? { notedKey: subject.notedKey } : {}), ...(subject.sentToRecord ? { sentToRecord: subject.sentToRecord } : {}), ...about.subject }; title = about.title; changedSubject = true;
     }
     if (isClosed && !changedSubject) assertFeeFirst(charges);
-    if (stepId && !isClosed) assertStepOpen(asked, stepId, given, files, charges);
+    if (stepId && !isClosed) assertStepOpen(asked, stepId, given, files, charges, today);
     const steps = form.steps.map((step) => step.id), at = stepId ? steps.indexOf(stepId) : -1;
     forward = done && at >= 0 && at > (row.lastStep ? steps.indexOf(row.lastStep) : -1);
-    const progress = formProgress(form, answers, files), { marks, changed } = marksAfter(row.staffAnswers, row.answers, answers, byStaff(account), new Date().toISOString());
+    const progress = formProgress(form, answers, files, today), { marks, changed } = marksAfter(row.staffAnswers, row.answers, answers, byStaff(account), new Date().toISOString());
     await execute(`update "PortalSubmission" set answers = $3::jsonb, subject = $4::jsonb, title = $5, progress = $6, "lastStep" = $7, "staffAnswers" = $8::jsonb, revision = revision + 1, "updatedAt" = now() where "tenantId" = $1 and id = $2`,
       [site.tenantId, row.id, jsonbParam(answers), jsonbParam(subject), title, progress, forward || !row.lastStep ? stepId ?? row.lastStep : row.lastStep, jsonbParam(marks)], tx);
     if (account.staff) await noteFilled(tx, row, account, changed.filter((key) => !locks.hidden.has(key)));
     // Another choice can have a fee the form waits for: what was typed is kept, and the form is closed until that is paid.
     if (changedSubject) { await ensureCharges(tx, { ...row, subject }, "START"); await markForSync(tx, site.tenantId, row.id); }
-    const missing = done && stepId ? checkAnswers(form, given, { stepId, files }).errors : {};
+    const missing = done && stepId ? checkAnswers(form, given, { stepId, files, today }).errors : {};
     return { revision: row.revision + 1, progress, answers: withoutHidden(answers, locks), errors: Object.fromEntries(Object.entries({ ...wrong, ...missing }).filter(([key]) => !kept.has(key))), formId: row.formId };
   });
   if (forward && !Object.keys(saved.errors).length) await count(site, "STEP", `${saved.formId}:${stepId}`);
@@ -190,7 +191,7 @@ async function noteFilled(tx: Queryable, row: SubmissionRow, account: AccountRow
 /** Questions staff can't answer. `leaves`: they may stay open, as the person looks at it all before it goes in. */
 type Leaving = { locks: Locks; leaves: boolean };
 /** Everything is checked once more. Returns the answers as they go in; throws words for the person when something is missing. */
-async function complete(tx: Queryable, site: { tenantId: string; settings: SiteContext["settings"] }, row: SubmissionRow, today?: string, leaving: Leaving = { locks: NO_LOCKS, leaves: false }): Promise<Answers> {
+async function complete(tx: Queryable, site: PackSite, row: SubmissionRow, today: string, leaving: Leaving = { locks: NO_LOCKS, leaves: false }): Promise<Answers> {
   const files = await fileCounts(row.tenantId, row.id, tx), { answers, errors: all } = checkAnswers(row.form, row.answers, { files, today }), kept = lockedKeys(leaving.locks);
   const missing = Object.entries(all).filter(([key]) => !leaving.leaves || !kept.has(key)), errors = Object.fromEntries(missing.filter(([key]) => !kept.has(key)));
   const firstStepWithError = row.form.steps.find((step) => step.fields.some((field) => errors[field.key]))?.id ?? null;
@@ -224,7 +225,7 @@ async function putIn(tx: Queryable, row: SubmissionRow, from: SubmissionRow["sta
 async function afterIn(site: SiteContext | null, portal: { name: string }, row: SubmissionRow, from: SubmissionRow["status"], staff: { name: string } | null = null) {
   // Reopened, changed by staff and confirmed by the person: that is "again" too.
   const words = packOf(row.packKey).words, { tenantId } = row, again = from === "REOPENED" || !!row.submittedAt;
-  if (!again) await count({ tenantId, portalId: row.portalId, isTest: row.isTest }, "SUBMITTED", row.formId);
+  if (!again) await count({ tenantId, portalId: row.portalId, isTest: row.isTest, timeZone: site?.timeZone ?? await getTenantTimeZone(tenantId) }, "SUBMITTED", row.formId);
   if (site) {
     const person = await accountById(tenantId, row.accountId), due = (await chargesForSubmission(null, tenantId, row.id)).filter((charge) => charge.canPay);
     // Sent in by staff: the person always hears of it, also at an address they haven't proven yet, and then without what it is about.
@@ -250,10 +251,10 @@ export async function sendIn(site: SiteContext, account: AccountRow, submissionI
     const waits = handsOver(site, account, row), forPerson = !!staff && waits;
     const charges = await chargesForSubmission(tx, site.tenantId, row.id), owed = feesBeforeSending(charges);
     assertFeeFirst(charges);
-    const closed = closedSteps(formWithout(row.form, lockedKeys(locks)), row.answers, { files: await fileCounts(site.tenantId, row.id, tx), unpaidFees: new Set(unpaidFeesOf(charges).map((fee) => fee.id)) });
+    const closed = closedSteps(formWithout(row.form, lockedKeys(locks)), row.answers, { files: await fileCounts(site.tenantId, row.id, tx), unpaidFees: new Set(unpaidFeesOf(charges).map((fee) => fee.id)), today: todayOf(site) });
     // A step that waits for a fee can't be filled in yet: that is said before what is missing in it.
     for (const waits of closed.values()) if (waits.feeIds.length) throw stepClosed(row.form, waits, charges);
-    const answers = await complete(tx, packSite(site), row, undefined, { locks, leaves: forPerson });
+    const answers = await complete(tx, packSite(site), row, todayOf(site), { locks, leaves: forPerson });
     for (const waits of closed.values()) throw stepClosed(row.form, waits, charges);
     if (!waits) await assertPapers(tx, site.settings, row, sideOf(account), locks);
     if (owed.length && !checked.data.whenPaid && !forPerson) throw new PortalError(`Pay the ${owed[0].name.toLowerCase()} first, then send it in.`, 409, { code: "FEE_DUE", extra: { charges: owed } });
@@ -308,7 +309,7 @@ export async function sendWaitingOne(tenantId: string, submissionId: string): Pr
     let answers: Answers;
     // The day of the button counts for a question such as "a day from today on".
     try {
-      answers = await complete(tx, { tenantId, settings: portal.settings }, before, dayOf(Date.parse(waiting.at)));
+      answers = await complete(tx, { tenantId, settings: portal.settings, timeZone: portal.timeZone }, before, dayIn(Date.parse(waiting.at), portal.timeZone));
       await assertPapers(tx, portal.settings, before);
     } catch (error) {
       if (!(error instanceof PortalError)) throw error;

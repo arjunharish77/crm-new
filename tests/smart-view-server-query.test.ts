@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { serverListUrl, toServerQuery } from "@/components/views/smart-view-server-query";
+import { applySmartViewFilters, unusableCondition } from "@/components/views/smart-view-filtering";
 import { getSmartViewFields } from "@/components/views/smart-view-fields";
-import { applySmartViewFilters } from "@/components/views/smart-view-filtering";
+import { unsupportedFilterMessage } from "@/lib/query-filters";
 import { filterPhrases } from "@/components/views/view-display";
 import { chipsFromGroups } from "@/lib/filter-groups";
 import { applyFilterCondition, assertFilterGroupsSupported, resolveRelativeDateRange, UnsupportedFilterError, type FilterColumnEntry } from "@/lib/query-filters";
@@ -107,5 +108,19 @@ describe("filter text matching", () => {
         expect(run("not_contains", "a_b")).toEqual({ sql: '"name" not ilike $1', value: "%a\\_b%" });
         expect(run("starts_with", "x\\y")).toEqual({ sql: '"name" ilike $1', value: "x\\\\y%" });
         expect(run("ends_with", "_")).toEqual({ sql: '"name" ilike $1', value: "%\\_" });
+    });
+});
+
+describe("a condition that can't be told in the browser", () => {
+    const offered = new Set(getSmartViewFields("LEADS").map((field) => field.key));
+    const leads = [{ id: "a", status: "NEW", customFields: { course: "MBA" } }, { id: "b", status: "LOST", customFields: {} }];
+    const first = (field: string, operator: string, value: unknown = "") => unusableCondition(leads, { logic: "AND", conditions: [{ id: "1", field, operator, value } as any] }, offered);
+    it("is a field that is gone, an unknown operator or unreadable days", () => {
+        expect(unsupportedFilterMessage(first("customFields.old_field", "is_empty")!)).toBe('Nothing is shown because one filter can\'t be used: "old field" (is empty). Change or remove it.');
+        expect(first("status", "sounds_like", "new")?.field).toBe("status");
+        expect(first("createdAt", "in_last_days", "soon")?.field).toBe("createdAt");
+    });
+    it("isn't a field the module offers, or one some record has", () => {
+        for (const field of ["status", "company", "customFields.course"]) expect(first(field, "is_empty")).toBeNull();
     });
 });

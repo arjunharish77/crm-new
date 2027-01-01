@@ -232,15 +232,15 @@ describe("the stored report", () => {
     expect(lines[2]).toBe('"2","Created","lead-x","",""');
   });
 
-  it("progress saves keep the last saved report unless it is due (every 500 rows)", async () => {
+  it("every progress save adds the outcomes since the last one to the report (INT-21)", async () => {
     leadsRepoMocks.createLeadForTenant.mockResolvedValue({ id: "lead-x" });
     await runJob({ module: "LEAD", duplicateMode: "CREATE", fields: FIELDS, rows: Array.from({ length: 30 }, (_, i) => ({ Name: `N${i}` })) });
     const checkpoints = dbMocks.queryOne.mock.calls.filter(call => String(call[0]).includes("set progress = $2"));
     expect(checkpoints).toHaveLength(2);
+    expect(checkpoints.map(call => (call[1][4] as unknown[][]).map(entry => entry[0]))).toEqual([[], Array.from({ length: 25 }, (_, i) => i + 1)]);
     for (const call of checkpoints) {
-      expect(call[1][4]).toBe(false);
       expect(call[1][1]).not.toHaveProperty("report");
-      expect(String(call[0])).toContain("jsonb_strip_nulls(jsonb_build_object('report', progress->'report'");
+      expect(String(call[0])).toContain("coalesce(progress->'report', '[]'::jsonb) || $5::jsonb");
     }
     expect(reportOf().entries).toHaveLength(30);
   });

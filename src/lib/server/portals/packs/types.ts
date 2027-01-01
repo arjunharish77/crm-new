@@ -8,7 +8,7 @@ import type { Subject, SubmissionRow } from "../submission-row";
 // The server half of a pack: what a submission is about and what it becomes in the CRM. The rest of the module calls
 // these and knows nothing else about an industry. Every step here can run twice: the worker tries again what failed.
 
-export type PackSite = { tenantId: string; settings: PortalSettings };
+export type PackSite = { tenantId: string; settings: PortalSettings; timeZone: string };
 export type Stage = { id: string; name: string; isClosed: boolean; /** Closed without success; `isClosed` alone can also be won. */ isLost?: boolean };
 export type Requirement = Pick<SiteDocument, "key" | "name" | "description" | "required"> & { maxMb: number; state: "MISSING" | "SENT" | "ACCEPTED" | "REFUSED" | "EXPIRED"; reason: string | null; /** The form's own file question that answers it, so nobody is asked twice. */ fieldKey: string | null };
 export type PackServer = {

@@ -11,6 +11,7 @@ import { requestHostname } from "@/lib/server/tenant-branding-rules";
 import { openLink } from "./assets";
 import { PortalError } from "./errors";
 import { portalForHostname } from "./hosts";
+import { timeZoneFromFeatureFlags } from "@/lib/server/date-format";
 import { buildSitePage, languageFor } from "./page";
 import { accountForSession, siteForHost, type AccountRow, type SiteContext } from "./site";
 import { count } from "./submission-row";
@@ -79,14 +80,14 @@ export const showPreview = cache(async (token: string, path: string, search: str
   const link = await openLink(token, "PREVIEW").catch(() => null);
   if (!link) return null;
   return runInWorkspace(link.tenantId, async () => {
-    const row = await queryOne<{ name: string; packKey: string; settings: unknown; document: unknown }>(
-      `select p.name, p."packKey", p.settings, coalesce(v.document, p.draft) as document from "Portal" p left join "PortalVersion" v on v."tenantId" = p."tenantId" and v."portalId" = p.id and v.id = $3 where p."tenantId" = $1 and p.id = $2`, [link.tenantId, link.portalId, link.versionId]);
+    const row = await queryOne<{ name: string; packKey: string; settings: unknown; document: unknown; general: unknown }>(
+      `select p.name, p."packKey", p.settings, (select c."featureFlags"->'generalSettings' from "TenantConfig" c where c."tenantId" = p."tenantId" limit 1) as general, coalesce(v.document, p.draft) as document from "Portal" p left join "PortalVersion" v on v."tenantId" = p."tenantId" and v."portalId" = p.id and v.id = $3 where p."tenantId" = $1 and p.id = $2`, [link.tenantId, link.portalId, link.versionId]);
     if (!row) return null;
     const document = documentSchema.parse(row.document), query = new URLSearchParams(search), parts = path.split("/").filter(Boolean);
     const own = builtIn(document, parts, query), match = own ? { page: own, param: null } : matchPage(document, path === "signout" ? "" : path), page = match?.page ?? pageOfKind(document, "NOT_FOUND");
     if (!page) return null;
     const portal = { id: link.portalId, name: row.name, packKey: row.packKey, status: "ACTIVE" as const }, inside = page.kind === "SIGNED_IN" || page.param === "submission";
-    const data = buildSitePage({ portalId: link.portalId, portal, document: own ? { ...document, pages: [...document.pages, own] } : document, settings: readPortalSettings(row.settings), isTest: true }, { mode: "preview", pageId: page.id, param: match?.param ?? null, language: languageFor(document, [query.get("lang")]), account: null, sample: inside ? { ...SAMPLE } : null });
+    const data = buildSitePage({ portalId: link.portalId, portal, document: own ? { ...document, pages: [...document.pages, own] } : document, settings: readPortalSettings(row.settings), timeZone: timeZoneFromFeatureFlags({ generalSettings: row.general }), isTest: true }, { mode: "preview", pageId: page.id, param: match?.param ?? null, language: languageFor(document, [query.get("lang")]), account: null, sample: inside ? { ...SAMPLE } : null });
     return { data, title: page.title, portal: row.name, isDraft: !link.versionId };
   });
 });

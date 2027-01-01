@@ -21,7 +21,7 @@ As a partner you earn commission for students who join through you. **My payouts
 
 | Status | What it means |
 |---|---|
-| **Draft** | It is worked out, but not approved |
+| **Draft** | A preview. The amount can still change, and it can be approved only after the period has ended |
 | **Approved** | It is approved and will be paid |
 | **Invoiced** | The invoice is made |
 | **Paid** | The money was sent |

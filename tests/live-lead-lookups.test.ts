@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { liveLead } from "@/lib/server/live-lead";
+import { leadIdsWithNumberSql } from "@/lib/server/telephony-lead-match";
 
 // Audit of January 2027, INT-07 and CQ-02: a merge keeps the merged-away lead's row with its phone and email,
 // and three look-ups by phone counted that row as a second lead. Every statement under src/lib that finds
@@ -51,7 +52,7 @@ describe("one definition of a live lead", () => {
   it("is used by every statement in src/lib that finds leads by phone or email", () => {
     const all = lookUps();
     // The scan itself still sees the look-ups it was written for.
-    for (const file of ["src/lib/server/telephony-lead-match.ts", "src/lib/server/whatsapp/store.ts", "src/lib/server/inbound-caller-context.ts", "src/lib/server/telephony-agents.ts", "src/lib/server/portals/accounts.ts"]) {
+    for (const file of ["src/lib/server/telephony-lead-match.ts", "src/lib/server/portals/accounts.ts"]) {
       expect(all.some((entry) => entry.file === file), `${file} is scanned`).toBe(true);
     }
     const allowed = (entry: Found) => ALLOWED.some((rule) => rule.file === entry.file && entry.sql.includes(rule.has));
@@ -64,12 +65,20 @@ describe("one definition of a live lead", () => {
     expect(ALLOWED.filter((rule) => !all.some((entry) => entry.file === rule.file && entry.sql.includes(rule.has))).map((rule) => `${rule.file}: ${rule.has}`)).toEqual([]);
   });
 
-  it("writes the phone look-ups with the indexed digits expression, so \"Lead_dup_phone_idx\" still serves them", () => {
+  // A number only the merged-away lead had belongs to the kept lead (release C): one statement says so for all of them.
+  it("asks one place whose number an incoming call or WhatsApp message has", () => {
+    for (const file of ["telephony-lead-match.ts", "whatsapp/store.ts", "inbound-caller-context.ts", "telephony-agents.ts", "telephony-settings.ts", "voice-bot-calls.ts"]) {
+      expect(readFileSync(join(ROOT, "src/lib/server", file), "utf8"), file).toContain("= any(${leadIdsWithNumberSql()})");
+    }
+    const sql = leadIdsWithNumberSql().replace(/\s+/g, " ");
+    expect(sql).toContain("and not exists (select 1 from own)"); // a lead that has the number today comes first
+    expect(sql).toContain(`and l.id = merged.id and ${liveLead("l")})`); // and only a live lead is ever the answer
+  });
+
+  it("writes the phone look-up with the indexed digits expression, so \"Lead_dup_phone_idx\" still serves it", () => {
     const indexed = readFileSync(join(ROOT, "migrations/0117_duplicate_rules_performance.sql"), "utf8").match(/create index if not exists "Lead_dup_phone_idx" on "Lead" \("tenantId", (.+)\);/)?.[1];
     expect(indexed).toBeTruthy();
-    const source = (file: string) => readFileSync(join(ROOT, file), "utf8").replaceAll("${LEAD_PHONE_DIGITS_SQL}", indexed!);
-    expect(source("src/lib/server/telephony-lead-match.ts")).toContain(`where "tenantId" = $1 and \${liveLead()} and ${indexed} = $2`);
-    expect(source("src/lib/server/whatsapp/store.ts")).toContain(`where "tenantId" = $1 and \${liveLead()} and ${indexed} = $2`);
-    expect(source("src/lib/server/inbound-caller-context.ts")).toMatch(/where "tenantId" = \$1 and \$\{liveLead\(\)\}\s+and regexp_replace\(phone, '\[\^0-9\]', '', 'g'\) = \$2/);
+    expect(leadIdsWithNumberSql()).toContain(`where "tenantId" = $1 and ${liveLead()} and ${indexed} = $2`);
+    expect(leadIdsWithNumberSql()).toContain(`"mergedIntoId" is not null and ${indexed} = $2`);
   });
 });

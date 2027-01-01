@@ -31,8 +31,8 @@ export function useArchiveActions({ basePath, archiveKind, noun, consequence, on
 
     const restore = async (item: Item, quiet = false) => {
         try {
-            await apiFetch(archiveKind ? `/archive/${archiveKind}/${item.id}` : `${basePath}/${item.id}/restore`, { method: "POST" });
-            if (!quiet) toast.success(`Restored: ${item.name}`);
+            const result = await apiFetch<{ notice?: string } | null>(archiveKind ? `/archive/${archiveKind}/${item.id}` : `${basePath}/${item.id}/restore`, { method: "POST" });
+            if (!quiet || result?.notice) toast.success(`Restored: ${item.name}`, result?.notice ? { description: result.notice, duration: 10000 } : undefined);
             onChange();
         } catch (error: any) {
             toast.error(error?.message || `The ${noun} couldn't be restored`);

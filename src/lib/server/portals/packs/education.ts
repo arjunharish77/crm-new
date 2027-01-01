@@ -4,6 +4,7 @@ import { ApplicationError, createApplication, reviewApplicationDocument, saveApp
 import { PortalError } from "../errors";
 import { answersToRecord, moveOnce } from "../record-answers";
 import type { SubmissionRow } from "../submission-row";
+import { getTenantTimeZone } from "@/lib/server/date-format";
 import type { PackServer, PackSite } from "./types";
 
 // Admissions: a submission is about a programme of the catalogue (and maybe an intake and a course) and becomes an
@@ -11,7 +12,6 @@ import type { PackServer, PackSite } from "./types";
 
 const same = (name: string) => name.trim().toLowerCase().replace(/[\s-]+/g, " ");
 export const mayApplyFor = (site: PackSite, programId: string) => !site.settings.pack.programIds.length || site.settings.pack.programIds.includes(programId);
-export const INTAKE_OPEN_SQL = `i."isActive" and (i."applicationDeadline" is null or i."applicationDeadline" >= (now() at time zone 'Asia/Kolkata')::date)`;
 
 async function firstStage(tenantId: string, programId: string, client?: Queryable) {
   return queryOne<{ id: string }>(`select id from "ApplicationStage" where "tenantId" = $1 and "programId" = $2 and not "isClosed" and not "isWon" and not "requiresVerifiedDocuments" and not "requiresEligibility" order by "order", name, id limit 1`, [tenantId, programId], client);
@@ -24,7 +24,7 @@ export const education: PackServer = {
     const program = mayApplyFor(site, wanted.programId) ? await queryOne<{ name: string; university: string }>(
       `select p.name, u.name as university from "Program" p join "University" u on u.id = p."universityId" and u."tenantId" = p."tenantId" and u."isActive" where p."tenantId" = $1 and p.id = $2 and p."isActive"`, [site.tenantId, wanted.programId], client) : null;
     if (!program) throw new PortalError("This programme isn't open for applications. Choose another one.", 400, { code: "PROGRAMME_CLOSED", fields: { programId: "Choose another programme" } });
-    const intake = wanted.intakeId ? await queryOne<{ name: string }>(`select i.name from "Intake" i where i."tenantId" = $1 and i.id = $2 and i."programId" = $3 and ${INTAKE_OPEN_SQL}`, [site.tenantId, wanted.intakeId, wanted.programId], client) : null;
+    const intake = wanted.intakeId ? await queryOne<{ name: string }>(`select i.name from "Intake" i where i."tenantId" = $1 and i.id = $2 and i."programId" = $3 and i."isActive" and (i."applicationDeadline" is null or i."applicationDeadline" >= (now() at time zone $4)::date)`, [site.tenantId, wanted.intakeId, wanted.programId, site.timeZone], client) : null;
     if (wanted.intakeId && !intake) throw new PortalError("This intake is closed. Choose another one.", 400, { code: "INTAKE_CLOSED", fields: { intakeId: "Choose another intake" } });
     if (wanted.courseId && !(await queryOne(`select id from "Course" where "tenantId" = $1 and id = $2 and "programId" = $3 and "isActive"`, [site.tenantId, wanted.courseId, wanted.programId], client))) throw new PortalError("Choose another course.", 400, { fields: { courseId: "Choose another course" } });
     return { subject: { programId: wanted.programId, ...(wanted.intakeId ? { intakeId: wanted.intakeId } : {}), ...(wanted.courseId ? { courseId: wanted.courseId } : {}) }, title: [program.name, intake?.name].filter(Boolean).join(", ") };
@@ -85,9 +85,9 @@ export const education: PackServer = {
   async requirements(tenantId, submission, client) {
     if (!submission.subject.programId) return [];
     const rows = await query<{ id: string; name: string; description: string | null; isRequired: boolean; verificationStatus: string | null; rejectionReason: string | null; expired: boolean | null }>(
-      `select c.id, c.name, c.description, c."isRequired", d."verificationStatus", d."rejectionReason", d."expiryDate" < (now() at time zone 'Asia/Kolkata')::date as expired from "ApplicationChecklist" c
+      `select c.id, c.name, c.description, c."isRequired", d."verificationStatus", d."rejectionReason", d."expiryDate" < (now() at time zone $4)::date as expired from "ApplicationChecklist" c
          left join lateral (select x."verificationStatus", x."rejectionReason", x."expiryDate" from "ApplicationDocument" x where x."tenantId" = c."tenantId" and x."applicationId" = $3 and x."checklistItemId" = c.id and x."uploadStatus" = 'UPLOADED' order by x."createdAt" desc, x.id desc limit 1) d on true
-        where c."tenantId" = $1 and c."programId" = $2 and c."isActive" order by c."order", c.name, c.id`, [tenantId, submission.subject.programId, submission.applicationId], client);
+        where c."tenantId" = $1 and c."programId" = $2 and c."isActive" order by c."order", c.name, c.id`, [tenantId, submission.subject.programId, submission.applicationId, await getTenantTimeZone(tenantId, client)], client);
     // A checklist belongs to one programme and the form serves many: a question linked to another programme's paper
     // counts for the one of the same name, and so does a question that simply has the paper's name.
     const asked = allFields(submission.form).filter((field) => field.type === "file"), known = new Set(rows.map((row) => row.id)), others = asked.flatMap((field) => (field.documentTypeId && !known.has(field.documentTypeId) ? [field.documentTypeId] : []));

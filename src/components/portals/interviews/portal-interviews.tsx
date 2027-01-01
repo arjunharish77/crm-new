@@ -56,7 +56,7 @@ function Row({ row, withPortal, onOpen }: { row: StaffInterview; withPortal: boo
     return (
         <TableRow>
             <TableCell><span className="block min-w-0 max-w-72"><Button variant="link" className="h-auto min-w-0 max-w-full justify-start p-0 text-left max-md:h-auto max-md:px-0" onClick={onOpen}><span className="truncate">{row.person.name || `No. ${row.number}`}</span></Button><span className="block truncate text-xs text-muted-foreground" title={about}>{about}</span></span></TableCell>
-            <TableCell className="whitespace-nowrap">{row.when.replace(" (India time)", "")}</TableCell>
+            <TableCell className="whitespace-nowrap">{row.when.replace(/ \([^()]*\)$/, "")}</TableCell>
             <TableCell><span className="block max-w-40 truncate">{row.interviewer.name}</span></TableCell>
             <TableCell><StatusBadge tone={state.tone}>{state.label}</StatusBadge></TableCell>
             <TableCell>{row.meetingUrl && row.status === "BOOKED" ? <a className="text-primary hover:underline" href={row.meetingUrl} target="_blank" rel="noopener noreferrer">Join</a> : row.status === "BOOKED" ? <span className="text-status-warning-foreground">None yet</span> : "—"}</TableCell>

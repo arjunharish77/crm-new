@@ -1155,6 +1155,8 @@ export function useAutomationBuilder() {
     const defaultConditionField = allConditionFields[0]?.key ?? "lead.source";
 
     const fieldMetaForValue = (fieldKey: string, source = allConditionFields) => source.find((field) => field.key === fieldKey || field.key.replace(/^(lead|opportunity|activity|task|communication|application|portal)\./, "") === fieldKey);
+    // The lead's own Source: its values come from the workspace's list of sources.
+    const isLeadSource = (fieldKey: string, source: any[] = allConditionFields) => fieldMetaForValue(fieldKey, source)?.leadSource === true;
     const fieldOptionsForValue = (fieldKey: string, source = allConditionFields) =>
         (fieldMetaForValue(fieldKey, source)?.options ?? []).map((option: any) =>
             typeof option === "string" ? { label: option, value: option } : { label: option.label ?? option.value, value: option.value ?? option.label }
@@ -1408,6 +1410,7 @@ export function useAutomationBuilder() {
         defaultConditionField,
         fieldMetaForValue,
         fieldOptionsForValue,
+        isLeadSource,
         fieldOptionsForNode,
     };
 }

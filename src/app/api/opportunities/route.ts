@@ -46,7 +46,7 @@ export async function GET(request: Request) {
 const notEnabled = (error: unknown) => (error instanceof Error && error.message.startsWith("FEATURE_DISABLED") ? badRequest("Opportunities is not enabled for this workspace") : null);
 
 export const POST = route(
-  { guard: requireCurrentUser, body: opportunityCreate, maxBytes: 1024 * 1024, failed: "Failed to create opportunity", onError: notEnabled },
+  { guard: requireCurrentUser, body: opportunityCreate, maxBytes: 1024 * 1024, once: "OPPORTUNITY_CREATE", failed: "Failed to create opportunity", onError: notEnabled },
   async ({ user, body: payload }) => {
     // Permission template actions: Create for the chosen opportunity type.
     await assertTypedAction(user, "opportunities", "create", [payload.opportunityTypeId]);

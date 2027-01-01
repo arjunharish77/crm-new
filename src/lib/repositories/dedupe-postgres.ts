@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
-import { execute, query, queryOne } from "@/lib/db/query";
+import { execute, query, queryOne, type Queryable } from "@/lib/db/query";
+import { withTransaction } from "@/lib/db/transaction";
 import { createAuditLog, leadStatusNames } from "@/lib/server/crm";
 import { hiddenFieldsOf, maskCaseForUser, maskLinkedLead, maskLinkedOpportunity } from "@/lib/server/record-privacy";
 import { phonePartsOfStored } from "@/lib/phone";
@@ -392,7 +393,35 @@ const REPOINT_TARGETS: Record<EntityType, Array<{ table: string; column: string;
   ],
 };
 
-async function repointChildRows(tenantId: string, entityType: EntityType, survivorId: string, loserId: string) {
+// How far a person has got in a call campaign, from nobody called them yet to never call them.
+const CAMPAIGN_PROGRESS = ["PENDING", "QUEUED", "EXHAUSTED", "COMPLETED", "CALLBACK_SCHEDULED", "DO_NOT_CALL"];
+const CAMPAIGN_MEMBER_COLUMNS = ["id", "tenantId", "campaignId", "leadId", "opportunityId", "status", "attempts", "lastAttemptAt", "nextEligibleAt", "createdAt", "updatedAt"].map((name) => `"${name}"`).join(", ");
+
+/**
+ * Call campaigns: the kept record takes the other one's place. In a campaign both are in, one place stays, the one
+ * that has got further (a promised callback or "do not call" is never lost, and somebody already called isn't called
+ * again); the kept record's own when they are equal. The place that goes is saved whole, so undoing the merge gives
+ * it back; a voice bot's call that still waits for it is withdrawn, as when somebody leaves a campaign.
+ */
+async function moveCampaignPlaces(tx: Queryable, tenantId: string, column: "leadId" | "opportunityId", survivorId: string, loserId: string) {
+  const places = (await query<{ row: Record<string, any> }>(
+    `select to_jsonb(m) as row from "CallCampaignMember" m where m."tenantId" = $1 and m."${column}" = any($2::text[]) order by m.id for update`, [tenantId, [survivorId, loserId]], tx)).map(({ row }) => row);
+  let removed = places.filter((place) => place[column] === loserId).flatMap((theirs) => {
+    const own = places.find((place) => place[column] === survivorId && place.campaignId === theirs.campaignId);
+    return !own ? [] : CAMPAIGN_PROGRESS.indexOf(theirs.status) > CAMPAIGN_PROGRESS.indexOf(own.status) ? [own] : [theirs];
+  });
+  if (removed.length) {
+    const withdrawn = new Set((await query<{ id: string }>(
+      `update "VoiceBotCall" set status = 'CANCELLED', "blockedReason" = 'CAMPAIGN_STOPPED', "updatedAt" = now() where "tenantId" = $1 and "campaignMemberId" = any($2::text[]) and status = 'QUEUED' returning "campaignMemberId" as id`,
+      [tenantId, removed.map((place) => place.id)], tx)).map((row) => row.id));
+    removed = removed.map((place) => (withdrawn.has(place.id) ? { ...place, status: "PENDING" } : place));
+    await execute(`delete from "CallCampaignMember" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, removed.map((place) => place.id)], tx);
+  }
+  const moved = await query<{ id: string }>(`update "CallCampaignMember" set "${column}" = $1 where "tenantId" = $3 and "${column}" = $2 returning id`, [survivorId, loserId, tenantId], tx);
+  return { ids: moved.map((row) => row.id), removed };
+}
+
+async function repointChildRows(tx: Queryable, tenantId: string, entityType: EntityType, survivorId: string, loserId: string) {
   const repointed: Array<{ table: string; column: string; ids: string[] }> = [];
 
   for (const target of REPOINT_TARGETS[entityType]) {
@@ -409,6 +438,7 @@ async function repointChildRows(tenantId: string, entityType: EntityType, surviv
        where "tenantId" = $3 and "${target.column}" = ${castedLoser}${entityFilter}${target.unless ? ` and not (${target.unless})` : ""}
        returning id`,
       params,
+      tx,
     );
     if (rows.length > 0) repointed.push({ table: target.table, column: target.column, ids: rows.map((r) => r.id) });
   }
@@ -428,11 +458,13 @@ async function repointChildRows(tenantId: string, entityType: EntityType, surviv
          and not exists (select 1 from "LeadListMember" x where x."tenantId" = $3 and x."listId" = m."listId" and x."leadId" = $1)
        returning id`,
       [survivorId, loserId, tenantId],
+      tx,
     );
     if (movable.length > 0) repointed.push({ table: "LeadListMember", column: "leadId", ids: movable.map((r) => r.id) });
     const droppedDupes = await query<{ id: string }>(
       `delete from "LeadListMember" where "tenantId" = $2 and "leadId" = $1 returning id`,
       [loserId, tenantId],
+      tx,
     );
     if (droppedDupes.length > 0) deleted.push({ table: "LeadListMember", column: "leadId", ids: droppedDupes.map((r) => r.id) });
   }
@@ -443,24 +475,27 @@ async function repointChildRows(tenantId: string, entityType: EntityType, surviv
        and not exists (select 1 from "RecordScore" x where x."tenantId" = $3 and x."recordType" = $4 and x."recordId" = $1)
      returning id`,
     [survivorId, loserId, tenantId, entityType],
+    tx,
   );
   if (scoreMovable.length > 0) repointed.push({ table: "RecordScore", column: "recordId", ids: scoreMovable.map((r) => r.id) });
   const scoreDropped = await query<{ id: string }>(
     `delete from "RecordScore" where "tenantId" = $2 and "recordType" = $3 and "recordId" = $1 returning id`,
     [loserId, tenantId, entityType],
+    tx,
   );
   if (scoreDropped.length > 0) deleted.push({ table: "RecordScore", column: "recordId", ids: scoreDropped.map((r) => r.id) });
 
   // Custom field values: the survivor keeps its own; a field only the merged-away record had a
   // value for moves over (CustomFieldValue is unique per record and field). Recorded as
-  // repointed, so unmerging moves them back.
+  // repointed, so unmerging moves them back. Their own time stays: it says whether somebody changed them after a merge.
   if (entityType === "LEAD" || entityType === "OPPORTUNITY") {
     const valuesMoved = await query<{ id: string }>(
-      `update "CustomFieldValue" v set "recordId" = $1, "updatedAt" = now()
+      `update "CustomFieldValue" v set "recordId" = $1
        where v."tenantId" = $3 and v."recordId" = $2
          and not exists (select 1 from "CustomFieldValue" x where x."tenantId" = $3 and x."recordId" = $1 and x."fieldDefinitionId" = v."fieldDefinitionId")
        returning id`,
       [survivorId, loserId, tenantId],
+      tx,
     );
     if (valuesMoved.length > 0) repointed.push({ table: "CustomFieldValue", column: "recordId", ids: valuesMoved.map((r) => r.id) });
   }
@@ -469,13 +504,29 @@ async function repointChildRows(tenantId: string, entityType: EntityType, surviv
   const historyMoved = await query<{ id: string }>(
     `update "RecordScoreHistory" set "recordId" = $1 where "tenantId" = $3 and "recordType" = $4 and "recordId" = $2 returning id`,
     [survivorId, loserId, tenantId, entityType],
+    tx,
   );
   if (historyMoved.length > 0) repointed.push({ table: "RecordScoreHistory", column: "recordId", ids: historyMoved.map((r) => r.id) });
 
-  return { repointed, deleted };
+  // Saved whole rather than only counted as gone, so that undoing the merge can put them back.
+  let removed: Array<Record<string, any>> = [];
+  if (entityType !== "CASE") {
+    const column = entityType === "LEAD" ? "leadId" : "opportunityId";
+    const places = await moveCampaignPlaces(tx, tenantId, column, survivorId, loserId);
+    if (places.ids.length > 0) repointed.push({ table: "CallCampaignMember", column, ids: places.ids });
+    removed = places.removed;
+  }
+
+  return { repointed, deleted, removed };
 }
 
 const isEmpty = (value: unknown) => value === null || value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
+
+/** Whether a field holds the same in both, also when one side was read back from a merge record, where a time is text. */
+function sameValue(field: string, one: unknown, other: unknown) {
+  const plain = (value: unknown) => JSON.stringify(isEmpty(value) ? null : field === "amount" ? Number(value) : field === "expectedCloseDate" ? new Date(value as string).getTime() : value);
+  return plain(one) === plain(other);
+}
 
 /** Which record's value each field takes unless the person chooses: the newer record's, or the other's where the newer has none. */
 function suggestedSources(survivor: Record<string, any>, loser: Record<string, any>, fields: string[]): Record<string, string> {
@@ -497,10 +548,8 @@ function hiddenMergeFields(user: TenantUser, entityType: EntityType, records: Re
 }
 
 const LEAD_MERGE_FIELDS = ["name", "email", "phone", "company", "source", "status", "ownerId", "tags"];
-// The parts and the "needs review" mark follow whichever phone survives; they are written with it but
-// never offered on the merge screen.
-const LEAD_MERGE_WRITE_FIELDS = [...LEAD_MERGE_FIELDS, "phoneCountryCode", "phoneNational", "phoneReviewReason"];
 
+// The parts and the "needs review" mark are always written with the phone and never offered on the merge screen.
 // A phone that splits into parts is stored as E.164 so the three columns agree; a legacy value
 // that does not (flagged for review) keeps its text with both parts empty.
 // The review mark goes with the number: a kept number that can't be dialled is marked (with the
@@ -621,166 +670,206 @@ export async function compareDedupeMatchForTenant(user: TenantUser, input: { mat
   };
 }
 
+/** Both records of a merge, locked until the transaction ends. `onlyUnmerged`: not one that is merged away or in the recycle bin. Lowest id first, so two merges never wait for each other. */
+async function lockMergePair(tx: Queryable, table: string, tenantId: string, ids: string[], onlyUnmerged: boolean) {
+  const rows = await query<any>(`select * from "${table}" where "tenantId" = $1 and id = any($2::text[])${onlyUnmerged ? ` and "mergedIntoId" is null${table === "Case" ? "" : ' and "deletedAt" is null'}` : ""} order by id for update`, [tenantId, ids], tx);
+  return (id: string) => rows.find((row) => row.id === id) ?? null;
+}
+
+// One transaction: everything of a merge is saved, or nothing is and the match still waits for review.
 export async function mergeRecordsForTenant(
   user: TenantUser,
   // `keepFrom`: for each field, the id of the record whose value is kept.
   input: { matchId: string; survivorId: string; loserId?: string | null; keepFrom?: Record<string, string> },
 ) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
-  const match = await queryOne<any>(
-    `update "DedupeMatch" set status = 'MERGED', "updatedAt" = $1
-     where "tenantId" = $2 and id = $3 and status = 'PENDING'
-     returning ${MATCH_COLUMNS}`,
-    [new Date().toISOString(), user.tenantId, input.matchId],
-  );
-  if (!match) throw new Error("DEDUPE_MATCH_NOT_PENDING");
+  const tenantId = user.tenantId;
+  const { entityType, ...merged } = await withTransaction(user as any, async (tx) => {
+    const now = new Date().toISOString();
+    // Claims the match: a second press waits here, and then finds it merged.
+    const match = await queryOne<any>(
+      `update "DedupeMatch" set status = 'MERGED', "updatedAt" = $1
+       where "tenantId" = $2 and id = $3 and status = 'PENDING'
+       returning ${MATCH_COLUMNS}`,
+      [now, tenantId, input.matchId],
+      tx,
+    );
+    if (!match) throw new Error("DEDUPE_MATCH_NOT_PENDING");
 
-  const recordIds: string[] = match.recordIds;
-  if (!recordIds.includes(input.survivorId)) {
-    await execute(`update "DedupeMatch" set status = 'PENDING', "updatedAt" = $1 where id = $2`, [new Date().toISOString(), match.id]);
-    throw new Error("SURVIVOR_NOT_IN_MATCH");
-  }
-  // v1 merges exactly one loser per confirmation -- a group of 3+ candidates is resolved by
-  // merging pairs one at a time (each merge collapses the group by one), keeping the merge
-  // logic itself (and its audit/unmerge story) simple and uniform regardless of group size.
-  const loserId = recordIds.find((id) => id !== input.survivorId && (!input.loserId || id === input.loserId));
-  if (!loserId) {
-    await execute(`update "DedupeMatch" set status = 'PENDING', "updatedAt" = $1 where id = $2`, [new Date().toISOString(), match.id]);
-    throw new Error("NO_LOSER_IN_MATCH");
-  }
+    const recordIds: string[] = match.recordIds;
+    if (!recordIds.includes(input.survivorId)) throw new Error("SURVIVOR_NOT_IN_MATCH");
+    // v1 merges exactly one loser per confirmation -- a group of 3+ candidates is resolved by
+    // merging pairs one at a time (each merge collapses the group by one), keeping the merge
+    // logic itself (and its audit/unmerge story) simple and uniform regardless of group size.
+    const loserId = recordIds.find((id) => id !== input.survivorId && (!input.loserId || id === input.loserId));
+    if (!loserId) throw new Error("NO_LOSER_IN_MATCH");
 
-  const entityType: EntityType = match.entityType;
-  const table = mergeTableForEntityType(entityType);
-  const columns = entityType === "LEAD" ? LEAD_MERGE_WRITE_FIELDS : mergeFieldsForEntityType(entityType);
+    const entityType: EntityType = match.entityType;
+    const table = mergeTableForEntityType(entityType);
+    const columns = mergeFieldsForEntityType(entityType);
+    const record = await lockMergePair(tx, table, tenantId, [input.survivorId, loserId], true);
+    const survivor = record(input.survivorId), loser = record(loserId);
+    if (!survivor || !loser) throw new Error("RECORD_NOT_FOUND");
 
-  const survivor = await queryOne<any>(`select * from "${table}" where "tenantId" = $1 and id = $2 and "mergedIntoId" is null limit 1`, [user.tenantId, input.survivorId]);
-  const loser = await queryOne<any>(`select * from "${table}" where "tenantId" = $1 and id = $2 and "mergedIntoId" is null limit 1`, [user.tenantId, loserId]);
-  if (!survivor || !loser) {
-    await execute(`update "DedupeMatch" set status = 'PENDING', "updatedAt" = $1 where id = $2`, [new Date().toISOString(), match.id]);
-    throw new Error("RECORD_NOT_FOUND");
-  }
+    const hidden = hiddenMergeFields(user, entityType, [survivor, loser], columns);
+    const fixed = fixedFields(entityType, survivor, loser);
+    const suggested = suggestedSources(survivor, loser, columns);
+    // Only what the kept record takes from the other one is written; the rest of it is left alone.
+    const taken: Record<string, any> = {};
+    for (const field of columns) {
+      const chosen = hidden.has(field) ? undefined : input.keepFrom?.[field];
+      const source = fixed.includes(field) ? survivor.id : chosen === survivor.id || chosen === loser.id ? chosen : suggested[field];
+      if (source !== loser.id) continue;
+      const write: Record<string, any> = field === "phone" ? leadPhoneWriteFor(loser.phone, loser.phoneReviewReason) : { [field]: loser[field] };
+      if (!sameValue(field, write[field], survivor[field])) Object.assign(taken, write);
+    }
 
-  const hidden = hiddenMergeFields(user, entityType, [survivor, loser], columns);
-  const fixed = fixedFields(entityType, survivor, loser);
-  const suggested = suggestedSources(survivor, loser, columns);
-  const finalChoices: Record<string, any> = Object.fromEntries(columns.map((field) => {
-    const chosen = hidden.has(field) ? undefined : input.keepFrom?.[field];
-    const source = fixed.includes(field) ? survivor.id : chosen === survivor.id || chosen === loser.id ? chosen : suggested[field];
-    return [field, (source === loser.id ? loser : survivor)[field]];
-  }));
-  if (entityType === "LEAD") {
-    // The same choice as for the phone above, to know whose review mark goes with it.
-    const phoneFrom = hidden.has("phone") ? undefined : input.keepFrom?.phone;
-    const phoneSource = (phoneFrom === survivor.id || phoneFrom === loser.id ? phoneFrom : suggested.phone) === loser.id ? loser : survivor;
-    Object.assign(finalChoices, leadPhoneWriteFor(finalChoices.phone, phoneSource.phoneReviewReason));
-  }
-  const now = new Date().toISOString();
+    // First the other record goes, then the kept one is written: the workspace's own duplicate rules leave
+    // merged-away records out, so they don't stop the kept record from taking the other one's phone.
+    await execute(`update "${table}" set "mergedIntoId" = $1, "mergedAt" = $2, "updatedAt" = $2 where "tenantId" = $3 and id = $4`, [input.survivorId, now, tenantId, loserId], tx);
+    const written = Object.keys(taken);
+    const updatedSurvivor = await queryOne<any>(
+      `update "${table}" set ${written.map((c, i) => `"${c}" = $${i + 1}, `).join("")}"updatedAt" = $${written.length + 1}
+       where "tenantId" = $${written.length + 2} and id = $${written.length + 3}
+       returning *`,
+      [...written.map((c) => taken[c]), now, tenantId, input.survivorId],
+      tx,
+    );
 
-  const assignments = columns.map((c, i) => `"${c}" = $${i + 1}`).join(", ");
-  const updatedSurvivor = await queryOne<any>(
-    `update "${table}" set ${assignments}, "updatedAt" = $${columns.length + 1}
-     where "tenantId" = $${columns.length + 2} and id = $${columns.length + 3}
-     returning *`,
-    [...columns.map((c) => finalChoices[c]), now, user.tenantId, input.survivorId],
-  );
+    const { repointed, deleted, removed } = await repointChildRows(tx, tenantId, entityType, input.survivorId, loserId);
 
-  const { repointed, deleted } = await repointChildRows(user.tenantId, entityType, input.survivorId, loserId);
+    // Owner decision 14 Dec 2026 (do-not-contact flags): a merge never drops an opt-out. Every flag the
+    // merged-away lead had is set on the survivor (history row). Unmerge restores only the merge fields, so a
+    // carried flag stays on (the safe direction; a team member can clear it).
+    if (entityType === "LEAD" && ["doNotEmail", "doNotCall", "doNotSms", "doNotWhatsapp"].some((flag) => loser[flag] === true && survivor[flag] !== true)) {
+      const { carryFlagsOnMerge } = await import("@/lib/server/contact-flags");
+      const carried = await carryFlagsOnMerge(tx, tenantId, input.survivorId, loser, user.id);
+      for (const flag of carried) if (updatedSurvivor) updatedSurvivor[flag] = true;
+    }
 
-  await execute(`update "${table}" set "mergedIntoId" = $1, "mergedAt" = $2, "updatedAt" = $2 where "tenantId" = $3 and id = $4`, [
-    input.survivorId,
-    now,
-    user.tenantId,
-    loserId,
-  ]);
+    const mergeAuditId = randomUUID();
+    await execute(
+      `insert into "MergeAudit"
+        (id, "tenantId", "entityType", "survivorId", "loserId", "loserSnapshot", "survivorSnapshotBefore", "fieldChoices", "repointedRows", "mergedBy", "createdAt")
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [mergeAuditId, tenantId, entityType, input.survivorId, loserId, loser, survivor, taken, { repointed, deleted, removed }, user.id, now],
+      tx,
+    );
+    await execute(`update "DedupeMatch" set "resolvedMergeAuditId" = $1 where "tenantId" = $2 and id = $3`, [mergeAuditId, tenantId, match.id], tx);
+    await createAuditLog(user, "MERGE", entityType, input.survivorId, survivor, updatedSurvivor, { loserId, mergeAuditId }, tx);
+    return { entityType, mergeAuditId, updatedSurvivor, repointed, deleted };
+  });
 
-  // Owner decision 14 Dec 2026 (do-not-contact flags): a merge never drops an opt-out. Every flag the
-  // merged-away lead had is set on the survivor (history row). Unmerge restores only the merge fields, so a
-  // carried flag stays on (the safe direction; a team member can clear it).
-  if (entityType === "LEAD" && ["doNotEmail", "doNotCall", "doNotSms", "doNotWhatsapp"].some((flag) => loser[flag] === true && survivor[flag] !== true)) {
-    const [{ withTransaction }, { carryFlagsOnMerge }] = await Promise.all([import("@/lib/db/transaction"), import("@/lib/server/contact-flags")]);
-    const carried = await withTransaction({ id: user.id, tenantId: user.tenantId }, tx => carryFlagsOnMerge(tx, user.tenantId!, input.survivorId, loser, user.id));
-    for (const flag of carried) if (updatedSurvivor) updatedSurvivor[flag] = true;
-  }
-
-  const mergeAuditId = randomUUID();
-  await execute(
-    `insert into "MergeAudit"
-      (id, "tenantId", "entityType", "survivorId", "loserId", "loserSnapshot", "survivorSnapshotBefore", "fieldChoices", "repointedRows", "mergedBy", "createdAt")
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-    [mergeAuditId, user.tenantId, entityType, input.survivorId, loserId, loser, survivor, finalChoices, { repointed, deleted }, user.id, now],
-  );
-
-  await execute(`update "DedupeMatch" set "resolvedMergeAuditId" = $1 where id = $2`, [mergeAuditId, match.id]);
-
-  await createAuditLog(user, "MERGE", entityType, input.survivorId, survivor, updatedSurvivor, { loserId, mergeAuditId });
-
+  // Once the merge is saved; an automation never undoes it.
   if (entityType === "CASE") {
     const { runAutomationsForEvent } = await import("@/lib/repositories/automations-postgres");
-    await runAutomationsForEvent(user, "CASE_MERGED", "CASE", input.survivorId, updatedSurvivor).catch(() => undefined);
+    await runAutomationsForEvent(user, "CASE_MERGED", "CASE", input.survivorId, merged.updatedSurvivor).catch(() => undefined);
   }
 
   // The raw row went to the audit log above; the response never carries the phone parts.
-  return { mergeAuditId, survivor: shownRecord(user, entityType, entityType === "LEAD" ? stripPhoneParts(updatedSurvivor) : updatedSurvivor), repointed, deleted };
+  return { mergeAuditId: merged.mergeAuditId, survivor: shownRecord(user, entityType, entityType === "LEAD" ? stripPhoneParts(merged.updatedSurvivor) : merged.updatedSurvivor), repointed: merged.repointed, deleted: merged.deleted };
+}
+
+/** Records the kept one was itself merged into later: what this merge moved may have gone on with it. */
+async function mergedOnwards(tx: Queryable, table: string, tenantId: string, id: string): Promise<string[]> {
+  return (await query<{ id: string }>(
+    `with recursive onwards as (
+       select r.id, r."mergedIntoId" from "${table}" r where r."tenantId" = $1 and r.id = $2
+       union select r.id, r."mergedIntoId" from "${table}" r join onwards o on r.id = o."mergedIntoId" where r."tenantId" = $1
+     ) select id from onwards`, [tenantId, id], tx)).map((row) => row.id);
 }
 
 // "Unmerge where feasible": the loser row was never deleted (soft merge), so restoring it to
-// independent, visible, editable status is always possible -- clearing mergedIntoId and
-// restoring the survivor's pre-merge field values. What's NOT always reversible: any
+// independent, visible, editable status is always possible -- clearing mergedIntoId and undoing
+// what the merge did to the survivor. What's NOT always reversible: any
 // LeadListMember/RecordScore row that was DROPPED (not moved) during the merge because the
 // survivor already had one -- those are genuinely gone, and this function says so explicitly
 // in its return value rather than silently pretending a full reversal happened. Every other
 // repointed child row (Activities, Tasks, Notes, FileObjects, EmailLogs, CommunicationOutbox
 // entries, Opportunity.leadId, TelephonyCallLog) DOES get moved back, using the exact row ids
 // recorded in repointedRows at merge time -- a real, mechanical reversal, not a best-effort guess.
+//
+// Nothing anybody did since is undone with it (audit January 2027, INT-09): a field goes back only when the
+// merge changed it and it still holds what the merge wrote; a linked row only when it is still where the merge
+// put it. `kept` names the fields changed since, never their values. One transaction, like the merge.
 export async function unmergeForTenant(user: TenantUser, mergeAuditId: string) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
-  const audit = await queryOne<any>(`select ${AUDIT_COLUMNS}, "loserSnapshot", "survivorSnapshotBefore" from "MergeAudit" where "tenantId" = $1 and id = $2 limit 1`, [
-    user.tenantId,
-    mergeAuditId,
-  ]);
-  if (!audit) throw new Error("MERGE_AUDIT_NOT_FOUND");
-  if (audit.unmergedAt) throw new Error("ALREADY_UNMERGED");
+  const tenantId = user.tenantId;
+  return withTransaction(user as any, async (tx) => {
+    // Locked: of two presses one undoes the merge, the other finds it undone.
+    const audit = await queryOne<any>(`select ${AUDIT_COLUMNS} from "MergeAudit" where "tenantId" = $1 and id = $2 limit 1 for update`, [tenantId, mergeAuditId], tx);
+    if (!audit) throw new Error("MERGE_AUDIT_NOT_FOUND");
+    if (audit.unmergedAt) throw new Error("ALREADY_UNMERGED");
 
-  const table = mergeTableForEntityType(audit.entityType);
-  const now = new Date().toISOString();
+    const entityType: EntityType = audit.entityType;
+    const table = mergeTableForEntityType(entityType);
+    const now = new Date().toISOString();
+    const record = await lockMergePair(tx, table, tenantId, [audit.survivorId, audit.loserId], false);
+    const survivor = record(audit.survivorId);
+    if (!record(audit.loserId)) throw new Error("RECORD_NOT_FOUND");
 
-  // Restore the loser row to independent status.
-  await execute(`update "${table}" set "mergedIntoId" = null, "mergedAt" = null, "updatedAt" = $1 where "tenantId" = $2 and id = $3`, [
-    now,
-    user.tenantId,
-    audit.loserId,
-  ]);
+    // What the merge wrote: a record made before 1 Jan 2027 holds every merge field, a newer one only those that
+    // changed. Either way a field the merge changed is one whose written value differs from the one before.
+    const before = audit.survivorSnapshotBefore ?? {}, wrote = audit.fieldChoices ?? {};
+    const restore: Record<string, any> = {};
+    const kept: Array<{ key: string; label: string }> = [];
+    for (const field of survivor ? mergeFieldsForEntityType(entityType) : []) {
+      // The phone goes back with its parts and its review mark; older snapshots have no parts, so they are worked out.
+      const back: Record<string, any> = field === "phone" ? leadPhoneWriteFor(before.phone, before.phoneReviewReason) : { [field]: before[field] ?? null };
+      const merged = field in wrote ? wrote[field] : back[field];
+      if (sameValue(field, survivor[field], back[field])) continue;
+      if (sameValue(field, survivor[field], merged)) Object.assign(restore, back);
+      else if (!sameValue(field, survivor[field], before[field])) kept.push({ key: field, label: MERGE_FIELD_LABELS[field] ?? field });
+    }
 
-  // Restore the survivor's pre-merge field values.
-  const columns = audit.entityType === "LEAD" ? LEAD_MERGE_WRITE_FIELDS : mergeFieldsForEntityType(audit.entityType);
-  // Older snapshots have no parts, so they are recomputed from the restored phone.
-  const survivorBefore = audit.entityType === "LEAD"
-    ? { ...audit.survivorSnapshotBefore, ...leadPhoneWriteFor(audit.survivorSnapshotBefore?.phone, audit.survivorSnapshotBefore?.phoneReviewReason) }
-    : audit.survivorSnapshotBefore;
-  const assignments = columns.map((c, i) => `"${c}" = $${i + 1}`).join(", ");
-  await execute(`update "${table}" set ${assignments}, "updatedAt" = $${columns.length + 1} where "tenantId" = $${columns.length + 2} and id = $${columns.length + 3}`, [
-    ...columns.map((c) => survivorBefore[c]),
-    now,
-    user.tenantId,
-    audit.survivorId,
-  ]);
+    // The kept record first: under a duplicate rule it has to give the other one's phone back before that one returns.
+    if (survivor) {
+      const columns = Object.keys(restore);
+      await execute(`update "${table}" set ${columns.map((c, i) => `"${c}" = $${i + 1}, `).join("")}"updatedAt" = $${columns.length + 1} where "tenantId" = $${columns.length + 2} and id = $${columns.length + 3}`,
+        [...columns.map((c) => restore[c]), now, tenantId, audit.survivorId], tx);
+    }
+    await execute(`update "${table}" set "mergedIntoId" = null, "mergedAt" = null, "updatedAt" = $1 where "tenantId" = $2 and id = $3`, [now, tenantId, audit.loserId], tx);
 
-  // Reverse every mechanically-repointed child row.
-  const repointed: Array<{ table: string; column: string; ids: string[] }> = audit.repointedRows?.repointed ?? [];
-  const notRecoverable: Array<{ table: string; column: string; ids: string[] }> = audit.repointedRows?.deleted ?? [];
-  for (const entry of repointed) {
-    if (entry.ids.length === 0) continue;
-    // id::text: a call's id is a uuid, which can't be compared with the saved text ids as it is.
-    await execute(`update "${entry.table}" set "${entry.column}" = $1 where "tenantId" = $2 and id::text = any($3::text[])`, [audit.loserId, user.tenantId, entry.ids]);
-  }
+    // Reverse every mechanically-repointed child row that is still where the merge put it.
+    const repointed: Array<{ table: string; column: string; ids: string[] }> = audit.repointedRows?.repointed ?? [];
+    const notRecoverable: Array<{ table: string; column: string; ids: string[] }> = audit.repointedRows?.deleted ?? [];
+    const holders = survivor ? await mergedOnwards(tx, table, tenantId, audit.survivorId) : [audit.survivorId];
+    for (const entry of repointed) {
+      let ids = entry.ids;
+      if (entry.table === "CustomFieldValue") {
+        // A custom field somebody changed since stays with the record they changed it on. (Merges before 1 Jan 2027
+        // stamped the moved values a moment after their own time, hence the ten seconds.)
+        const changed = await query<{ id: string; key: string | null; label: string | null }>(
+          `select v.id, f.key, f.label from "CustomFieldValue" v left join "FieldDefinition" f on f."tenantId" = v."tenantId" and f.id = v."fieldDefinitionId"
+            where v."tenantId" = $1 and v.id = any($2::text[]) and v."recordId" = any($3::text[]) and v."updatedAt" > $4::timestamptz + interval '10 seconds' order by f.label`,
+          [tenantId, ids, holders, audit.createdAt], tx);
+        for (const value of changed) kept.push({ key: `customFields.${value.key ?? value.id}`, label: value.label ?? "Custom field" });
+        ids = ids.filter((id) => !changed.some((value) => value.id === id));
+      }
+      if (ids.length === 0) continue;
+      // ::text: a call's ids are uuids, which can't be compared with the saved text ids as they are.
+      await execute(`update "${entry.table}" set "${entry.column}" = $1 where "tenantId" = $2 and id::text = any($3::text[]) and "${entry.column}"::text = any($4::text[])`, [audit.loserId, tenantId, ids, holders], tx);
+    }
+    // Places in call campaigns that gave way to the other record's, where the campaign and the record are still there.
+    const removed = ((audit.repointedRows?.removed ?? []) as Array<Record<string, any>>).filter((place) => record(place.leadId ?? place.opportunityId));
+    if (removed.length) {
+      await execute(
+        `insert into "CallCampaignMember" (${CAMPAIGN_MEMBER_COLUMNS}, "assignedTo")
+         select ${CAMPAIGN_MEMBER_COLUMNS}, (select u.id from "User" u where u."tenantId" = $1 and u.id = place."assignedTo")
+           from jsonb_populate_recordset(null::"CallCampaignMember", $2::jsonb) place
+          where place."tenantId" = $1 and exists (select 1 from "CallCampaign" c where c."tenantId" = $1 and c.id = place."campaignId")
+         on conflict do nothing`, [tenantId, JSON.stringify(removed)], tx);
+    }
 
-  await execute(`update "MergeAudit" set "unmergedAt" = $1, "unmergedBy" = $2 where id = $3`, [now, user.id, audit.id]);
-  await createAuditLog(user, "UNMERGE", audit.entityType, audit.survivorId, null, null, { loserId: audit.loserId, mergeAuditId });
+    await execute(`update "MergeAudit" set "unmergedAt" = $1, "unmergedBy" = $2 where "tenantId" = $3 and id = $4`, [now, user.id, tenantId, audit.id], tx);
+    await createAuditLog(user, "UNMERGE", entityType, audit.survivorId, null, null, { loserId: audit.loserId, mergeAuditId, kept: kept.map((field) => field.key) }, tx);
 
-  return { loserId: audit.loserId, survivorId: audit.survivorId, reversed: repointed, notRecoverable };
+    return { loserId: audit.loserId, survivorId: audit.survivorId, reversed: repointed, notRecoverable, kept };
+  });
 }
 
 export async function listMergeAuditsForTenant(user: TenantUser, entityType: EntityType) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
-  return query(`select ${AUDIT_COLUMNS} from "MergeAudit" where "tenantId" = $1 and "entityType" = $2 order by "createdAt" desc limit 100`, [user.tenantId, entityType]);
+  // What the history shows. Never the saved records: they hold both people's numbers, also for someone who may not see them.
+  return query(`select id, "entityType", "survivorId", "loserId", "mergedBy", "unmergedAt", "unmergedBy", "createdAt" from "MergeAudit" where "tenantId" = $1 and "entityType" = $2 order by "createdAt" desc limit 100`, [user.tenantId, entityType]);
 }

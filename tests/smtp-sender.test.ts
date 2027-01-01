@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mail = vi.hoisted(() => {
   const sendMail = vi.fn();
   const close = vi.fn();
-  const createTransport = vi.fn(() => ({ sendMail, close }));
+  const createTransport = vi.fn(() => ({ sendMail, close, use: vi.fn() }));
   return { sendMail, close, createTransport };
 });
 vi.mock("nodemailer", () => ({ default: { createTransport: mail.createTransport } }));

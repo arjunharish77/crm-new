@@ -27,7 +27,7 @@ const THINGS: Record<DeletableThing, { sql: string; pattern?: (value: string) =>
 // later is found too. Left out: what is over, deleted or in the archive. The name is null when only its
 // owner may see it.
 const OWN_NAME = (alias: string, name: string, hidden: string) => `case when ${hidden} then null else ${alias}.${name} end`;
-const SETUPS: Array<[UseKind, string]> = [
+export const SETUPS: Array<[UseKind, string]> = [
   ["person", `select t.name, jsonb_build_array(t."permissionTemplateId", (select string_agg(m."teamId"::text, ' ') from "TeamMember" m where m."tenantId"::text = t."tenantId" and m."userId" = t.id),
       (select string_agg(g."groupId"::text, ' ') from "SalesGroupMember" g where g."tenantId"::text = t."tenantId" and g."userId" = t.id))::text as text from "User" t where t."tenantId" = $1 and t."deletedAt" is null and t.status <> 'INACTIVE'`],
   ["role", `select t.name, to_jsonb(t."permissionTemplateId")::text as text from "Role" t where t."tenantId" = $1`],

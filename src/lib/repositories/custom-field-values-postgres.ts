@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
-import { checkRecordValues, describeFieldRuleErrors, fieldRuleKind, FieldRuleError, leftBehindChoices, ruleFieldsFromRows, type FieldRuleMode, type LeftBehindChoice } from "@/lib/field-rules";
-import { matchOptionValue, matchOptionValues, type FieldOption } from "@/lib/option-match";
+import { checkRecordValues, describeFieldRuleErrors, fieldRuleKind, FieldRuleError, leftBehindChoices, optionFitsParent, ruleFieldsFromRows, type FieldRuleMode, type LeftBehindChoice, type NewOption, type NewOptions } from "@/lib/field-rules";
+import { addsNewValues, cleanOption, isListed, matchOptionValue, matchOptionValues, type FieldOption } from "@/lib/option-match";
 import { execute, query, type Queryable } from "@/lib/db/query";
 import { DEFAULT_PHONE_COUNTRY, phoneForStorage, type CountryCode } from "@/lib/phone";
 import { getTenantTimeZone, isWallClockText, typedDateMoment } from "@/lib/server/date-format";
@@ -19,14 +19,14 @@ const OBJECT_NAMES: Record<CustomFieldObject, string> = { ACTIVITY: "activity", 
 
 // `ruleConfig` and `dependency` are the field's validation rules and what it depends on (MH-18;
 // lib/field-rules.ts reads them): null for every field of a workspace that has set none up.
-type FieldDefinitionRow = { id: string; key: string; label: string; type: string; options: unknown; entityTypeId: string | null; isRequired: boolean; order: number; ruleConfig?: unknown; dependency?: unknown };
+type FieldDefinitionRow = { id: string; key: string; label: string; type: string; options: unknown; entityTypeId: string | null; isRequired: boolean; order: number; addNewValues?: boolean; ruleConfig?: unknown; dependency?: unknown };
 export type CustomFieldDefinition = FieldDefinitionRow;
 
 // The custom fields of a record type; with `entityTypeId` (an activity or opportunity type, or an application's programme), the
 // fields for every type plus that type's own ones.
 export async function listCustomFieldDefinitions(tenantId: string, object: CustomFieldObject, entityTypeId?: string | null, client?: Queryable) {
   return query<FieldDefinitionRow>(
-    `select fd.id, fd.key, fd.label, fd.type, fd.options, fd."entityTypeId", fd."isRequired", fd."order", ${fieldRuleColumnsSql("fd")}
+    `select fd.id, fd.key, fd.label, fd.type, fd.options, fd."entityTypeId", fd."isRequired", fd."order", fd."addNewValues", ${fieldRuleColumnsSql("fd")}
        from "FieldDefinition" fd
        join "ObjectDefinition" od on od.id = fd."objectId" and od."tenantId" = fd."tenantId"
       where fd."tenantId" = $1 and od.name = $2 and fd."isCustom" = true and fd."deletedAt" is null and fd."isActive" = true
@@ -66,6 +66,15 @@ function optionSpelling(definition: FieldDefinitionRow, value: unknown): unknown
   if (type === "DROPDOWN" || type === "SELECT") return typeof value === "string" ? matchOptionValue(options, value) ?? value : value;
   if (type === "MULTI_SELECT" || type === "MULTISELECT") return Array.isArray(value) ? matchOptionValues(options, value) : typeof value === "string" ? matchOptionValue(options, value) ?? value : value;
   return value;
+}
+
+// A value that is about to become an option of its own is stored as the option will be written: without the spaces around
+// it, and as an earlier record of the same batch wrote it. Several choices in one text ("Goa, Pune") are several options.
+function newOptionSpelling(definition: FieldDefinitionRow, value: unknown, noted: NewOptions): unknown {
+  const options = Array.isArray(definition.options) ? (definition.options as FieldOption[]) : [];
+  const one = (item: unknown) => (typeof item !== "string" || isListed(options, item) ? item : matchOptionValue(noted.filter((option) => option.fieldId === definition.id).map((option) => option.value), item) ?? cleanOption(item));
+  const several = String(definition.type).toUpperCase().startsWith("MULTI") && typeof value === "string" && !isListed(options, value) ? value.split(/[;,]/).map(cleanOption).filter(Boolean).map((part) => matchOptionValue(options, part) ?? part) : value;
+  return Array.isArray(several) ? [...new Set(several.map(one))] : one(several);
 }
 
 export function toStoredValue(type: string, value: unknown, options: { phoneCountry?: CountryCode; timeZone?: string } = {}): StoredValue | null {
@@ -132,12 +141,13 @@ type Pending = { definition: FieldDefinitionRow; stored: StoredValue | null };
 // The values of a write that are custom fields of the record, each in the column it is stored in.
 // A value of the wrong kind throws, or with `skipInvalid` is left out. A date that can't be read is
 // noted in `unread` (field key -> what to write) instead: the write is then refused with that message.
-function pendingWrites(definitions: FieldDefinitionRow[], values: Record<string, unknown>, options: { phoneCountry?: CountryCode; timeZone?: string; skipInvalid?: boolean }, unread: Record<string, string>): Pending[] {
+function pendingWrites(definitions: FieldDefinitionRow[], values: Record<string, unknown>, options: { phoneCountry?: CountryCode; timeZone?: string; skipInvalid?: boolean; newOptions?: NewOptions }, unread: Record<string, string>): Pending[] {
   const pending: Pending[] = [];
   for (const definition of definitions) {
     if (!(definition.key in values)) continue;
     try {
-      pending.push({ definition, stored: toStoredValue(definition.type, optionSpelling(definition, values[definition.key]), { phoneCountry: options.phoneCountry, timeZone: options.timeZone }) });
+      const spelled = optionSpelling(definition, values[definition.key]), value = options.newOptions && addsNewValues(definition) ? newOptionSpelling(definition, spelled, options.newOptions) : spelled;
+      pending.push({ definition, stored: toStoredValue(definition.type, value, { phoneCountry: options.phoneCountry, timeZone: options.timeZone }) });
     } catch (error) {
       if (options.skipInvalid) continue;
       if (error instanceof DateNotReadError) { unread[definition.key] = error.hint; continue; }
@@ -187,7 +197,11 @@ function refusalOf(
 ): CustomFieldRefusal | null {
   const fields = ruleFieldsOf(definitions);
   const next = Object.fromEntries(pending.map(({ definition, stored }) => [definition.key, stored ? fromStoredValue(stored) : null]));
-  const errors = checkRecordValues({ fields, next, current, raw: values, hiddenKeys: mode?.hiddenKeys, parentsFromWriteOnly: mode?.parentsFromWriteOnly, now: context.now, timeZone: context.timeZone });
+  // From outside, a dropdown that takes new values takes them under a new parent value too: what one lead added must not
+  // refuse the next one.
+  const parentValue = (key: string) => (key in next ? next[key] : current[key]);
+  const checked = mode?.newOptions ? fields.map((field) => (field.dependsOn && addsNewValues(field) && cleanOption(parentValue(field.dependsOn.parentKey)) ? { ...field, dependsOn: null } : field)) : fields;
+  const errors = checkRecordValues({ fields: checked, next, current, raw: values, hiddenKeys: mode?.hiddenKeys, parentsFromWriteOnly: mode?.parentsFromWriteOnly, now: context.now, timeZone: context.timeZone });
   const leftBehind: LeftBehindChoice[] = [];
   if (mode?.refuseLeftBehindChoices) {
     for (const item of leftBehindChoices({ fields, next, current, hiddenKeys: mode.hiddenKeys })) {
@@ -197,6 +211,31 @@ function refusalOf(
     }
   }
   return Object.keys(errors).length ? { errors, leftBehind } : null;
+}
+
+// What this write brings that a dropdown which takes new values by itself doesn't have yet, or not under this value of
+// the dropdown it depends on. `current`: the record's stored values, for a parent value that isn't part of the write.
+function newOptionsIn(definitions: FieldDefinitionRow[], pending: Pending[], current: Record<string, unknown>): NewOption[] {
+  const found: NewOption[] = [], fields = new Map(ruleFieldsOf(definitions).map((field) => [field.id, field]));
+  for (const { definition, stored: kept } of pending) {
+    if (!kept || !addsNewValues(definition)) continue;
+    const options = definition.options as FieldOption[] | null, dependency = fields.get(definition.id)?.dependsOn ?? null;
+    const values: unknown[] = typeof kept.valueJson === "string" ? JSON.parse(kept.valueJson) : [kept.valueString];
+    for (const value of values) {
+      if (typeof value !== "string" || !cleanOption(value)) continue;
+      const listed = isListed(options, value);
+      if (listed && !dependency) continue;
+      let parentValue: string | null = null;
+      if (dependency) {
+        const parent = pending.find((item) => item.definition.id === dependency.parentId);
+        const at = parent ? (parent.stored ? fromStoredValue(parent.stored) : null) : current[dependency.parentKey];
+        parentValue = cleanOption(at) || null;
+        if (listed && (!parentValue || optionFitsParent(dependency, value, parentValue))) continue;
+      }
+      found.push({ fieldId: definition.id, value, parentValue });
+    }
+  }
+  return found;
 }
 
 // Saves the values given (by field key) for one record. Keys that aren't a custom field of this
@@ -228,7 +267,7 @@ export async function saveCustomFieldValues(
   const timeZone = needsZone ? await getTenantTimeZone(tenantId, client) : undefined;
   const saved: string[] = [];
   const unread: Record<string, string> = {};
-  let pending = pendingWrites(definitions, values, { phoneCountry, timeZone, skipInvalid: options.skipInvalid }, unread);
+  let pending = pendingWrites(definitions, values, { phoneCountry, timeZone, skipInvalid: options.skipInvalid, newOptions: options.rules?.newOptions }, unread);
   // A date nobody can read is told to the person beside its field, with what to write, before anything is written.
   if (Object.keys(unread).length) throw new FieldRuleError(unread, describeFieldRuleErrors(definitions, unread));
   const refusal = await brokenRules(tenantId, object, recordId, definitions, pending, values, options.rules, client);
@@ -241,16 +280,25 @@ export async function saveCustomFieldValues(
       await execute(`delete from "CustomFieldValue" where "tenantId" = $1 and "recordId" = $2 and "fieldDefinitionId" = $3`, [tenantId, recordId, definition.id], client);
     } else {
       await execute(
-        `insert into "CustomFieldValue" (id, "tenantId", "objectType", "fieldDefinitionId", "recordId", "valueString", "valueNumber", "valueBoolean", "valueDate", "valueJson", "createdAt", "updatedAt")
+        `insert into "CustomFieldValue" as v (id, "tenantId", "objectType", "fieldDefinitionId", "recordId", "valueString", "valueNumber", "valueBoolean", "valueDate", "valueJson", "createdAt", "updatedAt")
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), now())
          on conflict ("tenantId", "recordId", "fieldDefinitionId") do update
            set "valueString" = excluded."valueString", "valueNumber" = excluded."valueNumber", "valueBoolean" = excluded."valueBoolean",
-               "valueDate" = excluded."valueDate", "valueJson" = excluded."valueJson", "objectType" = excluded."objectType", "updatedAt" = now()`,
+               "valueDate" = excluded."valueDate", "valueJson" = excluded."valueJson", "objectType" = excluded."objectType",
+               -- Undoing a merge asks whether a value was changed; the same value saved again isn't a change.
+               "updatedAt" = case when (v."valueString", v."valueNumber", v."valueBoolean", v."valueDate", v."valueJson"::text)
+                 is distinct from (excluded."valueString", excluded."valueNumber", excluded."valueBoolean", excluded."valueDate", excluded."valueJson"::text) then now() else v."updatedAt" end`,
         [randomUUID(), tenantId, object, definition.id, recordId, stored.valueString, stored.valueNumber, stored.valueBoolean, stored.valueDate, stored.valueJson],
         client,
       );
     }
     saved.push(definition.key);
+  }
+  // Only written down here: they become options once the record is committed (lib/server/new-options.ts).
+  const adding = options.rules?.newOptions ? pending.filter(({ definition }) => addsNewValues(definition)) : [];
+  if (adding.length) {
+    const stored = adding.some(({ definition }) => definition.dependency) ? (await loadCustomFieldValues(tenantId, object, [recordId], client)).get(recordId) ?? {} : {};
+    options.rules!.newOptions!.push(...newOptionsIn(definitions, pending, stored));
   }
   return saved;
 }
@@ -287,10 +335,10 @@ export function checkCustomFieldWrite(input: {
   phoneCountry?: CountryCode;
   timeZone?: string;
   now?: Date;
-}): { refusal: CustomFieldRefusal | null; after: Record<string, unknown> } {
+}): { refusal: CustomFieldRefusal | null; after: Record<string, unknown>; newOptions?: NewOption[] } {
   const values = input.values && typeof input.values === "object" ? input.values : {};
   const unread: Record<string, string> = {};
-  const pending = pendingWrites(input.definitions, values, { phoneCountry: input.phoneCountry, timeZone: input.timeZone }, unread);
+  const pending = pendingWrites(input.definitions, values, { phoneCountry: input.phoneCountry, timeZone: input.timeZone, newOptions: input.mode?.newOptions }, unread);
   if (Object.keys(unread).length) return { refusal: { errors: unread, leftBehind: [] }, after: input.current };
   const refusal = heldToRules(input.definitions, pending, input.mode)
     ? refusalOf(input.definitions, pending, values, input.current, input.mode, { now: input.now ?? new Date(), timeZone: input.timeZone })
@@ -301,7 +349,7 @@ export function checkCustomFieldWrite(input: {
     if (!stored) delete after[definition.key];
     else after[definition.key] = typeof stored.valueJson === "string" ? JSON.parse(stored.valueJson) : fromStoredValue(stored);
   }
-  return { refusal: null, after };
+  return { refusal: null, after, ...(input.mode?.newOptions ? { newOptions: newOptionsIn(input.definitions, pending, input.current) } : {}) };
 }
 
 /** What checkCustomFieldWrite needs from the workspace for these fields, each read only when a field calls for it. */

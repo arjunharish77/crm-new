@@ -1,6 +1,6 @@
 # Steps of past releases
 
-What had to be done for the releases of 25 to 31 December 2026, kept as it was written. **All of them are live; nothing here is to be done again.** It is useful for three things: what people noticed after a release, how a large index was built beforehand, and how old calls were corrected from a phone system's list. The procedure for the next release is in [OPERATIONS.md §2](OPERATIONS.md#2-deploying-the-crm-owner-one-step-at-a-time); which release runs is in the [LEDGER](../LEDGER.md#production-release-history).
+What had to be done for the releases of 25 December 2026 to 1 January 2027, kept as it was written. **All of them are live; nothing here is to be done again.** It is useful for three things: what people noticed after a release, how a large index was built beforehand, and how old calls were corrected from a phone system's list. The procedure for the next release is in [OPERATIONS.md §2](OPERATIONS.md#2-deploying-the-crm-owner-one-step-at-a-time); which release runs is in the [LEDGER](../LEDGER.md#production-release-history).
 
 Moved here from OPERATIONS §2.2 on 1 January 2027. Commit names and "put the server on …" lines are of that day: never use them now.
 
@@ -161,3 +161,50 @@ It prints counts and call IDs, never names or phone numbers. Take a backup first
 - *What changes without anybody switching something on:* messages and calls that a change made by an AI app would set off wait in AI requests until a person confirms them (Settings > AI apps and agents > Settings can allow them); a new phone number or email from an AI app always waits; bots stop at 600 minutes a day for the workspace (Voice bots > Limits); typed dates are read day first and an unreadable date is refused; leaving a support visit asks for the Super Admin's own two-factor code; counters of failed sign-ins start again once.
 - *Later, each with its own yes:* four read-only checks for calls without a lead and for dates stored with day and month swapped (in the private audit folder); the rebuild rehearsal on a rented server.
 - *On a rollback* migration 0236 can stay: the older version works on it; only saving an audit-log period under 365 days fails there. Put the older Caddyfile back with the older checkout.
+
+**Release B of the January 2027 audit** (`sha-488722ca`, live since 1 Jan 2027, 23:13 IST; migrations 0237 and 0238; no new setting). CRM and Caddy; the website and the Communications containers stayed as they were. The read-only checks before it were clean.
+
+- *Before the deploy, each with its own yes, all read-only:*
+  - how many repeated rows 0237 deletes (only repeats; the earliest of each visit and step stays, so the drop-off report's figures don't change):
+
+    ```sql
+    select count(*) as rows_now, count(*) - count(distinct ("formId", "sessionId", "tabId")) as repeats_to_delete from "FormProgressEvent";
+    ```
+  - leads longer than the guard of 0238. Not 0: shorten them first, because afterwards such a lead can't be saved:
+
+    ```sql
+    select count(*) as too_long from "Lead" where length(name) > 1000 or length(email) > 320 or length(phone) > 100 or length(company) > 1000 or length(source) > 1000;
+    ```
+  - workspaces without a limit for the AI assistant that spent 15 US dollars or more this month (from the deploy on they stop at 25 until an admin sets a limit):
+
+    ```sql
+    select u."tenantId", round(sum(u."estimatedCostUsd"), 2) as usd_this_month from "AiUsageLog" u left join "AiProviderSettings" s on s."tenantId" = u."tenantId" where u."createdAt" >= date_trunc('month', now()) and s."monthlySpendLimitUsd" is null group by 1 having sum(u."estimatedCostUsd") >= 15;
+    ```
+  - workspaces that come near 500 messages a day after form entries on a normal day (a long series of messages counts each one). WhatsApp templates and calls aren't in this figure. For a workspace it names: raise its number in Held messages & calls > Limits right after the deploy, or let its forms ask for a code:
+
+    ```sql
+    select o."tenantId", o."createdAt"::date as day, count(*)
+      from "CommunicationOutbox" o
+      left join "Opportunity" p on o."entityType" = 'OPPORTUNITY' and p.id = o."entityId" and p."tenantId" = o."tenantId"
+     where o."createdAt" > now() - interval '30 days' and o."sourceType" in ('WORKFLOW', 'AUTOMATION', 'FIRST_CALL')
+       and exists (select 1 from "FormSubmission" s where s."tenantId" = o."tenantId" and s."leadId" = coalesce(p."leadId", o."entityId") and s."createdAt" <= o."createdAt")
+     group by 1, 2 having count(*) >= 250 order by 3 desc limit 20;
+    ```
+  - whether a timer on the server itself opens one of the timed-job addresses. They aren't reachable from outside any more; the worker runs these jobs. No output is the expected answer:
+
+    ```bash
+    crontab -l 2>/dev/null | grep -E "process-|retry-failed"; sudo grep -rE "process-|retry-failed" /etc/cron* /etc/systemd/system 2>/dev/null
+    ```
+- *After the pull:* check the new Caddyfile in a throwaway container (command above).
+- *A migration stopped by a lock* (`lock timeout`) has changed nothing: run it again.
+- *Order:* CRM image, `deploy.sh`, then recreate Caddy once.
+- *What changes without anybody switching something on:* running sign-in locks end and all counters start again once; a public form asks for a code while a flood comes in; messages and calls that unproven entries set off are limited per day, and what is above waits for a person; codes by SMS and WhatsApp go to the workspace's own country only; an incoming bot call above the limits ends after one sentence; a wrong email from outside is left out instead of refusing the lead; the AI assistant has a standard monthly limit of 25 US dollars.
+- *After the deploy:* `sudo $DC logs worker --since 5m` shows the new job `entries.held`. Without it nothing that waits ever ends, so web and worker always go out together (`deploy.sh` does that).
+- *The firewall rule of [UNDER_ATTACK.md](../runbooks/UNDER_ATTACK.md)* (at most 200 open connections from one address) is a step of its own, on a quiet day.
+- *On a rollback* both migrations can stay. Release nothing more in Held messages & calls, and wait until this answers 0, because the older version would run the rest of those automations a second time (what still waits stays where it is and goes on after the next deploy; the 72 hours go on):
+
+  ```sql
+  select count(*) from "AutomationQueue" where status in ('PENDING', 'RUNNING') and (record -> '__entryHold' ->> 'only' = 'true' or record -> '__entryHold' ->> 'waits' = 'true');
+  ```
+
+  Before going back, take the key `enquiry` out of the `settings` of every portal that has it (a production database change, its own yes): the older version can't read it and would show that portal with default settings. Backup codes for two-factor made after the deploy don't work on the older version; the codes of the app do.

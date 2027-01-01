@@ -504,13 +504,13 @@ describe("the audit line of a download that is sent at once", () => {
     expect(source).toContain(`await recordDirectDownload(user, "${kind}", `);
     // After the sign-in check, the lookup and every refusal; before the file is answered.
     const at = source.indexOf("await recordDirectDownload(");
-    expect(at).toBeGreaterThan(source.search(/await require(CurrentUser|TenantAdmin)\(request\)/));
+    expect(at).toBeGreaterThan(source.search(/await require(CurrentUser|TenantAdmin)\(request\)|guard: requireCurrentUser/));
     const body = source.slice(0, source.indexOf("} catch"));
     for (const refusal of body.matchAll(/return forbidden\(/g)) expect(refusal.index!).toBeLessThan(at);
     if (body.includes("status: 404")) expect(body.indexOf("status: 404")).toBeLessThan(at);
     expect(at).toBeLessThan(source.search(/return new (NextResponse|Response)\(/));
     // Still only the handler is exported.
-    expect(source.match(/export (?:async )?(?:function|const) (\w+)/g)).toEqual(["export async function GET"]);
+    expect(source.match(/export (?:async )?(?:function|const) (\w+)/g)).toEqual([source.includes("= route(") ? "export const GET" : "export async function GET"]);
   });
 
   it("the partner invoice link that needs no sign-in is recorded for the invoice's partner", () => {

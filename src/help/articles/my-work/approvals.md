@@ -23,7 +23,7 @@ The person who asked can then go on, or repair it with the help of your reason. 
 
 | Kind | What you decide |
 |---|---|
-| **Payout** | Whether a partner's payout is right |
+| **Payout** | Whether a partner's payout is right. It comes here once its period has ended |
 | **Campaign** | Whether a campaign may be sent |
 | **Message template** | Whether a text may be used |
 | **Export** | Whether somebody may download data |

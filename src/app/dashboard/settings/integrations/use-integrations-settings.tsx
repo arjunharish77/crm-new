@@ -3,7 +3,7 @@
 import { useVisibleInterval } from "@/hooks/use-visible-interval";
 import { useAuth } from "@/providers/auth-provider";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Phone } from "lucide-react";
 import { useArchiveActions } from "@/hooks/use-archive-actions";
 import { apiFetch } from "@/lib/api";
@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { draftFromServer, draftToPayload, validateTelephonyDraft, type TelephonyDraft } from "./phone-system/telephony-draft";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { useConfirmDelete } from "@/components/common/used-by-note";
+import { builtInImportFields, customImportFields, dateColumnPreviews, type ImportFieldOption } from "@/components/imports/import-mapping";
 import { secretBagChanges } from "@/lib/secret-bag";
 import { ACTIVE_IMPORT_STATUSES, CallLog, CommunicationChannel, CommunicationOutboxItem, CommunicationProvider, CommunicationTemplate, ConnectorHealthCheck, DEFAULT_EXTERNAL_INTEGRATION, ExternalIntegration, IMPORT_FIELDS, ImportJob, ImportPreview, ImportTemplate, InboundWebhookEvent, InboundWebhookSettings, Webhook, WebhookDelivery, parseCsv } from "./integrations-shared";
 
@@ -65,14 +66,14 @@ export function useIntegrationsSettings() {
     const [isImportOpen, setIsImportOpen] = useState(false);
     const [importModule, setImportModule] = useState<'LEAD' | 'OPPORTUNITY' | 'ACTIVITY'>('LEAD');
     // The import targets: built-in fields plus the module's custom fields ("customFields.<key>").
-    const [importCustomFields, setImportCustomFields] = useState<Array<{ key: string; label: string; required?: boolean }>>([]);
+    const [importCustomFields, setImportCustomFields] = useState<ImportFieldOption[]>([]);
     useEffect(() => {
         if (!isImportOpen) return;
         let active = true;
         apiFetch<any[]>(`/custom-fields?objectType=${importModule}`)
             .then((rows) => {
                 if (!active) return;
-                setImportCustomFields((Array.isArray(rows) ? rows : []).filter((field) => field.isActive !== false).map((field) => ({ key: `customFields.${field.key}`, label: field.label })));
+                setImportCustomFields(customImportFields(rows));
             })
             .catch(() => { if (active) setImportCustomFields([]); });
         return () => { active = false; };
@@ -88,6 +89,8 @@ export function useIntegrationsSettings() {
     const [selectedTemplateId, setSelectedTemplateId] = useState('');
     const [saveAsTemplateName, setSaveAsTemplateName] = useState('');
     const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
+    // Shown with the preview, as in the step-by-step import.
+    const importDates = useMemo(() => (importPreview ? dateColumnPreviews(csvRows, csvHeaders, mappings, [...builtInImportFields(importModule), ...importCustomFields]) : []), [importPreview, csvRows, csvHeaders, mappings, importModule, importCustomFields]);
     const [previewing, setPreviewing] = useState(false);
     const [telephony, setTelephony] = useState<TelephonyDraft>(() => draftFromServer({}));
     const [savedTelephony, setSavedTelephony] = useState<TelephonyDraft>(() => draftFromServer({}));
@@ -838,6 +841,7 @@ export function useIntegrationsSettings() {
         saveAsTemplateName,
         setSaveAsTemplateName,
         importPreview,
+        importDates,
         setImportPreview,
         previewing,
         setPreviewing,

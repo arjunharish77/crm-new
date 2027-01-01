@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { dayIn } from "@/lib/booking/times";
 import type { PortalLinkTarget } from "@/lib/portals/blocks";
 import type { SitePage } from "@/lib/portals/site-types";
 import { saidIn, type Said } from "@/lib/portals/said-words";
@@ -16,6 +17,8 @@ export type PortalSite = SitePage & {
   /** False in the builder and the preview: buttons show, nothing is sent. */
   isReal: boolean;
   t: Translate;
+  /** The day it is now by the workspace's clock, as the server counts it too. */
+  today: () => string;
   /** Something the portal says (a problem, where it stands) in the visitor's language: looked up by the words. */
   said: Said;
   pageHref: (pageId: string, param?: string | null, anchor?: string) => string;
@@ -49,7 +52,7 @@ export function PortalSiteProvider({ page, base, assetBase, children }: { page: 
         default: return null;
       }
     };
-    return { ...page, base, isReal, t: translator(page.document.translations, page.language), said: saidIn(page.document.translations[page.language]), pageHref, assetHref, linkHref };
+    return { ...page, base, isReal, today: () => dayIn(Date.now(), page.timeZone), t: translator(page.document.translations, page.language), said: saidIn(page.document.translations[page.language]), pageHref, assetHref, linkHref };
   }, [page, base, assetBase]);
   return <SiteContext.Provider value={site}>{children}</SiteContext.Provider>;
 }

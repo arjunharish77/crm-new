@@ -8,12 +8,15 @@ import { seedDefaultStages } from "@/lib/repositories/stages-postgres";
 import { execute, query, queryOne, jsonbParam, queryAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
 import { ASSIGNMENT_RULE_ORDER_SQL } from "@/lib/server/distribution-engine";
+import { lockDefaultOf } from "@/lib/server/one-default";
 import { DatabaseError } from "@/lib/db/errors";
 import * as pgAdminModules from "@/lib/repositories/admin-modules-postgres";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { ruleScoreForLead } from "@/lib/server/lead-rule-score";
 import { ruleFieldsFromRows } from "@/lib/field-rules";
 import { fieldRuleColumnsSql } from "@/lib/server/field-rule-columns";
+import { isChoiceType } from "@/lib/option-match";
+import { noteOptionsSaved, withArrivedOptions } from "@/lib/server/new-options";
 import { lockFieldForRules, removeFieldRuleSettings, syncFieldRuleSettings, touchesFieldRules } from "@/lib/server/field-rules";
 
 type TenantUser = {
@@ -346,8 +349,9 @@ async function loadAssignmentRuleForTenant(tenantId: string, ruleId: string, cli
 // default un-defaults whichever rule previously held that slot. The old default is an ordinary
 // rule from then on, so it goes below the others: its stored priority was never used while it was
 // the default, and a rule without conditions near the top would take every record.
+// An archived default keeps its mark (restoring it: archive-items.ts).
 async function clearOtherDefaultRules(tenantId: string, entityType: string, client: Queryable, exceptId?: string) {
-  const clauses = ['"tenantId" = $1', '"entityType" = $2', '"isDefault" = true'];
+  const clauses = ['"tenantId" = $1', '"entityType" = $2', '"isDefault" = true', '"deletedAt" is null'];
   const values: unknown[] = [tenantId, entityType];
   if (exceptId) {
     values.push(exceptId);
@@ -361,7 +365,7 @@ async function clearOtherDefaultRules(tenantId: string, entityType: string, clie
 }
 
 // One below every other ordinary rule for the same records ($1 tenant, $2 entity type).
-const LOWEST_RULE_PRIORITY_SQL = `(select coalesce(min(other.priority), 1) - 1 from "AssignmentRule" other
+export const LOWEST_RULE_PRIORITY_SQL = `(select coalesce(min(other.priority), 1) - 1 from "AssignmentRule" other
    where other."tenantId" = $1 and other."entityType" = $2 and other."isDefault" = false and other."deletedAt" is null)`;
 
 export async function createAssignmentRuleForTenant(user: TenantUser, input: Record<string, unknown>) {
@@ -374,7 +378,10 @@ export async function createAssignmentRuleForTenant(user: TenantUser, input: Rec
   const ruleId = randomUUID();
 
   return withTransaction(user, async (client) => {
-    if (isDefault) await clearOtherDefaultRules(tenantId, entityType, client);
+    if (isDefault) {
+      await lockDefaultOf(client, "assignment-rule", tenantId);
+      await clearOtherDefaultRules(tenantId, entityType, client);
+    }
 
     await execute(
       `insert into "AssignmentRule"
@@ -424,6 +431,7 @@ export async function updateAssignmentRuleForTenant(user: TenantUser, id: string
   }
 
   return withTransaction(user, async (client) => {
+    await lockDefaultOf(client, "assignment-rule", tenantId);
     const current = await queryOne<{ entityType: string; isDefault: boolean }>(
       'select "entityType", "isDefault" from "AssignmentRule" where "tenantId" = $1 and id = $2 and "deletedAt" is null',
       [tenantId, id],
@@ -642,7 +650,7 @@ export async function listCustomFieldsForTenant(user: TenantUser, objectType?: s
   const objectId = objectType ? await getObjectDefinitionId(tenantId, objectType) : null;
   const fields = await query<any>(
     `select fd.id, fd."objectId", fd.key, fd.label, fd.type, fd."isRequired", fd."isUnique", fd."isImmutable", fd."defaultValue", fd.options, fd."order",
-            fd."isActive", fd."createdAt", fd."updatedAt", fd."isCustom", fd."entityType", fd."entityTypeId", ${fieldRuleColumnsSql("fd")}
+            fd."isActive", fd."createdAt", fd."updatedAt", fd."isCustom", fd."entityType", fd."entityTypeId", fd."addNewValues", ${fieldRuleColumnsSql("fd")}
      from "FieldDefinition" fd
      where fd."tenantId" = $1 and fd."isCustom" = true and fd."deletedAt" is null
        and ($2::text is null or fd."objectId" = $2)
@@ -667,6 +675,7 @@ export async function listCustomFieldsForTenant(user: TenantUser, objectType?: s
     isSystem: !field.isCustom,
     metadata: { options: getFieldOptions(field.type, field.options) },
     options: getFieldOptions(field.type, field.options),
+    addNewValues: field.addNewValues === true,
     entityType: field.entityType ?? null,
     entityTypeId: field.entityTypeId ?? null,
     order: field.order ?? 0,
@@ -689,6 +698,8 @@ export async function createCustomFieldForTenant(user: TenantUser, input: Record
   const now = new Date().toISOString();
   const normalizedType = normalizeFieldType(String(input.type ?? input.fieldType ?? "TEXT"));
 
+  const addNewValues = input.addNewValues === true && isChoiceType(normalizedType);
+
   const insert = (client?: Queryable) => insertReturning<any>("FieldDefinition", {
     id: randomUUID(),
     tenantId,
@@ -704,6 +715,7 @@ export async function createCustomFieldForTenant(user: TenantUser, input: Record
     defaultValue: null,
     // jsonbParam: a bare array would be sent as a Postgres array literal.
     options: Array.isArray(input.options) ? jsonbParam(input.options) : null,
+    ...(addNewValues ? { addNewValues } : {}),
     entityType: input.entityType ? String(input.entityType) : null,
     entityTypeId: input.entityTypeId ? String(input.entityTypeId) : null,
     order: Number(input.order ?? 0),
@@ -712,10 +724,11 @@ export async function createCustomFieldForTenant(user: TenantUser, input: Record
     updatedAt: now,
   }, 'id, "objectId", key, label, type, "isRequired", options, "order", "isActive", "isCustom", "entityType", "entityTypeId"', client);
   // Created with rules or a dependency: both are saved with the field, or neither is.
-  if (input.rules === undefined && input.dependsOn === undefined) return insert();
+  if (input.rules === undefined && input.dependsOn === undefined && !addNewValues) return insert();
   return withTransaction(user as any, async (tx) => {
     const created = await insert(tx);
     await syncFieldRuleSettings(user as any, tenantId, null, created, input, tx);
+    if (addNewValues) await noteOptionsSaved(user as any, tenantId, created, null, tx);
     return created;
   });
 }
@@ -743,11 +756,17 @@ export async function updateCustomFieldForTenant(user: TenantUser, id: string, i
     client,
   );
   // A save that can't touch rules, a dependency or the option names they use: exactly as before.
-  if (!touchesFieldRules(input)) return save();
+  if (!touchesFieldRules(input) && !("addNewValues" in input)) return save();
   return withTransaction(user as any, async (tx) => {
     const before = await lockFieldForRules(tenantId, id, tx);
+    // Options that came in after the page was opened stay (lib/server/new-options.ts).
+    const arrived = await withArrivedOptions(tenantId, id, input, tx);
+    if (Array.isArray(arrived.input.options)) payload.options = jsonbParam(arrived.input.options);
+    const wasOn = arrived.before?.addNewValues ?? false, on = ("addNewValues" in input ? input.addNewValues === true : wasOn) && isChoiceType(payload.type ?? before?.type);
+    if (on !== wasOn) payload.addNewValues = on;
     const updated = await save(tx);
-    if (before) await syncFieldRuleSettings(user as any, tenantId, before, updated, input, tx);
+    if (before) await syncFieldRuleSettings(user as any, tenantId, before, updated, arrived.input, tx);
+    if (before) await noteOptionsSaved(user as any, tenantId, updated, arrived.before, tx);
     return updated;
   });
 }

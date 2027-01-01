@@ -25,6 +25,8 @@ import { sql } from "../demo/db";
 import type { DemoPersonKey } from "../demo/people";
 import { HELP_WORKSPACE } from "./demo-names";
 
+const ZONE = "Asia/Kolkata";
+
 // More for the portal "Admissions" of demo-portals.ts: fields of applications, interviews, messages by SMS and WhatsApp,
 // fields people see, a page with everything on it, a step that waits for a fee, and enough people for its results.
 // Every part looks at what is there already, so it can run again. No message is ever sent: bookings are written without news.
@@ -107,7 +109,7 @@ export async function addPortalsMore() {
     });
 
     // ---- Who holds interviews, and when
-    const today = dayOf(Date.now()), ahead = (weekday: number, weeks = 0) => { let day = nextDay(today, 2); while (weekdayOf(day) !== weekday) day = nextDay(day); return nextDay(day, weeks * 7); };
+    const today = dayOf(Date.now(), ZONE), ahead = (weekday: number, weeks = 0) => { let day = nextDay(today, 2); while (weekdayOf(day) !== weekday) day = nextDay(day); return nextDay(day, weeks * 7); };
     const hours: Array<[Staff, Array<{ days: number[]; from: number; to: number }>]> = [
         ["senior", [{ days: [1, 3, 5], from: 10, to: 13 }, { days: [2], from: 15, to: 17 }]], ["head", [{ days: [2, 4], from: 11, to: 16 }]], ["arjun", [{ days: [6], from: 10, to: 13 }]],
     ];
@@ -162,9 +164,9 @@ export async function addPortalsMore() {
             await sql(`update "PortalSubmission" set "stageId" = $3 where "tenantId" = $1 and id = $2`, [tenantId, id, stage.id]);
         };
         const book = (id: string, who: Staff, day: string, minute: number, by: "PERSON" | "STAFF") => visiting(() => withTransaction({ id: "", tenantId }, async (tx) => {
-            const submission = (await submissionById(tenantId, id, tx, true))!, startsAt = new Date(atMinute(day, minute));
+            const submission = (await submissionById(tenantId, id, tx, true))!, startsAt = new Date(atMinute(day, minute, ZONE));
             const row = await writeTime(tx, submission, null, { interviewerId: person(who).id, startsAt, endsAt: new Date(+startsAt + 30 * 60_000), meetingUrl: await usualLink(tenantId, portalId, person(who).id, tx) }, by, { stageDue: false });
-            await addEvent(tx, submission, "INTERVIEW_BOOKED", by === "PERSON" ? { kind: "PERSON", id: submission.accountId, name: null } : { kind: "STAFF", id: person(who).id, name: STAFF[who].name }, true, { note: whenText(startsAt), interviewId: row.id });
+            await addEvent(tx, submission, "INTERVIEW_BOOKED", by === "PERSON" ? { kind: "PERSON", id: submission.accountId, name: null } : { kind: "STAFF", id: person(who).id, name: STAFF[who].name }, true, { note: whenText(startsAt, ZONE), interviewId: row.id });
         }));
         const end = (id: string, status: "DONE" | "MISSED" | "CANCELLED", note: string, mayRebook = false) => visiting(() => withTransaction({ id: "", tenantId }, async (tx) => endInterview(tx, (await latestInterview(tenantId, id, tx, true))!, status, "STAFF", { note, mayRebook })));
 

@@ -22,7 +22,7 @@ vi.mock("@/lib/server/portals/sync", async () => {
   const { allFields } = await vi.importActual<typeof import("@/lib/portals/forms")>("@/lib/portals/forms");
   return { leadAnswers: ({ form, answers }: { form: never; answers: Record<string, string> }) => { const of = (to: string) => { const field = allFields(form).find((entry) => entry.mapTo === to); return (field && answers[field.key]) || null; }; return { name: of("lead.name"), email: of("lead.email")?.toLowerCase() ?? null, phone: of("lead.phone"), company: null, custom: {} }; } };
 });
-vi.mock("@/lib/server/portals/site", () => ({ hashToken: (value: string) => `#${value}`, activePartner: async () => null }));
+vi.mock("@/lib/server/portals/site", () => ({ hashToken: (value: string) => `#${value}`, activePartner: async () => null, todayOf: () => "2027-01-01" }));
 
 import { enquiryCodeProblem } from "@/lib/portals/enquiry-code";
 import { formSchema } from "@/lib/portals/forms";

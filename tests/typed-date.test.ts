@@ -25,9 +25,9 @@ const read = (text: unknown, format?: string) => {
 describe("the reader of typed dates", () => {
   it("knows the workspace's format: every workspace shows a day as dd/MM/yyyy", () => {
     expect(WORKSPACE_DATE_FORMAT).toBe(DAY_FIRST);
-    // The two places that say so for a workspace's settings.
+    // The place that says so for a workspace's settings.
     const settings = readFileSync("src/lib/repositories/admin-modules-postgres.ts", "utf8");
-    expect(settings.match(/dateFormat: "([^"]+)"/g)).toEqual([`dateFormat: "${DAY_FIRST}"`, `dateFormat: "${DAY_FIRST}"`]);
+    expect(settings.match(/dateFormat: "([^"]+)"/g)).toEqual([`dateFormat: "${DAY_FIRST}"`]);
   });
 
   // The texts of the audit's test (scratch-int/t09b-dayfirst), with what a day-first workspace must read.

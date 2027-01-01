@@ -66,6 +66,8 @@ These rules bind every person and agent working in this repository. They were co
 - A new route uses the frame `route()` (`src/lib/server/route.ts`): guard, workspace, module, body with size and schema, `once` for a repeated request, and what the person reads when it is our fault. Public pages, signed webhooks and uploads that read the stream themselves keep their own frames.
 - What somebody typed is checked with a zod schema through `checkInput`; leads, tasks and notes have theirs in `src/lib/record-input.ts`.
 - A refusal because of what somebody typed or chose is a `UserError(code, sentence)` (`src/lib/user-error.ts`), written once, where the rule is. A fault of ours stays a plain `Error` and is answered with a reference.
+- A route that creates something a person presses a button for uses `once`, and its path goes into `ONCE_PATHS` in `src/lib/press-key.ts`; without that the browser sends no key and a second press saves a second record (release C). Not for a phone call: its own ten seconds stop a second press, and an old answer must not stand for a new call.
+- Workspace settings (`featureFlags`) are changed through `src/lib/repositories/tenant-flags.ts`, never written as a whole. Today, a deadline or an hour is worked out in the workspace's time zone (`src/lib/booking/times.ts`, `date-format.ts`), never from the server's clock.
 - An id or text that a stranger can make up never goes into the key of a counter on its own ([security-secrets](crm/modules/security-secrets.md#done)).
 - An entry without an account passes on `actor.publicEntry` (`src/lib/public-entry.ts`), so that what follows knows that nobody proved the address.
 

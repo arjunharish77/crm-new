@@ -72,6 +72,10 @@ The lead came from a form without a code, and your workspace reached its daily l
 
 What they sent isn't a real address, for example "demo.student1 at example". The CRM then adds the lead without an email. On **Activity**, press the **Lead capture** line to read what was sent. A name that is too long is shortened, and the line has all of it.
 
+### A message says "Waiting for the provider's answer"
+
+The provider didn't say whether it took the message. The CRM doesn't send it again by itself, so nobody gets it twice. Often the answer still comes, and the status changes. If it doesn't, ask the student or look in the provider's own account. Then press **Send again** next to the message, in the tab **Communications**.
+
 ### Does it work on a phone?
 
 Yes. The most used buttons are then at the bottom of the screen.

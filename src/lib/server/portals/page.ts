@@ -14,7 +14,7 @@ import { aliveFile, papersFirst, papersOf } from "./papers";
 import { chargesForSubmission, chargeTodo } from "./payments/charges";
 import { formWithout, lockedKeys } from "@/lib/portals/staff-access";
 import { shownFacts } from "./shown-fields";
-import { shownAccount, type AccountRow, type SiteContext } from "./site";
+import { shownAccount, todayOf, type AccountRow, type SiteContext } from "./site";
 import { detailForStaff, locksOf, shownStaff } from "./staff-session";
 import { ownSubmission, ownSubmissions, sideOf, type SubmissionRow } from "./submission-row";
 import { editableSteps, handsOver, mayTakeBack } from "./submissions";
@@ -111,7 +111,7 @@ export async function submissionDetail(site: SiteContext, account: AccountRow, i
   const row = await ownSubmission(site, account, id), [context, charges, entries, facts] = await Promise.all([contextFor(site, account, [row]), chargesForSubmission(null, site.tenantId, row.id), timeline(site, row), shownFacts(site, account, row)]);
   const files = context.files.get(row.id) ?? [], mayChange = editableSteps(row, sideOf(account)), locks = locksOf(account, row, site.settings), asked = formWithout(row.form, lockedKeys(locks)), first = mayChange.size ? feesBeforeForm(charges) : [], unpaidFees = unpaidFeesOf(charges), counts: Record<string, number> = {};
   for (const file of files) if (aliveFile(file)) counts[file.fieldKey] = (counts[file.fieldKey] ?? 0) + 1;
-  const closed = closedSteps(asked, row.answers, { files: counts, unpaidFees: new Set(unpaidFees.map((fee) => fee.id)) }), titleOf = (step: string) => row.form.steps.find((entry) => entry.id === step)?.title ?? "";
+  const closed = closedSteps(asked, row.answers, { files: counts, unpaidFees: new Set(unpaidFees.map((fee) => fee.id)), today: todayOf(site) }), titleOf = (step: string) => row.form.steps.find((entry) => entry.id === step)?.title ?? "";
   const feeFirst = first.length ? opensAfterFees(first.map((charge) => charge.name)) : null, open = feeFirst ? new Set<string>() : mayChange;
   const documents = documentsOf(site, account, row, files, context.papers.get(row.id) ?? [], { all: feeFirst, steps: new Map([...closed].map(([step, waits]) => [step, waitWords(waits, unpaidFees, titleOf)])) }).filter((entry) => !locks.hidden.has(entry.key));
   const { programId, intakeId, courseId } = row.subject, page = site.document.pages.find((entry) => entry.id === placesOf(site.document).form);
@@ -122,7 +122,7 @@ export async function submissionDetail(site: SiteContext, account: AccountRow, i
     canWithdraw: !["WITHDRAWN", "CLOSED"].includes(row.status) && !context.stages.get(row.id)?.isClosed, files: files.map(shownFile), documents, timeline: entries, facts,
     subject: Object.fromEntries(Object.entries({ programId, intakeId, courseId }).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
     feeFirst, canChooseAgain, unpaidFees, backNote: row.backNote, interview: context.interviews.get(row.id) ?? null, canTakeBack: mayTakeBack(row, sideOf(account)),
-    ...journeyOf({ state: row.status, isPartner: account.kind === "PARTNER", form: asked, answers: row.answers, files: counts, documents, charges, editable: mayChange, needsProgramme: row.packKey === "education" && !programId, papersFirst: papersFirst(site.settings, site.isTest) && !handsOver(site, account, row), formHref: page ? `/${page.path}/${row.id}` : null, interview: context.interviews.get(row.id) ?? null }),
+    ...journeyOf({ today: todayOf(site), state: row.status, isPartner: account.kind === "PARTNER", form: asked, answers: row.answers, files: counts, documents, charges, editable: mayChange, needsProgramme: row.packKey === "education" && !programId, papersFirst: papersFirst(site.settings, site.isTest) && !handsOver(site, account, row), formHref: page ? `/${page.path}/${row.id}` : null, interview: context.interviews.get(row.id) ?? null }),
   });
 }
 
@@ -159,10 +159,10 @@ export function languageFor(document: PortalDocument, wanted: Array<string | nul
   const known = [document.languages.main, ...document.languages.others];
   return wanted.find((code): code is string => !!code && known.includes(code)) ?? document.languages.main;
 }
-export function buildSitePage(site: Pick<SiteContext, "portalId" | "portal" | "document" | "settings" | "isTest">, input: { mode: SiteMode; pageId: string; param: string | null; language: string; account: AccountRow | null; sample?: SitePage["account"] }): SitePage {
+export function buildSitePage(site: Pick<SiteContext, "portalId" | "portal" | "document" | "settings" | "isTest" | "timeZone">, input: { mode: SiteMode; pageId: string; param: string | null; language: string; account: AccountRow | null; sample?: SitePage["account"] }): SitePage {
   const pack = packOf(site.portal.packKey), { signIn, privacy, uploads, questions, partners } = site.settings, account = input.account ? shownAccount(input.account) : input.sample ?? null;
   return {
-    places: placesOf(site.document), mode: input.mode, portalId: site.portalId, pack: { key: pack.key, words: pack.words }, document: trimDocument(site.document, input.pageId, input.language, !!account), pageId: input.pageId, param: input.param, language: input.language, account,
+    places: placesOf(site.document), mode: input.mode, portalId: site.portalId, timeZone: site.timeZone, pack: { key: pack.key, words: pack.words }, document: trimDocument(site.document, input.pageId, input.language, !!account), pageId: input.pageId, param: input.param, language: input.language, account,
     signIn: { mode: signIn.mode, phoneChannel: signIn.phoneChannel, consentText: privacy.consentText, marketingText: privacy.marketingText ?? null, guardianAge: privacy.guardianAge, guardianText: privacy.guardianText },
     uploads: { open: input.mode === "preview" || uploadsOpen(site), maxMb: uploads.maxMb }, questions: questions.mode !== "OFF" && input.account?.staff?.mode !== "FILL", partner: { mode: partners.mode }, staff: shownStaff(input.account, site.settings),
   };

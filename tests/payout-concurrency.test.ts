@@ -61,6 +61,7 @@ describe("payouts.ts concurrency-safety (F15)", () => {
     dbMocks.queryOne
       .mockResolvedValueOnce(null) // getPartnerPayoutSettingsForTenant
       .mockResolvedValueOnce({ id: "payout-1", tenantId: "tenant-a", status: "DRAFT", isHeld: false, totalCommissionAmount: 0 }) // locked read
+      .mockResolvedValueOnce({ ended: true, toPay: true, belowMinimum: false, addsUp: true }) // what an approval needs
       .mockResolvedValueOnce({ id: "payout-1", tenantId: "tenant-a", status: "APPROVED" }); // update ... returning
 
     await approvePayout(user, "payout-1");

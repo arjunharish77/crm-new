@@ -1,4 +1,4 @@
-import { parseJson, safeCode, temporaryStatus, text, type SmsAdapter, type SmsProblem, type SmsReport, type SmsRequest } from "./types";
+import { parseJson, safeCode, temporaryStatus, text, unclearProblem, unclearStatus, type SmsAdapter, type SmsProblem, type SmsReport, type SmsRequest } from "./types";
 
 // MSG91. Not tried with a real account yet.
 //  - With an MSG91 template: https://docs.msg91.com/sms/send-sms (POST /api/v5/flow, the key in a header, one
@@ -70,6 +70,8 @@ export const msg91: SmsAdapter = {
     if (code && REFUSED[code]) return { providerMessageId: null, error: problem(false, REFUSED[code]) };
     if (temporaryStatus(status)) return { providerMessageId: null, error: problem(true, "it can't take SMS now") };
     if (status === 401) return { providerMessageId: null, error: problem(false, "the auth key isn't right") };
+    // Its own "error" is a no, whatever the number beside it. Without one it may have taken the SMS.
+    if (unclearStatus(status) && !(ok && String(said?.type).toLowerCase() === "error")) return { providerMessageId: null, error: unclearProblem(status >= 500 ? String(status) : null) };
     return { providerMessageId: null, error: problem(false, said ? "it gave no reason we know" : "its answer couldn't be read") };
   },
   report(payload): SmsReport | null {
