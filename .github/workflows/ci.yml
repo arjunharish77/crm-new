@@ -57,7 +57,8 @@ jobs:
   database:
     name: Migrations, database smoke tests, API regression
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # 45 until 1 Jan 2027, when the run of acbb97f was stopped at the end of the build: some 220 smoke tests run one after another.
+    timeout-minutes: 90
     services:
       postgres:
         image: postgres:16-alpine
