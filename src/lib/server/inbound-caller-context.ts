@@ -10,6 +10,7 @@ import { maskLinkedActivity } from "@/lib/server/record-privacy";
 import { contactLeadNames } from "@/lib/server/open-links";
 import { withReadableNotes } from "@/lib/server/merged-fields";
 import { LEAD_PHONE_DIGITS_SQL } from "@/lib/server/telephony-lead-match";
+import { liveLead } from "@/lib/server/live-lead";
 
 type TenantUser = {
   id: string;
@@ -50,7 +51,7 @@ export async function getInboundCallerContextForTenant(user: TenantUser, phoneNu
     // reads the index instead of every lead of the workspace. Another spelling of it here would not match the index.
     `select id, name, email, phone, company, status, source, "ownerId"
      from "Lead"
-     where "tenantId" = $1 and "deletedAt" is null
+     where "tenantId" = $1 and ${liveLead()}
        and ${LEAD_PHONE_DIGITS_SQL} = $2
      order by "updatedAt" desc
      limit 5`,

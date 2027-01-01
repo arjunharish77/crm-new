@@ -8,6 +8,7 @@ import { filterVisibleLeadIds } from "@/lib/repositories/leads-postgres";
 import { getOpportunityForCapture } from "@/lib/repositories/opportunities-postgres";
 import { prepareIncomingPayload } from "@/lib/server/marketplace-sync";
 import { badRequest, forbidden, marketplaceAppAuthErrorResponse, serverError } from "@/lib/server/http";
+import { API_RECORD_BODY_BYTES, readAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
 
 // The marketplace-app counterpart to /api/v1/opportunities -- see /api/v1/apps/leads for why
 // this is a separate route rather than a dual-credential-type fallback on the ApiKey routes.
@@ -29,7 +30,8 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const rawBody = await request.text();
+    const rawBody = await readAtMost(request, API_RECORD_BODY_BYTES);
+    if (rawBody === null) return tooLargeResponse();
     const auth = await authenticateMarketplaceAppRequest(request);
     if (!hasAppPermission(auth.permissions, "opportunities", "write")) {
       return forbidden("This app does not have permission to create opportunities");

@@ -22,7 +22,12 @@ export type ToolContext = {
    * number they asked to save.) Never put what it reads into an answer.
    */
   writer: McpCaller["user"];
+  /** For an everyday tool that has a part a person confirms (`request`): saves that part and says where it waits. */
+  ask<Payload extends Record<string, unknown>>(prepared: PreparedRequest<Payload>): Promise<WaitingPart>;
 };
+
+/** Where the part that wasn't done yet waits. */
+export type WaitingPart = { requestId: string; expiresAt: string; confirmIn: string };
 
 export type ToolAnswer = {
   /** What the AI gets, picked field by field. */
@@ -36,7 +41,7 @@ export type ToolAnswer = {
 
 /** What a sensitive tool wants to do, with everything checked and nothing done. */
 export type PreparedRequest<Payload> = {
-  /** Exactly what runs after Confirm. Kept as it is; no phone number or address belongs in it. */
+  /** Exactly what runs after Confirm. Kept as it is; no phone number or address belongs in it, unless the change is one of a phone or address. */
   payload: Payload;
   recordType: string;
   recordIds: readonly string[];
@@ -75,12 +80,18 @@ type ToolParts<Input extends z.ZodObject> = {
   input: Input;
   /** It reaches an address outside the CRM. */
   openWorld?: true;
+  /** It can replace a value that is there. AI apps are told so (destructiveHint) and may ask the person first. */
+  overwrites?: true;
   /** Inputs whose values are choices from the CRM's own lists. Only these are written to the log. */
   choices?: readonly string[];
 };
 
 export type McpTool<Input extends z.ZodObject = z.ZodObject> = ToolParts<Input> & (
-  | { level: "read" | "everyday"; run(context: ToolContext, input: z.output<Input>): Promise<ToolAnswer> }
+  | {
+    level: "read" | "everyday"; run(context: ToolContext, input: z.output<Input>): Promise<ToolAnswer>;
+    /** The part of what it does that a person confirms in the CRM first (`context.ask`), such as a changed phone number. */
+    request?: Pick<RequestParts, "preview" | "confirm"> & { title: string };
+  }
   | { level: "sensitive"; request: RequestParts }
 );
 
@@ -109,6 +120,9 @@ export function defineTool<Input extends z.ZodObject>(tool: McpTool<Input>): Mcp
 export function defineSensitiveTool<Input extends z.ZodObject, Payload extends Record<string, unknown>>(tool: ToolParts<Input> & { request: RequestParts<Payload, z.output<Input>> }): McpTool {
   return { ...tool, level: "sensitive" } as unknown as McpTool;
 }
+
+/** What runs for a saved request of this tool, or null when it has none. */
+export const requestOf = (tool: McpTool): Pick<RequestParts, "preview" | "confirm"> | null => (tool.level === "sensitive" ? tool.request : tool.request ?? null);
 
 /** A refusal whose words are written for the person: shown to the AI as they are (with contacts hidden). */
 export class ToolError extends Error {}

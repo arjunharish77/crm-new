@@ -7,6 +7,8 @@ import { getOpportunityForTenant } from "@/lib/repositories/opportunities-postgr
 import { createTaskForTenant } from "@/lib/repositories/tasks-postgres";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
 import { removeCallFromQueue } from "@/lib/server/call-queues";
+import { currentAiOrigin } from "@/lib/server/ai-origin";
+import { isContactField } from "@/lib/server/mcp/contact-fields";
 import { assertCanLogCampaignMemberOutcome, recordCallCampaignAttemptOutcome } from "@/lib/server/call-campaigns";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { getCallLogForUser } from "@/lib/server/call-log-access";
@@ -759,6 +761,15 @@ export class DispositionInputError extends Error {
   }
 }
 
+/** In `notes`, when an AI app's outcome would have changed a phone number or address. */
+export const CONTACT_LEFT = "CONTACT_LEFT";
+/** Of the mapped fields, the ones that hold a phone number or an email address. */
+async function contactFieldKeys(tenantId: string, fields: Array<{ targetField?: unknown }>): Promise<Set<string>> {
+  const keys = fields.map((field) => String(field.targetField ?? "")).filter((key) => key.startsWith("customFields.")).map((key) => key.slice("customFields.".length));
+  const rows = keys.length ? await query<{ key: string; label: string; type: string }>(`select key, label, type from "FieldDefinition" where "tenantId" = $1 and key = any($2::text[])`, [tenantId, keys]) : [];
+  return new Set(["phone", "email", ...rows.filter(isContactField).map((row) => `customFields.${row.key}`)]);
+}
+
 type MappingResult = { lead: "updated" | "skipped" | "off" | "none"; opportunity: "updated" | "skipped" | "off" | "none"; notes: string[] };
 
 // Lead status, opportunity stage and mapped fields, when the workspace switch is on. A system action
@@ -782,6 +793,8 @@ async function applyDispositionMapping(
   const settings = await queryOne<{ mappingEnabled: boolean }>(`select "mappingEnabled" from "DispositionSettings" where "tenantId" = $1`, [tenantId]);
   if (!settings?.mappingEnabled) return { lead: "off", opportunity: "off", notes: [] };
 
+  // A phone number or address an AI app logged with a call isn't written over the record's own: that needs a person (SVC-10).
+  const fromAi = !!currentAiOrigin(user as never), contacts = fromAi ? await contactFieldKeys(tenantId, context.added) : new Set<string>();
   const leadPatch: Record<string, unknown> = {};
   const opportunityPatch: Record<string, unknown> = {};
   const status = effectiveLeadStatus(context.outcome, context.subOutcome);
@@ -791,6 +804,7 @@ async function applyDispositionMapping(
   for (const field of context.added) {
     const value = context.values[field.key];
     if (value === undefined || !field.targetEntity || !field.targetField) continue;
+    if (contacts.has(String(field.targetField))) { result.notes.push(CONTACT_LEFT); continue; }
     const patch = field.targetEntity === "LEAD" ? (context.leadId ? leadPatch : null) : (context.opportunity ? opportunityPatch : null);
     if (!patch) continue;
     const stored = Array.isArray(value) ? value.join(", ") : value;

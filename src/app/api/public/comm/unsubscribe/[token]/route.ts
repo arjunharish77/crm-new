@@ -1,6 +1,7 @@
 import { applyOneClickUnsubscribe } from "@/lib/server/comm-preferences";
 import { logPublicPreferenceFailure, publicPreferenceLimit } from "@/lib/server/comm-preference-http";
 import { PREFERENCE_TOKEN_PATTERN } from "@/lib/communication-preferences/list-unsubscribe";
+import { readAtMost } from "@/lib/server/read-at-most";
 
 // Communications P2 WP-H (RFC 8058; spec §6, §11): the List-Unsubscribe one-click endpoint.
 // POST (from the mail provider, body "List-Unsubscribe=One-Click", no cookies, no sign-in) unsubscribes the
@@ -19,7 +20,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
     if (!PREFERENCE_TOKEN_PATTERN.test(token)) return Response.json({ ok: false }, { status: 404, headers: HEADERS });
     const limit = await publicPreferenceLimit(request, token, "oneclick");
     if (!limit.allowed) return Response.json({ ok: false }, { status: 429, headers: { ...HEADERS, "Retry-After": String(limit.resetSeconds) } });
-    await request.text().catch(() => "");
+    // The body is a hint only ("List-Unsubscribe=One-Click"): a short one is taken in, a long one is left unread.
+    await readAtMost(request, 4096).catch(() => null);
     const result = await applyOneClickUnsubscribe(token);
     if (!result.ok) return Response.json({ ok: false }, { status: 404, headers: HEADERS });
     return Response.json({ ok: true }, { status: 200, headers: HEADERS });

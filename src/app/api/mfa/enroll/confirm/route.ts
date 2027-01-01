@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { confirmMfaEnrollment } from "@/lib/server/mfa";
 import { badRequest, conflict, serverError, unauthorized } from "@/lib/server/http";
+import { readJsonAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
+import { longerThan, MAX_CODE_LENGTH, SIGN_IN_BODY_BYTES } from "@/lib/server/sign-in-input";
 
 // Step 2: proves the user actually scanned the QR code correctly before flipping mfaEnabled
 // to true. Returns the one-time-shown backup codes -- these are never retrievable again after
@@ -9,9 +11,11 @@ import { badRequest, conflict, serverError, unauthorized } from "@/lib/server/ht
 export async function POST(request: Request) {
   try {
     const user = await requireCurrentUser(request);
-    const body = await request.json().catch(() => null);
+    const { body, tooLarge } = await readJsonAtMost(request, SIGN_IN_BODY_BYTES);
+    if (tooLarge) return tooLargeResponse();
     const token = body?.token;
     if (!token) return badRequest("token is required");
+    if (longerThan(token, MAX_CODE_LENGTH)) return badRequest("That code isn't right. Check your authenticator app and try again.");
 
     const result = await confirmMfaEnrollment(user, String(token));
     return NextResponse.json(result);

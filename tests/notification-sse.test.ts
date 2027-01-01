@@ -12,6 +12,7 @@ vi.mock("@/lib/server/workspace-networks", () => ({ assertWorkspaceNetworkAllowe
 
 import { GET } from "@/app/api/notifications/sse/route";
 import { RateLimitExceededError } from "@/lib/server/rate-limit";
+import { closeLiveStreams, resetLiveStreamsForTests } from "@/lib/server/live-streams";
 let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 let subscriber: NotificationSubscriber;
 const user = { id: "u", tenantId: "a", isPlatformAdmin: false, sessionId: "s" };
@@ -28,6 +29,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await reader?.cancel(); reader = undefined;
+  resetLiveStreamsForTests();
   vi.clearAllTimers(); vi.useRealTimers();
 });
 async function open(signal?: AbortSignal) {
@@ -112,5 +114,30 @@ describe("authorized SSE recovery and cleanup", () => {
       delays.add(await (await GET(new Request("http://localhost/api/notifications/sse"))).text());
     }
     expect(delays.size).toBeGreaterThan(1);
+  });
+  // BE-102 (January 2027 audit): a restart waits for the running requests, and a stream never ends by itself.
+  it("a restart tells the browser when to come back, closes the stream and cleans up", async () => {
+    await open(); await chunk(); await chunk();
+    expect(closeLiveStreams()).toBe(1);
+    const line = new TextDecoder().decode((await reader!.read()).value);
+    const retry = Number(/^retry: (\d+)\n\n$/.exec(line)?.[1]);
+    expect(retry).toBeGreaterThanOrEqual(2_000);
+    expect(retry).toBeLessThanOrEqual(15_000);
+    expect(await chunk()).toBeNull();
+    expect(mocks.unsubscribe).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("a stream opened while the process is stopping is closed at once, without a database subscription", async () => {
+    closeLiveStreams();
+    await open();
+    expect(new TextDecoder().decode((await reader!.read()).value)).toMatch(/^retry: \d+\n\n$/);
+    expect(await chunk()).toBeNull();
+    expect(mocks.subscribe).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("a stream the browser closed isn't counted any more", async () => {
+    await open(); await chunk();
+    await reader!.cancel();
+    expect(closeLiveStreams()).toBe(0);
   });
 });

@@ -16,6 +16,8 @@ Look here when a student didn't get the email or the task that you expected.
 
 Under each step you read what it did: the branch it took, when a wait ends, or why it did nothing. A step does nothing when, for example, its playbook was deleted, its app isn't installed any more, the lead has no email address, an application may not enter a stage yet, or its program doesn't have the field. The steps after it still run.
 
+A message or call can say **Waiting for a person's confirm**. An AI app's change started the automation, so somebody decides first in [AI requests](my-work/ai-requests). The other steps don't wait. **Declined** means that person said no, or nobody decided in time. A confirmed message has its own line in the history and doesn't count as another run.
+
 ## What the statuses mean
 
 | Status | Meaning |

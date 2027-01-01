@@ -42,7 +42,7 @@ export type CaptureOrigin = {
   /** The rules of this source, before the workspace's. */
   own?: { lead?: FieldRules; opportunity?: FieldRules };
   /** Typed by anybody and not proven to be theirs: never put on a lead that is there, not even where it has none. */
-  unproven?: ReadonlyArray<"phone" | "email">;
+  unproven?: readonly string[];
   /** Nobody is there to correct a value: a wrong one is left out instead of refusing everything. */
   lenient?: boolean;
   /** A dependent dropdown answered without the one it depends on is saved on a new opportunity too (forms and portals). */
@@ -283,7 +283,7 @@ export async function captureOpportunity(input: OpportunityCaptureInput): Promis
   if (input.canOpenOpportunity && !(await input.canOpenOpportunity(same.id, tx))) return { result: "UNCHANGED", opportunityId: same.id, typeId, fields: asKept(), opportunity: null };
   const closed = same.isClosed || same.isWon, reopen = closed && rules.match.onMatch === "REOPEN" ? stages.find((stage) => stage.id === rules.match.reopenStageId && !stage.isClosed && !stage.isWon) : undefined;
   const incoming = reopen ? cleaned.incoming.filter((field) => field.key !== "stageId") : cleaned.incoming;
-  const plan = planUpdate({ incoming, current: same.values, rules: rules.rules, own: origin.own?.opportunity, closed: closedFields(actor, "opportunities", typeId) });
+  const plan = planUpdate({ incoming, current: same.values, rules: rules.rules, own: origin.own?.opportunity, locked: new Set(origin.unproven), closed: closedFields(actor, "opportunities", typeId) });
   let result: OpportunityCapture["result"] = "UNCHANGED", saved: Record<string, any> | null = null;
   if (reopen) {
     // Something that has to be paid or settled first may hold the move: the opportunity then stays closed.

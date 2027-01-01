@@ -2,9 +2,11 @@ import { NextResponse } from "next/server";
 import { getCurrentUserForSignOut } from "@/lib/server/auth";
 import { endAlerts } from "@/lib/server/push/sealed";
 import { revokeSession } from "@/lib/server/sessions";
+import { readJsonAtMost } from "@/lib/server/read-at-most";
+import { SIGN_IN_BODY_BYTES } from "@/lib/server/sign-in-input";
 
 const alertsDevice = async (request: Request): Promise<string | null> => {
-  const id = await request.json().then((body) => body?.alertsDevice, () => null);
+  const id = await readJsonAtMost(request, SIGN_IN_BODY_BYTES).then(({ body }) => body?.alertsDevice, () => null);
   return typeof id === "string" && id.length <= 100 ? id : null;
 };
 

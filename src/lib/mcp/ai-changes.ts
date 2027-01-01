@@ -1,4 +1,5 @@
 import { BULK_CHANGE_UNDO_DAYS, sameFieldValue, type BulkFieldKind } from "@/lib/bulk-field-update";
+import type { RequestState } from "@/lib/mcp/request-view";
 import type { ChangeValueType, FieldChange } from "@/types/record-feed";
 
 // AI changes (docs/crm/modules/mcp.md): what AI apps and agents changed, and what of it can be undone. The
@@ -22,7 +23,12 @@ export type AiChange = {
   record: { name: string; href: string | null };
   changes: FieldChange[];
   undo: { state: AiUndoState; note: string | null };
+  /** It changed a phone number or an address: shown before the others for as long as it can be undone. */
+  contact?: boolean;
 };
+
+/** A message or call that an AI change set off and that a person decides. `mine`: the reader is that person. */
+export type AiHeldContact = { requestId: string; at: string; by: string; state: RequestState; record: { name: string; href: string | null }; mine: boolean };
 
 /** One field of an opened change. READY goes back; the others stay as they are, `reason` says why. */
 export type AiFieldState = "READY" | "CHANGED_SINCE" | "BACK" | "DONE" | "REFUSED";

@@ -2,13 +2,15 @@ import { NextResponse } from "next/server";
 import { MarketplaceAppAuthenticationError, authenticateMarketplaceAppRequest, buildAppScopedActor, hasAppPermission } from "@/lib/server/marketplace-inbound";
 import { getLeadOrOpportunityForConflictCheck, applyModuleUpdate, loadSyncContext, applyFieldMapping, resolveUpdateConflict } from "@/lib/server/marketplace-sync";
 import { badRequest, forbidden, marketplaceAppAuthErrorResponse, serverError } from "@/lib/server/http";
+import { API_RECORD_BODY_BYTES, readAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
 
 // See /api/v1/apps/leads/[id] for the same reasoning -- the missing update endpoint that gives
 // "sync direction: APP_TO_CRM" and "conflict resolution" something real to apply to.
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
-    const rawBody = await request.text();
+    const rawBody = await readAtMost(request, API_RECORD_BODY_BYTES);
+    if (rawBody === null) return tooLargeResponse();
     const auth = await authenticateMarketplaceAppRequest(request);
     if (!hasAppPermission(auth.permissions, "opportunities", "write")) return forbidden("This app does not have permission to update opportunities");
     const body = rawBody ? JSON.parse(rawBody) : {};

@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -9,17 +10,25 @@ import {
 } from "@/lib/admin-auth";
 import { query } from "@/lib/db";
 import { createOtp, hashOtp } from "@/lib/otp";
-import { verifyPassword } from "@/lib/password";
+import { MAX_PASSWORD_LENGTH, verifyPassword } from "@/lib/password";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
+import { readJsonAtMost, tooLargeResponse } from "@/lib/read-at-most";
 import { sendOtpEmail } from "@/lib/zeptomail";
 
 const schema = z.object({
-  email: z.string().trim().email(),
-  password: z.string().min(1),
+  email: z.string().trim().max(254).email(),
+  password: z.string().min(1).max(MAX_PASSWORD_LENGTH),
 });
 
 export async function POST(request: Request) {
-  const body = await request.json().catch(() => null);
+  // WEB-01 (audit of January 2027): the visitor's address is counted on its own, before the body is
+  // read, so a new email with every request is no way around the limit.
+  const ip = clientIp(request);
+  if (!checkRateLimit("admin-login-ip", ip, 20, 15 * 60 * 1000).allowed) {
+    return NextResponse.json({ error: "Too many login attempts. Please try again later." }, { status: 429 });
+  }
+  const { tooLarge, body } = await readJsonAtMost(request);
+  if (tooLarge) return tooLargeResponse();
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid login details" }, { status: 400 });
@@ -28,7 +37,9 @@ export async function POST(request: Request) {
   // F26 fix (WP16): unthrottled password guessing against a known admin email -- 10 attempts per
   // 15 minutes per IP+email pair is enough for a real admin who mistypes a password a few times,
   // tight enough to make brute-forcing impractical.
-  const limit = checkRateLimit("admin-login", `${clientIp(request)}:${parsed.data.email.toLowerCase()}`, 10, 15 * 60 * 1000);
+  // The email is kept in memory only as a hash.
+  const emailHash = createHash("sha256").update(parsed.data.email.toLowerCase()).digest("hex");
+  const limit = checkRateLimit("admin-login", `${ip}:${emailHash}`, 10, 15 * 60 * 1000);
   if (!limit.allowed) {
     return NextResponse.json({ error: "Too many login attempts. Please try again later." }, { status: 429 });
   }
@@ -38,7 +49,7 @@ export async function POST(request: Request) {
     await query(
       `insert into cms_audit_log (action, entity_type, metadata)
        values ('CMS_LOGIN_FAILED', 'cms_user', $1)`,
-      [{ email: parsed.data.email.toLowerCase() }],
+      [{ email: parsed.data.email.toLowerCase().slice(0, 100) }],
     );
     return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
   }

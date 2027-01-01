@@ -27,7 +27,9 @@ The buttons above the list are quick choices: **Everything**, **Privacy**, **Unu
 
 ## Keep an entry
 
-Old entries are removed after some time. If you need one for a dispute, open it and press **Keep on hold**. It stays until somebody presses **Remove hold**.
+The line at the top of the page says how long your entries are kept: **Kept with no end date**, or a number of days such as **Kept for 400 days**. It is never less than 365 days. The people who run your CRM set it.
+
+If you need an entry for longer, for example for a dispute, open it and press **Keep on hold**. It stays until somebody presses **Remove hold**.
 
 ## Common questions
 

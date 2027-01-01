@@ -17,6 +17,7 @@ import { countLeadAudienceForTenant, listLeadAudiencePageForTenant, type LeadAud
 import { toServerQuery } from "@/components/views/smart-view-server-query";
 import { countOpportunityAudienceForTenant, listOpportunityAudienceIdsForTenant } from "@/lib/repositories/opportunities-postgres";
 import { getActingUserById } from "@/lib/server/acting-user";
+import { aiOriginsAround, type AiOrigin } from "@/lib/server/ai-origin";
 import { hideContactsInValue, isFieldHidden } from "@/lib/server/record-privacy";
 import { assertAudienceOpen, sameAudience } from "@/lib/server/campaign-audience-access";
 import { isSuppressed, isOptedOut } from "@/lib/server/communications";
@@ -392,7 +393,7 @@ export async function cancelPendingJourneyStepsForRecord(tenantId: string, journ
   return execute(
     `update "AutomationQueue" q set status = 'CANCELLED', "updatedAt" = now()
      from "MarketingJourney" j
-     where q."tenantId" = $1 and j."tenantId" = $1 and q.status = 'PENDING'
+     where q."tenantId" = $1 and j."tenantId" = $1 and q.status in ('PENDING', 'HELD')
        and q."automationId" = j."automationId" and q."entityType" = $2 and q."entityId" = $3
        and ($4::text[] is null or j.id = any($4::text[]))`,
     [tenantId, recordType, recordId, journeyIds],
@@ -434,8 +435,10 @@ async function resolveJourneyEnrollmentCollision(
 }
 
 // The journey's steps for these records, and its line in their history.
-async function startJourneySteps(user: TenantUser, journey: { id: string; automationId: string; targetModule: JourneyModule }, recordIds: string[]) {
-  await enrollRecordsInAutomation(user, journey.automationId, journey.targetModule, recordIds);
+// `broughtIn`: for those the background round took in, the AI app whose change of the last day brought them: they get
+// nothing before a person confirms it (ai-origin.ts).
+async function startJourneySteps(user: TenantUser, journey: { id: string; automationId: string; targetModule: JourneyModule }, recordIds: string[], broughtIn?: ReadonlyMap<string, AiOrigin>) {
+  await enrollRecordsInAutomation(user, journey.automationId, journey.targetModule, recordIds, ...(broughtIn?.size ? [broughtIn] as const : []));
   for (const recordId of recordIds) {
     await recordAttributionTouch(user, { recordType: journey.targetModule, recordId, channel: "JOURNEY_ENROLLMENT", journeyId: journey.id, touchType: "TOUCH" });
   }
@@ -555,7 +558,7 @@ async function recordsInOtherJourneys(user: TenantUser, journeyId: string, targe
   )).map((row) => row.recordId));
 }
 
-export async function enrollAudienceIntoJourney(user: TenantUser, journeyId: string, options: { timeBudgetMs?: number; resume?: boolean } = {}) {
+export async function enrollAudienceIntoJourney(user: TenantUser, journeyId: string, options: { timeBudgetMs?: number; resume?: boolean; byItself?: boolean } = {}) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   await assertModuleEnabled(user.tenantId, "JOURNEY_ORCHESTRATION", { isPlatformAdmin: user.isPlatformAdmin });
   const journey = await getJourneyForTenant(user, journeyId);
@@ -583,6 +586,7 @@ export async function enrollAudienceIntoJourney(user: TenantUser, journeyId: str
     let stopped = false;
     for (let from = 0; from < fresh.length && !stopped; from += ENROLL_BATCH) {
       const chunk = fresh.slice(from, from + ENROLL_BATCH);
+      const broughtIn = options.byItself ? await aiOriginsAround(user.tenantId, journey.targetModule, chunk) : undefined;
       const elsewhere = await recordsInOtherJourneys(user, journeyId, journey.targetModule, chunk);
       // The INSERT's own ON CONFLICT DO NOTHING is the real, atomic dedup gate -- the bulk
       // check above only saves work. Two concurrent callers (the continuous-enrollment worker
@@ -608,7 +612,7 @@ export async function enrollAudienceIntoJourney(user: TenantUser, journeyId: str
         }
         if (newIds.length) {
           try {
-            await startJourneySteps(user, journey, newIds);
+            await startJourneySteps(user, journey, newIds, broughtIn);
           } catch (error) {
             // The steps couldn't start: whoever got none leaves again, so the next run takes them.
             await execute(
@@ -1347,7 +1351,7 @@ export async function processDueJourneyEnrollmentRefresh() {
         await tellJourneyStopped(journey, "The person who switched it on no longer has an active account. Pause the journey and activate it again, and it goes on in your name.");
         continue;
       }
-      await runWithTenantContext({ tenantId: journey.tenantId, userId: actor.id, roleId: null }, () => enrollAudienceIntoJourney(actor, journey.id, { timeBudgetMs: 45_000, resume: true }));
+      await runWithTenantContext({ tenantId: journey.tenantId, userId: actor.id, roleId: null }, () => enrollAudienceIntoJourney(actor, journey.id, { timeBudgetMs: 45_000, resume: true, byItself: journey.continuousEnrollment === true }));
       processed += 1;
     } catch (error) {
       failed += 1;

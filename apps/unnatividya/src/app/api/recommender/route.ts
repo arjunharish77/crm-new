@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getPublishedCatalog } from "@/lib/catalog-snapshot-server";
 import { validOrigin } from "@/lib/lead-capture";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
+import { readTextAtMost, tooLargeResponse } from "@/lib/read-at-most";
 import { rankWithGroq } from "@/lib/groq-recommender";
 import { allowedReasons, matchingCourses, reasonText, sortMatches, type ReasonKey, type RecommenderAnswers } from "@/lib/recommender-matching";
 import { publicSourceUrls, sourceHost } from "@/lib/source-checks";
@@ -13,7 +14,9 @@ export async function POST(request: Request) {
   if (!validOrigin(request)) return NextResponse.json({ error: "Invalid request." }, { status: 403 });
   if (!checkRateLimit("recommender-ip", clientIp(request), 8, 10 * 60_000).allowed)
     return NextResponse.json({ error: "Too many requests. Use the course filters or try again later." }, { status: 429, headers: { "Cache-Control": "no-store" } });
-  const raw = await request.text().catch(() => "");
+  const { tooLarge, body } = await readTextAtMost(request);
+  if (tooLarge) return tooLargeResponse();
+  const raw = body ?? "";
   if (raw.length > 1000) return NextResponse.json({ error: "Invalid answers." }, { status: 400 });
   let json: unknown;
   try { json = JSON.parse(raw); } catch { return NextResponse.json({ error: "Invalid answers." }, { status: 400 }); }

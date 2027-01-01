@@ -3,6 +3,8 @@ import { requireCurrentUser } from "@/lib/server/auth";
 import { startMfaEnrollment } from "@/lib/server/mfa";
 import { checkRateLimit } from "@/lib/server/rate-limit";
 import { badRequest, conflict, serverError, tooManyRequests, unauthorized } from "@/lib/server/http";
+import { readJsonAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
+import { longerThan, MAX_PASSWORD_LENGTH, SIGN_IN_BODY_BYTES } from "@/lib/server/sign-in-input";
 
 // Step 1 of self-service two-factor set-up: needs the current password and is refused while
 // two-factor is on. Safe to repeat while it's off: a re-call replaces the pending secret;
@@ -12,9 +14,11 @@ export async function POST(request: Request) {
     const user = await requireCurrentUser(request);
     const limit = await checkRateLimit({ key: `mfa-enroll-start:${user.id}`, limit: 5, windowSeconds: 15 * 60 });
     if (!limit.allowed) return tooManyRequests("Too many attempts. Try again in a few minutes.", limit.resetSeconds);
-    const body = await request.json().catch(() => null);
+    const { body, tooLarge } = await readJsonAtMost(request, SIGN_IN_BODY_BYTES);
+    if (tooLarge) return tooLargeResponse();
     const currentPassword = typeof body?.currentPassword === "string" ? body.currentPassword : "";
     if (!currentPassword) return badRequest("Enter your current password");
+    if (longerThan(currentPassword, MAX_PASSWORD_LENGTH)) return badRequest("Your current password is wrong");
     const result = await startMfaEnrollment(user, user.email, currentPassword);
     return NextResponse.json(result);
   } catch (error) {

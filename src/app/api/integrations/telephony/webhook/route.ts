@@ -2,10 +2,15 @@ import { NextResponse } from "next/server";
 import { badRequest, forbidden, serverError } from "@/lib/server/http";
 import { verifyTelephonyWebhookRequest } from "@/lib/server/telephony-webhook";
 import { ingestSignedCallUpdate } from "@/lib/server/telephony-call-updates";
+import { readAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
+
+// The same as the secret-URL address for call updates (webhook/u).
+const MAX_BODY_BYTES = 64 * 1024;
 
 export async function POST(request: Request) {
   try {
-    const rawBody = await request.text();
+    const rawBody = await readAtMost(request, MAX_BODY_BYTES);
+    if (rawBody === null) return tooLargeResponse();
     let body: any = null;
     try {
       body = rawBody ? JSON.parse(rawBody) : null;

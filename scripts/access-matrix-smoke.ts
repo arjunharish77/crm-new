@@ -38,7 +38,6 @@ const PUBLIC: Array<[RegExp, string]> = [
   [/^auth\//, "signing in and out, invitations, password reset"],
   [/^public\//, "public forms, signed links, unsubscribe"],
   [/^v1\/openapi\.json$/, "the API reference: the same for every workspace, with nothing of any of them"],
-  [/^tracking\//, "website visit tracker"],
   [/^agency\/\[sourceId\]\/session$/, "an agency's page: signing in with an emailed link, and out"],
   [/^scim\/v2\/(ServiceProviderConfig|ResourceTypes|Schemas)$/, "SCIM discovery"],
 ];

@@ -12,6 +12,7 @@ import { DatabaseError } from "@/lib/db/errors";
 import { assertModuleEnabled, isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { loadAgentLimits } from "@/lib/server/agent-limits";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
+import { aiAuditMark, aiOriginOfRecord, withAiOrigin } from "@/lib/server/ai-origin";
 import { createUserNotification } from "@/lib/server/notifications";
 import { enqueueWebhookEvent, type WebhookEventType } from "@/lib/server/webhook-outbox";
 import { enqueueAppEvent } from "@/lib/server/marketplace-events";
@@ -213,6 +214,8 @@ async function writeCaseAuditLog(
   let userId: string | null = isSystemActor(user) ? null : user.id;
   // What it was made with, when it wasn't the person alone (their AI app, an AI agent, an API key).
   let metadata: Record<string, unknown> | null = auditMetadataFor(user as { changeSource?: ChangeSource | null });
+  const ai = aiAuditMark((user as { changeSource?: ChangeSource | null }).changeSource);
+  if (ai) metadata = { ...metadata, ...ai };
   if (!userId) {
     const fallback = await queryOne<{ id: string }>(
       `select coalesce(
@@ -1062,7 +1065,8 @@ export async function processCaseSlaEscalations(limit = 200, now = new Date()) {
     await inWorkspace(caseRow.tenantId, async () => {
       // Whoever sets the mark sends it: runs can overlap.
       if (!(await queryOne('update "Case" set "slaWarningFiredAt" = $1 where "tenantId" = $2 and id = $3 and "slaWarningFiredAt" is null returning id', [nowIso, caseRow.tenantId, caseRow.id]))) return;
-      await runAutomationsForEvent({ id: "system", tenantId: caseRow.tenantId }, "CASE_SLA_WARNING", "CASE", caseRow.id, caseRow).catch(() => undefined);
+      // A case an AI app made or changed last: a message its deadline sets off waits for a person (SVC-10).
+      await withAiOrigin(await aiOriginOfRecord(caseRow.tenantId, "CASE", caseRow.id), () => runAutomationsForEvent({ id: "system", tenantId: caseRow.tenantId }, "CASE_SLA_WARNING", "CASE", caseRow.id, caseRow)).catch(() => undefined);
       await emitCaseBusEvent(caseRow.tenantId, "CASE_SLA_WARNING", caseRow);
     });
   }
@@ -1086,7 +1090,7 @@ export async function processCaseSlaEscalations(limit = 200, now = new Date()) {
     await inWorkspace(caseRow.tenantId, async () => {
       if (!(await queryOne('update "Case" set "slaBreachedFiredAt" = $1 where "tenantId" = $2 and id = $3 and "slaBreachedFiredAt" is null returning id', [nowIso, caseRow.tenantId, caseRow.id]))) return;
       const systemUser = { id: "system", tenantId: caseRow.tenantId };
-      await runAutomationsForEvent(systemUser, "CASE_SLA_BREACHED", "CASE", caseRow.id, caseRow).catch(() => undefined);
+      await withAiOrigin(await aiOriginOfRecord(caseRow.tenantId, "CASE", caseRow.id), () => runAutomationsForEvent(systemUser, "CASE_SLA_BREACHED", "CASE", caseRow.id, caseRow)).catch(() => undefined);
       await emitCaseBusEvent(caseRow.tenantId, "CASE_SLA_BREACHED", caseRow);
 
       const priority = await queryOne<{ level: number }>('select level from "CasePriority" where "tenantId" = $1 and id = $2', [caseRow.tenantId, caseRow.priorityId]);

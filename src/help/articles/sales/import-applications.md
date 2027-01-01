@@ -29,7 +29,7 @@ Use this when your applications were kept in a spreadsheet until now. Each stude
 | **owner** | The person's email. Empty: the owner of the lead, or you |
 | **number** | The old application number. Empty: the CRM gives a new one |
 | **created** | The date of the application, for example 2026-06-30 or 30/06/2026. Empty: today |
-| The name of one of your own fields | Its value: yes or no, a date like 2026-06-30, or several choices with commas between them |
+| The name of one of your own fields | Its value: yes or no, a date like 2026-06-30 or 30/06/2026, or several choices with commas between them |
 
 A lead who already has an application for the same program and intake is left out, so the same file can't make them twice. Automations don't start for imported applications, and the owners get no notification. A stage's own rules about documents, eligibility and fields are not checked. Reports and [targets](rewards/targets) count an application on the date in **created**, or today if it is empty.
 

@@ -2,12 +2,14 @@ import { timingSafeEqual } from "crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { pool } from "@/lib/db";
-import { hashPassword } from "@/lib/password";
+import { hashPassword, MAX_PASSWORD_LENGTH } from "@/lib/password";
+import { checkRateLimit, clientIp } from "@/lib/rate-limit";
+import { readJsonAtMost, tooLargeResponse } from "@/lib/read-at-most";
 
 const schema = z.object({
-  name: z.string().trim().min(2),
-  email: z.string().trim().email(),
-  password: z.string().min(10),
+  name: z.string().trim().min(2).max(150),
+  email: z.string().trim().max(254).email(),
+  password: z.string().min(10).max(MAX_PASSWORD_LENGTH),
 });
 
 // Arbitrary fixed key for pg_advisory_xact_lock -- only ever used to serialize this one route's
@@ -30,13 +32,20 @@ export async function POST(request: Request) {
   if (!configuredToken) {
     return NextResponse.json({ error: "Setup is disabled" }, { status: 403 });
   }
+  if (!checkRateLimit("admin-setup-ip", clientIp(request), 20, 15 * 60 * 1000).allowed) {
+    return NextResponse.json({ error: "Too many attempts. Please try again later." }, { status: 429 });
+  }
   if (!setupTokenMatches(request, configuredToken)) {
     return NextResponse.json({ error: "Invalid setup token" }, { status: 403 });
   }
 
-  const json = await request.json().catch(() => null);
+  const { tooLarge, body: json } = await readJsonAtMost(request);
+  if (tooLarge) return tooLargeResponse();
   const parsed = schema.safeParse(json);
   if (!parsed.success) {
+    if (parsed.error.issues.some(issue => issue.path[0] === "password" && issue.code === "too_big")) {
+      return NextResponse.json({ error: `The password can have at most ${MAX_PASSWORD_LENGTH} characters.` }, { status: 400 });
+    }
     return NextResponse.json({ error: "Invalid admin details" }, { status: 400 });
   }
 

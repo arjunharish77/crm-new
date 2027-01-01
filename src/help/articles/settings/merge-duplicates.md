@@ -38,6 +38,8 @@ If the two are different people, press **Not a duplicate**.
 
 Open **Merge history** and press **Undo** next to the merge. The record that was merged in comes back.
 
+> Important: the record that stayed goes back to how it was just before the merge. Changes somebody made to its details since then are lost, so undo a wrong merge soon, and write down newer changes first.
+
 ## Common questions
 
 ### Which record should stay?

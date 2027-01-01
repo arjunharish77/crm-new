@@ -90,6 +90,14 @@ export async function startApplication(user: User, input: { leadId: string; prog
   return record.id;
 }
 
+/** The fields are this program's and this account's to change. Gives the application's program and stage. */
+export async function assertApplicationFields(user: User, id: string, customFields: Values): Promise<{ programId: string; stageId: string | null }> {
+  const record = await inWords(getApplication(user, id));
+  if (!record) throw new Error("APPLICATION_NOT_FOUND");
+  await assertCustomFields(user, "APPLICATION", customFields, record.programId);
+  return { programId: record.programId, stageId: record.stageId ?? null };
+}
+
 export async function changeApplicationFields(user: User, id: string, customFields: Values) {
   const record = await inWords(getApplication(user, id));
   if (!record) throw new Error("APPLICATION_NOT_FOUND");

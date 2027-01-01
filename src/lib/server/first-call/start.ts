@@ -5,6 +5,8 @@ import type { ChangeSource } from "@/lib/change-source";
 import { readRuleSettings, ruleSettings, type FIRST_CALL_STARTS, type RuleSettings } from "@/lib/first-call/rules";
 import { loadCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
 import { backgroundStep } from "@/lib/server/background-step";
+import { contactWaitsFor } from "@/lib/server/ai-origin";
+import { askPerson } from "@/lib/server/ai-contact-hold";
 import { isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { activeStandIn } from "@/lib/server/stand-in";
 import { advanceCall, endCall, giveTo } from "./engine";
@@ -69,22 +71,33 @@ export async function startFirstCall(tenantId: string | null | undefined, input:
     const rules = await activeRules(tenantId, start);
     if (!rules.length || !(await isModuleEnabledForTenant(tenantId, "TELEPHONY"))) return false;
     const target = { leadId, opportunityId: input.opportunityId ?? null }, rule = await ruleFor(tenantId, rules, target);
-    const id = await changeCalls(tenantId, async (tx) => {
+    // Set off by an AI app: nobody's phone rings before a person confirms it (SVC-10).
+    const origin = rule ? await contactWaitsFor(tenantId) : null;
+    let isHeld = false;
+    const id = await changeCalls(tenantId, async (tx, later) => {
       const waiting = await openCallOf(tenantId, leadId, tx);
       if (waiting) {
         // A lead and its opportunity come in together: one call for both. Whoever comes in again is waiting for us now.
         if (!waiting.opportunityId && target.opportunityId) await patchCall(tx, waiting, { opportunityId: target.opportunityId });
-        if (rule && start !== "NEW" && start !== "TYPED_IN" && waiting.status === "WAITING" && waiting.start !== "BOOKED") await patchCall(tx, waiting, { nextAt: new Date() });
+        if (rule && !origin && start !== "NEW" && start !== "TYPED_IN" && waiting.status === "WAITING" && waiting.start !== "BOOKED") await patchCall(tx, waiting, { nextAt: new Date() });
         return waiting.id;
       }
       if (!rule) return null;
       if (await queryOne(`select id from "FirstCall" where "tenantId" = $1 and "leadId" = $2 and "reachedAt" > now() - make_interval(mins => $3)`, [tenantId, leadId, JUST_SPOKE], tx)) return null;
+      if (origin) {
+        // Asked by itself: the decision about a run of an automation isn't one about this call.
+        const asked = await askPerson(tenantId, { ...origin, run: undefined }, { recordType: "LEAD", recordId: leadId }, () => ({ kind: "FIRST_CALL", start, leadId, opportunityId: target.opportunityId }), tx);
+        if (typeof asked === "object") later.push(asked.tell);
+        isHeld = true;
+        return null;
+      }
       const owner = await queryOne<{ ownerId: string | null }>(`select "ownerId" from "${rule.module === "OPPORTUNITY" ? "Opportunity" : "Lead"}" where "tenantId" = $1 and id = $2`, [tenantId, rule.module === "OPPORTUNITY" ? target.opportunityId : leadId], tx);
       return open(tx, { tenantId, rule, ...target, ownerId: owner?.ownerId ?? null, start });
     });
     // At once, but whoever saved the record doesn't wait for a phone to ring. The worker finds it otherwise.
     if (id) void backgroundStep("first_call_first_step", () => advanceCall(tenantId, id), { firstCallId: id }).catch(() => undefined);
-    return !!id;
+    // One that waits keeps the voice bot's own call out of it as well.
+    return !!id || isHeld;
   })).catch(() => false);
 }
 

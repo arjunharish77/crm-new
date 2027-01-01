@@ -101,7 +101,7 @@ export const viewsModule: McpModule = {
       name: "update_view",
       title: "Change a view",
       description: "Rename a Smart View, change the name, filters or order of its tabs, or add a tab. Only the view's owner or an admin can. New filters replace the tab's old ones; open_view_tab shows them.",
-      version: 1, level: "everyday", callers: ["PERSON"], permission: change,
+      version: 1, level: "everyday", overwrites: true, callers: ["PERSON"], permission: change,
       input: z.strictObject({
         view: plainId("The view's id, from list_views"), name: viewName.optional(),
         tabs: z.array(z.strictObject({ tab: plainId("The tab to change; leave out to add a new tab").optional(), name: z.string().trim().min(1).max(80).optional(), records: RECORDS.optional().describe("For a new tab"), ...tabInput })).min(1).max(10).optional(),

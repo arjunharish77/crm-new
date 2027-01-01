@@ -117,7 +117,7 @@ The archived `LEADSQUARED_GAP_CHECKLIST.md` (September 2026; 350 items ticked, *
 | # | Item (shortened) | Verdict | Evidence / what is left |
 |---|---|---|---|
 | 46 | Add course/specialization dropdowns on lead, opportunity, application, forms, imports, reports, views, automations,… | Partly done | Catalogue programmes/entities and course pickers in leads/opportunities/applications; not in every builder (UNext MUJ Course dropdown open) |
-| 47 | Add UTM and acquisition metadata as first-class fields for lead and opportunity/application context | Partly done | UTM fields + tracking script; gclid/fbclid capture on forms open (MH-6) |
+| 47 | Add UTM and acquisition metadata as first-class fields for lead and opportunity/application context | Partly done | UTM fields (the tracking script was removed 1 Jan 2027, decision D11); gclid/fbclid capture on forms open (MH-6) |
 | 48 | Add eligibility rule builder | Partly done | Eligibility check per application (`api/applications/[id]/eligibility`); location, nationality, work experience, prerequisites open |
 | 49 | Add application stage workflow | Partly done | Stage + workflow routes; prerequisites, fee/approval gates, SLA processing open |
 | 50 | Add offer/admission workflow | Missing | Offer workflow: schema only (migration 0101); MH-14 phase E |

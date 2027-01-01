@@ -30,6 +30,7 @@ import { CALL_REPORT_KEYS } from "../src/lib/call-report-keys";
 import { OFF_BY_DEFAULT_MODULE_KEYS } from "../src/lib/module-availability";
 import { MORE_REPORT_KEYS } from "../src/lib/more-report-keys";
 import { getCurrentUserById } from "../src/lib/repositories/auth-admin-postgres";
+import { createExternalIntegrationForTenant } from "../src/lib/repositories/external-integrations-postgres";
 import { fetchExportRows } from "../src/lib/server/exports";
 
 const require = createRequire(import.meta.url);
@@ -201,6 +202,26 @@ async function main() {
         }),
       });
     }
+    // A record pushed to an outside system (audit Jan 2027, AUTHZ-01 to 03): what was sent, what came back and
+    // the error are kept with the record, and a preview merges the record again. How an opportunity moved
+    // between stages has notes people typed.
+    const pushed = { name: "{{lead.name}}", phone: "{{lead.phone.e164}}", mail: "{{lead.email}}", company: "{{lead.company}}", source: "{{lead.source}}", parent: "{{lead.parent_phone}}", text: "{{lead.name}} on {{lead.phone}}", title: "{{opportunity.title}}", amount: "{{opportunity.amount}}" };
+    const push = await runWithTenantContext({ tenantId, userId: owner, roleId: null }, () => createExternalIntegrationForTenant({ id: owner, tenantId, isTenantAdmin: true }, { name: "Smoke push", endpointUrl: "https://example.invalid/push", config: { payloadTemplate: JSON.stringify(pushed) } }));
+    for (const n of [0, 1]) {
+      const about = `${phoneOf(n)} or ${emailOf(n)}`;
+      const sent = { name: `Zqname${n} ${inNameOf(n)}`, phone: phoneOf(n), mail: emailOf(n), company: `Zqcompany${n} ${inNameOf(n)}`, source: "Zqsource", parent: parentOf(n), text: `Zqname${n} ${inNameOf(n)} on ${phoneOf(n)}`, title: `Zqtitle${n} ${inNameOf(n)}`, amount: String(73_100_000 + n) };
+      for (const link of [{ leadId: leads[n] }, { leadId: leads[n], opportunityId: deals[n] }]) {
+        await add("ExternalPushAttempt", {
+          ...link, integrationId: push.id, status: "FAILED", responseStatusCode: 422, createdBy: owner, errorMessage: `Refused: ${about} is already there`,
+          requestPayload: JSON.stringify({ method: "POST", url: "https://example.invalid/push", headers: {}, body: sent, unresolvedTokens: [] }),
+          responseBody: JSON.stringify({ message: `Duplicate of ${about}`, record: sent }),
+        });
+      }
+      // The reason of a move is left out here: the "Why opportunities are won or lost" report lists reasons as typed, so
+      // a number typed into one shows there (open gap, found with this check on 1 Jan 2027; the stage history takes it out).
+      await add("OpportunityStageHistory", { opportunityId: deals[n], toStageId: stages[n % 2], changedById: owner, notes: `Moved after a call to ${about}` });
+    }
+
     // A dashboard widget everyone can open, drawn from the lead's source.
     const flow = await add("DashboardWidget", { userId: owner, title: "Smoke flow", type: "SANKEY", config: "{}", visibility: "TENANT" });
 
@@ -233,6 +254,8 @@ async function main() {
     for (const text of ["Zq", inNameOf(0).slice(3, 10), phoneOf(0).slice(3, 10)]) for (const route of ["/applications", "/applications/options"]) get(route, `?search=${text}`);
     get("/integrations/telephony/agent-popup", `?phoneNumber=${encodeURIComponent(phoneOf(0))}`);
     get("/communications/whatsapp/chats", "?scope=all");
+    for (const query of [`?leadId=${leads[0]}`, `?opportunityId=${deals[0]}`, `?leadId=${leads[1]}&opportunityId=${deals[1]}`]) get("/external-integrations/attempts", query);
+    for (const n of [0, 1]) send("POST", "/external-integrations/[id]/push", { leadId: leads[n], opportunityId: deals[n], dryRun: true }, `/external-integrations/${push.id}/push`);
     get("/forms/[id]/submissions", "?limit=50", `/forms/${form}/submissions`);
     get("/dashboard-widgets/[id]/data", "", `/dashboard-widgets/${flow}/data`);
     for (const key of CALL_REPORT_KEYS) {

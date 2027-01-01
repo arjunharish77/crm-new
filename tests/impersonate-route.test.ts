@@ -50,6 +50,27 @@ describe("POST /api/platform-admin/impersonate", () => {
     expect(cookie!.value).toBe("impersonation-token");
   });
 
+  // Audit Jan 2027, AUTH-03: the visit remembers the admin's own session, which is what leaving it goes back to.
+  it("starts the visit from the admin's own session and passes the request's address", async () => {
+    authMocks.requirePlatformAdmin.mockResolvedValue({ id: "admin-1", isImpersonating: false, sessionId: "admin-session-1" });
+    const { POST } = await import("@/app/api/platform-admin/impersonate/route");
+    const response = await POST(new Request("http://localhost/api/platform-admin/impersonate", {
+      method: "POST", headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.9", "user-agent": "Test browser" },
+      body: JSON.stringify({ userId: "target-user", tenantId: "tenant-1", reason: "Support ticket #42" }),
+    }));
+    expect(response.status).toBe(200);
+    expect(adminMocks.impersonateTenantUser).toHaveBeenCalledWith("admin-1", "tenant-1", "target-user", "Support ticket #42", { sessionId: "admin-session-1", ipAddress: "203.0.113.9", userAgent: "Test browser" });
+  });
+
+  it("refuses a second visit from inside a support session, so the way back is never replaced", async () => {
+    authMocks.requirePlatformAdmin.mockResolvedValue({ id: "admin-1", isImpersonating: true, sessionId: "support-session-1" });
+    const { POST } = await import("@/app/api/platform-admin/impersonate/route");
+    const response = await POST(request({ userId: "target-user", tenantId: "tenant-1", reason: "Support ticket #42" }));
+    expect(response.status).toBe(403);
+    expect(adminMocks.impersonateTenantUser).not.toHaveBeenCalled();
+    expect(response.cookies.get("token")).toBeUndefined();
+  });
+
   it("does not set a cookie when the action is pending approval instead of executed", async () => {
     privilegedActionMocks.isPrivilegedActionApprovalRequired.mockResolvedValueOnce(true);
     privilegedActionMocks.createPrivilegedActionRequest.mockResolvedValueOnce({ id: "request-1" });

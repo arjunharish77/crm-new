@@ -33,6 +33,9 @@ async function main() {
   if (password.length < 10) {
     throw new Error("Password must be at least 10 characters (matches the /admin/setup validation rule).");
   }
+  if (password.length > 200) {
+    throw new Error("Password must be at most 200 characters (the sign-in page refuses a longer one).");
+  }
 
   const connectionString =
     process.env.UNNATIVIDYA_DATABASE_URL || "postgresql://unnatividya_app:unnatividya_app@localhost:5432/unnatividya";

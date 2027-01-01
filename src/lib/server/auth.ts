@@ -22,6 +22,9 @@ type JwtPayload = {
   name?: string;
   isImpersonating?: boolean;
   impersonatedBy?: string | null;
+  // A support session only: the platform admin's own session it was started from. Leaving the visit
+  // goes back to that session and to nothing else (exit-impersonation route; audit Jan 2027, AUTH-03).
+  impersonatorSid?: string | null;
   // References a real UserSession row (see sessions.ts) -- optional so a token issued before
   // this feature shipped (or a test that hand-builds a payload) doesn't crash getCurrentUser;
   // it just skips session-level enforcement for that one token until it naturally expires.
@@ -193,6 +196,7 @@ async function resolveUserFromPayload(payload: JwtPayload, clientIp: string | nu
     passwordChangeRequired,
     isImpersonating: !!payload.isImpersonating,
     impersonatedBy: payload.impersonatedBy ?? null,
+    impersonatorSessionId: payload.isImpersonating ? payload.impersonatorSid ?? null : null,
     sessionId: payload.sid ?? null,
   };
 }

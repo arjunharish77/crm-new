@@ -70,11 +70,13 @@ Claude also shows ready questions you can pick. Your admin can add more.
 | Done at once | Waits for you in [AI requests](my-work/ai-requests) |
 |---|---|
 | Looking things up | Sending an email or a WhatsApp message |
-| Adding or changing one lead or opportunity | Starting a call |
-| Notes, tasks and activities | Changing the owner of records |
-| Saving a report or a view | Changing many records together, or exporting them |
-| Leaving a morning brief in your own notifications | |
-| Changing the draft of a portal, and putting it on staging | |
+| Adding a lead or opportunity, or changing one | Starting a call |
+| Notes, tasks and activities | Changing the phone number or email of a record |
+| Saving a report or a view | Changing the owner of records |
+| Leaving a morning brief in your own notifications | Changing many records together, or exporting them |
+| Changing the draft of a portal, and putting it on staging | A message or call that an automation would start because of the AI's change |
+
+The last line on the right can be switched off by your admin. See [Let people use the CRM from Claude or ChatGPT](connect/ai-apps).
 
 The left side also needs **Read and change**. With **Read only**, the AI only answers.
 
@@ -91,7 +93,7 @@ The left side also needs **Read and change**. With **Read only**, the AI only an
 - Touch commission and payouts, keys or security settings
 - Publish a portal to live, or change its web address or payments
 - See more than you can see
-- Send a message to a student without a person confirming it
+- Send a message to a student without a person confirming it. Only your admin can allow your own automations to answer an AI change by themselves
 
 ## Common questions
 

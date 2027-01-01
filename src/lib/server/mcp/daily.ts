@@ -3,6 +3,7 @@ import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { AGENT_WARN_DAYS } from "@/lib/mcp/agents";
 import { errorDetail, logEvent } from "@/lib/server/logger";
 import { createUserNotification } from "@/lib/server/notifications";
+import { closeUnreadContact, endOldHeldContact, giveToAdmins } from "@/lib/server/mcp/held-contact";
 import { closeForgottenImports } from "@/lib/server/mcp/imports";
 import { parseCidr } from "@/lib/server/workspace-networks";
 
@@ -100,8 +101,12 @@ export async function refreshAppAddresses(fetcher: typeof fetch = fetch) {
 }
 
 export async function runMcpUpkeep() {
+  // First: contact that the person it was asked of can't decide any more goes to the admins instead of running out.
+  const contactToAdmins = await giveToAdmins();
+  const contactUnread = await closeUnreadContact();
   const requests = await closeOldRequests();
+  const contactEnded = await endOldHeldContact();
   const removed: Record<string, number> = {};
   for (const { table, where } of MCP_CLEAN_UP) removed[table] = await executeAsSystem(`delete from "${table}" where ctid = any(array(select ctid from "${table}" where ${where} limit $1))`, [BATCH]);
-  return { ...requests, importsClosed: await closeForgottenImports(), removed, reminded: await remindAboutAgents(), listsRead: await refreshAppAddresses() };
+  return { ...requests, contactToAdmins, contactUnread, contactEnded, importsClosed: await closeForgottenImports(), removed, reminded: await remindAboutAgents(), listsRead: await refreshAppAddresses() };
 }

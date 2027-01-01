@@ -18,6 +18,8 @@ vi.mock("@/lib/server/outbound-request-guard", async (importOriginal) => ({
 }));
 vi.mock("@/lib/server/auth", () => ({ requireCurrentUser: vi.fn(async () => ({ id: "admin-1", tenantId: "tenant-1" })) }));
 vi.mock("@/lib/server/integrations-access", () => ({ hasIntegrationsAccess: () => true }));
+// The push history asks whether the reader can open the record (tests/external-push-access.test.ts); here they can.
+vi.mock("@/lib/server/crm", () => ({ assertRecordVisibleForUser: vi.fn(async () => undefined) }));
 
 import {
   createExternalIntegrationForTenant, getExternalIntegrationForTenant, listExternalIntegrationsForTenant, listExternalPushAttemptsForRecord,

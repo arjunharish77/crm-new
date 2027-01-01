@@ -3,12 +3,14 @@ import { captureAnswer, captureStatus } from "@/lib/server/capture/answer";
 import { buildApiKeyWriteActor, ApiKeyAuthenticationError, runApiKeyRequest, hasApiKeyPermission } from "@/lib/server/api-keys";
 import { combinedCreate, createApiRecords, validIdempotencyKey } from "@/lib/server/create-records";
 import { apiKeyAuthErrorResponse, badRequest, forbidden, serverError } from "@/lib/server/http";
+import { API_RECORD_BODY_BYTES, readAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { apiKeyFlagAccess } from "@/lib/contact-flag-intake";
 import { prepareApiFlagIntake } from "@/lib/server/contact-flag-intake";
 export async function POST(request:Request) {
  try {
-  const rawBody=await request.text();
+  const rawBody = await readAtMost(request, API_RECORD_BODY_BYTES);
+  if (rawBody === null) return tooLargeResponse();
   return await runApiKeyRequest(request,{method:"POST",path:new URL(request.url).pathname,rawBody}, async ({ apiKey, tenantId }) => {
     if(!hasApiKeyPermission(apiKey.permissions,"leads","create") || !hasApiKeyPermission(apiKey.permissions,"opportunities","create"))return forbidden("This API key needs create permission for both Leads and Opportunities");
     await assertFeatureEnabled(tenantId, "opportunityEnabled");

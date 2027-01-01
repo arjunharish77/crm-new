@@ -33,6 +33,8 @@ export default function AiRequestsPage() {
     const [list, setList] = useState<(Answer & { show: Show; page: number }) | null>(null);
     const [failed, setFailed] = useState(false);
     const [loadingMore, setLoadingMore] = useState(false);
+    // A decision made from the AI changes tab: that list is read again.
+    const [decided, setDecided] = useState(0);
     const latest = useRef(0);
 
     const load = useCallback(async (page = 1) => {
@@ -69,11 +71,11 @@ export default function AiRequestsPage() {
             <PageHeader title="AI requests" description="What your AI apps want to do, and what they changed. A request does nothing until you confirm it." />
             <PageTabs tabs={tabs} value={show} onChange={setShow} label="AI requests" className="mb-4" />
             <div role="tabpanel" aria-labelledby={`tab-${show}`}>
-                {show === "changes" ? <ChangesTab /> : failed ? <ErrorState description="The AI requests couldn't be loaded." onRetry={() => void load()} />
+                {show === "changes" ? <ChangesTab key={decided} openRequest={setOpen} /> : failed ? <ErrorState description="The AI requests couldn't be loaded." onRetry={() => void load()} />
                     : !current ? <TableSkeleton rows={4} columns={1} hasToolbar={false} />
                         : current.requests.length === 0 ? (
                             show === "waiting"
-                                ? <EmptyState icon={<Sparkles />} title="Nothing waiting for you" description="When an AI app wants to send a message, start a call, export, or change many records, it asks here first." />
+                                ? <EmptyState icon={<Sparkles />} title="Nothing waiting for you" description="When an AI app wants to send a message, start a call, export, or change a phone number, an email or many records, it asks here first. So does the CRM when an AI app's change would send a message or start a call." />
                                 : <EmptyState icon={<Sparkles />} title="No earlier requests" description="Requests you confirmed, rejected or let expire appear here." />
                         ) : (
                             <div className="space-y-3">
@@ -100,7 +102,7 @@ export default function AiRequestsPage() {
                             </div>
                         )}
             </div>
-            {open ? <RequestWindow key={open} id={open} onClose={() => setOpen("")} onDecided={() => { void load(); void refreshAiRequests(); }} /> : null}
+            {open ? <RequestWindow key={open} id={open} onClose={() => setOpen("")} onDecided={() => { void load(); setDecided((count) => count + 1); void refreshAiRequests(); }} /> : null}
         </div>
     );
 }

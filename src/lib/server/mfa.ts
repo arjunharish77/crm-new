@@ -203,19 +203,23 @@ async function consumeBackupCodeIfValid(userId: string, rawCode: string): Promis
 // WP07 (F04): PRE_AUTH, disposition B -- its one caller (auth/mfa/verify/route.ts) runs entirely
 // pre-session. (consumeBackupCodeIfValid below is NOT converted -- it's shared with the
 // post-auth disableMfa/resetMfaForUserAsAdmin callers; see plan doc open question.)
-export async function verifyMfaLoginCode(user: TenantUser, code: string): Promise<{ valid: boolean; usedBackupCode: boolean }> {
+// `event`: what the audit line of this check also says. Leaving a support session asks a platform admin
+// for a code as well (exit-impersonation route): it gives the request's address and the visit's session.
+export async function verifyMfaLoginCode(
+  user: TenantUser, code: string, event?: { sourceIp?: string | null; metadata?: Record<string, unknown> | null },
+): Promise<{ valid: boolean; usedBackupCode: boolean }> {
   const row = await queryOneAsSystem<{ mfaSecret: string | null }>(`select "mfaSecret" from "User" where id = $1`, [user.id]);
   if (!row?.mfaSecret) return { valid: false, usedBackupCode: false };
   const totp = await claimTotpCode(user, row.mfaSecret, code, true);
   if (totp === "ACCEPTED") {
-    await recordAccountSecurityEvent(user, "MFA_VERIFIED");
+    await recordAccountSecurityEvent(user, "MFA_VERIFIED", ...(event ? [event] : []));
     return { valid: true, usedBackupCode: false };
   }
   if (totp === "NO_MATCH" && (await consumeBackupCodeIfValid(user.id, code))) {
-    await recordAccountSecurityEvent(user, "MFA_VERIFIED_WITH_BACKUP_CODE");
+    await recordAccountSecurityEvent(user, "MFA_VERIFIED_WITH_BACKUP_CODE", ...(event ? [event] : []));
     return { valid: true, usedBackupCode: true };
   }
-  await recordAccountSecurityEvent(user, totp === "REPLAYED" ? "MFA_CODE_REPLAYED" : "MFA_VERIFICATION_FAILED", { outcome: "DENIED" });
+  await recordAccountSecurityEvent(user, totp === "REPLAYED" ? "MFA_CODE_REPLAYED" : "MFA_VERIFICATION_FAILED", { ...event, outcome: "DENIED" });
   return { valid: false, usedBackupCode: false };
 }
 

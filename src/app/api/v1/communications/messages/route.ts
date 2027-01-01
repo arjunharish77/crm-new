@@ -1,5 +1,6 @@
 import { ApiKeyAuthenticationError, hasApiKeyPermission, runApiKeyRequest } from "@/lib/server/api-keys";
 import { apiKeyAuthErrorResponse, forbidden } from "@/lib/server/http";
+import { readAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
 import { createSendIntent } from "@/lib/server/comm-send-intent";
 import { sendIntentAccepted, sendIntentErrorResponse } from "@/lib/server/comm-send-intent-http";
 
@@ -9,7 +10,8 @@ import { sendIntentAccepted, sendIntentErrorResponse } from "@/lib/server/comm-s
 export async function POST(request: Request) {
   try {
     const url = new URL(request.url);
-    const rawBody = await request.text();
+    const rawBody = await readAtMost(request, 1024 * 1024);
+    if (rawBody === null) return tooLargeResponse();
     return await runApiKeyRequest(request, { method: "POST", path: url.pathname, rawBody }, async ({ apiKey, tenantId }) => {
       if (!hasApiKeyPermission(apiKey.permissions, "communications", "send")) return forbidden("This API key does not have permission to send email");
       const body = rawBody ? JSON.parse(rawBody) : {};

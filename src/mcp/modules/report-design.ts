@@ -53,7 +53,7 @@ export const reportDesignModule: McpModule = {
       name: "change_report",
       title: "Change a saved report",
       description: "Changes a report made with save_report: its name, its description, or everything it shows. Take the design from run_saved_report, change it and send all of it. The version before stays in the report's version history.",
-      version: 1, level: "everyday", callers: ["PERSON"], permission: write, workspaceModules: MODULES,
+      version: 1, level: "everyday", overwrites: true, callers: ["PERSON"], permission: write, workspaceModules: MODULES,
       input: z.strictObject({ id: plainId("The saved report's id, from list_reports"), name: name.optional(), description: description.optional(), design: sameDesign.optional() }),
       async run(context, input) {
         if (input.name === undefined && input.description === undefined && input.design === undefined) throw new ToolError("Give a new name, description or design.");

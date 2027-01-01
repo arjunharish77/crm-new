@@ -279,30 +279,18 @@ describe("assertGeneralRateLimit", () => {
     await expect(assertGeneralRateLimit({ id: "user-3", tenantId: null })).resolves.toBeUndefined();
   });
 
-  // F29 fix (WP11): the old flat 1,000/min tenant ceiling was only 4 requests/user/minute for
-  // the capacity revision's own 250-user largest-tenant target -- a single active user's normal
-  // navigation could approach that on its own. The new ceiling (250 users * 20 requests/user/min
-  // = 5,000/min) must comfortably survive many DIFFERENT users in the same tenant each making
-  // ordinary requests, while still being a real, finite ceiling (not effectively unlimited).
-  it("the per-tenant ceiling comfortably covers many distinct users in a 250-user tenant making ordinary requests", async () => {
-    // 250 distinct users, 15 requests each (far below the per-user limit, and below the
-    // "20 requests/user/minute" planning assumption) = 3,750 total -- must all succeed.
-    for (let u = 0; u < 250; u += 1) {
-      for (let i = 0; i < 15; i += 1) {
-        await expect(assertGeneralRateLimit({ id: `capacity-user-${u}`, tenantId: "capacity-tenant" })).resolves.toBeUndefined();
-      }
+  // FE-02 (January 2027 audit): the workspace ceiling was 5,000 a minute (250 people at 20 requests), but one lead
+  // page is 26 calls, so about 190 lead pages a minute stopped everyone in that workspace. Now 250 people at 120.
+  it("the workspace ceiling covers 250 people who each open four lead pages in a minute", async () => {
+    for (let person = 0; person < 250; person += 1) {
+      for (let call = 0; call < 4 * 26; call += 1) await assertGeneralRateLimit({ id: `capacity-user-${person}`, tenantId: "capacity-tenant" });
     }
   });
 
-  it("the per-tenant ceiling is still finite -- enough distinct users eventually trip it", async () => {
-    // 5,000 total requests (the new ceiling) spread across many users should trip the NEXT one.
-    for (let u = 0; u < 250; u += 1) {
-      for (let i = 0; i < 20; i += 1) {
-        await checkRateLimit({ key: `general:user:finite-user-${u}`, limit: GENERAL_USER_LIMIT, windowSeconds: 60 });
-        await checkRateLimit({ key: "general:tenant:finite-tenant", limit: 5000, windowSeconds: 60 });
-      }
-    }
-    await expect(assertGeneralRateLimit({ id: "finite-user-250", tenantId: "finite-tenant" })).rejects.toBeInstanceOf(RateLimitExceededError);
+  it("the workspace ceiling is still a limit: request 30,001 in a minute is refused", async () => {
+    for (let i = 0; i < 29_999; i += 1) await checkRateLimit({ key: "general:tenant:finite-tenant", limit: 30_000, windowSeconds: 60 });
+    await expect(assertGeneralRateLimit({ id: "finite-user-1", tenantId: "finite-tenant" })).resolves.toBeUndefined();
+    await expect(assertGeneralRateLimit({ id: "finite-user-2", tenantId: "finite-tenant" })).rejects.toBeInstanceOf(RateLimitExceededError);
   });
 });
 

@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { runApiKeyRequest, buildApiKeyWriteActor, hasApiKeyPermission, ApiKeyAuthenticationError } from "@/lib/server/api-keys";
 import { apiKeyAuthErrorResponse } from "@/lib/server/http";
 import { ScimError } from "@/lib/server/scim";
+import { readAtMost } from "@/lib/server/read-at-most";
 
 const SCIM_ERROR_SCHEMA = "urn:ietf:params:scim:api:messages:2.0:Error";
 
@@ -38,9 +39,13 @@ export function scimErrorResponse(error: unknown) {
 // type for a tenant admin to hand an IdP, and the exact same rate-limit/IP-allowlist/
 // expiry/revocation machinery every other API-key-authenticated route in this app already gets
 // for free via authenticateApiKeyRequest.
+/** The most a SCIM write may send (a group with a few thousand members fits). Read before the key is checked. */
+export const SCIM_BODY_BYTES = 1024 * 1024;
+
 export async function authenticateScim(request: Request, requiredAction: "read" | "write") {
   const url = new URL(request.url);
-  const rawBody = requiredAction === "write" ? await request.clone().text() : "";
+  const rawBody = requiredAction === "write" ? await readAtMost(request.clone(), SCIM_BODY_BYTES) : "";
+  if (rawBody === null) throw new ScimError(413, "The request body is too large");
   return runApiKeyRequest(request, { method: request.method, path: url.pathname, rawBody }, async ({ apiKey, tenantId }) => {
     if (!hasApiKeyPermission(apiKey.permissions, "users", requiredAction)) {
       throw new ScimError(403, `This API key does not have ${requiredAction} permission on the users module`);

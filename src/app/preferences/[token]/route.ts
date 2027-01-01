@@ -2,6 +2,7 @@ import { applyPreferenceForm, loadPreferencePage } from "@/lib/server/comm-prefe
 import { PREFERENCE_PAGE_HEADERS, renderInvalidPage, renderPreferencePage, type PageNotice } from "@/lib/server/comm-preference-page";
 import { logPublicPreferenceFailure, publicPreferenceLimit } from "@/lib/server/comm-preference-http";
 import { PREFERENCE_TOKEN_PATTERN } from "@/lib/communication-preferences/list-unsubscribe";
+import { readAtMost } from "@/lib/server/read-at-most";
 
 // Communications P2 WP-H (spec §6, §11): the public email preference page (owner decision 14 Dec 2026:
 // unsubscribe from all email = Do not Email on every matching lead, plus an undo). No sign-in; the opaque
@@ -40,7 +41,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
     if (!PREFERENCE_TOKEN_PATTERN.test(token)) return html(renderInvalidPage(), 404);
     const limit = await publicPreferenceLimit(request, token, "form");
     if (!limit.allowed) return html(renderInvalidPage("rate_limited"), 429, { "Retry-After": String(limit.resetSeconds) });
-    const text = (await request.text()).slice(0, 8192);
+    const text = await readAtMost(request, 8192);
+    if (text === null) return html(renderInvalidPage("error"), 413);
     const form = new URLSearchParams(text);
     const action = form.get("action") ?? "";
     const result = await applyPreferenceForm(token, { action });

@@ -18,6 +18,7 @@ import type { CountryCode } from "@/lib/phone";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { loadAgentLimits } from "@/lib/server/agent-limits";
 import { personName } from "@/lib/person-name";
+import { liveLead } from "@/lib/server/live-lead";
 
 type TenantUser = {
   id: string;
@@ -488,7 +489,7 @@ async function resolveStickyOwnerId(tenantId: string, entityType: EntityType, re
   const recordId = record.id ? String(record.id) : null;
   const existing = await queryOne<{ ownerId: string | null }>(
     `select "ownerId" from "Lead"
-     where "tenantId" = $1 and lower(email) = $2 and "ownerId" is not null${recordId ? " and id <> $3" : ""}
+     where "tenantId" = $1 and ${liveLead()} and lower(email) = $2 and "ownerId" is not null${recordId ? " and id <> $3" : ""}
      order by "createdAt" desc
      limit 1`,
     recordId ? [tenantId, email, recordId] : [tenantId, email],

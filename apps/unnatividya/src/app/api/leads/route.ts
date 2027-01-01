@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { pool } from "@/lib/db";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
+import { readJsonAtMost, tooLargeResponse } from "@/lib/read-at-most";
 import { contactSchema, CONTACT_CONSENT_TEXT, CONTACT_CONSENT_VERSION, editToken, ownsLead, tokenHash, validOrigin } from "@/lib/lead-capture";
 import { MARKETING_CONSENT_TEXT, MARKETING_CONSENT_VERSION, requestSubscription } from "@/lib/newsletter";
 import { queueAutoCrmPush } from "@/lib/crm-sync";
@@ -10,7 +11,9 @@ export async function POST(request: Request) {
   if (!token || !validOrigin(request)) return NextResponse.json({ error: "Invalid form session. Reopen the form." }, { status: 403 });
   if (!checkRateLimit("lead-capture", clientIp(request), 10, 10 * 60 * 1000).allowed)
     return NextResponse.json({ error: "Too many requests. Please try again later." }, { status: 429 });
-  const parsed = contactSchema.safeParse(await request.json().catch(() => null));
+  const { tooLarge, body } = await readJsonAtMost(request);
+  if (tooLarge) return tooLargeResponse();
+  const parsed = contactSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "Enter a valid name, email and international phone number, and accept contact consent." }, { status: 400 });
   const lead = parsed.data;
   const db = await pool.connect();

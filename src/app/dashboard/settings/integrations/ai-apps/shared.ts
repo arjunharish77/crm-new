@@ -12,6 +12,8 @@ export type Overview = {
         changesEnabled: boolean;
         showContacts: boolean;
         allowAiNetworks: boolean;
+        /** Off: what an AI app's change would send or call waits for a person. */
+        aiMayContact: boolean;
         allowedAppIds: string[];
         limits: { PERSON?: Partial<McpLimits>; AGENT?: Partial<McpLimits> };
         noticeAcceptedAt: string | null;

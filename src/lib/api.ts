@@ -50,6 +50,35 @@ export async function apiFetch<T = any>(endpoint: string, options: RequestInit =
     }
 }
 
+// FE-02 (January 2027 audit): one page is up to 26 reads, so a busy minute can reach the request limit just before it
+// ends. A read that is refused waits for the server's Retry-After and is sent once more; the small spread keeps a
+// page's reads from all coming back together. A longer wait than this isn't worth it: the message is shown at once.
+const LONGEST_RETRY_AFTER_SECONDS = 5;
+const RETRY_SPREAD_MS = 1000;
+
+function retryDelayMs(response: Response): number | null {
+    const header = response.headers.get('retry-after');
+    if (response.status !== 429 || !header?.trim()) return null;
+    const seconds = Number(header);
+    if (!(seconds >= 0 && seconds <= LONGEST_RETRY_AFTER_SECONDS)) return null;
+    return seconds * 1000 + Math.floor(Math.random() * RETRY_SPREAD_MS);
+}
+
+function pause(ms: number, signal: AbortSignal) {
+    return new Promise<void>((resolve, reject) => {
+        const stop = () => {
+            clearTimeout(timer);
+            reject(new DOMException('The operation was aborted', 'AbortError'));
+        };
+        const timer = setTimeout(() => {
+            signal.removeEventListener('abort', stop);
+            resolve();
+        }, ms);
+        if (signal.aborted) stop();
+        else signal.addEventListener('abort', stop, { once: true });
+    });
+}
+
 async function requestApi<T>(endpoint: string, options: RequestInit): Promise<T> {
     const requestId = Math.random().toString(36).substring(7);
     const startTime = Date.now();
@@ -99,11 +128,18 @@ async function requestApi<T>(endpoint: string, options: RequestInit): Promise<T>
             controller.abort();
         }, 30000);
 
-        const response = await fetch(`${API_URL}${endpoint}`, {
+        const send = () => fetch(`${API_URL}${endpoint}`, {
             ...options,
             headers,
             signal: controller.signal,
         });
+        let response = await send();
+        // Only a read: a write that was refused is never repeated by itself.
+        const retryInMs = (options.method ?? 'GET').toUpperCase() === 'GET' ? retryDelayMs(response) : null;
+        if (retryInMs !== null) {
+            await pause(retryInMs, controller.signal);
+            response = await send();
+        }
 
         const elapsed = Date.now() - startTime;
         debugLog('log', `[API ${requestId}] Response received in ${elapsed}ms:`, {

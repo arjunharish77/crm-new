@@ -33,9 +33,10 @@ describe("proxy", () => {
     expect(new URL((await proxy(request("/register"))).headers.get("location")!).pathname).toBe("/login");
   });
 
-  it("still blocks cross-site writes to the API and allows same-site ones", async () => {
+  it("still blocks cross-site and same-site writes to the API and allows same-origin ones", async () => {
     const blocked = (await proxy(request("/api/leads", { method: "POST", fetchSite: "cross-site", cookie: "token=abc" })));
     expect(blocked.status).toBe(403);
+    expect((await proxy(request("/api/leads", { method: "POST", fetchSite: "same-site", cookie: "token=abc" }))).status).toBe(403);
     expect((await proxy(request("/api/leads", { method: "POST", fetchSite: "same-origin" }))).status).toBe(200);
     expect((await proxy(request("/api/public/forms/x/submit", { method: "POST", fetchSite: "cross-site" }))).status).toBe(200);
   });

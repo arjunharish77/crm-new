@@ -12,12 +12,29 @@ type Bucket = { count: number; resetAt: number };
 
 const buckets = new Map<string, Bucket>();
 
+// WEB-01 (audit of January 2027): the clean-up below only removes counters whose time is over, so a
+// visitor with very many addresses could still grow the map between two clean-ups. At the maximum
+// (about 15 MB) the tenth that would run out soonest is dropped. A new visitor is always counted
+// and never refused because others filled the map, and the long-running counters (the daily limit
+// of the course recommender) go last. What is lost is some short counters before their time, and
+// filling the map takes thousands of addresses, each of which has a fresh limit anyway.
+export const MAX_BUCKETS = 50_000;
+export const bucketCount = () => buckets.size;
+
+function makeRoom() {
+  cleanupExpiredBuckets();
+  if (buckets.size < MAX_BUCKETS) return;
+  const soonest = [...buckets].sort((a, b) => a[1].resetAt - b[1].resetAt).slice(0, MAX_BUCKETS / 10);
+  for (const [key] of soonest) buckets.delete(key);
+}
+
 export function checkRateLimit(category: string, key: string, limit: number, windowMs: number) {
   const bucketKey = `${category}:${key}`;
   const now = Date.now();
   const existing = buckets.get(bucketKey);
 
   if (!existing || existing.resetAt <= now) {
+    if (!existing && buckets.size >= MAX_BUCKETS) makeRoom();
     buckets.set(bucketKey, { count: 1, resetAt: now + windowMs });
     return { allowed: true, remaining: limit - 1, resetAt: now + windowMs };
   }

@@ -20,6 +20,7 @@ This folder is the **single source of truth** for the Unnatify CRM, its Communic
 | Everything pending, by priority | [crm/BACKLOG.md](crm/BACKLOG.md) |
 | UI, usability and reports review with findings and fix order (23 Dec 2026) | [crm/UI_REVIEW_2026-12-23.md](crm/UI_REVIEW_2026-12-23.md) |
 | Second UI review: layout, density, windows and speed, findings only (23 Dec 2026) | [crm/UI_REVIEW_2_2026-12-23.md](crm/UI_REVIEW_2_2026-12-23.md) |
+| Full audit of everything, findings only, with the fix order (1 Jan 2027) | [crm/AUDIT_2027-01.md](crm/AUDIT_2027-01.md); every non-security finding with its fix: [crm/AUDIT_2027-01_FINDINGS.md](crm/AUDIT_2027-01_FINDINGS.md) |
 | Old September checklist items (verified against the code 22 Dec 2026) | [crm/LEGACY_GAP_CHECKLIST_OPEN.md](crm/LEGACY_GAP_CHECKLIST_OPEN.md) |
 | VPS, deploys, backups, AWS, env files, emergency switches | [ops/OPERATIONS.md](ops/OPERATIONS.md) |
 | Step-by-step runbooks (kept in place) | [runbooks/BACKUP_AND_RESTORE.md](runbooks/BACKUP_AND_RESTORE.md), [runbooks/REBUILD_ON_NEW_HOST.md](runbooks/REBUILD_ON_NEW_HOST.md), [runbooks/RESTRICTED_LOGIN_RELEASE.md](runbooks/RESTRICTED_LOGIN_RELEASE.md), [runbooks/SECRET_KEYS.md](runbooks/SECRET_KEYS.md) |

@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { query, queryOne, execute, queryAsSystem, queryOneAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
 import { getEffectiveSecurityPolicy, getEffectiveSecurityPolicyForAuthUser } from "@/lib/server/security-policy";
 import { createAuditLog } from "@/lib/server/crm";
+import { MAX_PASSWORD_LENGTH } from "@/lib/server/sign-in-input";
 import { recordPlatformAuditBestEffort, writePlatformAuditRow } from "@/lib/server/platform-audit";
 import { createUserNotificationForActor } from "@/lib/server/notifications";
 import { revokeAllOtherSessions, revokeAllSessionsForUser } from "@/lib/server/sessions";
@@ -34,6 +35,7 @@ function hashToken(raw: string) {
 export function validatePasswordStrength(password: string, policy: PasswordPolicy): string[] {
   const errors: string[] = [];
   if (password.length < policy.minPasswordLength) errors.push(`Must be at least ${policy.minPasswordLength} characters`);
+  if (password.length > MAX_PASSWORD_LENGTH) errors.push(`Must be at most ${MAX_PASSWORD_LENGTH} characters`);
   if (policy.requireUppercase && !/[A-Z]/.test(password)) errors.push("Must include an uppercase letter");
   if (policy.requireLowercase && !/[a-z]/.test(password)) errors.push("Must include a lowercase letter");
   if (policy.requireNumbers && !/[0-9]/.test(password)) errors.push("Must include a number");

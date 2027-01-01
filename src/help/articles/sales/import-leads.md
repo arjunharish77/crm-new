@@ -24,7 +24,7 @@ You come back from an education fair with 200 names in a sheet. Import the sheet
 3. **Map columns**: check that each column goes to the right field. Choose “Don’t import” for a column you don't need.
    ![Each column of your file goes to a field](sales-import-map)
 4. **Duplicates**: choose what happens when the email is already in the CRM. Capitals and spaces around the email make no difference.
-5. **Preview**: read how many leads will be created, updated and skipped, and which rows have errors.
+5. **Preview**: read how many leads will be created, updated and skipped, and which rows have errors. Dates in your file? Look at **How dates will be read**.
 6. **Import**: start it. It runs by itself, so you can leave the page.
 
 At the end you see how many were created, updated, skipped and failed. Press **Download row report** to see the reason for each row.
@@ -36,6 +36,12 @@ At the end you see how many were created, updated, skipped and failed. Press **D
 - **Always add as new**: every row becomes a new lead.
 
 Your workspace's own [duplicate rules](settings/duplicates) also apply. The preview can't check those.
+
+## Dates in your file
+
+The CRM reads a date the way it shows it: the day first. `05/01/2027` is 5 January 2027. These work too: `2027-01-05`, `5 Jan 2027`, `5 January 2027` and `5-Jan-27`, as Excel writes it.
+
+On the **Preview** step, **How dates will be read** shows a few dates of each column as the CRM understands them, for example `05/01/2004 → 5 Jan 2004`. A date it can't read is never guessed: the row is marked, and the reason says how to write it.
 
 > Tip: import a small file with three rows first. If those three look right, import the rest.
 

@@ -1,6 +1,6 @@
 # First contact: first calls, booking pages, alerts, dialler, ad results
 
-Status: **locally tested, reviewed (31 Dec 2026), not committed.** Migrations 0231–0235 are approved for production by the owner on 31 Dec 2026; the deploy needs its own yes. Decisions and assumptions: [FIRST_CONTACT_PLAN](../FIRST_CONTACT_PLAN.md). Part of the Telephony module, except ad results (lead sources) and alerts (everybody). Everything is off until an admin makes a rule, a booking page or a dialler campaign.
+Status: **deployed 31 Dec 2026 (`sha-6778466e`).** Not yet accepted by the owner. Migrations 0231–0235 are applied. Decisions and assumptions: [FIRST_CONTACT_PLAN](../FIRST_CONTACT_PLAN.md). Part of the Telephony module, except ad results (lead sources) and alerts (everybody). Everything is off until an admin makes a rule, a booking page or a dialler campaign.
 
 ## First calls
 
@@ -55,6 +55,7 @@ Tab Results of a lead source (`capture/results*.ts`). Statuses, stages and "won"
 
 ## Limits
 
+- Since release A of January 2027 (not released): a lead an AI app added starts its first call only after a person confirms it, unless the workspace allows it ([mcp.md](mcp.md)); with the day's bot minutes used up, or a number the bot may not call, a first call goes straight to people.
 - Accepting changes the owner before the agent picks up the phone.
 - A server restart exactly between accepting and dialling leaves the call as "On the call" until it ends without a result after 60 minutes.
 - Calendars of Google and Microsoft aren't read. No visits.
@@ -68,6 +69,5 @@ Tab Results of a lead source (`capture/results*.ts`). Statuses, stages and "won"
 
 ## Pending
 
-- The owner's yes for the deploy, in a deploy of its own after portals and lead sources.
-- After it: one real call with each phone system, a test alert, and a test result (each needs its own yes).
+- One real call with each phone system, a test alert, and a test result (each needs its own yes).
 - Idea: calendar sync, so that other appointments aren't offered.

@@ -220,3 +220,65 @@ describe("what a refused request says", () => {
     expect(await refused(status, message)).toBe(shown);
   });
 });
+
+// FE-02 (January 2027 audit): one page is many reads, and a single "too many requests" answer showed an error
+// screen although the limit was about to end. A read waits for the server's own time, at most 5 seconds, once.
+describe("a read that is answered with \"too many requests\"", () => {
+  const limited = (retryAfter?: string) => new Response(JSON.stringify({ message: "Too many requests" }), {
+    status: 429, headers: { "content-type": "application/json", ...(retryAfter === undefined ? {} : { "retry-after": retryAfter }) },
+  });
+  const fine = () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+  const answering = (...answers: Response[]) => {
+    const fetchMock = vi.fn(async () => answers.shift()!);
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it("waits as long as the server says, plus a little, and tries once more", async () => {
+    const fetchMock = answering(limited("3"), fine());
+    const result = apiFetch("/leads");
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_001);
+    await expect(result).resolves.toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("shows the message after a second refusal, as before", async () => {
+    const fetchMock = answering(limited("1"), limited("1"), fine());
+    const result = expect(apiFetch("/leads")).rejects.toMatchObject({ status: 429, message: "Too many requests. Please wait a moment and try again." });
+    await vi.advanceTimersByTimeAsync(20_000);
+    await result;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["POST", "PUT", "PATCH", "DELETE"])("never repeats a %s", async (method) => {
+    const fetchMock = answering(limited("1"), fine());
+    const result = expect(apiFetch("/leads", { method })).rejects.toMatchObject({ status: 429 });
+    await vi.advanceTimersByTimeAsync(20_000);
+    await result;
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([["longer than 5 seconds", "30"], ["missing", undefined], ["not a number of seconds", "soon"]])("doesn't wait when the time is %s", async (_what, retryAfter) => {
+    const fetchMock = answering(limited(retryAfter), fine());
+    await expect(apiFetch("/leads")).rejects.toMatchObject({ status: 429 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops waiting when the caller cancels, and sends nothing more", async () => {
+    const fetchMock = answering(limited("4"), fine());
+    const controller = new AbortController();
+    const result = expect(apiFetch("/leads", { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    controller.abort();
+    await result;
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

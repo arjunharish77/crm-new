@@ -15,6 +15,8 @@ import { DEFAULT_SECURITY_POLICY, getEffectiveSecurityPolicyForAuthUser } from "
 import { resolveMfaRequirement, isPastMfaGracePeriod, isTrustedDevice } from "@/lib/server/mfa";
 import { isPasswordExpired, passwordRuleForForms } from "@/lib/server/password-policy";
 import { reachedLockout, recordAccountLocked, recordUnknownEmailSignIn } from "@/lib/server/sign-in-audit";
+import { readJsonAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
+import { emailKeyPart, longerThan, MAX_EMAIL_LENGTH, MAX_PASSWORD_LENGTH, SIGN_IN_BODY_BYTES } from "@/lib/server/sign-in-input";
 
 const TRUSTED_DEVICE_COOKIE = "mfa_trusted_device";
 
@@ -97,22 +99,29 @@ export async function POST(request: Request) {
 }
 
 async function signIn(request: Request) {
-  const body = await request.json().catch(() => null);
-  const email = body?.email?.trim()?.toLowerCase();
-  const password = body?.password;
+  // AUTH-01 (audit of January 2027): the limit per network address is counted before the body is read,
+  // the body is read up to 16 KB, and an over-long email or password is refused before anything is
+  // looked up or compared. The keys below hold a hash of the email, never what was typed.
+  const ip = clientIpFromRequest(request);
+  const ipLimit = await checkRateLimit({ key: `login:ip:${ip}`, limit: 20, windowSeconds: 15 * 60 });
+  if (!ipLimit.allowed) return tooManyRequests("Too many login attempts. Please try again later.", ipLimit.resetSeconds);
+
+  const { body, tooLarge } = await readJsonAtMost(request, SIGN_IN_BODY_BYTES);
+  if (tooLarge) return tooLargeResponse();
+  const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+  const password = typeof body?.password === "string" ? body.password : "";
 
   if (!email || !password) {
     return badRequest("Email and password are required");
   }
+  if (longerThan(email, MAX_EMAIL_LENGTH) || longerThan(password, MAX_PASSWORD_LENGTH)) {
+    return badRequest("The email or password is too long.");
+  }
 
-  const ip = clientIpFromRequest(request);
-  const [ipLimit, emailLimit] = await Promise.all([
-    checkRateLimit({ key: `login:ip:${ip}`, limit: 20, windowSeconds: 15 * 60 }),
-    checkRateLimit({ key: `login:email:${email}`, limit: 5, windowSeconds: 15 * 60 }),
-  ]);
-  if (!ipLimit.allowed || !emailLimit.allowed) {
-    const retryAfter = Math.max(ipLimit.resetSeconds, emailLimit.resetSeconds);
-    return tooManyRequests("Too many login attempts. Please try again later.", retryAfter);
+  const emailKey = emailKeyPart(email);
+  const emailLimit = await checkRateLimit({ key: `login:email:${emailKey}`, limit: 5, windowSeconds: 15 * 60 });
+  if (!emailLimit.allowed) {
+    return tooManyRequests("Too many login attempts. Please try again later.", emailLimit.resetSeconds);
   }
 
   const user = await getLoginUserByEmail(email);
@@ -140,7 +149,7 @@ async function signIn(request: Request) {
   // An email nobody has locks as an account under the usual policy does: the same count, the same minutes and
   // the same answer. Otherwise a sixth try after the 15 minutes above told a real account (429, still locked)
   // from an address without one (401). A workspace with its own attempts or minutes can still differ.
-  const unknownKey = user ? null : `login-lockout:unknown:${email}`;
+  const unknownKey = user ? null : `login-lockout:unknown:${emailKey}`;
   if (unknownKey) {
     const { maxLoginAttempts, lockoutDurationMinutes } = DEFAULT_SECURITY_POLICY;
     const peek = await peekRateLimit({ key: unknownKey, limit: maxLoginAttempts, windowSeconds: lockoutDurationMinutes * 60 });

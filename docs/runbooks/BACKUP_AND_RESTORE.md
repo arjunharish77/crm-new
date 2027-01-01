@@ -129,7 +129,10 @@ Keep these as separate entries:
 - the `age` key (`crm-backup.agekey`);
 - **the master key `MARKETPLACE_SECRET_ENCRYPTION_KEY` and `FILE_DOWNLOAD_SIGNING_SECRET`, as their own entry**, plus a sealed printout. The backups don't carry them; a rebuild needs this copy;
 - **the keyring** (G5 is live since 15 Dec 2026) (`/opt/unnatify-secrets/crm/secret_keyring`) as its own entry plus a sealed printout, kept apart from the `age` key's copies (G5 Q3 = A; [SECRET_KEYS.md](SECRET_KEYS.md) §2);
-- after B2-5, `deploy/vps/.env.db-admin`.
+- after B2-5, `deploy/vps/.env.db-admin`;
+- `deploy/vps/.env.communications`: no secret in it, but the email service can't be rebuilt without its values, and it is in no backup set (added 1 Jan 2027). Update the copy whenever the file changes.
+
+The Communications key files (`/opt/unnatify-secrets/comm/*`) need no offline copy: a rebuild issues new ones ([REBUILD_ON_NEW_HOST.md](REBUILD_ON_NEW_HOST.md) §3 step 7).
 
 ### 1.8 Old local dumps (OPS-13)
 
@@ -244,6 +247,7 @@ The last 2 encrypted sets also stay on the server in `deploy/vps/backups/staging
 
    ```bash
    cd /opt/unnatify-crm && umask 077
+   DC="docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env"
    W=deploy/vps/backups/manual/$(date -u +%Y%m%dT%H%M%SZ) && sudo mkdir -p "$W"
    sudo $DC --profile ops run --rm --no-deps backup node_modules/.bin/tsx scripts/ops/backup-s3.ts latest daily
    sudo $DC --profile ops run --rm --no-deps backup node_modules/.bin/tsx scripts/ops/backup-s3.ts get-set daily/<stamp> /backups/manual/$(basename "$W")
@@ -275,8 +279,29 @@ The last 2 encrypted sets also stay on the server in `deploy/vps/backups/staging
 
 Use this only when the production database itself is lost or corrupted. For a new server, use [REBUILD_ON_NEW_HOST.md](REBUILD_ON_NEW_HOST.md).
 
+> **Status: corrected 1 Jan 2027, not rehearsed** (the email containers are stopped too, the commands are complete for images built on the server). Checked against the scripts, not run.
+
+Work in bash inside `tmux`, outside 02:30–04:00 IST (the nightly backup would copy a half-restored database). The 5-minute host check will alert while containers are stopped; it doesn't start them. In each new shell, set this first:
+
+```bash
+cd /opt/unnatify-crm
+DC="docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env"
+W=deploy/vps/backups/manual/<folder of step 3>      # only after step 3
+```
+
 1. Decide which set (`latest daily`, or a `predeploy/…` set taken before a bad deploy). Note its `manifest.json` `crmVersion` and `latestMigration`.
-2. **Stop writers:** `sudo $DC stop web worker ml-service` (and `unnatividya-web` if restoring the website database).
+   Everything written after that set is lost. If the database can still be read, first take a copy of it as it is (`sudo deploy/vps/scripts/backup-offsite.sh`), so single records can be looked up later (§4).
+2. **Stop everything that writes to the database.** The email containers use the same database:
+
+   ```bash
+   sudo $DC stop web worker ml-service
+   sudo $DC --profile comm stop communications-sender communications-events communications-provisioner
+   # only when restoring the website's database; the second one only if it runs:
+   sudo $DC stop unnatividya-web
+   sudo $DC --profile unnatividya-crm-sync stop unnatividya-crm-worker
+   ```
+
+   In `deploy/vps/.env.communications` set `COMM_SERVICE_ENABLED=false`, for step 7.
 3. Download and decrypt as in §4 step 1 (all files, including `files.tar.gz.age` and `env.age`).
 4. Restore the database. The guard needs `RESTORE_ALLOW_PRODUCTION_TARGET=yes`, and the script takes two arguments:
 
@@ -287,7 +312,7 @@ Use this only when the production database itself is lost or corrupted. For a ne
    ```
 
    (`restore-postgres.sh` uses `--clean --if-exists` and keeps the owners recorded in the dump (`crm_owner` for the CRM after the restricted-login release, `unnatividya_app` for the website); it runs as `POSTGRES_ADMIN_USER` (falling back to `POSTGRES_USER`). Roles still exist on the same server, so `globals.sql` is needed only if roles were lost: `sudo $DC exec -T postgres psql -U crm_admin -d postgres -f /backups/manual/<dir>/globals.sql` (`-U crm_app` before the restricted-login release). If `pg_restore` reports a missing role, restore `globals.sql` first, or rerun with `RESTORE_NO_OWNER=1` and repair ownership as in step 4a.)
-4a. **If the restricted-login release (B2-6) is live:** `sudo deploy/vps/scripts/harden-db-roles.sh --check`. If it says NOT HARDENED (for example after `RESTORE_NO_OWNER=1`), run `sudo deploy/vps/scripts/harden-db-roles.sh` with web, worker and ml-service still stopped. It moves every object back to `crm_owner` and re-applies the grants (`.env` and `.env.db-admin` must hold the current passwords). The last line must say `HARDENED` before step 6.
+4a. **If the restricted-login release (B2-6) is live:** `sudo deploy/vps/scripts/harden-db-roles.sh --check`. If it says NOT HARDENED (for example after `RESTORE_NO_OWNER=1`), run `sudo deploy/vps/scripts/harden-db-roles.sh` with web, worker and ml-service still stopped. It moves every object back to `crm_owner` and re-applies the grants (`.env` and `.env.db-admin` must hold the current passwords). The last line must say `HARDENED` before step 6. After a hardening run, or after restoring `globals.sql`, also run `sudo deploy/vps/scripts/comm-service-role.sh`, then the same with `--check`: it must say `READY`. If `globals.sql` was restored and the `comm_service` password has changed since that backup, set it again (REBUILD_ON_NEW_HOST.md §5 step 6).
 5. Restore files (local mode):
 
    ```bash
@@ -295,9 +320,17 @@ Use this only when the production database itself is lost or corrupted. For a ne
    sudo docker run --rm -v "$VOL":/data -v "$PWD/$W":/in:ro alpine:3.20.3 sh -c 'cd /data && tar -xzf /in/files.tar.gz'
    ```
 
-6. Start the version that matches the restored schema: `sudo SKIP_MIGRATE=1 deploy/vps/scripts/deploy.sh <crmVersion from the manifest>`, then `sudo $DC up -d ml-service unnatividya-web`. If the current image is newer, run `deploy.sh <current version>` (with migrations) instead.
-7. Check `/api/health`, a sign-in and a file download.
-8. **Wipe the decrypted copies:** `sudo rm -rf "$W"`, plus the copies `restore-postgres.sh` left in `deploy/vps/backups/` (`sudo rm -f deploy/vps/backups/crm.dump deploy/vps/backups/unnatividya.dump`). Record the event in the ledger (dates and prefixes only).
+6. Start the CRM. Look first which images are on the server: `sudo docker images unnatify-crm`. Only the running and the previous one are kept, so the one that made an older backup is usually gone.
+   - **The version of the backup** (after a bad deploy): if its image is missing, check out its commit and build it (`git checkout <commit>`, `sudo CRM_VERSION=<crmVersion> $DC build web`). Then `sudo LOCAL_IMAGE=1 SKIP_MIGRATE=1 deploy/vps/scripts/deploy.sh <crmVersion from the manifest>`.
+   - **The version that was running** (the usual case when only the data was damaged): `sudo LOCAL_IMAGE=1 deploy/vps/scripts/deploy.sh <current version>`. It brings the restored database up to date with the missing migrations.
+
+   Then `sudo $DC up -d ml-service unnatividya-web`. `LOCAL_IMAGE=1` is needed every time: without it the script tries to download an image that exists only here, and stops.
+7. Start email. Messages that were waiting when the backup was taken may have been sent since, and would go out a second time, so look before sending:
+   1. `sudo $DC --profile comm up -d --no-deps --force-recreate --wait communications-sender communications-events communications-provisioner` starts the containers with sending still off.
+   2. Platform admin › Communications › Email health: look at the number and age of waiting messages. Stop any campaign among them first (Communications › Controls). Waiting SMS and WhatsApp messages are sent by the CRM's worker, which step 6 has already started.
+   3. Set `COMM_SERVICE_ENABLED=true` in `deploy/vps/.env.communications` and repeat the command of part 1.
+8. Check `/api/health`, a sign-in, a file download, and that "Forgot password?" sends you a link.
+9. **Wipe the decrypted copies:** `sudo rm -rf "$W"`, plus the copies `restore-postgres.sh` left in `deploy/vps/backups/` (`sudo rm -f deploy/vps/backups/crm.dump deploy/vps/backups/unnatividya.dump`). Record the event in the ledger (dates and prefixes only).
 
 ---
 

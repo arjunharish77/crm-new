@@ -400,7 +400,13 @@ export async function getTenantUsersForPlatformAdmin(tenantId: string) {
   return pgAdmin.getTenantUsersForPlatformAdmin(tenantId);
 }
 
-export async function impersonateTenantUser(platformAdminUserId: string, tenantId: string, userId: string, reason: string) {
+// `from`: the request that starts the visit. `sessionId` is the admin's own session; it goes into the
+// support session's signed token, and leaving the visit returns to that session only (audit Jan 2027,
+// AUTH-03). The admin's own session is not ended here: it is what they come back to.
+export async function impersonateTenantUser(
+  platformAdminUserId: string, tenantId: string, userId: string, reason: string,
+  from: { sessionId?: string | null; ipAddress?: string | null; userAgent?: string | null } = {},
+) {
   const trimmedReason = reason.trim();
   // "Explicit reason" (gap checklist item's own named sub-item) -- previously "no 'reason' is
   // ever captured or required when starting impersonation." Required, not merely accepted, so
@@ -422,6 +428,8 @@ export async function impersonateTenantUser(platformAdminUserId: string, tenantI
       isImpersonation: true,
       impersonatedBy: platformAdminUserId,
       reason: trimmedReason,
+      userAgent: from.userAgent ?? null,
+      ipAddress: from.ipAddress ?? null,
     }, tx);
     const platformAuditId = await writePlatformAuditRow(tx, {
       actor: { kind: "PLATFORM_ADMIN", userId: platformAdminUserId },
@@ -429,6 +437,7 @@ export async function impersonateTenantUser(platformAdminUserId: string, tenantI
       target: { type: "USER", id: user.id, tenantId: user.tenantId },
       after: { userId: user.id, sessionId: created.id, expiresAt: created.expiresAt },
       reason: trimmedReason,
+      sourceIp: from.ipAddress ?? null,
       channel: "HTTP",
     });
     // Attributed to the impersonated tenant (not the platform admin's own, usually-null
@@ -452,6 +461,7 @@ export async function impersonateTenantUser(platformAdminUserId: string, tenantI
       platformAdminId: null,
       isImpersonating: true,
       impersonatedBy: platformAdminUserId,
+      impersonatorSid: from.sessionId ?? null,
       sid: session.id,
     },
     { expiresIn: session.expiresInSeconds },

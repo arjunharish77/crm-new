@@ -12,6 +12,9 @@ import { credentialRef } from "@/lib/server/secret-locations";
 import { recordCredentialChange } from "@/lib/server/secret-access";
 import { mergeSecretBag, SECRET_BAG_KEPT } from "@/lib/server/secret-bag-merge";
 import { containsUrlMask, maskSensitiveUrl } from "@/lib/url-masking";
+import { hasIntegrationsAccess } from "@/lib/server/integrations-access";
+import { replaceContacts } from "@/lib/server/contact-text";
+import { hiddenFieldsOf, hideContactsInText, hideContactsInValue, isFieldHidden } from "@/lib/server/record-privacy";
 
 // G5: the auth secrets are sealed for their workspace (AAD).
 function integrationSecretContext(tenantId: string | null, integrationId: string): SecretContext {
@@ -73,6 +76,11 @@ export const ENDPOINT_URL_ERRORS: Record<string, string> = {
 type TenantUser = {
   id: string;
   tenantId: string | null;
+  // Who may open a record, and which of its fields they may see (record access below).
+  isTenantAdmin?: boolean;
+  isPlatformAdmin?: boolean;
+  role?: { permissions?: any } | string | null;
+  permissionTemplates?: any[] | null;
 };
 
 const REDACTED = "[REDACTED]";
@@ -324,7 +332,128 @@ function buildPushBody(payloadTemplate: string, tokens: Record<string, unknown>)
   }
   const unresolved = new Set<string>();
   const body = substituteTemplateValue(parsed, tokens, unresolved);
-  return { body, unresolvedTokens: Array.from(unresolved) };
+  return { body, unresolvedTokens: Array.from(unresolved), fields: bodyFieldsOf(parsed) };
+}
+
+// --- Who may see what of a push (audit Jan 2027, AUTHZ-01 and AUTHZ-02) ---
+// A push body is a record's fields merged into the integration's template. The history, the preview
+// and the answer to a push used to give it whole to anyone of the workspace. Now the record must be
+// one the person can open, and each part of the body follows their own field rules.
+
+const HIDDEN_VALUE = "[hidden]";
+type BodyFields = Record<string, string[]>;
+
+/** The merge fields each part of a push body is filled from, by the part's path: { '["student","mobile"]': ["lead.phone"] }. */
+function bodyFieldsOf(template: unknown, path: string[] = [], fields: BodyFields = {}): BodyFields {
+  if (Array.isArray(template)) template.forEach((item, index) => bodyFieldsOf(item, [...path, String(index)], fields));
+  else if (template && typeof template === "object") for (const [key, item] of Object.entries(template)) bodyFieldsOf(item, [...path, key], fields);
+  else fields[JSON.stringify(path)] = typeof template === "string" ? [...template.matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map((match) => match[1]) : [];
+  return fields;
+}
+
+function isPartnerLogin(user: TenantUser) {
+  return typeof user.role === "object" && !!user.role?.permissions?.isPartnerRole;
+}
+
+// The same test as the record's own page and its notes: the role's module level, record scope, the
+// reporting line and an opportunity type with "View" off (assertRecordVisibleForUser). Loaded when
+// first needed: lib/server/crm.ts is large and most of this file never asks.
+async function canOpenRecord(user: TenantUser, type: "LEAD" | "OPPORTUNITY", id: string) {
+  const { assertRecordVisibleForUser } = await import("@/lib/server/crm");
+  try {
+    await assertRecordVisibleForUser(user, type, id);
+    return true;
+  } catch (error) {
+    if (error instanceof Error && error.message === "RECORD_NOT_FOUND") return false;
+    throw error;
+  }
+}
+
+/** Before anything of a record is read for a push: not the caller's to open reads as not there. Partner logins never push. */
+async function assertPushRecordsOpen(user: TenantUser, leadId: string | null, opportunityId: string | null) {
+  if (leadId && (isPartnerLogin(user) || !(await canOpenRecord(user, "LEAD", leadId)))) throw new Error("LEAD_NOT_FOUND");
+  if (opportunityId && (isPartnerLogin(user) || !(await canOpenRecord(user, "OPPORTUNITY", opportunityId)))) throw new Error("OPPORTUNITY_NOT_FOUND");
+}
+
+/**
+ * One reader of one push: whether they can open its lead and its opportunity (true when it has none), and
+ * what decides their field rules. `opportunityTypeId` undefined: not known, so a field hidden for any type counts.
+ */
+type PushReader = { user: TenantUser; leadOpen: boolean; leadName?: string | null; opportunityOpen: boolean; opportunityTypeId?: string | null };
+
+/** Whether a merge field is one this person may not see: hidden by their role or a permission template, or of a record they can't open. */
+function pushFieldHidden(reader: PushReader, token: string): boolean {
+  const [object, field = ""] = token.split(".");
+  const { user } = reader;
+  // "lead.phoneE164", "lead.phoneNational" and the like are the phone in another shape.
+  const leadField = (name: string) => !reader.leadOpen || isFieldHidden(user, "leads", name) || (name.startsWith("phone") && isFieldHidden(user, "leads", "phone"));
+  const opportunityField = (name: string) => !reader.opportunityOpen || isFieldHidden(user, "opportunities", name, reader.opportunityTypeId);
+  if (object === "lead") return leadField(field);
+  if (object === "opportunity") return opportunityField(field);
+  // The owner's phone says who the owner is.
+  if (object === "owner") return leadField("ownerId") || opportunityField("ownerId");
+  return false;
+}
+
+// What this reader may not see of a push: a record they can't open counts whole. Both kinds of record
+// count whatever the attempt is linked to today: a push of a lead with its opportunity keeps the
+// opportunity's values after that opportunity is deleted.
+function pushReaderHides(reader: PushReader) {
+  const lead = hiddenFieldsOf(reader.user, "leads");
+  const opportunity = hiddenFieldsOf(reader.user, "opportunities", reader.opportunityTypeId);
+  const closed = !reader.leadOpen || !reader.opportunityOpen;
+  return {
+    any: closed || lead.length > 0 || opportunity.length > 0,
+    // A phone number or an email address can be found in any text; other values can't.
+    beyondContacts: closed || opportunity.length > 0 || lead.some((field) => field !== "phone" && field !== "email"),
+  };
+}
+
+/** A push body as this person may see it. `fields`: what each part was filled from (bodyFieldsOf). */
+function maskPushBody(reader: PushReader, body: unknown, fields: BodyFields): unknown {
+  // A number or an address typed into a name, a company or a title goes too, as everywhere else.
+  if (!pushReaderHides(reader).any) return hideContactsInValue(reader.user, body, reader.leadName);
+  const walk = (value: unknown, path: string[]): unknown => {
+    const filledFrom = Object.hasOwn(fields, JSON.stringify(path)) ? fields[JSON.stringify(path)] : null;
+    if (filledFrom) return filledFrom.some((token) => pushFieldHidden(reader, token)) ? HIDDEN_VALUE : value;
+    if (Array.isArray(value)) return value.map((item, index) => walk(item, [...path, String(index)]));
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, walk(item, [...path, key])]));
+    // A part the template doesn't account for: it was changed after this was sent, so nobody can say which field it was.
+    return HIDDEN_VALUE;
+  };
+  return hideContactsInValue(reader.user, walk(body, []), reader.leadName);
+}
+
+const URL_IN_TEXT = /https?:\/\/[^\s"'<>]+/gi;
+
+/** A saved attempt for someone who manages integrations: everything, less what their own field rules hide. */
+function attemptForManager(reader: PushReader, attempt: Record<string, any>, fields: BodyFields) {
+  const { integrationConfig: _config, ...row } = attempt;
+  const payload = row.requestPayload && typeof row.requestPayload === "object" ? row.requestPayload as Record<string, any> : null;
+  const { fields: _fields, ...shown } = payload ?? ({} as Record<string, any>);
+  const hides = pushReaderHides(reader);
+  return {
+    ...row,
+    // Attempts saved before the URL was masked kept it raw (e.g. LeadSquared's xapikey): mask on read.
+    requestPayload: payload ? { ...shown, ...(typeof payload.url === "string" ? { url: maskSensitiveUrl(payload.url) } : {}), ...("body" in payload ? { body: maskPushBody(reader, payload.body, fields) } : {}) } : row.requestPayload,
+    // The outside system often sends the record back. Numbers and addresses are taken out by the reader's rules;
+    // any other hidden field can't be found in it, so then the answer is kept back whole.
+    ...(hides.beyondContacts && row.responseBody != null ? { responseBody: null, responseBodyHidden: true } : { responseBody: hideContactsInValue(reader.user, row.responseBody, reader.leadName) }),
+    errorMessage: typeof row.errorMessage === "string" ? hideContactsInText(reader.user, row.errorMessage.replace(URL_IN_TEXT, (url: string) => maskSensitiveUrl(url))) : row.errorMessage,
+  };
+}
+
+/** The same attempt for anyone else who can open the record: that it was sent, when, where to and how it went. */
+function attemptStatusLine(attempt: Record<string, any>) {
+  return {
+    id: attempt.id as string,
+    status: attempt.status as string,
+    createdAt: attempt.createdAt,
+    integrationName: (attempt.integrationName ?? null) as string | null,
+    responseStatusCode: (attempt.responseStatusCode ?? null) as number | null,
+    // No address of the outside system, and no number or email address whoever is reading.
+    errorMessage: typeof attempt.errorMessage === "string" ? replaceContacts(attempt.errorMessage.replace(URL_IN_TEXT, "[address hidden]"), { phone: true, email: true }) : null,
+  };
 }
 
 async function resolvePushTokens(tenantId: string, leadId: string | null, opportunityId: string | null, client?: Queryable) {
@@ -401,7 +530,7 @@ async function resolveExternalPushRequest(
   const opportunity = opportunityId ? { ownerId: tokens["opportunity.ownerId"], customFields: await customFieldsOf(tenantId, "OPPORTUNITY", opportunityId) } : null;
   const format = isPhoneFormat(integration.config?.phoneFormat) ? integration.config.phoneFormat : undefined; // else the workspace display format
   Object.assign(tokens, withAliases(await recordPhoneTokens(tenantId, { lead, opportunity }, { defaultFormat: format }), PHONE_TOKEN_ALIASES.externalPush));
-  const { body, unresolvedTokens } = buildPushBody(integration.config?.payloadTemplate ?? "{}", tokens);
+  const { body, unresolvedTokens, fields } = buildPushBody(integration.config?.payloadTemplate ?? "{}", tokens);
   const method = String(integration.httpMethod || "POST").toUpperCase();
   const url = buildRequestUrl(integration);
   const headers = buildRequestHeaders(integration);
@@ -410,7 +539,13 @@ async function resolveExternalPushRequest(
   // endpoint URL itself (userinfo, xapikey=..., token=...) masked.
   const redactedUrl = maskSensitiveUrl(buildRequestUrl(redactedIntegration).toString());
   const redactedHeaders = buildRequestHeaders(redactedIntegration);
-  return { method, url, headers, redactedUrl, redactedHeaders, body, unresolvedTokens };
+  // For the masking of what the caller gets back: what each part of the body was filled from, and
+  // what decides the caller's field rules (both records were checked before this ran).
+  const reader = (user: TenantUser): PushReader => ({
+    user, leadOpen: true, leadName: typeof tokens["lead.name"] === "string" ? tokens["lead.name"] : null,
+    opportunityOpen: true, opportunityTypeId: opportunityId ? (tokens["opportunity.opportunityTypeId"] as string | null | undefined) ?? null : undefined,
+  });
+  return { method, url, headers, redactedUrl, redactedHeaders, body, unresolvedTokens, fields, reader };
 }
 
 // Loads a real, active ExternalIntegration scoped to this tenant -- the tenantId filter here IS
@@ -436,13 +571,16 @@ export async function previewExternalIntegrationPush(
   input: { leadId?: string | null; opportunityId?: string | null },
 ) {
   await assertTenantModule(user, "DATA_PLATFORM");
+  // The record first: a preview answered with the whole merged body for any id of the workspace.
+  await assertPushRecordsOpen(user, input.leadId ?? null, input.opportunityId ?? null);
   const integration = await loadActiveIntegration(user, integrationId);
   const resolved = await resolveExternalPushRequest(user.tenantId as string, integration, input.leadId ?? null, input.opportunityId ?? null);
   return {
     method: resolved.method,
     url: resolved.redactedUrl,
     headers: resolved.redactedHeaders,
-    body: resolved.body,
+    // What the caller may see of it: a field hidden from them is shown as hidden. The push itself sends the real values.
+    body: maskPushBody(resolved.reader(user), resolved.body, resolved.fields),
     unresolvedTokens: resolved.unresolvedTokens,
     authType: integration.authType,
   };
@@ -454,9 +592,11 @@ export async function pushExternalIntegration(
   input: { leadId?: string | null; opportunityId?: string | null },
 ) {
   await assertTenantModule(user, "DATA_PLATFORM");
-  const integration = await loadActiveIntegration(user, integrationId);
   const leadId = input.leadId ?? null;
   const opportunityId = input.opportunityId ?? null;
+  // Only a record the sender can open is sent anywhere.
+  await assertPushRecordsOpen(user, leadId, opportunityId);
+  const integration = await loadActiveIntegration(user, integrationId);
   const resolved = await resolveExternalPushRequest(user.tenantId as string, integration, leadId, opportunityId);
 
   let status: "SUCCESS" | "FAILED" = "FAILED";
@@ -493,6 +633,9 @@ export async function pushExternalIntegration(
     headers: resolved.redactedHeaders,
     body: resolved.body,
     unresolvedTokens: resolved.unresolvedTokens,
+    // What each part of the body was filled from, so the history can hide a part from a reader whose
+    // field rules hide that field, also after the template is changed.
+    fields: resolved.fields,
   };
 
   const attempt = await queryOne<any>(
@@ -517,18 +660,25 @@ export async function pushExternalIntegration(
     ],
   );
 
-  return attempt;
+  // The outside system got the real values; the sender gets back what their own field rules show.
+  return attempt ? attemptForManager(resolved.reader(user), attempt, resolved.fields) : attempt;
 }
 
 export async function listExternalPushAttemptsForRecord(
   user: TenantUser,
   input: { leadId?: string | null; opportunityId?: string | null },
-) {
+): Promise<any[]> {
   if (!user.tenantId) throw new Error("TENANT_REQUIRED");
   await assertTenantModule(user, "DATA_PLATFORM");
   const leadId = input.leadId ?? null;
   const opportunityId = input.opportunityId ?? null;
   if (!leadId && !opportunityId) return [];
+  // Only for someone who can open the record (it used to answer anyone of the workspace, for any id).
+  // Partner logins get nothing: a push is the workspace's own business with the outside system.
+  if (isPartnerLogin(user)) return [];
+  const opened = new Map<string, Promise<boolean>>();
+  const canOpen = (type: "LEAD" | "OPPORTUNITY", id: string) => opened.get(`${type}:${id}`) ?? opened.set(`${type}:${id}`, canOpenRecord(user, type, id)).get(`${type}:${id}`)!;
+  if ((leadId && !(await canOpen("LEAD", leadId))) || (opportunityId && !(await canOpen("OPPORTUNITY", opportunityId)))) return [];
 
   const values: unknown[] = [user.tenantId];
   const orClauses: string[] = [];
@@ -541,7 +691,7 @@ export async function listExternalPushAttemptsForRecord(
     orClauses.push(`ep."opportunityId" = $${values.length}`);
   }
   const attempts = await query<any>(
-    `select ep.*, ei.name as "integrationName"
+    `select ep.*, ei.name as "integrationName", ei.config as "integrationConfig"
      from "ExternalPushAttempt" ep
      left join "ExternalIntegration" ei on ei.id = ep."integrationId"
      where ep."tenantId" = $1 and (${orClauses.join(" or ")})
@@ -549,10 +699,40 @@ export async function listExternalPushAttemptsForRecord(
      limit 50`,
     values,
   );
-  // Attempts saved before the URL was masked kept it raw (e.g. LeadSquared's xapikey): mask on read.
-  return attempts.map((attempt) => {
-    const payload = attempt?.requestPayload;
-    if (!payload || typeof payload !== "object" || typeof payload.url !== "string") return attempt;
-    return { ...attempt, requestPayload: { ...payload, url: maskSensitiveUrl(payload.url) } };
-  });
+  // Without the Integrations right: that it was sent and how it went, nothing of what was sent.
+  if (!hasIntegrationsAccess(user)) return attempts.map(attemptStatusLine);
+
+  // With it: the body by the reader's own field rules. An attempt can carry a second record (a lead's
+  // push with one of its opportunities), which this reader may not be able to open.
+  const idsOf = (column: "leadId" | "opportunityId") => [...new Set(attempts.map((attempt) => attempt[column]).filter((id): id is string => typeof id === "string"))];
+  const opportunityIds = idsOf("opportunityId");
+  const typeOf = new Map((opportunityIds.length
+    ? await query<{ id: string; opportunityTypeId: string | null }>('select id, "opportunityTypeId" from "Opportunity" where "tenantId" = $1 and id = any($2::text[])', [user.tenantId, opportunityIds])
+    : []).map((row) => [row.id, row.opportunityTypeId]));
+  // The lead's name, to take it out of text where names are hidden from this reader.
+  const nameOf = new Map((isFieldHidden(user, "leads", "name") && idsOf("leadId").length
+    ? await query<{ id: string; name: string | null }>('select id, name from "Lead" where "tenantId" = $1 and id = any($2::text[])', [user.tenantId, idsOf("leadId")])
+    : []).map((row) => [row.id, row.name]));
+  return Promise.all(attempts.map(async (attempt) => {
+    const reader: PushReader = {
+      user,
+      leadOpen: !attempt.leadId || await canOpen("LEAD", attempt.leadId), leadName: nameOf.get(attempt.leadId) ?? null,
+      opportunityOpen: !attempt.opportunityId || await canOpen("OPPORTUNITY", attempt.opportunityId),
+      opportunityTypeId: attempt.opportunityId ? typeOf.get(attempt.opportunityId) ?? null : undefined,
+    };
+    return attemptForManager(reader, attempt, savedBodyFields(attempt));
+  }));
+}
+
+// What each part of a saved body was filled from: kept with the attempt since Jan 2027, and read
+// from the integration's template as it is today for older ones.
+function savedBodyFields(attempt: Record<string, any>): BodyFields {
+  const saved = attempt.requestPayload?.fields;
+  if (saved && typeof saved === "object" && !Array.isArray(saved)) return saved as BodyFields;
+  try {
+    const template = attempt.integrationConfig?.payloadTemplate;
+    return bodyFieldsOf(JSON.parse(typeof template === "string" && template.trim() ? template : "{}"));
+  } catch {
+    return {};
+  }
 }

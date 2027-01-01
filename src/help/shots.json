@@ -31,13 +31,13 @@
  },
  "calls-bot-calling": {
   "width": 2140,
-  "height": 1280,
-  "version": "06d871a3"
+  "height": 1502,
+  "version": "9c14dc51"
  },
  "calls-bot-calls": {
   "width": 2140,
   "height": 1092,
-  "version": "fb323cf9"
+  "version": "cae692b1"
  },
  "calls-bot-new": {
   "width": 1256,
@@ -52,12 +52,12 @@
  "calls-bot-start": {
   "width": 1256,
   "height": 544,
-  "version": "0f6eceed"
+  "version": "dbcbf098"
  },
  "calls-bots": {
   "width": 2140,
   "height": 590,
-  "version": "7d581ed8"
+  "version": "ef2546d0"
  },
  "calls-campaign": {
   "width": 1900,
@@ -142,12 +142,12 @@
  "connect-agent-new": {
   "width": 1856,
   "height": 902,
-  "version": "53279a17"
+  "version": "25539985"
  },
  "connect-ai-people": {
   "width": 2560,
   "height": 1400,
-  "version": "7ab43f9b"
+  "version": "11a1428d"
  },
  "connect-capture-rules": {
   "width": 2560,
@@ -372,12 +372,12 @@
  "my-work-ai-request": {
   "width": 1856,
   "height": 716,
-  "version": "9059e7a1"
+  "version": "5c9e942c"
  },
  "my-work-ai-requests": {
   "width": 2560,
   "height": 1040,
-  "version": "90c19547"
+  "version": "08ca8ed6"
  },
  "my-work-alerts": {
   "width": 1648,
@@ -1086,7 +1086,7 @@
  "settings-audit-log": {
   "width": 1920,
   "height": 1498,
-  "version": "a2805656"
+  "version": "22fc92eb"
  },
  "settings-booking-page": {
   "width": 2560,

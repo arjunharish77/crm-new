@@ -29,8 +29,9 @@ describe("a date and time without a time zone is the workspace's own time", () =
   it("reads the other ways a file writes a time", () => {
     expect(read("2027-01-05 9:00")).toBe("2027-01-05T03:30:00.000Z");
     expect(read("5 Jan 2027 10:00")).toBe("2027-01-05T04:30:00.000Z");
-    expect(read("01/05/2027 10:00")).toBe("2027-01-05T04:30:00.000Z");
-    expect(read("01/05/2027 9:15 PM")).toBe("2027-01-05T15:45:00.000Z");
+    // Day first, as the CRM shows a date (audit Jan 2027, INT-17: these were read month first, as 5 January).
+    expect(read("01/05/2027 10:00")).toBe("2027-05-01T04:30:00.000Z");
+    expect(read("01/05/2027 9:15 PM")).toBe("2027-05-01T15:45:00.000Z");
     for (const zoned of ["2027-01-05 10:00:00+05:30", "2027-01-05T10:00:00-04:00", "2027-01-05T10:00:00.000Z", "5 Jan 2027 10:00 GMT"]) expect(isWallClockText(zoned)).toBe(false);
   });
 

@@ -11,6 +11,7 @@ import { closeDialledNumbers, closeLinkedColumns, contactLeadIds } from "@/lib/s
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { hidePhoneColumnsFor } from "@/lib/server/field-permissions";
 import { hideContactsInText, maskLinkedColumns, maskLinkedLead, maskLinkedOpportunity } from "@/lib/server/record-privacy";
+import { liveLead } from "@/lib/server/live-lead";
 
 type TenantUser = {
   id: string;
@@ -94,7 +95,7 @@ async function listMyOpenLeads(tenantId: string, ownerId: string, limit: number)
   return query<any>(
     `select id, name, phone, status, "updatedAt"
      from "Lead"
-     where "tenantId" = $1 and "ownerId" = $2 and "deletedAt" is null
+     where "tenantId" = $1 and "ownerId" = $2 and ${liveLead()}
        -- Open-category statuses only (tenant-configurable, UI/UX plan decision 6).
        and crm_lead_status_category("tenantId", status) = 'OPEN'
      order by "updatedAt" desc

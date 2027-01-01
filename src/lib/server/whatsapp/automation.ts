@@ -11,6 +11,7 @@ import { numberPerson } from "@/lib/server/whatsapp/numbers";
 import { loadTemplate, settingsForBrowser, TEMPLATE_COLUMNS, type TemplateRow } from "@/lib/server/whatsapp/templates";
 import { blankRules, idList, mayStartFrom, templateOnNumber } from "@/lib/whatsapp/blanks";
 import { FLOW_NOTE, hasFlowButton, isLoginCodeTemplate, templateBlockedReason, templateFields } from "@/lib/whatsapp/templates";
+import { liveLead } from "@/lib/server/live-lead";
 
 // The automation step "Send WhatsApp Template". It stores the message inside the run's transaction, so a
 // run that rolls back sends nothing; the worker sends it within seconds of the commit.
@@ -69,7 +70,7 @@ export async function sendTemplateStep(tx: Queryable, input: { tenantId: string;
     if ((await whatsAppState(tx, tenantId)) === "OFF") throw new WhatsAppError("WHATSAPP_OFF");
     const template = await loadTemplate(tx, tenantId, String(data.templateId ?? ""));
     const lead = (await tx.query<Record<string, unknown> & { id: string; ownerTeamId: string | null }>(
-      `select l.*, u.name as "ownerName", u."teamId"::text as "ownerTeamId" from "Lead" l left join "User" u on u.id = l."ownerId" and u."tenantId" = l."tenantId" where l."tenantId" = $1 and l.id = $2 and l."deletedAt" is null`, [tenantId, leadId])).rows[0];
+      `select l.*, u.name as "ownerName", u."teamId"::text as "ownerTeamId" from "Lead" l left join "User" u on u.id = l."ownerId" and u."tenantId" = l."tenantId" where l."tenantId" = $1 and l.id = $2 and ${liveLead("l")}`, [tenantId, leadId])).rows[0];
     if (!lead) throw new WhatsAppError("LEAD_NOT_FOUND");
     // The number chosen in the step, when one was chosen. Otherwise the number the lead already chats with,
     // then the workspace's default; only numbers this template may be sent from (W14). A team's default

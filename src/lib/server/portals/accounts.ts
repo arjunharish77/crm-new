@@ -12,6 +12,7 @@ import { noteOnLead, phoneFor, standIn } from "./people";
 import { activePartner, hashToken, partnerWithEmail, shownAccount, type AccountRow, type Origin, type SiteContext } from "./site";
 import { count } from "./submission-row";
 import { ensureLead } from "./sync";
+import { liveLead } from "@/lib/server/live-lead";
 
 // Who the people of a portal are: signing in with a code, making an account, their own details. They are never users
 // of the CRM. Whether an address is known here is only said to somebody who has just proved that it is theirs.
@@ -89,7 +90,7 @@ export async function checkSignInCode(site: SiteContext, challenge: string | nul
 export const waitingFor = (site: Pick<SiteContext, "tenantId" | "portalId" | "isTest">, code: Pick<CodeRow, "channel" | "destination">, client?: Queryable) =>
   code.channel !== "EMAIL" ? Promise.resolve(null) : queryOne<AccountRow>(`select ${ACCOUNT_COLS} from "PortalAccount" a where a."tenantId" = $1 and a."portalId" = $2 and a."isTest" = $3 and a.email = $4 and a."emailVerifiedAt" is null and a.status = 'ACTIVE' order by a."createdAt" limit 1`, [site.tenantId, site.portalId, site.isTest, code.destination], client);
 const isExpected = async (site: SiteContext, code: CodeRow) => site.isTest || !!(await waitingFor(site, code))
-  || !!(await queryOne(`select id from "Lead" where "tenantId" = $1 and "deletedAt" is null and ${code.channel === "EMAIL" ? "lower(email) = $2" : "phone = $2"} limit 1`, [site.tenantId, code.destination]));
+  || !!(await queryOne(`select id from "Lead" where "tenantId" = $1 and ${liveLead()} and ${code.channel === "EMAIL" ? "lower(email) = $2" : "phone = $2"} limit 1`, [site.tenantId, code.destination]));
 
 const campaignPart = z.string().trim().max(200);
 const sourceInput = z.object({

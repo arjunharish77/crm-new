@@ -24,8 +24,6 @@ const ALLOWED: Record<string, { count: number; reason: string }> = {
   "src/lib/server/connector-health.ts": { count: 1, reason: "ML_SERVICE_URL health check" },
   "src/lib/server/voice-bot-service.ts": { count: 2, reason: "VOICE_BOT_SERVICE_URL" },
   "src/app/api/monitoring/route.ts": { count: 1, reason: "Sentry tunnel, only to the SENTRY_DSN_WEB host" },
-  // Not a server call.
-  "src/app/api/tracking/script/route.ts": { count: 1, reason: "text of the browser script this route serves" },
 };
 
 function sourceFiles(dir: string): string[] {

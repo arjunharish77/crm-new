@@ -10,13 +10,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiFetch } from "@/lib/api";
+import { AUDIT_LOG_DEFAULT_DAYS, AUDIT_LOG_MIN_DAYS } from "@/lib/audit-log-period";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 
 const FIELDS = [
     { key: "leadRetentionDays", label: "Closed leads", hint: "Lost, converted or disqualified (or deleted) leads not updated for this many days: name, email, phone and company are removed.", count: "leadsAnonymized", verb: "leads anonymized" },
     { key: "opportunityRetentionDays", label: "Closed opportunities", hint: "Opportunities in a closed stage (or deleted) not updated for this many days: the title is removed.", count: "opportunitiesAnonymized", verb: "opportunities anonymized" },
     { key: "activityRetentionDays", label: "Activity notes on closed records", hint: "Notes on activities not updated for this many days, when every linked lead/opportunity is closed.", count: "activitiesAnonymized", verb: "activity notes removed" },
-    { key: "auditLogRetentionDays", label: "Audit logs", hint: "Audit entries older than this are deleted, except those on legal hold.", count: "auditLogsDeleted", verb: "audit entries deleted" },
+    { key: "auditLogRetentionDays", label: "Audit logs", hint: `Audit entries older than this are deleted, except those on legal hold. At least ${AUDIT_LOG_MIN_DAYS} days.`, count: "auditLogsDeleted", verb: "audit entries deleted" },
     { key: "deletedRecordsRetentionDays", label: "Deleted custom fields", hint: "Custom fields deleted longer ago than this are removed permanently.", count: "fieldDefinitionsPurged", verb: "deleted fields purged" },
     { key: "marketplaceAppLogRetentionDays", label: "Logs of uninstalled apps", hint: "Delivery logs of marketplace apps uninstalled longer ago than this are deleted.", count: "marketplaceAppLogsPurged", verb: "app log entries deleted" },
 ] as const;
@@ -140,7 +141,7 @@ export function RetentionPolicies() {
                         </Select>
                     </div>
                     <Button variant="outline" disabled={!adding || saving} onClick={addTenant}>Add policy</Button>
-                    <p className="w-full text-xs text-muted-foreground">A new policy starts with lead, opportunity and activity anonymization off, audit logs kept 90 days, deleted custom fields 30 days and uninstalled-app logs 90 days. Edit it to change any of these.</p>
+                    <p className="w-full text-xs text-muted-foreground">A new policy starts with lead, opportunity and activity anonymization off, audit logs kept {AUDIT_LOG_DEFAULT_DAYS} days, deleted custom fields 30 days and uninstalled-app logs 90 days. Edit it to change any of these.</p>
                 </section>
             )}
             {saveError && !editing && <p role="alert" className="break-words text-sm text-destructive">{saveError}</p>}

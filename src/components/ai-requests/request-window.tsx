@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime, formatWorkspaceRelativeTime } from "@/lib/date-format";
-import { REQUEST_STATE_LABELS, type RequestMessage, type RequestRecord, type RequestView } from "@/lib/mcp/request-view";
+import { REQUEST_STATE_LABELS, type RequestContact, type RequestMessage, type RequestRecord, type RequestView } from "@/lib/mcp/request-view";
 import { REQUEST_TONES, type AiRequest } from "./words";
 
 type Opened = AiRequest & { view: RequestView | null; shown: string | null; blocked: string | null };
@@ -43,6 +43,28 @@ function Message({ message }: { message: RequestMessage }) {
                 {message.buttons?.length ? <p className="break-words text-xs text-muted-foreground">Buttons: {message.buttons.join(", ")}</p> : null}
             </div>
         </div>
+    );
+}
+
+/** What waits to be sent or called, one box each. */
+function Contact({ contact }: { contact: RequestContact }) {
+    return (
+        <li className="rounded-lg border">
+            <div className="space-y-0.5 px-3 py-2 text-sm">
+                <p className="break-words font-medium">{contact.what}</p>
+                <p className="break-words"><span className="text-muted-foreground">To </span>{contact.to}</p>
+                <p className="break-words"><span className="text-muted-foreground">By </span>{contact.by}</p>
+                {contact.subject ? <p className="break-words"><span className="text-muted-foreground">Subject </span>{contact.subject}</p> : null}
+            </div>
+            {contact.text ? <p className="whitespace-pre-wrap break-words border-t px-3 py-2 text-sm">{contact.text}</p> : null}
+            {contact.fallback ? (
+                <div className="space-y-0.5 border-t px-3 py-2 text-sm">
+                    <p className="break-words"><span className="text-muted-foreground">If that can&apos;t be sent: </span>{contact.fallback.what} <span className="text-muted-foreground">to</span> {contact.fallback.to}</p>
+                    {contact.fallback.text ? <p className="whitespace-pre-wrap break-words">{contact.fallback.text}</p> : null}
+                </div>
+            ) : null}
+            {contact.then?.length ? <p className="break-words border-t px-3 py-2 text-xs text-muted-foreground">Later, this automation can also do: {contact.then.join(", ")}. Your confirm covers that too.</p> : null}
+        </li>
     );
 }
 
@@ -139,6 +161,7 @@ export function RequestWindow({ id, onClose, onDecided }: { id: string; onClose:
                     {view?.warnings.map((warning) => <Line key={warning}>{warning}</Line>)}
                     {view?.facts.length ? <DescriptionList items={view.facts.map(({ label, value }) => ({ label, value }))} /> : null}
                     {view?.message ? <Message message={view.message} /> : null}
+                    {view?.contacts?.length ? <ul className="space-y-2" aria-label="What waits">{view.contacts.map((contact, index) => <Contact key={index} contact={contact} />)}</ul> : null}
                     {view?.records.length ? <Records records={view.records} /> : null}
                 </div>
             )}

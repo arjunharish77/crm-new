@@ -27,8 +27,12 @@ describe("Caddyfile: maintenance page and body limit (B2-4)", () => {
     expect(balanced(caddy)).toBe(true);
   });
 
-  it("caps request bodies at 30 MB in the CRM site", () => {
-    expect(crmSite).toMatch(/\n\trequest_body \{\n\t\tmax_size 30MB\n\t\}\n/);
+  // Which addresses are uploads: tests/caddy-upload-paths.test.ts.
+  it("caps request bodies at 1 MB in the CRM site, and at 30 MB where files are sent", () => {
+    expect(crmSite.match(/\n\trequest_body [^\n]*\{\n\t\tmax_size \S+\n\t\}\n/g)).toEqual([
+      "\n\trequest_body @uploads {\n\t\tmax_size 30MB\n\t}\n",
+      "\n\trequest_body @notUploads {\n\t\tmax_size 1MB\n\t}\n",
+    ]);
   });
 
   it("answers Caddy's own 502/503/504 with a 503 maintenance response and Retry-After", () => {
@@ -59,7 +63,7 @@ describe("Caddyfile: maintenance page and body limit (B2-4)", () => {
 
   it("puts the error handler after the proxy and leaves the website sites untouched", () => {
     expect(crmSite.indexOf("handle_errors")).toBeGreaterThan(crmSite.indexOf("reverse_proxy web:3000"));
-    expect(websiteSites).not.toMatch(/request_body|handle_errors|MAINTENANCE/);
+    expect(websiteSites).not.toMatch(/handle_errors|MAINTENANCE/);
     expect(caddy.match(/^\s*handle_errors /gm)).toHaveLength(1);
   });
 });

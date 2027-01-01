@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { MarketplaceAppAuthenticationError, authenticateMarketplaceAppRequest, buildAppScopedActor, hasAppPermission } from "@/lib/server/marketplace-inbound";
 import { getLeadOrOpportunityForConflictCheck, applyModuleUpdate, loadSyncContext, applyFieldMapping, resolveUpdateConflict } from "@/lib/server/marketplace-sync";
 import { badRequest, forbidden, marketplaceAppAuthErrorResponse, serverError } from "@/lib/server/http";
+import { API_RECORD_BODY_BYTES, readAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
 
 // New: apps could previously only ever CREATE leads via the inbound API, never update one that
 // already exists. That's the missing piece "sync direction: APP_TO_CRM" and "conflict
@@ -10,7 +11,8 @@ import { badRequest, forbidden, marketplaceAppAuthErrorResponse, serverError } f
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
-    const rawBody = await request.text();
+    const rawBody = await readAtMost(request, API_RECORD_BODY_BYTES);
+    if (rawBody === null) return tooLargeResponse();
     const auth = await authenticateMarketplaceAppRequest(request);
     if (!hasAppPermission(auth.permissions, "leads", "write")) return forbidden("This app does not have permission to update leads");
     const body = rawBody ? JSON.parse(rawBody) : {};

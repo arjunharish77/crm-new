@@ -12,6 +12,9 @@ import {
 import { loadAgentLimits } from "@/lib/server/agent-limits";
 import { inTeamsSql } from "@/lib/server/team-lists";
 import { checkTelephonyComplianceForCall, recordTelephonyCallEvent } from "@/lib/server/telephony-webhook";
+import { getTenantPhoneCountry } from "@/lib/server/phone";
+import { botDialRefusal, isSpecialNumber } from "@/lib/server/voice-bot-dial-rule";
+import { alertBotMinutes, botDay, botMinutesLeft, takeBotMinutes } from "@/lib/server/voice-bot-minutes";
 import { createCallSession, issueCallStreamUrl } from "@/lib/server/voice-bot-sessions";
 import { loadVoiceBotForSession } from "@/lib/server/voice-bots";
 import { callClaude, callGroqJson, claudeCapReached, providerKey } from "@/lib/server/voice-providers";
@@ -63,7 +66,24 @@ const BLOCK_MESSAGES: Record<string, string> = {
     PLIVO: "The Plivo connector isn't on, or its settings aren't valid.",
     NOT_READY: "The bot couldn't start: check the items listed on the bot.",
     SERVICE: "The voice bot service isn't set up or isn't answering.",
+    OTHER_COUNTRY: "This number is in a country the bot doesn't call.",
+    SPECIAL_NUMBER: "This is a premium-rate or special number. Bots never call those.",
+    NOT_A_NUMBER: "This isn't a phone number a bot can call.",
+    MINUTES_USED: "Today's bot minutes are used up.",
 };
+
+// A number the bot may not call keeps the whole sentence, with the countries of that moment, in "error".
+const NUMBER_REASONS = new Set(["OTHER_COUNTRY", "SPECIAL_NUMBER", "NOT_A_NUMBER"]);
+function blockedText(row: { blockedReason?: string | null; error?: string | null }) {
+    if (!row.blockedReason) return null;
+    return (NUMBER_REASONS.has(row.blockedReason) && row.error) || (BLOCK_MESSAGES[row.blockedReason] ?? row.blockedReason);
+}
+
+// What stops a record's number from being queued: none at all, or one the bot may not call.
+function phoneRefusal(stored: string | null | undefined, phone: string | null, country: Parameters<typeof botDialRefusal>[1], config: VoiceBotConfig): { reason: string; message: string | null } | null {
+    if (!stored?.trim()) return { reason: "NO_PHONE", message: null };
+    return botDialRefusal(phone ?? stored, country, config.callCountries) ?? (phone ? null : { reason: "NO_PHONE", message: null });
+}
 
 function digitsOf(phone: string) {
     return phone.replace(/\D/g, "");
@@ -163,28 +183,30 @@ export async function queueVoiceBotCalls(user: TenantUser, botId: string, input:
     const targets = (input.targets ?? []).slice(0, 5000);
     if (!targets.length) throw new Error("VOICE_BOT_CALL_NO_TARGETS");
     if (targets.length > 1 && !canBulkCallWithVoiceBots(user as any)) throw new Error("VOICE_BOT_BULK_NOT_ALLOWED");
-    const bot = await queryOne<{ id: string; status: string; archivedAt: string | null }>(`select id, status, "archivedAt" from "VoiceBot" where "tenantId" = $1 and id = $2`, [tenantId, botId]);
+    const bot = await queryOne<{ id: string; status: string; archivedAt: string | null; config: VoiceBotConfig }>(`select id, status, "archivedAt", config from "VoiceBot" where "tenantId" = $1 and id = $2`, [tenantId, botId]);
     if (!bot || bot.archivedAt) throw new Error("VOICE_BOT_NOT_FOUND");
     if (bot.status !== "LIVE") throw new Error("VOICE_BOT_CALL_NOT_LIVE");
     const trigger: CallTrigger = input.trigger ?? (targets.length > 1 ? "BULK" : "MANUAL");
     const plivo = await getActivePlivoConfig(tenantId).catch(() => null);
     const countryCode = plivoCountryCode(plivo);
+    const country = await getTenantPhoneCountry(tenantId);
     const result = { queued: 0, blocked: [] as Array<{ leadId: string | null; opportunityId: string | null; reason: string }>, callIds: [] as string[] };
     for (const target of targets) {
         const record = await recordPhone(user, target);
         const phone = record?.phone ? normalizePhone(record.phone, countryCode) : null;
-        let reason: string | null = !record ? "RECORD_GONE" : !phone ? "NO_PHONE" : null;
+        const refusal = record ? phoneRefusal(record.phone, phone, country, bot.config) : null;
+        let reason: string | null = !record ? "RECORD_GONE" : refusal?.reason ?? null;
         if (!reason && phone) {
             if (await queryOne(`select 1 from "VoiceBotStopList" where "tenantId" = $1 and ${STOP_LIST_MATCH}`, [tenantId, digitsOf(phone)])) reason = "STOP_LIST";
             else if (await queryOne(`select 1 from "VoiceBotCall" where "tenantId" = $1 and "botId" = $2 and ${CALL_PHONE_MATCH("$3")} and status in ('QUEUED', 'DIALING', 'IN_PROGRESS')`, [tenantId, botId, digitsOf(phone)])) reason = "ALREADY_QUEUED";
         }
         const id = randomUUID();
         await execute(
-            `insert into "VoiceBotCall" (id, "tenantId", "botId", "firstAttemptId", attempt, trigger, priority, status, "blockedReason", "leadId", "opportunityId", phone, "startedBy")
-             values ($1, $2, $3, $1, 1, $4, $5, $6, $7, $8, $9, $10, $11)`,
-            [id, tenantId, botId, trigger, PRIORITY[trigger], reason ? "BLOCKED" : "QUEUED", reason, record?.leadId ?? target.leadId ?? null, record?.opportunityId ?? target.opportunityId ?? null, phone ?? "", user.id],
+            `insert into "VoiceBotCall" (id, "tenantId", "botId", "firstAttemptId", attempt, trigger, priority, status, "blockedReason", "leadId", "opportunityId", phone, "startedBy", error)
+             values ($1, $2, $3, $1, 1, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+            [id, tenantId, botId, trigger, PRIORITY[trigger], reason ? "BLOCKED" : "QUEUED", reason, record?.leadId ?? target.leadId ?? null, record?.opportunityId ?? target.opportunityId ?? null, phone ?? "", user.id, refusal?.message ?? null],
         );
-        if (reason) result.blocked.push({ leadId: record?.leadId ?? target.leadId ?? null, opportunityId: record?.opportunityId ?? target.opportunityId ?? null, reason: BLOCK_MESSAGES[reason] });
+        if (reason) result.blocked.push({ leadId: record?.leadId ?? target.leadId ?? null, opportunityId: record?.opportunityId ?? target.opportunityId ?? null, reason: blockedText({ blockedReason: reason, error: refusal?.message })! });
         else {
             result.queued++;
             result.callIds.push(id);
@@ -206,8 +228,11 @@ export async function queueTestPhoneCall(user: TenantUser, botId: string, phoneI
     const profile = await queryOne<{ phone: string | null }>(`select phone from "User" where id = $1 and "tenantId" = $2`, [user.id, tenantId]);
     const phone = normalizePhone(typeof phoneInput === "string" && phoneInput.trim() ? phoneInput : profile?.phone, plivoCountryCode(config));
     if (!phone) throw new Error("VOICE_BOT_CALL_PHONE_INVALID");
-    const bot = await queryOne<{ id: string }>(`select id from "VoiceBot" where "tenantId" = $1 and id = $2 and "archivedAt" is null`, [tenantId, botId]);
+    const bot = await queryOne<{ id: string; config: VoiceBotConfig }>(`select id, config from "VoiceBot" where "tenantId" = $1 and id = $2 and "archivedAt" is null`, [tenantId, botId]);
     if (!bot) throw new Error("VOICE_BOT_NOT_FOUND");
+    const refusal = botDialRefusal(phone, await getTenantPhoneCountry(tenantId), bot.config.callCountries);
+    if (refusal) throw Object.assign(new Error("VOICE_BOT_CALL_NUMBER_REFUSED"), { detail: refusal.message });
+    if ((await botMinutesLeft(tenantId)) !== "FREE") throw new Error("VOICE_BOT_CALL_MINUTES_USED");
     if (await queryOne(`select 1 from "VoiceBotCall" where "tenantId" = $1 and "botId" = $2 and trigger = 'TEST_PHONE' and status in ('QUEUED', 'DIALING', 'IN_PROGRESS') and "startedBy" = $3`, [tenantId, botId, user.id])) {
         throw new Error("VOICE_BOT_CALL_TEST_RUNNING");
     }
@@ -228,12 +253,12 @@ type CallRow = {
 const CALL_COLUMNS = `id, "tenantId", "botId", "firstAttemptId", attempt, trigger, priority, status, "leadId", "opportunityId", phone, "startedBy", "sessionId", "callLogId", "plivoCallUuid", "answeredAt", transfer, outcome, "processedAt", "durationSeconds", "fromNumber"`;
 
 async function blockCall(call: CallRow, reason: string, detail?: string) {
-    await executeAsSystem(`update "VoiceBotCall" set status = 'BLOCKED', "blockedReason" = $2, error = $3, "updatedAt" = now() where id = $1`, [call.id, reason, detail ?? null]);
+    await executeAsSystem(`update "VoiceBotCall" set status = 'BLOCKED', "blockedReason" = $2, error = $3, "dialedAt" = null, "updatedAt" = now() where id = $1`, [call.id, reason, detail ?? null]);
     await callChainEnded(call.tenantId, call.id, { status: "BLOCKED", outcome: "BLOCKED", blockedReason: reason });
 }
 
-async function deferCall(call: CallRow, until: Date) {
-    await executeAsSystem(`update "VoiceBotCall" set status = 'QUEUED', "notBefore" = $2, "updatedAt" = now() where id = $1`, [call.id, until.toISOString()]);
+async function deferCall(call: CallRow, until: Date, reason: string | null = null) {
+    await executeAsSystem(`update "VoiceBotCall" set status = 'QUEUED', "notBefore" = $2, "blockedReason" = $3, "updatedAt" = now() where id = $1`, [call.id, until.toISOString(), reason]);
 }
 
 // Places due calls, at most MAX_ACTIVE_CALLS_PER_WORKSPACE at a time, highest priority first
@@ -269,31 +294,38 @@ async function dispatchForWorkspace(tenantId: string, place: (call: CallRow) => 
         if (!claimed) continue;
         const decision = await checkBeforeDialling(call, timeZone, holidays);
         if (decision.action === "block") {
-            await blockCall(call, decision.reason);
+            await blockCall(call, decision.reason, decision.detail);
             continue;
         }
         if (decision.action === "wait") {
-            await deferCall(call, decision.until);
+            await deferCall(call, decision.until, decision.reason);
             continue;
         }
         slots--;
         placed++;
         await place(call).catch(async (error) => {
-            await executeAsSystem(`update "VoiceBotCall" set status = 'FAILED', error = $2, "endedAt" = now(), "updatedAt" = now() where id = $1`, [call.id, String(error instanceof Error ? error.message : error).slice(0, 300)]);
+            await executeAsSystem(`update "VoiceBotCall" set status = 'FAILED', error = $2, "dialedAt" = null, "endedAt" = now(), "updatedAt" = now() where id = $1`, [call.id, String(error instanceof Error ? error.message : error).slice(0, 300)]);
         });
     }
     return placed;
 }
 
-type Decision = { action: "place" } | { action: "wait"; until: Date } | { action: "block"; reason: string };
+type Decision = { action: "place" } | { action: "wait"; until: Date; reason?: string } | { action: "block"; reason: string; detail?: string };
 
 async function checkBeforeDialling(call: CallRow, timeZone: string, holidays: Set<string>): Promise<Decision> {
     const bot = await queryOneAsSystem<{ status: string; archivedAt: string | null; config: VoiceBotConfig }>(`select status, "archivedAt", config from "VoiceBot" where id = $1`, [call.botId]);
     if (!bot || bot.archivedAt) return { action: "block", reason: "BOT_ARCHIVED" };
-    if (call.trigger === "TEST_PHONE") return { action: "place" };
+    // Every call a bot places passes here last, so the number is checked again: the bot's countries may have changed
+    // since it was queued, and retries and "Call my phone" are only checked here and when they were started.
+    const refusal = call.phone ? botDialRefusal(call.phone, await getTenantPhoneCountry(call.tenantId), bot.config.callCountries) : null;
+    if (call.trigger === "TEST_PHONE") {
+        if (refusal) return { action: "block", reason: refusal.reason, detail: refusal.message };
+        return (await takeBotMinutes(call.tenantId, call.id, timeZone)) === "FREE" ? { action: "place" } : { action: "block", reason: "MINUTES_USED" };
+    }
     if (bot.status === "PAUSED") return { action: "wait", until: new Date(Date.now() + 15 * 60_000) };
     if (bot.status !== "LIVE") return { action: "block", reason: "BOT_NOT_LIVE" };
     if (!call.phone) return { action: "block", reason: "NO_PHONE" };
+    if (refusal) return { action: "block", reason: refusal.reason, detail: refusal.message };
     if (call.leadId) {
         const lead = await queryOneAsSystem<{ mergedIntoId: string | null }>(`select "mergedIntoId" from "Lead" where id = $1 and "tenantId" = $2 and "deletedAt" is null`, [call.leadId, call.tenantId]);
         if (!lead || lead.mergedIntoId) return { action: "block", reason: "RECORD_GONE" };
@@ -326,7 +358,15 @@ async function checkBeforeDialling(call: CallRow, timeZone: string, holidays: Se
         );
         if (spoke) return { action: "block", reason: "CALLED_TODAY" };
     }
-    return { action: "place" };
+    // The workspace's bot minutes of today, last: a free answer has taken this call's place in them.
+    const minutes = await takeBotMinutes(call.tenantId, call.id, timeZone);
+    if (minutes === "FREE") return { action: "place" };
+    if (minutes === "HELD") return { action: "wait", until: new Date(now.getTime() + 2 * 60_000) };
+    await alertBotMinutes(call.tenantId).catch(() => undefined);
+    // A new lead somebody should call now (a first call rule) isn't kept for the next day: people take over.
+    if (await queryOneAsSystem(`select 1 from "FirstCall" where "tenantId" = $1 and "voiceBotCallId" = $2 and status = 'BOT'`, [call.tenantId, call.firstAttemptId ?? call.id])) return { action: "block", reason: "MINUTES_USED" };
+    const nextDay = nextCallingTime(config.calling, holidays, timeZone, botDay(timeZone, now).next);
+    return nextDay ? { action: "wait", until: nextDay, reason: "MINUTES_USED" } : { action: "block", reason: "BOT_NOT_LIVE" };
 }
 
 // A call that Plivo never reported back on (the CRM was down, a callback was lost) is closed.
@@ -402,7 +442,7 @@ export async function placeVoiceBotCall(call: CallRow) {
     if (!response.ok || !body.request_uuid) {
         await executeAsSystem(`update "VoiceBotSession" set status = 'EXPIRED', "updatedAt" = now() where id = $1`, [session.sessionId]);
         await syncPlivoEvent(call.tenantId, new URLSearchParams(), "hangup", call.id, { config, status: "failed", metadata: { outcomeReason: "PLIVO_REQUEST_FAILED" } }).catch(() => undefined);
-        await executeAsSystem(`update "VoiceBotCall" set status = 'FAILED', error = $2, "sessionId" = $3, "callLogId" = $4, "endedAt" = now(), "updatedAt" = now() where id = $1`,
+        await executeAsSystem(`update "VoiceBotCall" set status = 'FAILED', error = $2, "sessionId" = $3, "callLogId" = $4, "dialedAt" = null, "endedAt" = now(), "updatedAt" = now() where id = $1`,
             [call.id, `Plivo refused the call (${response.status}).`, session.sessionId, callLog?.id ?? null]);
         return;
     }
@@ -449,15 +489,18 @@ export async function handleBotHangup(tenantId: string, config: PlivoConfig, for
         : callStatus === "busy" || cause.includes("busy") ? "BUSY"
         : callStatus === "failed" || cause.includes("unallocated") || cause.includes("invalid") ? "FAILED"
         : "NO_ANSWER";
-    const duration = Number(form.get("Duration"));
+    const duration = form.get("Duration") ? Number(form.get("Duration")) : NaN;
+    // Picked up, so paid for and counted in the day's minutes: also by a machine, or cut before the bot could speak.
+    const pickedUp = answered || call.status === "MACHINE" || callStatus === "completed";
     await executeAsSystem(
         `update "VoiceBotCall" set status = case when status in ('COMPLETED', 'NO_ANSWER', 'BUSY', 'FAILED', 'MACHINE', 'CANCELLED') then status else $2 end,
            "endedAt" = coalesce("endedAt", now()), "durationSeconds" = coalesce($3, "durationSeconds"), "updatedAt" = now() where id = $1`,
-        [call.id, status, answered && Number.isFinite(duration) ? duration : null],
+        [call.id, status, pickedUp && Number.isFinite(duration) ? duration : null],
     );
     const logStatus = status === "COMPLETED" ? "completed" : status === "BUSY" ? "busy" : status === "FAILED" ? "failed" : status === "MACHINE" ? "voicemail" : "no-answer";
     await syncPlivoEvent(tenantId, form, "hangup", call.id, { config, status: logStatus, metadata: { hangupCause: form.get("HangupCauseName"), hangupSource: form.get("HangupSource") } }).catch(() => undefined);
     if (answered && Number.isFinite(duration)) await executeAsSystem(`update "TelephonyCallLog" set duration = $3 where "tenantId" = $1 and "callId" = $2`, [tenantId, call.id, duration]);
+    if (pickedUp) await alertBotMinutes(tenantId).catch(() => undefined);
     if (!answered && call.sessionId) await executeAsSystem(`update "VoiceBotSession" set status = 'EXPIRED', "updatedAt" = now() where id = $1 and status = 'PENDING'`, [call.sessionId]);
     // Unanswered calls are processed now; answered ones once the bot service's report is in.
     const session = call.sessionId ? await queryOneAsSystem<{ status: string }>(`select status from "VoiceBotSession" where id = $1`, [call.sessionId]) : null;
@@ -512,7 +555,7 @@ async function transferTargets(tenantId: string, config: PlivoConfig, call: Call
             if (phone && !targets.some((target) => target.phone === phone)) targets.push({ userId: agent.id, phone, name: agent.name });
         }
     }
-    const reachable = targets.filter((target) => normalizePhone(target.phone, countryCode) !== normalizePhone(config.inboundNumber, countryCode));
+    const reachable = targets.filter((target) => normalizePhone(target.phone, countryCode) !== normalizePhone(config.inboundNumber, countryCode) && !isSpecialNumber(target.phone));
     const limits = await loadAgentLimits(tenantId, reachable.map((target) => target.userId).filter((id): id is string => !!id));
     return limits.free(reachable, (target) => target.userId).slice(0, 4);
 }
@@ -865,7 +908,7 @@ async function processClaimedCall(claimed: CallRow) {
             answered ? (summary?.summary || "The call was answered; no summary could be written.") : `${OUTCOME_LABELS[finalStatus] ?? finalStatus} (attempt ${call.attempt} of ${attempts}).`,
             transferStatus === "CONNECTED" ? `Handed over to ${call.transfer.connectedTo}.` : transferStatus === "NO_ANSWER" || transferStatus === "NO_ONE" ? "A hand-over was asked for, but nobody answered: a callback task was created." : null,
             callbackEvent ? `Callback asked for: ${callbackEvent.detail?.when ?? "soon"}.` : null,
-            call.durationSeconds ? `Duration: ${call.durationSeconds}s.` : null,
+            answered && call.durationSeconds ? `Duration: ${call.durationSeconds}s.` : null,
         ].filter(Boolean).join("\n");
         const activity = await createActivityForTenant({ ...actor, changeSource: { kind: "VOICE_BOT", label: bot.name, botId: bot.id, callId: call.id } } as any, {
             typeId: bot.activityTypeId, leadId: call.leadId, opportunityId: call.opportunityId,
@@ -944,15 +987,15 @@ export async function listVoiceBotCalls(user: TenantUser, botId: string, options
     const scope = andWhere(values, voiceBotCallScope(user as any, "c"));
     return query<any>(
         `select c.id, c.trigger, c.attempt, c.status, c."blockedReason", c."notBefore", c.phone, c."leadId", c."opportunityId", c."dialedAt", c."answeredAt", c."endedAt",
-                c."durationSeconds", c.outcome, c.summary, c."createdAt", c.review, l.name as "leadName"
+                c."durationSeconds", c.outcome, c.summary, c."createdAt", c.review, c.error, l.name as "leadName"
          from "VoiceBotCall" c left join "Lead" l on l.id = c."leadId"
          where c."tenantId" = $1 and c."botId" = $2 ${options.toListen ? `and c.review ->> 'listen' = 'true'` : ""}${scope} order by c."createdAt" desc limit $3`,
         values,
-    ).then((rows) => maskLinkedColumns(user as any, rows, { lead: { leadName: "name", phone: "phone" } }).map((row) => ({
+    ).then((rows) => maskLinkedColumns(user as any, rows, { lead: { leadName: "name", phone: "phone" } }).map(({ error, ...row }) => ({
         ...row,
         summary: hideContactsInText(user as any, row.summary),
         review: hideContactsInValue(user as any, row.review),
-        blockedReason: row.blockedReason ? BLOCK_MESSAGES[row.blockedReason] ?? row.blockedReason : null,
+        blockedReason: blockedText({ blockedReason: row.blockedReason, error }),
         outcomeLabel: row.outcome ? OUTCOME_LABELS[row.outcome] ?? row.outcome : null,
     })));
 }
@@ -979,7 +1022,7 @@ export async function getVoiceBotCallDetail(user: TenantUser, botId: string, cal
     const { transfer, results, ...rest } = row;
     return {
         ...rest,
-        blockedReason: row.blockedReason ? BLOCK_MESSAGES[row.blockedReason] ?? row.blockedReason : null,
+        blockedReason: blockedText(row),
         outcomeLabel: row.outcome ? OUTCOME_LABELS[row.outcome] ?? row.outcome : null,
         fields: Object.entries(row.fields ?? {}).map(([key, value]) => ({ key, label: labels.get(key) ?? key, value })),
         transfer: transfer ? { status: transfer.status, connectedTo: transfer.connectedTo ?? null, people: (transfer.targets ?? []).length } : null,
@@ -991,7 +1034,7 @@ export async function cancelVoiceBotCall(user: TenantUser, botId: string, callId
     const tenantId = requireTenantId(user);
     const values: unknown[] = [tenantId, botId, callId];
     const scope = andWhere(values, voiceBotCallScope(user as any, "c"));
-    const row = await queryOne<{ id: string }>(`update "VoiceBotCall" c set status = 'CANCELLED', "updatedAt" = now() where c."tenantId" = $1 and c."botId" = $2 and c.id = $3 and c.status = 'QUEUED'${scope} returning c.id`, values);
+    const row = await queryOne<{ id: string }>(`update "VoiceBotCall" c set status = 'CANCELLED', "blockedReason" = null, "updatedAt" = now() where c."tenantId" = $1 and c."botId" = $2 and c.id = $3 and c.status = 'QUEUED'${scope} returning c.id`, values);
     if (!row) throw new Error("VOICE_BOT_CALL_NOT_CANCELLABLE");
     await callChainEnded(tenantId, callId, { status: "CANCELLED", outcome: "CANCELLED", blockedReason: null });
 }
@@ -1087,22 +1130,24 @@ async function recordPhoneAsSystem(tenantId: string, target: QueueTarget) {
 // waits); a draft or archived bot, a missing phone or a stopped number keeps it as BLOCKED, and
 // whatever is waiting on it (an automation, a campaign member) is told straight away.
 export async function queueVoiceBotCallAsSystem(tenantId: string, botId: string, target: QueueTarget, options: { trigger: CallTrigger; startedBy?: string | null; automationQueueId?: string | null; campaignMemberId?: string | null }) {
-    const bot = await queryOneAsSystem<{ status: string; archivedAt: string | null }>(`select status, "archivedAt" from "VoiceBot" where "tenantId" = $1 and id = $2`, [tenantId, botId]);
+    const bot = await queryOneAsSystem<{ status: string; archivedAt: string | null; config: VoiceBotConfig }>(`select status, "archivedAt", config from "VoiceBot" where "tenantId" = $1 and id = $2`, [tenantId, botId]);
     if (!bot) return { callId: null, reason: "BOT_ARCHIVED" };
     const plivo = await runInWorkspace(tenantId, () => getActivePlivoConfig(tenantId)).catch(() => null);
     const record = await recordPhoneAsSystem(tenantId, target);
     const phone = record?.phone ? normalizePhone(record.phone, plivoCountryCode(plivo)) : null;
-    let reason: string | null = bot.archivedAt ? "BOT_ARCHIVED" : bot.status === "DRAFT" ? "BOT_NOT_LIVE" : !record ? "RECORD_GONE" : !phone ? "NO_PHONE" : null;
+    const refusal = record ? phoneRefusal(record.phone, phone, await runInWorkspace(tenantId, () => getTenantPhoneCountry(tenantId)), bot.config) : null;
+    const notCallable = bot.archivedAt ? "BOT_ARCHIVED" : bot.status === "DRAFT" ? "BOT_NOT_LIVE" : !record ? "RECORD_GONE" : null;
+    let reason: string | null = notCallable ?? refusal?.reason ?? null;
     if (!reason && phone) {
         if (await queryOneAsSystem(`select 1 from "VoiceBotStopList" where "tenantId" = $1 and ${STOP_LIST_MATCH}`, [tenantId, digitsOf(phone)])) reason = "STOP_LIST";
         else if (await queryOneAsSystem(`select 1 from "VoiceBotCall" where "tenantId" = $1 and "botId" = $2 and ${CALL_PHONE_MATCH("$3")} and status in ('QUEUED', 'DIALING', 'IN_PROGRESS')`, [tenantId, botId, digitsOf(phone)])) reason = "ALREADY_QUEUED";
     }
     const id = randomUUID();
     await executeAsSystem(
-        `insert into "VoiceBotCall" (id, "tenantId", "botId", "firstAttemptId", attempt, trigger, priority, status, "blockedReason", "leadId", "opportunityId", phone, "startedBy", "automationQueueId", "campaignMemberId")
-         values ($1, $2, $3, $1, 1, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+        `insert into "VoiceBotCall" (id, "tenantId", "botId", "firstAttemptId", attempt, trigger, priority, status, "blockedReason", "leadId", "opportunityId", phone, "startedBy", "automationQueueId", "campaignMemberId", error)
+         values ($1, $2, $3, $1, 1, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
         [id, tenantId, botId, options.trigger, PRIORITY[options.trigger], reason ? "BLOCKED" : "QUEUED", reason, record?.leadId ?? target.leadId ?? null, record?.opportunityId ?? target.opportunityId ?? null,
-            phone ?? "", options.startedBy ?? null, options.automationQueueId ?? null, options.campaignMemberId ?? null],
+            phone ?? "", options.startedBy ?? null, options.automationQueueId ?? null, options.campaignMemberId ?? null, notCallable ? null : refusal?.message ?? null],
     );
     if (reason) await callChainEnded(tenantId, id, { status: "BLOCKED", outcome: "BLOCKED", blockedReason: reason });
     return { callId: id, reason };

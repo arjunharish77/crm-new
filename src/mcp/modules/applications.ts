@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { assertOpenFields } from "@/lib/server/mcp/open-fields";
-import { changeApplicationFields, moveApplication, readApplication, readApplicationPrograms, readApplications, startApplication } from "@/lib/server/mcp/applications";
+import { assertApplicationFields, changeApplicationFields, moveApplication, readApplication, readApplicationPrograms, readApplications, startApplication } from "@/lib/server/mcp/applications";
+import { changeAndAsk, contactFieldsAmong, contactRequest, splitContacts } from "@/lib/server/mcp/contact-change";
+import { portalHearsOf, STAGE_WAITS, stageRequest, type StagePayload } from "@/lib/server/mcp/stage-request";
 import { compact, customFieldsInput, cut, filterGroups, filtersInput, pageInput, personId, plainId, recordId } from "@/mcp/inputs";
 import { recordLink } from "@/mcp/links";
 import { customFields } from "@/mcp/shapes";
@@ -56,9 +58,9 @@ function detailShape(caller: ToolContext["caller"], { row, documents, stages, el
   };
 }
 
-const oneApplication = async ({ caller, reader }: ToolContext, id: string, done?: string) => {
+const oneApplication = async ({ caller, reader }: ToolContext, id: string, done?: string, more: object = {}) => {
   const application = detailShape(caller, await readApplication(reader, id));
-  return { data: done ? { done, application } : application, recordType: "APPLICATION", recordIds: [id] };
+  return { data: done ? { done, ...more, application } : application, recordType: "APPLICATION", recordIds: [id] };
 };
 
 /** For "fetch" in search.ts. */
@@ -144,22 +146,32 @@ export const applicationsModule: McpModule = {
     defineTool({
       name: "update_application_fields",
       title: "Fill in an application's fields",
-      description: "Changes the workspace's own fields of one application. describe_fields with recordType APPLICATION and the program's id as typeId lists them. Only the fields given change; the application's history keeps what was there.",
-      version: 1, level: "everyday", callers: EVERYONE, workspaceModules: CATALOG, permission: { applications: "update" },
+      description: "Changes the workspace's own fields of one application. describe_fields with recordType APPLICATION and the program's id as typeId lists them. Only the fields given change, and replace what was there; the application's history keeps it. A phone number or email waits for a person's confirm in the CRM, the rest changes at once.",
+      version: 1, level: "everyday", overwrites: true, request: contactRequest, callers: EVERYONE, workspaceModules: CATALOG, permission: { applications: "update" },
       input: z.strictObject({ applicationId, customFields: customFieldsInput }),
       async run(context, input) {
         if (!Object.keys(input.customFields ?? {}).length) throw new ToolError("Say what to change.");
-        await changeApplicationFields(context.writer, input.applicationId, input.customFields!);
-        return oneApplication(context, input.applicationId, "The application was changed.");
+        await assertApplicationFields(context.writer, input.applicationId, input.customFields!);
+        const parts = await splitContacts(context.caller, "application", input.applicationId, { customFields: input.customFields });
+        const { done, ...more } = await changeAndAsk(context, parts, "The application was changed.", () => changeApplicationFields(context.writer, input.applicationId, parts.rest.customFields!));
+        return oneApplication(context, input.applicationId, done, more);
       },
     }),
     defineTool({
       name: "move_application_stage",
       title: "Move an application to another stage",
-      description: "Moves one application to another stage of its program. The CRM checks the stage's own rules (verified documents, eligibility, fields that must be filled in, who may close); get_application shows them beforehand. The reason is kept in its history: ask the person for it.",
-      version: 1, level: "everyday", callers: EVERYONE, workspaceModules: CATALOG, permission: { applications: "update" },
+      description: "Moves one application to another stage of its program. The CRM checks the stage's own rules (verified documents, eligibility, fields that must be filled in, who may close); get_application shows them beforehand. The reason is kept in its history: ask the person for it. A phone number or email can't be changed along the way: use update_application_fields. Where the applicant hears of a new stage from a portal, a person confirms the move in the CRM first; the answer then says that it waits.",
+      version: 1, level: "everyday", overwrites: true, request: stageRequest, callers: EVERYONE, workspaceModules: CATALOG, permission: { applications: "update" },
       input: z.strictObject({ applicationId, stageId: plainId("A stage's id from get_application"), reason: z.string().trim().min(3).max(2_000).describe("Why it moves"), customFields: customFieldsInput }),
       async run(context, input) {
+        const before = await assertApplicationFields(context.writer, input.applicationId, input.customFields ?? {});
+        const contacts = await contactFieldsAmong(context.writer, "application", Object.keys(input.customFields ?? {}), before.programId);
+        if (contacts.length) throw new ToolError(`Nothing was changed: ${contacts.map((field) => field.label).join(", ")} holds a phone number or email, which a person confirms first. Use update_application_fields for it, then move the application.`);
+        if (await portalHearsOf(context.writer.tenantId, { applicationId: input.applicationId })) {
+          if (before.stageId === input.stageId) throw new ToolError("The application is already in that stage.");
+          const payload: StagePayload = { recordType: "application", recordId: input.applicationId, stageId: input.stageId, before: before.stageId, reason: input.reason, customFields: input.customFields ?? null };
+          return oneApplication(context, input.applicationId, STAGE_WAITS, { waiting: await context.ask({ payload, recordType: "APPLICATION", recordIds: [input.applicationId] }) });
+        }
         await moveApplication(context.writer, input.applicationId, input.stageId, input.reason, input.customFields);
         return oneApplication(context, input.applicationId, "The application was moved.");
       },

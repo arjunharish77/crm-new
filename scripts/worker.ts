@@ -85,6 +85,7 @@ import {
 import { createTickGuard } from "@/lib/server/tick-guard";
 import { withTenantFairness } from "@/lib/server/job-fairness";
 import { recordJobDeadLetter } from "@/lib/server/job-dead-letter";
+import { createRunningJobs, settledWithin, stopWorkers, WORKER_CLEANUP_WAIT_MS } from "@/lib/server/worker-shutdown";
 
 const DEFAULT_REPEAT_MS = 60_000;
 
@@ -553,11 +554,12 @@ async function main() {
     ml: resolveConcurrency("ml"),
   };
 
+  const running = createRunningJobs();
   const workers: Record<JobQueueClass, Worker> = {
-    realtime: new Worker(QUEUE_NAME_BY_CLASS.realtime, PROCESSOR_BY_CLASS.realtime, { connection, concurrency: concurrency.realtime }),
-    operational: new Worker(QUEUE_NAME_BY_CLASS.operational, PROCESSOR_BY_CLASS.operational, { connection, concurrency: concurrency.operational }),
-    heavy: new Worker(QUEUE_NAME_BY_CLASS.heavy, PROCESSOR_BY_CLASS.heavy, { connection, concurrency: concurrency.heavy }),
-    ml: new Worker(QUEUE_NAME_BY_CLASS.ml, PROCESSOR_BY_CLASS.ml, { connection, concurrency: concurrency.ml }),
+    realtime: new Worker(QUEUE_NAME_BY_CLASS.realtime, running.watch(QUEUE_NAME_BY_CLASS.realtime, PROCESSOR_BY_CLASS.realtime), { connection, concurrency: concurrency.realtime }),
+    operational: new Worker(QUEUE_NAME_BY_CLASS.operational, running.watch(QUEUE_NAME_BY_CLASS.operational, PROCESSOR_BY_CLASS.operational), { connection, concurrency: concurrency.operational }),
+    heavy: new Worker(QUEUE_NAME_BY_CLASS.heavy, running.watch(QUEUE_NAME_BY_CLASS.heavy, PROCESSOR_BY_CLASS.heavy), { connection, concurrency: concurrency.heavy }),
+    ml: new Worker(QUEUE_NAME_BY_CLASS.ml, running.watch(QUEUE_NAME_BY_CLASS.ml, PROCESSOR_BY_CLASS.ml), { connection, concurrency: concurrency.ml }),
   };
 
   for (const queueClass of JOB_QUEUE_CLASSES) wireWorkerLifecycle(queueClass, workers[queueClass]);
@@ -567,16 +569,19 @@ async function main() {
     `[worker] BullMQ processors running ${JOB_QUEUE_CLASSES.map((queueClass) => `queue=${QUEUE_NAME_BY_CLASS[queueClass]}(concurrency=${concurrency[queueClass]})`).join(" ")} repeat=${repeatMs()}ms`,
   );
 
-  // WP10 (F18): bounded graceful shutdown -- Worker#close() waits for in-flight jobs to finish
-  // (up to BullMQ's own default grace period) rather than killing them mid-run, which matters
-  // most for exactly the long-running heavy jobs this split was built around.
+  // OPS-07: no new jobs from here, the running ones get up to 100 seconds (worker-shutdown.ts), which matters
+  // most for the long-running heavy jobs. Docker ends the container after 120 seconds (docker-compose.yml).
+  let stopping = false;
   const shutdown = async () => {
-    console.log("[worker] shutting down");
+    if (stopping) return;
+    stopping = true;
     heartbeats.forEach(clearInterval);
-    await Promise.all(JOB_QUEUE_CLASSES.map((queueClass) => workers[queueClass].close()));
-    await Promise.all(JOB_QUEUE_CLASSES.map((queueClass) => queues[queueClass].close()));
-    await stopSecretAccessFlusher();
-    await Sentry.close(2000).catch(() => undefined);
+    await stopWorkers({ workers: JOB_QUEUE_CLASSES.map((queueClass) => workers[queueClass]), running });
+    await settledWithin((async () => {
+      await Promise.all(JOB_QUEUE_CLASSES.map((queueClass) => queues[queueClass].close()));
+      await stopSecretAccessFlusher();
+      await Sentry.close(2000).catch(() => undefined);
+    })(), WORKER_CLEANUP_WAIT_MS);
     heartbeatRedis?.disconnect();
     process.exit(0);
   };

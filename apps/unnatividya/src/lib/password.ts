@@ -4,6 +4,10 @@ const iterations = 210_000;
 const keyLength = 32;
 const digest = "sha256";
 
+// The sign-in refuses a longer one, so nothing may set a longer one either (the setup route and
+// scripts/create-admin.js).
+export const MAX_PASSWORD_LENGTH = 200;
+
 export function hashPassword(password: string) {
   const salt = randomBytes(16).toString("hex");
   const hash = pbkdf2Sync(password, salt, iterations, keyLength, digest).toString("hex");

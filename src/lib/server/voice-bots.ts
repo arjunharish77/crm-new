@@ -11,6 +11,7 @@ import { decryptSecretAtRest } from "@/lib/server/secret-encryption";
 import { recordPhoneTokens } from "@/lib/server/phone-tokens";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { voiceBotServiceConfig, voiceBotServiceHealthy } from "@/lib/server/voice-bot-service";
+import { liveLead } from "@/lib/server/live-lead";
 
 // Voice bots (voice bot plan §4, wave B): bots, their fields (custom fields on the bot's own
 // system activity type), caller details and placeholders, the numbers bots answer, holidays and
@@ -222,7 +223,10 @@ export async function updateVoiceBot(user: TenantUser, id: string, input: { name
     if (name !== bot.name && bot.activityTypeId) {
         await execute(`update "ActivityType" set name = $3, "updatedAt" = now() where "tenantId" = $1 and id = $2`, [tenantId, bot.activityTypeId, await uniqueActivityTypeName(tenantId, `Voice bot: ${name}`, bot.activityTypeId)]);
     }
-    await createAuditLog(user as any, "UPDATE", "VOICE_BOT", id, { name: bot.name, status: bot.status }, { name, status }, null).catch(() => undefined);
+    // Where the bot may call decides what calls cost, so a change of it is kept with who made it.
+    const countriesChanged = config.callCountries.join() !== bot.config.callCountries.join();
+    await createAuditLog(user as any, "UPDATE", "VOICE_BOT", id, { name: bot.name, status: bot.status, ...(countriesChanged ? { callCountries: bot.config.callCountries } : {}) },
+        { name, status, ...(countriesChanged ? { callCountries: config.callCountries } : {}) }, null).catch(() => undefined);
     return getVoiceBot(user, row.id);
 }
 
@@ -574,7 +578,7 @@ export async function voiceBotLeadSources(user: TenantUser) {
     const tenantId = requireTenantId(user);
     const rows = await query<{ source: string; count: number }>(
         `select trim(source) as source, count(*)::int as count from "Lead"
-         where "tenantId" = $1 and "deletedAt" is null and nullif(trim(source), '') is not null and lower(trim(source)) <> 'voice bot (inbound)'
+         where "tenantId" = $1 and ${liveLead()} and nullif(trim(source), '') is not null and lower(trim(source)) <> 'voice bot (inbound)'
          group by trim(source) order by count(*) desc, trim(source) limit 60`,
         [tenantId],
     );

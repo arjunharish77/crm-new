@@ -5,6 +5,7 @@ import { cancelPendingJourneyStepsForRecord, setPreferenceForRecord } from "@/li
 import { badRequest, serverError } from "@/lib/server/http";
 import { maskRecipient } from "@/lib/mask-recipient";
 import { mirrorLegacyConsent, mirrorLegacySuppression } from "@/lib/server/comm-preferences";
+import { readJsonAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
 
 async function loadOutboxContext(outboxId: string) {
   return queryOne<any>(
@@ -41,7 +42,8 @@ export async function POST(
     if (!outbox) return NextResponse.json({ message: "Not found" }, { status: 404 });
     if (!outbox.entityType || !outbox.entityId) return badRequest("This message isn't linked to a record that can be unsubscribed");
 
-    const body = await request.json().catch(() => ({}));
+    const { body, tooLarge } = await readJsonAtMost(request, 4096);
+    if (tooLarge) return tooLargeResponse();
     const scope: "CHANNEL" | "ALL" = body?.scope === "ALL" ? "ALL" : "CHANNEL";
 
     const now = new Date().toISOString();

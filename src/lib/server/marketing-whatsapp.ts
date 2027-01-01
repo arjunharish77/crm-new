@@ -35,6 +35,7 @@ import {
 } from "@/lib/whatsapp/campaigns";
 import type { MessageStatus } from "@/lib/whatsapp/rules";
 import { expiryWords, missingTemplateValues, renderTemplate, templateBlockedReason, type TemplateField, type TemplatePreview, type TemplateValue } from "@/lib/whatsapp/templates";
+import { liveLead } from "@/lib/server/live-lead";
 
 // A WhatsApp campaign through the workspace's own WhatsApp account (owner decision W11, 25 Dec 2026).
 // The campaign engine (marketing-communications.ts) keeps what it had: the campaign, its approval, its
@@ -412,7 +413,7 @@ export async function sendWhatsAppCampaignTest(user: CampaignUser, campaign: Cam
     if (loaded.problem || !loaded.template) throw new WhatsAppCampaignError("WHATSAPP_CAMPAIGN_TEMPLATE");
     if (loaded.unmatched.length) throw new WhatsAppCampaignError("WHATSAPP_CAMPAIGN_BLANKS");
     if (loaded.offerEnded) throw new WhatsAppCampaignError("WHATSAPP_CAMPAIGN_OFFER_ENDED");
-    const lead = (await tx.query<LeadRow>(`select l.* from "Lead" l where l."tenantId" = $1 and l.id = $2 and l."deletedAt" is null`, [tenantId, leadId])).rows[0];
+    const lead = (await tx.query<LeadRow>(`select l.* from "Lead" l where l."tenantId" = $1 and l.id = $2 and ${liveLead("l")}`, [tenantId, leadId])).rows[0];
     if (!lead) throw noRecord();
     // The campaign's own decision for this lead or opportunity, without the frequency limits (a test isn't marketing volume).
     const [item] = await checkLeads(tx, { tenantId, numberId: loaded.number.id, template: loaded.template, caps: null, campaignId: null }, [opportunity ? opportunitySubject({ ...opportunity, lead }) : leadSubject(lead)], new Map());

@@ -125,7 +125,7 @@ An admin can choose to answer "Lead already exists" every time, also as the erro
 | `opportunityTypeId` | Must be there. An `id` from `/api/v1/opportunity-types` |
 | `stageId` | The `id` of a stage of that type. Without it, the first stage |
 | `amount` | A number, 0 or more |
-| `expectedCloseDate` | A date such as `2027-06-30` |
+| `expectedCloseDate` | A date such as `2027-06-30`. `30/06/2027` works too: the day comes first |
 | `priority` | `LOW`, `MEDIUM`, `HIGH` or `URGENT` |
 | `customFields` | Your own fields. See below |
 
@@ -141,6 +141,8 @@ To add both at once, send `lead` and `opportunity` to `/api/v1/leads-with-opport
 ## Your own fields
 
 `customFields` holds the fields your workspace added. Each has a short name for the API. To see the names, fill in the fields on one lead and read that lead: `customFieldLabels` says which name belongs to which field.
+
+Write a date as `2027-01-05`. `05/01/2027` is read with the day first, so it is 5 January. Any other way of writing it gets the answer `400` with the name of the field.
 
 > Note: A name the CRM doesn't know is left out without an error. Read the record once after your first test.
 
@@ -158,6 +160,7 @@ The answer has a `message` that says what is wrong.
 | `401` | The key is missing, wrong or expired |
 | `403` | The key may not do this, was revoked, or isn't allowed from this address |
 | `409` | It exists already and your workspace answers that with an error, or the `Idempotency-Key` was used before with other data |
+| `413` | The request is too large. One record may be up to 256 KB |
 | `429` | Too many requests. Wait a minute and try again |
 | `500` | A fault on our side. Try again later with the same `Idempotency-Key` |
 

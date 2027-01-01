@@ -45,6 +45,7 @@ vi.mock("bcryptjs", () => ({
 }));
 
 import { POST as signIn } from "@/app/api/auth/login/route";
+import { emailKeyPart } from "@/lib/server/sign-in-input";
 import { UNKNOWN_EMAIL_AUDIT_PER_HOUR, reachedLockout, recordUnknownEmailSignIn, unknownEmailForAudit } from "@/lib/server/sign-in-audit";
 
 const KNOWN = { id: "user-1", email: "asha@example.invalid", name: "Asha", password: "hashed:right", tenantId: "tenant-a", roleId: null, status: "ACTIVE", mfaEnabled: false };
@@ -108,7 +109,7 @@ describe("a failed sign-in with an email nobody has", () => {
   it("locks like an account under the usual policy: five wrong tries, then the lockout's own answer, and nothing more recorded", async () => {
     for (let i = 0; i < 5; i++) expect((await attempt("nobody@example.invalid", "whatever")).status).toBe(401);
     const recorded = mocks.platformAudit.mock.calls.length;
-    mocks.counters.delete("login:email:nobody@example.invalid"); // the route's own 15 minutes are over; the lockout's 30 aren't
+    mocks.counters.delete(`login:email:${emailKeyPart("nobody@example.invalid")}`); // the route's own 15 minutes are over; the lockout's 30 aren't
     const sixth = await attempt("nobody@example.invalid", "whatever");
     expect([sixth.status, (await sixth.json()).message]).toEqual([429, expect.stringMatching(/^Too many failed login attempts\. Try again in \d+ minute\(s\)\.$/)]);
     expect(mocks.platformAudit).toHaveBeenCalledTimes(recorded);

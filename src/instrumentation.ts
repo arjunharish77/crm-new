@@ -1,5 +1,3 @@
-import { redactForLog } from "@/lib/log-redaction";
-
 export async function register() {
   // Next.js's build tooling specifically recognizes this "positive check, then import"
   // shape in instrumentation.ts and excludes the import from the edge-runtime compilation
@@ -30,23 +28,18 @@ export async function register() {
       Sentry.init(sentryOptions(process.env.SENTRY_DSN_WEB, "web"));
     }
 
-    let shuttingDown = false;
-    const shutdown = async (signal: string) => {
-      if (shuttingDown) return;
-      shuttingDown = true;
-      console.log(`[instrumentation] Received ${signal}, closing DB pool before exit...`);
-      try {
+    // BE-102: running requests finish before the database pool ends and the process exits (web-shutdown.ts).
+    const { createWebShutdown, trackHttpServer } = await import("@/lib/server/web-shutdown");
+    const shutdown = createWebShutdown({
+      closeIdleConnections: trackHttpServer().closeIdleConnections,
+      endConnections: async () => {
         await stopSecretAccessFlusher();
         await closePool();
-      } catch (error) {
-        console.error("[instrumentation] Error while closing DB pool:", redactForLog(error));
-      } finally {
-        process.exit(0);
-      }
-    };
+      },
+    });
 
-    process.on("SIGTERM", () => void shutdown("SIGTERM"));
-    process.on("SIGINT", () => void shutdown("SIGINT"));
+    process.on("SIGTERM", () => shutdown("SIGTERM"));
+    process.on("SIGINT", () => shutdown("SIGINT"));
   }
 }
 

@@ -95,8 +95,9 @@ export const recordsModule: McpModule = {
         await opportunitiesOn(reader);
         const opportunity = await getOpportunityForTenant(reader as User, opportunityId);
         if (!opportunity) throw new Error("OPPORTUNITY_NOT_FOUND");
-        // The history function checks the workspace only, so it runs after the record has been opened. Where the
-        // stage is hidden from this account, so is how it moved.
+        // The history function asks again whether this account can open the opportunity, takes hidden numbers and
+        // addresses out of the notes, and gives nothing where the stage is hidden (audit Jan 2027, AUTHZ-03). The
+        // check here is kept: where the stage is hidden from this account, so is how it moved.
         const stageHidden = isFieldHidden(reader as User, "opportunities", "stageId", (opportunity as any).opportunityTypeId);
         const history = stageHidden ? [] : await getOpportunityHistoryForTenant(reader as User, opportunityId);
         const stages = history.slice(0, 50).map((row: any) => compact({ at: row.changedAt, from: row.fromStage?.label, to: row.toStage?.label, by: row.changedBy?.name, notes: cut(row.notes, 500) }));

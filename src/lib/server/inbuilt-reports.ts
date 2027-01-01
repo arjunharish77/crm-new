@@ -3,6 +3,7 @@ import { redactForLog } from "@/lib/log-redaction";
 import { isModelScoringEnabled } from "@/lib/server/platform-modules";
 import { phoneKey } from "@/lib/phone";
 import { cents, sourceCosts } from "@/lib/server/capture/costs";
+import { COUNTS_AS_RUN_SQL } from "@/lib/server/ai-contact-hold";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { listOpportunityTypesForTenant } from "@/lib/server/crm";
@@ -1591,7 +1592,7 @@ export async function getAutomationPerformanceReportForTenant(user: TenantUser, 
   const [automations, executions] = await Promise.all([
     pgQuery<any>('select id, name, "isActive" from "AutomationV2" where "tenantId" = $1 and "deletedAt" is null', [user.tenantId]),
     reportRows<any>(
-      `select id, "automationId", status, "startedAt", "completedAt" from "AutomationExecution" where "tenantId" = $1${executionDates}`,
+      `select id, "automationId", status, "startedAt", "completedAt" from "AutomationExecution" where "tenantId" = $1 and ${COUNTS_AS_RUN_SQL}${executionDates}`,
       executionValues,
     ),
   ]);

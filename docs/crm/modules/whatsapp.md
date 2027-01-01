@@ -158,7 +158,7 @@ W1 to W17 are in [WHATSAPP_DESIGN.md](../WHATSAPP_DESIGN.md). Decided while buil
 - Received files are downloaded by a job of their own, `whatsapp.fetchFiles` (operational queue, every 15 seconds), so large files no longer hold up email jobs (review r6 F8; closed 25 Dec 2026, locally tested). A rollback of that release to `b0b244f` needs no extra step: that worker removes repeat schedules it doesn't know when it starts.
 - Meta's dashboard "Test" button sends a sample event with a sample account id; it shows on the health line for 7 days as an event for an account that isn't connected. Expected.
 - **Pilot list** (what cannot be proven without the real Meta, in the order to try): signature on a real event with non-Latin text; `appsecret_proof` with every call type; media download from Meta's link; a voice note as `audio/ogg`; a template written in the CRM (phone button with +, example shapes, re-categorising); status order and the own-id echo; the 24-hour edge after a reaction; error 131030 on the test number; a customer with a username and no number; which webhook fields arrive in development mode; that `v26.0` is accepted; an identical body on Meta's retry. Details in the review notes kept outside the repo (review r2, section 3).
-- `next.config.ts` now lets request bodies up to 31 MB through the proxy (Caddy's limit stays 30 MB). It was needed for documents, and it also lifts a hidden limit on large case attachments.
+- `next.config.ts` now lets request bodies up to 31 MB through the proxy (Caddy allows 30 MB only on upload addresses since release A of January 2027, 1 MB elsewhere). It was needed for documents, and it also lifts a hidden limit on large case attachments.
 
 ## Where the code is
 

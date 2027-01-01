@@ -131,6 +131,17 @@ export async function validateSession(sessionId: string): Promise<SessionValidat
   return { valid: true, row };
 }
 
+// Leaving a support session (audit Jan 2027, AUTH-03): the platform admin's own session the visit was
+// started from, if it can still be used. It must exist, not be revoked, expired or idle for too long
+// (validateSession), belong to that admin and be a sign-in of their own, not another support session.
+// Null sends the admin to the sign-in page; nothing here ever makes a session.
+export async function ownSessionToReturnTo(adminUserId: string, sessionId: string | null | undefined): Promise<SessionRow | null> {
+  if (!sessionId) return null;
+  const validation = await validateSession(sessionId);
+  if (!validation.valid) return null;
+  return validation.row.userId === adminUserId && !validation.row.isImpersonation ? validation.row : null;
+}
+
 // WP07 (F04): PRE_AUTH, disposition B -- same call-timing reasoning as validateSession above
 // (called from auth.ts right after it, before context is entered).
 export async function touchSessionIfStale(sessionId: string, lastActiveAt: string) {

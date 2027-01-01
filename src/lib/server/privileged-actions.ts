@@ -323,7 +323,8 @@ export async function rejectPrivilegedActionRequest(approver: TenantUser, reques
 // admin who originally asked to impersonate a user in a DIFFERENT tenant; the admin's own
 // ambient context (typically null tenantId) could never legitimately scope this lookup or the
 // impersonation target it resolves.
-export async function claimApprovedImpersonation(requester: TenantUser, requestId: string) {
+// `from`: the claiming request's address and browser, kept on the support session and its audit row.
+export async function claimApprovedImpersonation(requester: TenantUser, requestId: string, from: { ipAddress?: string | null; userAgent?: string | null } = {}) {
   const row = await queryOneAsSystem<PrivilegedActionRequestRow>(
     `select ${COLUMNS} from "PrivilegedActionRequest" where id = $1 and status = 'APPROVED' and "actionType" = 'IMPERSONATION_START'`,
     [requestId],
@@ -332,7 +333,8 @@ export async function claimApprovedImpersonation(requester: TenantUser, requestI
   if (row.requestedBy !== requester.id) throw new Error("FORBIDDEN");
 
   const payload = row.payload as { tenantId: string; userId: string; reason: string };
-  const result = await impersonateTenantUser(requester.id, payload.tenantId, payload.userId, payload.reason);
+  // With the requester's own session: leaving the visit goes back to it (audit Jan 2027, AUTH-03).
+  const result = await impersonateTenantUser(requester.id, payload.tenantId, payload.userId, payload.reason, { sessionId: (requester as { sessionId?: string | null }).sessionId ?? null, ...from });
   await executeAsSystem(`update "PrivilegedActionRequest" set status = 'EXECUTED', "executedAt" = $1 where id = $2`, [new Date().toISOString(), requestId]);
   return result;
 }

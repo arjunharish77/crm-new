@@ -173,6 +173,10 @@ describe("Dockerfile: communications target", () => {
   });
 
   it("Caddy has no route to the communications containers", () => {
-    expect(readFileSync("deploy/vps/caddy/Caddyfile", "utf8")).not.toMatch(/communications|comm-redis/);
+    // The CRM's own addresses under /api/communications are in the list of upload addresses; nothing else may name them.
+    const caddy = readFileSync("deploy/vps/caddy/Caddyfile", "utf8");
+    expect(caddy.replaceAll("/api/communications/", "/api/…/")).not.toMatch(/communications|comm-redis/);
+    const targets = [...caddy.matchAll(/^\s*reverse_proxy (?:\/\S+ )?(\S+)/gm)].map((match) => match[1]);
+    expect(targets).toEqual(["voice-bot:8765", "web:3000", "unnatividya-web:3100"]);
   });
 });

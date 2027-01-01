@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { recordFormProgressEvent } from "@/lib/server/crm";
 import { withPublicFormContext } from "@/lib/server/public-form-context";
+import { readJsonAtMost } from "@/lib/server/read-at-most";
 
 // Fire-and-forget telemetry beacon (see public-form-renderer.tsx) -- always returns success
 // even on a malformed/missing body so a lost beacon (very common with navigator.sendBeacon
@@ -11,7 +12,8 @@ export async function POST(
   { params }: { params: Promise<{ identifier: string }> }
 ) {
   const { identifier } = await params;
-  const body = await request.json().catch(() => null);
+  // Three short values; a larger body is dropped and answered like a lost beacon.
+  const { body } = await readJsonAtMost(request, 4096);
   if (body?.sessionId && body?.tabId) {
     await withPublicFormContext(identifier, () => recordFormProgressEvent(identifier, {
       sessionId: String(body.sessionId),

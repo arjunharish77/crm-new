@@ -1,19 +1,42 @@
-.next
-node_modules
-npm-debug.log
-.env
-.env.*
-!.env.example
+# What `docker build` is not given. The images are built on the server, from the folder that also holds the
+# production settings files and the backups, and every package in the build can read what gets in.
+# A pattern without `**/` counts only at the top of this folder. Checked by tests/docker-context.test.ts.
+
+# Settings files with secrets, at any depth (deploy/vps/.env, .env.backup, .env.db-admin, .env.ops, ...).
+**/.env*
+!**/.env.example
+!**/*.env.example
+
+# Copies of data, and what the server writes beside the code.
+backups
 db-dumps
 storage
-backups
+deploy/vps/backups
+deploy/vps/.deploy-history*
+**/*.dump
+**/*.sql.gz
+**/*.age
+**/*.log
+
+# Made again by the build, or only of use on a laptop.
+**/node_modules
+**/.next
+**/__pycache__
+**/*.tsbuildinfo
 .git
+.turbo
 .agents
 .codex
 coverage
-*.log
 
+# Read by people, not by the build. `tests` must stay: `next build` checks the types of scripts/*.ts too, and some
+# of those import helpers from tests/.
+docs
+docs-archive
 ui-audit-2026-09
 crm-audit-bundle
 crm-audit-bundle-new
-docs-archive
+
+# Built from their own folders (docker-compose.yml), never from this one.
+voice-bot
+ml-service

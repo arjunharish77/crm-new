@@ -3,14 +3,20 @@ import { z } from "zod";
 import { adminCookieOptions, adminSessionCookieName, createAdminSessionToken, findCmsUserByEmail } from "@/lib/admin-auth";
 import { query } from "@/lib/db";
 import { verifyOtpHash } from "@/lib/otp";
+import { checkRateLimit, clientIp } from "@/lib/rate-limit";
+import { readJsonAtMost, tooLargeResponse } from "@/lib/read-at-most";
 
 const schema = z.object({
-  email: z.string().trim().email(),
+  email: z.string().trim().max(254).email(),
   otp: z.string().trim().min(4).max(6),
 });
 
 export async function POST(request: Request) {
-  const body = await request.json().catch(() => null);
+  if (!checkRateLimit("admin-verify-ip", clientIp(request), 20, 15 * 60 * 1000).allowed) {
+    return NextResponse.json({ error: "Too many attempts. Please try again later." }, { status: 429 });
+  }
+  const { tooLarge, body } = await readJsonAtMost(request);
+  if (tooLarge) return tooLargeResponse();
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid verification code" }, { status: 400 });

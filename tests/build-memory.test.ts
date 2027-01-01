@@ -26,4 +26,13 @@ describe("memory for the production build", () => {
     expect(stage("runner")).not.toMatch(HEAP);
     expect(stage("communications")).not.toMatch(HEAP);
   });
+
+  // Left out of the bundle, a library has to be in the image by itself.
+  it("finds the libraries that aren't compiled in among the installed ones", () => {
+    const names = [...(readFileSync("next.config.ts", "utf8").match(/serverExternalPackages: \[([^\]]*)\]/)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+    expect(names).toContain("bullmq");
+    const { dependencies } = JSON.parse(readFileSync("package.json", "utf8")) as { dependencies: Record<string, string> };
+    expect(names.filter((name) => !dependencies[name])).toEqual([]);
+    expect(stage("runner")).toMatch(/COPY --from=deps [^\n]*\/app\/node_modules \.\/node_modules/);
+  });
 });

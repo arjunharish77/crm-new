@@ -11,7 +11,7 @@ import { useConfirm } from "@/components/common/dialogs-provider";
 import { useVisibleInterval } from "@/hooks/use-visible-interval";
 import type { ImportJob, ImportPreview, ImportTemplate } from "@/app/dashboard/settings/integrations/integrations-shared";
 import {
-    applySavedMapping, buildSampleCsv, builtInImportFields, checkCsvFileMeta, checkCsvText, customImportFields, mappingsToPayload, MODULE_NOUN, setColumnMapping,
+    applySavedMapping, buildSampleCsv, builtInImportFields, checkCsvFileMeta, checkCsvText, customImportFields, dateColumnPreviews, mappingsToPayload, MODULE_NOUN, setColumnMapping,
     type CustomFieldRow, type WizardModule,
 } from "./import-mapping";
 import {
@@ -218,6 +218,11 @@ export function ImportWizard({ module }: { module: WizardModule }) {
         const mapped = new Set(Object.values(state.mappings).filter(Boolean));
         return IMPORT_MATCH[module].fields.every((field) => mapped.has(field));
     }, [state.mappings, module]);
+    // How each date column will be read, worked out only while the preview is on screen.
+    const dates = useMemo(
+        () => (state.step === "preview" && state.file ? dateColumnPreviews(state.file.rows, state.file.headers, state.mappings, state.fields) : []),
+        [state.step, state.file, state.mappings, state.fields],
+    );
     const isDone = (step: WizardStep) => !!state.job || (WIZARD_STEPS.indexOf(step) < stepIndex && stepBlocker(state, step) === null);
     const importRows = state.preview ? state.preview.wouldCreate + state.preview.wouldUpdate : 0;
 
@@ -245,7 +250,7 @@ export function ImportWizard({ module }: { module: WizardModule }) {
                         <DuplicatesStep module={module} mode={state.duplicateMode} onChange={(mode) => dispatch({ type: "SET_DUPLICATE_MODE", mode })} matchFieldsMapped={matchFieldsMapped} rules={rules} />
                     ) : null}
                     {state.step === "preview" ? (
-                        <PreviewStep module={module} preview={state.preview} loading={previewLoading} error={previewError}
+                        <PreviewStep module={module} preview={state.preview} dates={dates} loading={previewLoading} error={previewError}
                             onRetry={() => runPreview(++previewToken.current)} onEditMapping={() => dispatch({ type: "GO_TO", step: "map" })} />
                     ) : null}
                     {state.step === "import" && job ? (

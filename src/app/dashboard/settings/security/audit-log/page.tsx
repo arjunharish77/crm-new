@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AlertTriangle, History, ListFilter, Lock, Send, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { auditLogKeptText } from "@/lib/audit-log-period";
 import { formatWorkspaceDate, formatWorkspaceDateTime, workspaceDateInputToIso } from "@/lib/date-format";
 import { auditActionLabel, auditFieldChanges, auditHref, auditSentenceText, auditTypeLabel } from "@/lib/display/audit";
 import { useAuth } from "@/providers/auth-provider";
@@ -25,7 +26,7 @@ import { Textarea } from "@/components/ui/textarea";
 type AuditLogComment = { id: string; body: string; createdAt: string; authorName: string | null; authorEmail: string | null };
 type Filters = { entityType: string; action: string; userId: string; reviewStatus: string; flagged: boolean; legalHold: boolean; privacy: boolean; dateFrom: string; dateTo: string };
 type QuickView = "all" | "privacy" | "flagged" | "hold";
-type Options = { people: Array<{ id: string; name: string }>; actions: string[]; entityTypes: string[] };
+type Options = { people: Array<{ id: string; name: string }>; actions: string[]; entityTypes: string[]; /** Workspace admins only; null: no end date. */ keptForDays?: number | null };
 
 const DEFAULT_FILTERS: Filters = { entityType: "", action: "", userId: "", reviewStatus: "", flagged: false, legalHold: false, privacy: false, dateFrom: "", dateTo: "" };
 const QUICK_VIEWS: ReadonlyArray<{ value: QuickView; label: string }> = [
@@ -97,7 +98,7 @@ export default function AuditLogPage() {
     const page = useAuditPage(query, paging.pageIndex, paging.pageSize);
 
     useEffect(() => {
-        apiFetch<Options>("/governance/audit-logs/options").then((data) => setOptions({ people: data?.people ?? [], actions: data?.actions ?? [], entityTypes: data?.entityTypes ?? [] })).catch(() => undefined);
+        apiFetch<Options>("/governance/audit-logs/options").then((data) => setOptions({ people: data?.people ?? [], actions: data?.actions ?? [], entityTypes: data?.entityTypes ?? [], keptForDays: data?.keptForDays })).catch(() => undefined);
     }, []);
 
     const change = (patch: Partial<Filters>) => {
@@ -131,6 +132,7 @@ export default function AuditLogPage() {
             <PageHeader
                 title="Audit log"
                 description="Who changed what, and when."
+                meta={options.keptForDays === undefined ? undefined : auditLogKeptText(options.keptForDays)}
                 actions={<QueueExportButton moduleName="AUDIT_LOGS" filters={exportFilters(filters)} label="Export" />}
             />
             <AuditLogTable

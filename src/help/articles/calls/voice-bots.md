@@ -18,6 +18,7 @@ A voice bot is an AI voice that talks on the phone in Hindi and English. For exa
 - **Bots**: the bots you have. A **Draft** calls nobody. Only a **Live** bot makes and takes calls.
 - **Numbers**: who answers each phone number: **People**, **Bot**, or **People, then bot**.
 - **Holidays**: days when bots don't call.
+- **Limits**: how many minutes all bots together may talk in a day.
 - **Providers**: the AI and voice services the bots use, with their keys.
 
 ## Ask a bot to call someone
@@ -34,6 +35,14 @@ To call many people, tick them in the leads or opportunities list and choose **C
 ### When does the bot call?
 
 Only in its own calling hours. A call you start in the evening waits until the next morning.
+
+### Can a bot call another country?
+
+Only when you allow it. A bot calls numbers of your workspace's own country. To add others, open the bot, then **Calling**, then **Countries this bot may call**. Calls abroad cost more. Bots never call premium-rate or special numbers.
+
+### How do I keep the cost of calls under control?
+
+Open **Voice bots**, then **Limits**, and set **Bot minutes a day**. It starts at 600 for the whole workspace. Admins get a message at 80% and when the minutes are used up. Calls that are waiting then go out on the next calling day. Calls that come in are still answered, and count too.
 
 ### What if a student wants to talk to a person?
 

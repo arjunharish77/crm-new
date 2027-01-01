@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { badRequest, forbidden, serverError } from "@/lib/server/http";
 import { runVerifiedInboundWebhookRequest } from "@/lib/server/inbound-webhooks";
+import { readAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
+
+// A message may carry its files inside the body (base64), so this is the upload limit of the web server
+// (deploy/vps/caddy/Caddyfile, @uploads); the signature can only be checked on the whole body.
+const MAX_BODY_BYTES = 30 * 1000 * 1000;
 import { captureInboundCaseMessage } from "@/lib/repositories/case-inbound-postgres";
 
 type Params = {
@@ -13,7 +18,8 @@ type Params = {
 export async function POST(request: Request, { params }: Params) {
   try {
     const { tenantId } = await params;
-    const rawBody = await request.text();
+    const rawBody = await readAtMost(request, MAX_BODY_BYTES);
+    if (rawBody === null) return tooLargeResponse();
 
     const auth = await runVerifiedInboundWebhookRequest(tenantId, rawBody, {
       signature: request.headers.get("x-webhook-signature"),

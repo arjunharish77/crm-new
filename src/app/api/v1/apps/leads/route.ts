@@ -6,6 +6,7 @@ import { captureAnswer, captureStatus, leadBody } from "@/lib/server/capture/ans
 import { runCapture } from "@/lib/server/capture/capture";
 import { prepareIncomingPayload } from "@/lib/server/marketplace-sync";
 import { badRequest, conflict, forbidden, marketplaceAppAuthErrorResponse, serverError } from "@/lib/server/http";
+import { API_RECORD_BODY_BYTES, readAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
 
 // The marketplace-app counterpart to /api/v1/leads -- same underlying repo functions, but
 // authenticated against a MarketplaceApp's own id+secret and TenantAppPermissionGrant scopes
@@ -31,7 +32,8 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const rawBody = await request.text();
+    const rawBody = await readAtMost(request, API_RECORD_BODY_BYTES);
+    if (rawBody === null) return tooLargeResponse();
     const auth = await authenticateMarketplaceAppRequest(request);
     if (!hasAppPermission(auth.permissions, "leads", "write")) {
       return forbidden("This app does not have permission to create leads");

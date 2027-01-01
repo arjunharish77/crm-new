@@ -147,7 +147,7 @@ export function CallsPanel({ botId, canManage, initialCallId = null }: { botId: 
                                                 <span className="mt-1 block sm:hidden">{badge}</span>
                                                 {call.status === "BLOCKED" && call.blockedReason ? <span className="block text-xs text-destructive">{call.blockedReason}</span> : null}
                                                 {call.review?.listen ? <span className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-status-warning-foreground"><Headphones className="size-3.5" aria-hidden />Listen · quality {call.review.score}/5</span> : null}
-                                                {call.status === "QUEUED" && new Date(call.notBefore).getTime() > Date.now() + 60_000 ? <span className="block text-xs text-muted-foreground">Calls {formatWorkspaceRelativeTime(call.notBefore)}</span> : null}
+                                                {call.status === "QUEUED" && new Date(call.notBefore).getTime() > Date.now() + 60_000 ? <span className="block text-xs text-muted-foreground">{call.blockedReason ? `${call.blockedReason} ` : ""}Calls {formatWorkspaceRelativeTime(call.notBefore)}</span> : null}
                                             </button>
                                         </TableCell>
                                         <TableCell className="hidden sm:table-cell">{badge}</TableCell>
@@ -187,7 +187,7 @@ function CallMyPhoneDialog({ botId, open, onClose, onStarted }: { botId: string;
         }
     };
     return (
-        <StandardDialog open={open} onClose={starting ? () => undefined : onClose} title="Call my phone" subtitle="The bot calls you through Plivo with its saved settings, like a real call, so you hear the phone line and the voice. It works before the bot is live and outside calling hours."
+        <StandardDialog open={open} onClose={starting ? () => undefined : onClose} title="Call my phone" subtitle="The bot calls you through Plivo with its saved settings, like a real call, so you hear the phone line and the voice. It works before the bot is live and outside calling hours, for numbers in the countries the bot may call."
             maxWidth="sm" actions={<><Button variant="outline" onClick={onClose} disabled={starting}>Cancel</Button><Button onClick={start} isLoading={starting} disabled={starting}><PhoneOutgoing className="size-4" />Call me</Button></>}>
             <form onSubmit={(event) => { event.preventDefault(); start(); }}>
                 <FormField id="test-phone-number" label="Your phone (optional)" help="Leave empty to use the phone on your profile. A Plivo call costs about ₹0.38 a minute.">
@@ -224,7 +224,7 @@ function CallSheet({ botId, callId, onClose }: { botId: string; callId: string |
                         {call.durationSeconds ? <span className="text-muted-foreground">{Math.floor(call.durationSeconds / 60)}:{String(call.durationSeconds % 60).padStart(2, "0")}</span> : null}
                         {typical !== null ? <span className="text-muted-foreground">Typical reply {(typical / 1000).toFixed(1)} s</span> : null}
                     </div>
-                    {call.blockedReason ? <p className="text-sm text-destructive">{call.blockedReason}</p> : null}
+                    {call.blockedReason ? <p className={cn("text-sm", call.status === "BLOCKED" ? "text-destructive" : "text-muted-foreground")}>{call.blockedReason}</p> : null}
                     {call.error && call.status !== "BLOCKED" ? <p className="text-sm text-destructive">{call.error}</p> : null}
                     {call.review ? (
                         <section className={cn("space-y-1 rounded-lg border p-3", call.review.listen && "border-status-warning-foreground/40 bg-status-warning/40")} aria-labelledby="call-review">

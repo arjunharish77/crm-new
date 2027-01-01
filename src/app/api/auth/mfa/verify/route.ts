@@ -9,18 +9,23 @@ import { NETWORK_NOT_ALLOWED_MESSAGE } from "@/lib/sign-in-network-message";
 import { checkRateLimit, clientIpFromRequest } from "@/lib/server/rate-limit";
 import { getEffectiveSecurityPolicyForAuthUser } from "@/lib/server/security-policy";
 import { isPasswordExpired, passwordRuleForForms } from "@/lib/server/password-policy";
+import { readJsonAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
+import { longerThan, MAX_CODE_LENGTH, MAX_STEP_TOKEN_LENGTH, SIGN_IN_BODY_BYTES } from "@/lib/server/sign-in-input";
 
 const TRUSTED_DEVICE_COOKIE = "mfa_trusted_device";
 
 // The second step of a login for an MFA-enabled account -- see auth/login/route.ts, which
 // issues the short-lived mfaToken this route consumes instead of a real session token.
 export async function POST(request: Request) {
-  const body = await request.json().catch(() => null);
+  const { body, tooLarge } = await readJsonAtMost(request, SIGN_IN_BODY_BYTES);
+  if (tooLarge) return tooLargeResponse();
   const mfaToken = body?.mfaToken;
   const code = body?.code;
   const rememberDevice = !!body?.rememberDevice;
 
   if (!mfaToken || !code) return badRequest("mfaToken and code are required");
+  if (longerThan(mfaToken, MAX_STEP_TOKEN_LENGTH)) return unauthorized("This MFA session has expired -- please log in again");
+  if (longerThan(code, MAX_CODE_LENGTH)) return unauthorized("Invalid or expired code");
 
   const userId = await verifyMfaPendingToken(String(mfaToken));
   if (!userId) return unauthorized("This MFA session has expired -- please log in again");

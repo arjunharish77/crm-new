@@ -4,6 +4,8 @@ import { badRequest, serverError, unauthorized } from "@/lib/server/http";
 import { queryOne } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
 import { tenantPhoneColumns } from "@/lib/server/phone";
+import { readJsonAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
+import { SIGN_IN_BODY_BYTES } from "@/lib/server/sign-in-input";
 
 export async function GET(request: Request) {
   try {
@@ -24,7 +26,9 @@ export async function GET(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const user = await requireCurrentUser(request);
-    const body = await request.json().catch(() => ({}));
+    const read = await readJsonAtMost(request, SIGN_IN_BODY_BYTES);
+    if (read.tooLarge) return tooLargeResponse();
+    const body = read.body ?? {};
     const name = typeof body?.name === "string" ? body.name.trim().replace(/\s+/g, " ") : "";
     if (!name) return badRequest("Enter your name");
     if (name.length > 120) return badRequest("Use 120 characters or fewer");

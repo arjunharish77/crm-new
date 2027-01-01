@@ -169,7 +169,7 @@ Diagnose with `sudo $DC run --rm --no-deps -T web node_modules/.bin/tsx scripts/
 - `scripts/secrets-keycheck.ts retire <keyId> --confirm` removes the canary row of a key that is no longer in the keyring. It refuses while a full rewrap dry run still finds a value under that key.
 - Without `--confirm`, both commands only report what they would do. Each change writes a platform audit row.
 
-**Rollback:** `sudo deploy/vps/scripts/rollback.sh` or `deploy.sh <previous version>`. The old image ignores the keyring, and no `v2` value exists yet. The keyring file can stay where it is.
+**Rollback:** `sudo LOCAL_IMAGE=1 deploy/vps/scripts/rollback.sh` or `sudo LOCAL_IMAGE=1 deploy/vps/scripts/deploy.sh <previous version>` (images exist only on this server). The old image ignores the keyring, and no `v2` value exists yet. The keyring file can stay where it is.
 
 ### Step 2: writers (`v2`)
 
@@ -386,22 +386,33 @@ Update the `.env` password-manager entry. Once the checks pass, delete the `.env
 
 Use this when the server, a root or `deploy` login, a backup set **together with** the `age` key, or the password manager may have been exposed. Work top to bottom, write times in the ledger (no values), and don't wait for certainty.
 
+> **Status: corrected 1 Jan 2027, not rehearsed.** The list now names every key the server holds; before, it left out the four that can send email.
+
 1. **Contain:**
    - remove unknown SSH keys and users, and change the `deploy` password and sudo access;
    - if the host itself is untrusted, build a new server ([REBUILD_ON_NEW_HOST.md](REBUILD_ON_NEW_HOST.md)) and do the rest there.
-2. **AWS keys first** (they work from anywhere):
-   - deactivate the app-files key and the backup key in IAM;
-   - issue new ones (§5.2 and BACKUP_AND_RESTORE §6);
-   - check CloudTrail for use from unknown IPs.
+2. **AWS keys first** (they work from anywhere). The server holds six; the IAM user names are in [OPERATIONS.md](../ops/OPERATIONS.md) §4. Deactivate each in IAM, then issue a new one. In this order:
+   1. **the two sending keys** (`…comm-send`, `…comm-send-tenant`): whoever has them can send email as the CRM and as every client's domain. Email stops until the new ones are in place;
+   2. the provisioning key (`…comm-provision`: can create sending identities) and the events key (`…comm-events`);
+   3. the app-files key and the backup key (§5.2 and BACKUP_AND_RESTORE §6).
+
+   New key files for the four email keys: [REBUILD_ON_NEW_HOST.md](REBUILD_ON_NEW_HOST.md) §3 step 7, part 2. Then recreate the containers that read them: `sudo $DC --profile comm up -d --no-deps --force-recreate communications-sender communications-events communications-provisioner`.
+
+   Check CloudTrail for use of any of the six from unknown addresses, and in the SES console the number of messages sent since the first suspicion and the list of identities (delete none before it is written down).
 3. **Master key, at once** (§4, steps 1–4, on the same day). Then **remove the old key from the live keyring right after the rewrap** (don't wait 31 days): an attacker may hold it, so it must not stay on a server.
    - It stays only in the offline copy, until the last backup made under it expires.
    - Restoring such an older backup then means putting that key back from the offline copy.
-4. **Tenant provider credentials:** if the database (or a backup together with its `age` key) may have been copied, treat every stored provider credential as exposed:
+4. **Credentials of the workspaces:** if the database (or a backup together with its `age` key) may have been copied, treat every stored provider credential as exposed:
    - ask each workspace to rotate at the provider (SMTP, WhatsApp, Plivo, voice/AI keys);
-   - rotate CRM-issued secrets with their existing grace flows (API keys, inbound/telephony webhook secrets, marketplace secrets).
+   - rotate CRM-issued secrets with their existing grace flows (API keys, inbound/telephony webhook secrets, marketplace secrets);
+   - disconnect AI apps and agents (Settings › Integrations › AI apps and agents, in each workspace), and revoke all sessions: reissuing `JWT_SECRET` in step 5 signs people out, but not AI app connections.
 5. **Shared secrets:**
    - reissue `JWT_SECRET` (signs everyone out), the cron secrets, `ML_SERVICE_SECRET`, `VOICE_BOT_SERVICE_SECRET` (§6);
-   - change the DB and Redis passwords (`\password <role>` in psql, prompted, never in shell history; then update `.env` and recreate the consumers).
+   - change the DB and Redis passwords (`\password <role>` in psql, prompted, never in shell history; then update `.env` and recreate the consumers). The database roles are `crm_app` (in `.env`), `crm_owner` (in `.env.db-admin`), the website's role (in `.env`) and `comm_service` (its own file: REBUILD_ON_NEW_HOST.md §5 step 6);
+   - the key between the CRM and the email service (two files, one text) and the email queue's Redis password: REBUILD_ON_NEW_HOST.md §3 step 7, part 1. Then recreate `web`, `comm-redis` and the three communications containers together;
+   - the website: `UNNATIVIDYA_SESSION_SECRET` (signs its admins out), `UNNATIVIDYA_CMS_SETUP_TOKEN` (empty it if setup is done), its mail key and its Groq key at the providers, the CRM key it holds (Settings › Security › API keys in the workspace); then recreate `unnatividya-web`;
+   - Better Stack: make new addresses for the three heartbeats (backup, restore test, ops check), so nobody can send a false "all well"; put them into `.env.backup` and `.env.ops`. Sentry: a new project key (DSN), to stop false reports;
+   - the scanner, payment, SMS and sign-in keys of the platform, if any were added to `.env` since: go through the file line by line.
 6. **Backups:** rotate the `age` key (BACKUP_AND_RESTORE §6), then run `backup-offsite.sh` and `backup-restore-test.sh` by hand.
 7. **Offline copies:** update every changed entry and printout, and record what was rotated and when (names and key ids only).
 

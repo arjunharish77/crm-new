@@ -261,8 +261,10 @@ describe("claimApprovedImpersonation", () => {
       status: "APPROVED", actionType: "IMPERSONATION_START", requestedBy: "platform-1",
       payload: { tenantId: "tenant-a", userId: "target-user", reason: "support" },
     }));
-    const result = await claimApprovedImpersonation(platformAdmin1, "request-1");
-    expect(adminMocks.impersonateTenantUser).toHaveBeenCalledWith("platform-1", "tenant-a", "target-user", "support");
+    const result = await claimApprovedImpersonation({ ...platformAdmin1, sessionId: "admin-session-1" } as typeof platformAdmin1, "request-1", { ipAddress: "203.0.113.9", userAgent: "Test browser" });
+    // With the requester's own session, which leaving the visit goes back to (audit Jan 2027, AUTH-03), and
+    // the claiming request's address and browser for what is written.
+    expect(adminMocks.impersonateTenantUser).toHaveBeenCalledWith("platform-1", "tenant-a", "target-user", "support", { sessionId: "admin-session-1", ipAddress: "203.0.113.9", userAgent: "Test browser" });
     expect(dbMocks.execute).toHaveBeenCalledWith(expect.stringContaining("status = 'EXECUTED'"), expect.anything());
     expect(result).toEqual({ token: "impersonation-token", user: { id: "target-user" } });
   });

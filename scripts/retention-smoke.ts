@@ -5,15 +5,23 @@
  *   - with periods set, only closed/inactive records are anonymized: open leads/opportunities
  *     and activities on them are never touched, however old;
  *   - the preview counts exactly what enforcement then changes;
- *   - audit-log clean-up keeps its default and respects legal hold;
+ *   - audit-log clean-up respects legal hold;
+ *   - the audit log is kept (owner, 1 Jan 2027, ENT-05): with no end date while a workspace has no policy, 400 days
+ *     once any rule is saved, never under 365 (refused by the route and by the database), and migration 0236 raises
+ *     an older 90 (tried in a transaction that is rolled back);
  *   - the worker enforces never/least-recently enforced policies first, once a day.
- * Two temporary tenants, removed afterwards.
+ * Temporary tenants and one temporary platform admin, removed afterwards.
  * Run: tsx scripts/retention-smoke.ts
  */
 import { createRequire } from "module";
 import { randomUUID } from "crypto";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
+import { PATCH as savePolicy } from "../src/app/api/platform-admin/retention/policy/[tenantId]/route";
 import { getPool } from "../src/lib/db/pool";
+import { runWithTenantContext } from "../src/lib/db/tenant-context";
+import { listAuditLogOptions } from "../src/lib/server/audit-log-list";
+import { signAuthToken } from "../src/lib/server/auth";
 import { enforceDataRetentionForTenant, getOrCreateDataRetentionPolicyForTenantId, previewDataRetentionForTenant, processDueDataRetentionEnforcement, updateDataRetentionPolicyForTenantId } from "../src/lib/repositories/retention-postgres";
 
 const require = createRequire(import.meta.url);
@@ -27,6 +35,7 @@ async function main() {
   let checks = 0;
   const check = (value: unknown, label: string) => { assert.ok(value, label); checks++; };
   const tenants: string[] = [];
+  const [platformUser, platformRole] = [randomUUID(), randomUUID()];
   const old = "now() - interval '3 years'";
 
   try {
@@ -114,13 +123,90 @@ async function main() {
     const later = await processDueDataRetentionEnforcement(100000);
     check(!later.processed.some((row) => tenants.includes(row.tenantId)), "policies enforced within the last day are not run again");
 
+    // How long the audit log is kept (ENT-05).
+    const [noPolicy, withPolicy] = [randomUUID(), randomUUID()];
+    tenants.push(noPolicy, withPolicy);
+    const people: Record<string, string> = {};
+    for (const id of [noPolicy, withPolicy]) {
+      const [tenantRole, person] = [randomUUID(), randomUUID()];
+      people[id] = person;
+      await q(`insert into "Tenant" (id, name, "updatedAt") values ($1, 'Retention smoke', now())`, [id]);
+      await q(`insert into "Role" (id, "tenantId", name, permissions, "updatedAt") values ($1, $2, 'R', '{}', now())`, [tenantRole, id]);
+      await q(`insert into "User" (id, "tenantId", email, name, password, "roleId", "updatedAt") values ($1, $2, $3, 'U', 'x', $4, now())`, [person, id, `r-${person}@example.invalid`, tenantRole]);
+    }
+    const line = (id: string, daysOld: number, hold = false) =>
+      q(`insert into "AuditLog" (id, "tenantId", "userId", action, "entityType", "entityId", "legalHold", "createdAt") values ($1, $2, $3, 'X', 'Lead', $4, $5, now() - $6 * interval '1 day')`, [randomUUID(), id, people[id], `${daysOld}${hold ? " held" : ""}`, hold, daysOld]);
+    const lines = async (id: string) => (await q(`select "entityId" from "AuditLog" where "tenantId" = $1 and action = 'X' order by "createdAt", "entityId"`, [id])).rows.map((row) => row.entityId as string).sort();
+    const policy = (id: string) => one(`select * from "DataRetentionPolicy" where "tenantId" = $1`, [id]);
+    const shown = (id: string, isTenantAdmin: boolean) => runWithTenantContext({ tenantId: id, userId: people[id], roleId: null }, () => listAuditLogOptions({ id: people[id], tenantId: id, isTenantAdmin })) as Promise<Record<string, unknown>>;
+    await line(noPolicy, 500);
+    await line(withPolicy, 300);
+    await line(withPolicy, 450);
+    await line(withPolicy, 450, true);
+
+    await q(`insert into "Role" (id, name, permissions, "updatedAt") values ($1, 'Retention smoke platform', '{}', now())`, [platformRole]);
+    await q(`insert into "User" (id, email, name, password, "roleId", "mfaEnabled", "updatedAt") values ($1, $2, 'Retention smoke platform', 'x', $3, true, now())`, [platformUser, `r-${platformUser}@example.invalid`, platformRole]);
+    await q(`insert into "PlatformAdmin" (id, "userId", permissions, "isActive", "updatedAt") values ($1, $2, '{}', true, now())`, [randomUUID(), platformUser]);
+    const session = randomUUID();
+    await q(`insert into "UserSession" (id, "userId", "expiresAt") values ($1, $2, now() + interval '1 hour')`, [session, platformUser]);
+    const token = await signAuthToken({ sub: platformUser, tenantId: null, sid: session } as never, { expiresIn: "1h" });
+    const save = async (id: string, body: unknown) => {
+      const response = await runWithTenantContext({ tenantId: null, userId: null, roleId: null }, () => savePolicy(new Request(`http://localhost/api/platform-admin/retention/policy/${id}`, {
+        method: "PATCH", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body),
+      }), { params: Promise.resolve({ tenantId: id }) }));
+      return { status: response.status, body: await response.json() as Record<string, unknown> };
+    };
+
+    const firstRule = await save(withPolicy, { leadRetentionDays: 700 });
+    check(firstRule.status === 200 && firstRule.body.auditLogRetentionDays === 400, `saving any rule keeps the audit log 400 days (${firstRule.status}, ${firstRule.body.auditLogRetentionDays})`);
+    check((await policy(withPolicy)).deletedRecordsRetentionDays === 30 && (await policy(withPolicy)).marketplaceAppLogRetentionDays === 90, "the two other starting periods are as before");
+    const nightly = await processDueDataRetentionEnforcement(100000);
+    check(nightly.processed.some((row) => row.tenantId === withPolicy && !row.failed && row.auditLogsDeleted === 1), "the nightly run takes one audit line");
+    assert.deepEqual(await lines(withPolicy), ["300", "450 held"], "300 days stays, 450 goes, 450 on legal hold stays"); checks++;
+    check(!nightly.processed.some((row) => row.tenantId === noPolicy), "the nightly run leaves a workspace without a policy alone");
+    assert.deepEqual(await lines(noPolicy), ["500"], "without a policy a line of 500 days stays"); checks++;
+
+    const short = await save(withPolicy, { leadRetentionDays: 800, auditLogRetentionDays: 364 });
+    check(short.status === 400 && short.body.message === "Keep the audit log for at least 365 days." && (await policy(withPolicy)).leadRetentionDays === 700, `364 days refused by the route, and nothing of that save is kept (${short.status} ${short.body.message})`);
+    await assert.rejects(q(`update "DataRetentionPolicy" set "auditLogRetentionDays" = 364 where "tenantId" = $1`, [withPolicy]), /DataRetentionPolicy_audit_log_days_check/, "364 days refused by the database"); checks++;
+    const newShort = await save(noPolicy, { auditLogRetentionDays: 364 });
+    check(newShort.status === 400 && !(await policy(noPolicy)), "a refused first rule leaves no policy behind");
+    check((await save(withPolicy, { auditLogRetentionDays: 365 })).body.auditLogRetentionDays === 365, "365 days is taken");
+
+    check((await shown(withPolicy, true)).keptForDays === 365 && (await shown(noPolicy, true)).keptForDays === null, "a workspace admin sees the period of their own workspace");
+    check(!("keptForDays" in (await shown(withPolicy, false))), "somebody who isn't an admin doesn't");
+    check((await save(withPolicy, { auditLogRetentionDays: null })).body.auditLogRetentionDays === null && (await shown(withPolicy, true)).keptForDays === null, "the clean-up can still be switched off: kept with no end date");
+
+    // Migration 0236 on rows as the older version left them.
+    await d.withClient(d.directDatabaseUrl(), async (owner: { query: (sql: string, args?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }> }) => {
+      await owner.query("begin");
+      try {
+        await owner.query(`alter table "DataRetentionPolicy" drop constraint if exists "DataRetentionPolicy_audit_log_days_check"`);
+        for (const [before, after] of [[90, 400], [364, 400], [365, 365], [1000, 1000], [null, null]] as const) {
+          await owner.query(`update "DataRetentionPolicy" set "auditLogRetentionDays" = $2 where "tenantId" = $1`, [withPolicy, before]);
+          for (const run of ["first", "second"]) {
+            await owner.query(readFileSync("migrations/0236_audit_log_period.sql", "utf8"));
+            const row = (await owner.query(`select * from "DataRetentionPolicy" where "tenantId" = $1`, [withPolicy])).rows[0];
+            check(row.auditLogRetentionDays === after && row.leadRetentionDays === 700 && row.deletedRecordsRetentionDays === 30, `migration 0236, ${run} run: ${before} becomes ${after}`);
+          }
+          await owner.query(`alter table "DataRetentionPolicy" drop constraint "DataRetentionPolicy_audit_log_days_check"`);
+        }
+      } finally {
+        await owner.query("rollback");
+      }
+    });
+
     console.log(JSON.stringify({ status: "passed", checks }));
   } finally {
+    await q(`delete from "UserSession" where "userId" = $1`, [platformUser]);
+    await q(`delete from "PlatformAdmin" where "userId" = $1`, [platformUser]);
     const tables = (await q(`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'tenantId'`)).rows.map((row) => row.table_name as string);
     for (const id of tenants) {
       for (let pass = 0; pass < 8; pass++) for (const table of tables) await q(`delete from "${table.replaceAll('"', '""')}" where "tenantId" = $1`, [id]).catch(() => undefined);
       await q(`delete from "Tenant" where id = $1`, [id]);
     }
+    await q(`delete from "User" where id = $1`, [platformUser]).catch(() => undefined);
+    await q(`delete from "Role" where id = $1`, [platformRole]).catch(() => undefined);
   }
 }
 

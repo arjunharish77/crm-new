@@ -25,37 +25,71 @@ function shouldUseSsl() {
   return process.env.DATABASE_SSL === "true";
 }
 
+// DB-11 (January 2027 audit): when PostgreSQL closes a connection (a restart, an administrator), `pg` reports it as
+// an `error` event. With nobody listening Node ends the process: the worker stopped and its running jobs were cut.
+// The pool has already removed the dead connection, so the event is only logged and reported. A restart closes every
+// connection at once: the first one in a minute is reported, the others are counted and logged in one line.
+// Only the error's code is written, never its text or the connection string.
+const CLOSED_CONNECTION_REPORT_MS = 60_000;
+
+function withErrorListeners(pool: Pool, name: string) {
+  let more: number | null = null;
+  const log = (fields: Record<string, unknown>) =>
+    console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", msg: "db.connection_closed", pool: name, ...fields }));
+  pool.on("error", (error) => {
+    if (more !== null) {
+      more += 1;
+      return;
+    }
+    more = 0;
+    setTimeout(() => {
+      if (more) log({ more });
+      more = null;
+    }, CLOSED_CONNECTION_REPORT_MS).unref();
+    const code = (error as { code?: string })?.code ?? "unknown";
+    log({ code });
+    // Loaded only when needed: this file is part of every script, and the error reporter is large.
+    import("@/lib/server/error-reporting")
+      .then(({ reportWarning }) => reportWarning("The database closed a connection", "db-connection-closed", { pool: name, code }))
+      .catch(() => undefined);
+  });
+  // The pool listens to a connection only while it is idle. One that a job or request holds between two queries
+  // needs its own listener; whoever holds it gets the error from the next query.
+  pool.on("connect", (client) => void client.on("error", () => undefined));
+  return pool;
+}
+
 function createPool() {
-  return new Pool({
+  return withErrorListeners(new Pool({
     connectionString: getDatabaseUrl(),
     max: Number(process.env.DATABASE_POOL_MAX || 10),
     idleTimeoutMillis: Number(process.env.DATABASE_IDLE_TIMEOUT_MS || 30000),
     connectionTimeoutMillis: Number(process.env.DATABASE_CONNECTION_TIMEOUT_MS || 10000),
     statement_timeout: Number(process.env.DATABASE_STATEMENT_TIMEOUT_MS || 30000),
     ssl: shouldUseSsl() ? { rejectUnauthorized: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== "false" } : undefined,
-  });
+  }), "main");
 }
 
 function createTenantPool() {
-  return new Pool({
+  return withErrorListeners(new Pool({
     connectionString: getTenantDatabaseUrl(),
     max: Number(process.env.DATABASE_POOL_MAX || 10),
     idleTimeoutMillis: Number(process.env.DATABASE_IDLE_TIMEOUT_MS || 30000),
     connectionTimeoutMillis: Number(process.env.DATABASE_CONNECTION_TIMEOUT_MS || 10000),
     statement_timeout: Number(process.env.DATABASE_STATEMENT_TIMEOUT_MS || 30000),
     ssl: shouldUseSsl() ? { rejectUnauthorized: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== "false" } : undefined,
-  });
+  }), "restricted login");
 }
 
 function createRealtimePool() {
-  return new Pool({
+  return withErrorListeners(new Pool({
     connectionString: getDatabaseUrl(),
     max: Number(process.env.DATABASE_REALTIME_POOL_MAX || 3),
     idleTimeoutMillis: Number(process.env.DATABASE_IDLE_TIMEOUT_MS || 30000),
     connectionTimeoutMillis: Number(process.env.DATABASE_CONNECTION_TIMEOUT_MS || 10000),
     statement_timeout: Number(process.env.DATABASE_STATEMENT_TIMEOUT_MS || 30000),
     ssl: shouldUseSsl() ? { rejectUnauthorized: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== "false" } : undefined,
-  });
+  }), "live notifications");
 }
 
 export function getPool() {

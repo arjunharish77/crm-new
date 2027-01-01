@@ -33,7 +33,7 @@
 3. **Deploy B-2 is live:** `deploy.sh` with the safe migration flow, the Caddy maintenance page, and the **`migrate` compose service** (`env_file: [.env, .env.db-admin (optional)]`). Check: `sudo docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env --profile ops config --services | grep -x migrate`.
 4. The VPS checkout (`/opt/unnatify-crm`) is at the release commit, so `deploy/vps/sql/*.sql` and `deploy/vps/scripts/harden-db-roles.sh` are present.
 5. A maintenance window of about 1 hour, announced (no customers yet, so a note to the owner is enough). **Not** between 02:30 and 04:00 IST: the nightly backup runs at 03:00 IST.
-6. The Caddy change from deploy B-2 behaves: a body over 30 MB gets **413**, not the maintenance page:
+6. The Caddy change from deploy B-2 behaves: a body over the limit gets **413**, not the maintenance page (the limit was 30 MB everywhere; since release A of January 2027 it is 1 MB, and 30 MB only on upload addresses):
    `head -c 31457280 /dev/zero | curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/octet-stream' --data-binary @- https://<APP_DOMAIN>/api/auth/login` prints `413`. (If it prints 503 with the maintenance page, Caddy turned the body limit into a proxy error: report it before going on.) The maintenance handler covers Caddy's own 502/503/504 for the whole CRM site, including `/voice-bot/*` while the voice bot is off; that is harmless.
 
 Work inside **tmux** (`tmux new -s hardening`), so a dropped SSH session doesn't cut a step in half.

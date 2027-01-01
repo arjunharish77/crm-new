@@ -191,11 +191,14 @@ async function namesInChanges(user: AuditViewer, changes: unknown[]): Promise<Ma
   return new Map(rows.flatMap((row) => (row.name ? [[row.id, row.name] as [string, string]] : [])));
 }
 
-/** The pick lists: people (admins only), and the actions and record types that appear in the log. */
+/**
+ * The pick lists: people (admins only), and the actions and record types that appear in the log. Admins also get how
+ * many days the log is kept (`keptForDays`, null for no end date), and nothing else of the retention settings.
+ */
 export async function listAuditLogOptions(user: AuditViewer) {
   const { values, where } = whereFor(user, {});
   const admin = isAdmin(user);
-  const [used, people] = await Promise.all([
+  const [used, people, kept] = await Promise.all([
     query<{ action: string; entityType: string }>(
       `select distinct s.action, s."entityType" from (
          select a.action, a."entityType" from "AuditLog" a where ${where} order by a."createdAt" desc limit ${OPTION_SAMPLE}
@@ -205,10 +208,14 @@ export async function listAuditLogOptions(user: AuditViewer) {
     admin && user.tenantId
       ? query<{ id: string; name: string | null; email: string }>(`select id, name, email from "User" where "tenantId" = $1 order by name nulls last, email`, [user.tenantId])
       : Promise.resolve([]),
+    admin && user.tenantId
+      ? query<{ days: number | null }>(`select "auditLogRetentionDays" as days from "DataRetentionPolicy" where "tenantId" = $1`, [user.tenantId])
+      : null,
   ]);
   return {
     people: people.map((person) => ({ id: person.id, name: person.name || person.email })),
     actions: [...new Set(used.map((row) => row.action))],
     entityTypes: [...new Set(used.map((row) => row.entityType))],
+    ...(kept ? { keptForDays: kept[0]?.days ?? null } : {}),
   };
 }

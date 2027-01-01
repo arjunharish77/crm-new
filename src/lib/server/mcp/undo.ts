@@ -8,8 +8,9 @@ import { FieldRuleError } from "@/lib/field-rules";
 import { leadStatusKey } from "@/lib/lead-status-options";
 import {
   AI_CHANGES_DAYS, AI_CHANGES_PAGE, AI_UNDO_DAYS, AI_UNDO_MAX, changedLater, fieldState, noUndoReason, undoMessage,
-  type AiChange, type AiChangeField, type AiChangeOpened, type AiUndoResult,
+  type AiChange, type AiChangeField, type AiHeldContact, type AiChangeOpened, type AiUndoResult,
 } from "@/lib/mcp/ai-changes";
+import { HELD_CONTACT } from "@/lib/mcp/request-view";
 import { canUseModule } from "@/lib/module-access";
 import { PhoneValidationError } from "@/lib/phone";
 import { listCustomFieldDefinitions, loadCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
@@ -20,6 +21,8 @@ import { reassignRecordOwner } from "@/lib/server/distribution-engine";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { errorDetail, logEvent } from "@/lib/server/logger";
 import { personName } from "@/lib/server/mcp/change-checks";
+import { isContactField } from "@/lib/server/mcp/contact-fields";
+import { FROM_SQL, MAY_DECIDE_SQL, STATE_SQL } from "@/lib/server/mcp/request-store";
 import { portalChanges, portalField, putDraftBack, type PortalChange } from "@/lib/server/mcp/portals-undo";
 import { McpSettingsError } from "@/lib/server/mcp/settings";
 import { AccessDeniedError, ModuleAccessError } from "@/lib/server/module-access-error";
@@ -247,20 +250,48 @@ function undoable(row: AuditRowLike, type: RecordType, field: string): boolean {
   return FIELDS[type].includes(field) || (type !== "TASK" && customKey(field) !== null);
 }
 
-/** What AI apps and agents changed, newest first. A row that shows nothing to this person is left out, so a page can be shorter. */
-export async function listAiChanges(user: Viewer, page = 1): Promise<{ changes: AiChange[]; hasMore: boolean }> {
+/** The fields that hold a phone number or an address, as the history names them. */
+async function contactFields(tenantId: string): Promise<string[]> {
+  const custom = await query<{ key: string; label: string; type: string }>(`select distinct f.key, f.label, f.type from "FieldDefinition" f join "ObjectDefinition" o on o.id = f."objectId" where f."tenantId" = $1 and f."isCustom" and o.name in ('lead', 'opportunity')`, [tenantId]);
+  return ["phone", "email", ...custom.filter(isContactField).map((field) => `${CUSTOM}${field.key}`)];
+}
+
+/** Messages and calls that AI changes of the last 30 days set off: the ones that still wait first. An admin sees everyone's. */
+async function listHeldContacts(user: Viewer): Promise<AiHeldContact[]> {
+  const rows = await query<{ id: string; createdAt: string; state: AiHeldContact["state"]; leadId: string | null; mine: boolean; by: string }>(
+    `select r.id, r."createdAt", ${STATE_SQL} as state, case when r."recordType" = 'LEAD' then r."recordIds" ->> 0 end as "leadId", (${MAY_DECIDE_SQL}) as mine, ${FROM_SQL} as by
+       from "McpActionRequest" r left join "McpAgent" g on g.id = r."agentId" and g."tenantId" = r."tenantId"
+       left join "McpConnection" c on c.id = r."connectionId" and c."tenantId" = r."tenantId" left join "McpApp" a on a.id = c."appId"
+      where r."tenantId" = $1 and r."tool" = $3 and r."createdAt" > now() - make_interval(days => $4) and ($5::boolean or r."confirmerUserId" = $2)
+      order by (r."state" = 'WAITING' and r."expiresAt" > now()) desc, r."createdAt" desc, r.id limit 20`, [user.tenantId, user.id, HELD_CONTACT, AI_UNDO_DAYS, !!user.isTenantAdmin]);
+  const leads = await openRecords(user, "LEAD", [...new Set(rows.flatMap((row) => (row.leadId ? [row.leadId] : [])))]);
+  return rows.map((row) => {
+    const lead = row.leadId ? leads.get(row.leadId) : null;
+    return {
+      requestId: row.id, at: new Date(row.createdAt).toISOString(), by: row.by, state: row.state, mine: row.mine,
+      record: lead ? { name: nameOf(user, "LEAD", lead), href: auditHref({ action: "UPDATE", entityType: "LEAD", entityId: lead.id }, { isAdmin: false }) } : { name: row.leadId ? closedName(user, "LEAD") : "A record", href: null },
+    };
+  });
+}
+
+/** What AI apps and agents changed: phone numbers and emails first, then newest first. A row that shows nothing to this person is left out, so a page can be shorter. */
+export async function listAiChanges(user: Viewer, page = 1): Promise<{ changes: AiChange[]; hasMore: boolean; held: AiHeldContact[] }> {
   const at = Number.isInteger(page) && page > 0 && page <= 1000 ? page : 1;
   const values: unknown[] = [];
   const where = visibleSql(user, values);
-  values.push(AI_UNDO_DAYS, AI_CHANGES_PAGE + 1, (at - 1) * AI_CHANGES_PAGE);
-  const found = await query<Row>(
-    `select ${COLUMNS}, a."createdAt" > now() - make_interval(days => $${values.length - 2}) as recent
-       from "AuditLog" a where ${where} order by a."createdAt" desc, a.id desc limit $${values.length - 1} offset $${values.length}`,
+  values.push(AI_UNDO_DAYS, AI_CHANGES_PAGE + 1, (at - 1) * AI_CHANGES_PAGE, await contactFields(user.tenantId));
+  const found = await query<Row & { contact: boolean }>(
+    `select q.*, q.recent and q."entityType" in ('LEAD', 'OPPORTUNITY') and q.action = 'UPDATE' and coalesce(q.diff ?| $${values.length}::text[], false) as contact
+       from (select ${COLUMNS}, a."createdAt" > now() - make_interval(days => $${values.length - 3}) as recent from "AuditLog" a where ${where}) q
+      order by contact desc, q."createdAt" desc, q.id desc limit $${values.length - 2} offset $${values.length - 1}`,
     values,
   );
   const rows = found.slice(0, AI_CHANGES_PAGE);
   const [records, shared, settled] = await Promise.all([recordsOf(user, rows), loadHistoryContext(user, rows), readSettled(user.tenantId, rows.map((row) => row.id))]);
-  return { changes: rows.flatMap((row) => describe(user, row, records, shared, settled.get(row.id)) ?? []), hasMore: found.length > AI_CHANGES_PAGE };
+  return {
+    changes: rows.flatMap((row) => { const change = describe(user, row, records, shared, settled.get(row.id)); return change ? [row.contact ? { ...change, contact: true } : change] : []; }),
+    hasMore: found.length > AI_CHANGES_PAGE, held: at === 1 ? await listHeldContacts(user) : [],
+  };
 }
 
 // ---- one change, field by field --------------------------------------------------------------------------

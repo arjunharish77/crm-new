@@ -75,7 +75,10 @@ Images are built **on the VPS** (owner never publishes to GHCR; CI publishes onl
 Rules learned in production:
 - `sudo` is needed for build and deploy (since B2-6 `.env.db-admin` is root 600); never `sudo` for git.
 - After a pull that changes the Caddyfile: validate in a throwaway container, then `sudo $DC up -d --no-deps --force-recreate caddy` (reload re-reads the old inode). Compare host and container file hashes first.
-- Roll forward only after 0186/0195/0197; `rollback.sh` is not safe across those. Never deploy an image older than G5 step 1.
+- Going back to the previous version: `sudo LOCAL_IMAGE=1 deploy/vps/scripts/rollback.sh` (without `LOCAL_IMAGE=1` it tries to download an image that exists only on the server, and stops). Roll forward only after 0186/0195/0197; `rollback.sh` is not safe across those. Never deploy an image older than G5 step 1.
+- **What a stop does (since release A of January 2027; not released):** web closes the live connections, lets running requests finish (up to 20 s) and then exits; the worker takes no new jobs and waits up to 100 s for the running ones. Docker allows 30 s and 120 s (`stop_grace_period`). `deploy.sh` stops the worker first, while web still answers, and prints how many jobs were running and how many did not finish. Never stop them with a shorter `-t`.
+- **What goes into an image build:** `.dockerignore` keeps `.env*` files, backups and logs out at every depth; `tests/docker-context.test.ts` checks it and that everything a Dockerfile copies is still there. `voice-bot` and `ml-service` build from their own folders.
+- **Request sizes:** a new address that receives files must be added to both lists in the Caddyfile (`@uploads` and `@notUploads`).
 - Recreate a single service to load a changed `.env`: `sudo $DC up -d --no-deps --no-build --pull never --force-recreate web` (add `worker` when it reads the same setting).
 - Keep the last two images for rollback (since 27 Dec 2026, 04:07 IST: running `sha-fa03a99`, rollback `sha-9b80988`; `sha-b0b244f` is older; `sha-30ab024` was only built, never run); old images can be removed with the owner's approval.
 
@@ -236,6 +239,36 @@ It prints counts and call IDs, never names or phone numbers. Take a backup first
 - New jobs: `portals.sweep` and `portalPayments.sweep`, every minute.
 - Portals are off for every workspace until the Super Admin switches them on.
 - *On a rollback* everything in the database can stay, and the older worker removes the two schedules by itself.
+
+**All three together, `6778466`** (portals, lead sources, first contact; migrations 0220 to 0235, all approved for production by the owner; rollback `sha-3a1b4fa`). **Deployed 31 Dec 2026** as `sha-6778466e`; rehearsed the same evening ([LEDGER](../LEDGER.md)). Put the server on `6778466` by name. The steps are those of the portals release above: check the Caddyfile, build, `deploy.sh`, then recreate Caddy once (it also holds the line that phone and browser alerts need). More jobs than in that list: `firstCalls.advance` every 5 seconds, `bookings.sweep` and `adResults.sweep` every minute.
+
+*What changes without anybody switching something on:* an API push for a lead that is there already answers 200 and updates it by the capture rules (it was the error 409); a form set to "Update" fills only empty fields at first, recognises people by phone too and starts "lead updated" automations; forms anybody can open never change or add a phone or email on a known lead; every form, ad, API push and chat leaves a "Lead capture" activity.
+
+**Next: release A of the January 2027 audit** (not committed yet; one migration, 0236, which **needs the owner's own approval for production**; rollback `sha-6778466e`; no new setting). CRM, Caddy and the website; the Communications containers stay as they are. The repository is public, so deploy on the day it is pushed, as soon as CI is green.
+
+- *Before the deploy, each with its own yes, all read-only:*
+  - which workspaces have a retention rule, and what 0236 makes of it (periods under 365 days become 400; empty stays empty):
+
+    ```sql
+    select t.id, p."auditLogRetentionDays" as days, p."lastEnforcedAt" from "DataRetentionPolicy" p left join "Tenant" t on t.id = p."tenantId";
+    ```
+  - each workspace with a voice bot has the right phone country, and bots that call abroad: after the deploy a bot calls only the workspace's own country until other countries are added in the bot's Calling tab; waiting calls to other countries become "Not called";
+  - whether a file `apps/unnatividya/.env` exists on the server (`ls`, never its contents): it no longer goes into the images;
+  - no website admin uses a password of more than 200 characters.
+- *After the pull, before the deploy:* check the new Caddyfile in a throwaway container (command in the portals release above; it must end with "Valid configuration").
+- *Order:* build the CRM image, `deploy.sh`, then the website image and its container (no website migration), then recreate Caddy once. Recreate Caddy the same day: the smaller request limits are partly in it.
+- The deploy can take up to two minutes longer when long jobs run: the worker finishes them first. Web's own clean stop works from the deploy after this one.
+- *After the deploy:* health; a normal CRM sign-in, a normal website admin sign-in, one website enquiry; then requests that are too large, which must be refused:
+
+  | Address | Body | Answer |
+  |---|---|---|
+  | CRM `/api/auth/login` | 2 MB | 413 |
+  | CRM `/api/cases/x/attachments` and `/api/agency/x/uploads/y`, not signed in | 2 MB | 401 |
+  | Website `/api/newsletter/unsubscribe` and `/api/admin/login/request` | 100 KB | 413 |
+
+- *What changes without anybody switching something on:* messages and calls that a change made by an AI app would set off wait in AI requests until a person confirms them (Settings > AI apps and agents > Settings can allow them); a new phone number or email from an AI app always waits; bots stop at 600 minutes a day for the workspace (Voice bots > Limits); typed dates are read day first and an unreadable date is refused; leaving a support visit asks for the Super Admin's own two-factor code; counters of failed sign-ins start again once.
+- *Later, each with its own yes:* four read-only checks for calls without a lead and for dates stored with day and month swapped (in the private audit folder); the rebuild rehearsal on a rented server.
+- *On a rollback* migration 0236 can stay: the older version works on it; only saving an audit-log period under 365 days fails there. Put the older Caddyfile back with the older checkout.
 
 ### Communications containers
 Deployed separately with `sudo deploy/vps/scripts/deploy-communications.sh <sha> --build` (built on the VPS from the same checkout; `--with-provisioner` includes the provisioner; `--allow-unready crm_ping` before the internal API is on). Running image: `unnatify-comm:sha-f99273c` (22 Dec 2026; previous `sha-f0458a2`). Settings in `deploy/vps/.env.communications` (from `communications.env.example`); secrets in `/opt/unnatify-secrets/comm/` (uid 10010, 0400) switched on by `COMM_*_HOST_FILE` lines in `.env`. Readiness: `readyz() { sudo $DC --profile comm exec -T "$1" node -e "fetch('http://127.0.0.1:8080/readyz').then(r=>r.text()).then(console.log)"; }`. Credential check: `apps/communications/src/ops/credential-check.ts` in the container. Kill switches (T1–T13 in the archived P2/P3 runbook) include `COMM_SES_SEND_MODE=off`, `COMM_TENANT_SEND_ENABLED=false`, `COMM_TENANT_DISPATCH_ENABLED=false`, platform route back to SMTP in the P1-4.7 console, per-workspace routing, the platform emergency stop.

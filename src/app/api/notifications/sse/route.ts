@@ -1,5 +1,6 @@
 import { requireCurrentUser } from "@/lib/server/auth";
 import { unauthorized } from "@/lib/server/http";
+import { registerLiveStream } from "@/lib/server/live-streams";
 import { subscribeToNotifications } from "@/lib/server/realtime-notifications";
 import { readUnreadNotificationSnapshot, type NotificationRow } from "@/lib/server/notification-reader";
 import { maskNotificationsForUser } from "@/lib/server/notification-privacy";
@@ -63,6 +64,7 @@ export async function GET(request: Request) {
   const stream = new ReadableStream({
     async start(controller) {
       let unsubscribe: (() => void) | null = null;
+      let forgetStream: (() => void) | null = null;
       let streamClosed = false;
       let cleanedUp = false;
       const send = (payload: unknown) => {
@@ -132,10 +134,17 @@ export async function GET(request: Request) {
         clearInterval(heartbeat);
         clearInterval(reauth);
         unsubscribe?.();
+        forgetStream?.();
         request.signal.removeEventListener("abort", closeForResync);
       };
       request.signal.addEventListener("abort", closeForResync, { once: true });
       if (request.signal.aborted) { closeForResync(); return; }
+      // A restart closes every open stream before it waits for the running requests (web-shutdown.ts).
+      forgetStream = registerLiveStream((retryMs) => {
+        if (!streamClosed) controller.enqueue(encoder.encode(`retry: ${retryMs}\n\n`));
+        closeForResync();
+      });
+      if (streamClosed) return;
 
       try {
         // F10 fix: one shared LISTEN connection per web process (see realtime-notifications.ts),

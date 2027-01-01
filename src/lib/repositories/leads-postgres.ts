@@ -37,6 +37,7 @@ import { applyFlagIntakeToLead, type FlagIntake } from "@/lib/server/contact-fla
 import { personName } from "@/lib/person-name";
 import { nextTaskStateSql } from "@/lib/next-task";
 import { canUseModule } from "@/lib/module-access";
+import { FieldRuleError } from "@/lib/field-rules";
 
 type TenantUser = {
   apiKeyId?: string;
@@ -426,7 +427,8 @@ async function getLeadRowDetails(user: TenantUser, leads: Array<{ id: string; ow
   const taskScope: string[] = [];
   applyTaskScopeClause(taskScope, taskValues, user, user.tenantId ? 2 : null);
   const [owners, activities, tasks, taskStates] = await Promise.all([
-    ownerIds.length ? query<{ id: string; name: string | null; email: string }>('select id, name, email from "User" where id = any($1::text[])', [ownerIds]) : Promise.resolve([]),
+    // Of this workspace only: an owner id that isn't this workspace's never brings a name with it (audit Jan 2027, AUTHZ-04).
+    ownerIds.length ? query<{ id: string; name: string | null; email: string }>('select id, name, email from "User" where id = any($1::text[]) and "tenantId" is not distinct from $2', [ownerIds, user.tenantId ?? null]) : Promise.resolve([]),
     query<{ leadId: string; at: string }>(
       `select "leadId", max("createdAt") as at from "Activity" where "tenantId" ${user.tenantId ? "= $2" : "is null"} and "leadId" = any($1::text[]) and ${notFirstCaptureSql("outcome")} group by "leadId"`,
       user.tenantId ? [ids, user.tenantId] : [ids],
@@ -580,6 +582,9 @@ export function hashIdempotentRequestBody(payload: Record<string, unknown>) {
 // New enquiries from a voice bot's chosen lead sources get a bot call within about a minute
 // (voice bot plan wave F). Never fails the lead's creation.
 export async function queueEnquiryCall(tenantId: string, lead: { id: string; source?: unknown }) {
+  // For a lead an AI app made, the call waits for a person before anything is queued (SVC-10).
+  const { holdEnquiryCall } = await import("@/lib/server/mcp/held-contact");
+  if (await holdEnquiryCall(tenantId, lead)) return;
   const { queueEnquiryVoiceBotCall } = await import("@/lib/server/voice-bot-calls");
   await queueEnquiryVoiceBotCall(tenantId, lead).catch((error) => console.warn("Voice bot enquiry call not queued", redactForLog(error instanceof Error ? error.message : error)));
 }
@@ -763,6 +768,21 @@ export async function getLeadDialNumberForTenant(user: TenantUser, id: string): 
   return raw.phone ? String(raw.phone) : null;
 }
 
+/**
+ * A record's new owner has to be a person of the same workspace who is active (audit Jan 2027, AUTHZ-04: an
+ * update wrote any user id it was sent, so a lead could be parked on a deactivated account or on a user of
+ * another workspace). Refused with a sentence for the person, beside the Owner field (400 at the address).
+ */
+export async function assertOwnerOfWorkspace(tenantId: string | null | undefined, ownerId: unknown, client?: Queryable) {
+  const found = typeof ownerId === "string"
+    ? await queryOne(`select id from "User" where id = $1 and "tenantId" is not distinct from $2 and status = 'ACTIVE' and "deletedAt" is null`, [ownerId, tenantId ?? null], client)
+    : null;
+  if (!found) {
+    const message = "Choose an active person of this workspace as the owner.";
+    throw new FieldRuleError({ ownerId: message }, message);
+  }
+}
+
 // `options.contactFlags` (P3 WP-3M): flags sent with the update; only ever turned ON here (see
 // contact-flag-intake.ts). The generic payload's flag keys are still ignored.
 // `unit`: inside the caller's transaction; what follows the save runs from `unit.afterCommit`.
@@ -774,6 +794,9 @@ export async function updateLeadForTenant(user: TenantUser, id: string, payload:
   // from the payload before it can influence the update -- silently, the same way a disabled
   // form field would never be submitted in the first place.
   const { sanitized } = sanitizeWritePayload(user, "leads", payload);
+
+  // A new owner is checked before anything is written; the owner the lead already has may stay.
+  if (sanitized.ownerId && sanitized.ownerId !== existing.ownerId) await assertOwnerOfWorkspace(user.tenantId, sanitized.ownerId, unit?.tx);
 
   // Validated before the transaction starts, so an invalid phone is refused without a lock.
   const phoneChange = sanitized.phone !== undefined ? await tenantPhoneColumns(user.tenantId, sanitized.phone, unit?.tx) : null;

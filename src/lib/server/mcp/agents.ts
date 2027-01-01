@@ -16,7 +16,7 @@ import { McpRefusedError } from "@/lib/server/mcp/refused";
 import { fingerprintOf, newMcpSecret } from "@/lib/server/mcp/secrets";
 import { getMcpCeilings, getMcpWorkspaceSettings, isMcpStopped, McpSettingsError, readMcpLimits } from "@/lib/server/mcp/settings";
 import { MCP_MODULES } from "@/mcp/registry";
-import type { McpTool } from "@/mcp/types";
+import { requestOf, type McpTool } from "@/mcp/types";
 
 // Automated agents (decision 7): a program that uses the CRM by itself, with a key of its own. An agent
 // starts with nothing: whose records, which tools, contact details and an end date are all set by a
@@ -99,7 +99,7 @@ async function agentCaller(row: AgentRow, stage: { at: "REQUEST"; ip: string | n
     // A template that was deleted or switched off hid something: without it the agent would see more.
     if (row.permissionTemplateId && !template) throw new McpRefusedError("AGENT_OFF");
     const tools = row.tools.flatMap((name) => byName.get(name) ?? []);
-    const asksPeople = tools.some((tool) => tool.level === "sensitive");
+    const asksPeople = tools.some((tool) => !!requestOf(tool));
     const changes = tools.some((tool) => tool.level !== "read");
     const user = {
       id: person.id, tenantId, name: person.name, email: person.email, phone: null, roleId: null, teamId: person.teamId,

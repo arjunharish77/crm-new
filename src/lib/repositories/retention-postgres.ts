@@ -1,5 +1,6 @@
 import { redactForLog } from "@/lib/log-redaction";
 import { randomUUID } from "crypto";
+import { AUDIT_LOG_MIN_DAYS, AUDIT_LOG_TOO_SHORT } from "@/lib/audit-log-period";
 import { executeAsSystem, queryAsSystem, queryOneAsSystem, type Queryable } from "@/lib/db/query";
 
 const POLICY_COLUMNS =
@@ -38,8 +39,14 @@ const PATCHABLE_FIELDS = [
   "marketplaceAppLogRetentionDays",
 ] as const;
 
+/** Its message is written for the person saving the policy. */
+export class AuditLogPeriodError extends Error {
+  constructor() { super(AUDIT_LOG_TOO_SHORT); this.name = "AuditLogPeriodError"; }
+}
+
 // A period of null, "" or 0 switches that clean-up off (decision 2026-10-01); otherwise a whole
-// number of days >= 1.
+// number of days >= 1. The audit log is kept at least a year, whoever asks (owner, 1 Jan 2027; also a
+// database check, 0236).
 export async function updateDataRetentionPolicyForTenantId(tenantId: string, input: Partial<Record<(typeof PATCHABLE_FIELDS)[number], number | string | null>>, client?: Queryable) {
   await getOrCreateDataRetentionPolicyForTenantId(tenantId, client); // ensure a row exists to update
   const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
@@ -52,6 +59,7 @@ export async function updateDataRetentionPolicyForTenantId(tenantId: string, inp
     }
     const value = Number(raw);
     if (!Number.isInteger(value) || value < 1) throw new Error(`INVALID_${field.toUpperCase()}`);
+    if (field === "auditLogRetentionDays" && value < AUDIT_LOG_MIN_DAYS) throw new AuditLogPeriodError();
     patch[field] = value;
   }
   const columns = Object.keys(patch);

@@ -1,6 +1,8 @@
 import { recordPlatformAuditBestEffort, withPlatformAdminTransaction, writePlatformAuditRow } from "@/lib/server/platform-audit";
 import * as pgRetention from "@/lib/repositories/retention-postgres";
 
+export { AuditLogPeriodError } from "@/lib/repositories/retention-postgres";
+
 export async function listDataRetentionPoliciesForPlatformAdmin() {
   return pgRetention.listDataRetentionPoliciesForPlatformAdmin();
 }

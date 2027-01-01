@@ -142,6 +142,13 @@ export async function peekRateLimit({ key, limit, windowSeconds }: RateLimitOpti
   }
 }
 
+/** Starts a count again, for one that is meant to hold wrong tries only and is counted before the try is checked. */
+export async function clearRateLimit(key: string): Promise<void> {
+  const redisKey = `ratelimit:${key}`;
+  memoryWindows.delete(redisKey);
+  await getClient()?.del(redisKey).catch(() => undefined);
+}
+
 /** Client IP behind Caddy (see client-ip.ts); "unknown" when there is none. */
 export function clientIpFromRequest(request: Request): string {
   return clientIpFromHeaders(request.headers) ?? "unknown";
@@ -287,18 +294,13 @@ export async function checkRateLimitWithAlert(opts: RateLimitOptions & { tenantI
 // minute; a runaway script still hits it.
 export const GENERAL_USER_LIMIT = 1200;
 
-// F29 fix (WP11): the previous flat 1,000/min tenant ceiling didn't scale to the capacity
-// revision's own largest-tenant target (25_AUDIT_REMEDIATION_PLAN.md: 250 active users at peak)
-// -- 1,000/min across 250 concurrent users is only 4 requests/user/minute, which a single active
-// user's normal navigation could approach on its own. No real production traffic has been
-// measured yet (pre-launch), so this is a reasoned ceiling, not a measured one: 250 users at a
-// generous 20 requests/user/minute of genuine UI activity (list loads, dashboard widgets,
-// autosave, polling) is 5,000/min -- comfortably above ordinary navigation for the whole tenant
-// at once, while still being a real, bounded abuse ceiling rather than "effectively unlimited."
-// Revisit with real measured request-rate data once this is running in production (the audit's
-// own F29/F21 acceptance criteria both call for exactly that measurement).
+// The ceiling for a whole workspace: 30,000 requests a minute. Measured in January 2027 (audit, FE-02): opening a
+// lead page is 26 calls, a list 17 to 20. 120 a minute per person is about four lead pages and a list, and 250 is the
+// largest workspace planned for. The ceiling before this, 5,000, came from a guess of 20 calls a minute per person:
+// 190 lead pages in a minute used it up, and then everyone in that workspace was refused, also while saving.
+// One person alone can't come near it (GENERAL_USER_LIMIT). Measure again when a page's number of calls changes.
 const CAPACITY_LARGEST_TENANT_ACTIVE_USERS = 250;
-const CAPACITY_REASONABLE_REQUESTS_PER_USER_PER_MINUTE = 20;
+const CAPACITY_REASONABLE_REQUESTS_PER_USER_PER_MINUTE = 120;
 const GENERAL_TENANT_LIMIT = CAPACITY_LARGEST_TENANT_ACTIVE_USERS * CAPACITY_REASONABLE_REQUESTS_PER_USER_PER_MINUTE;
 
 export async function assertGeneralRateLimit(user: { id: string; tenantId: string | null }, request?: Request) {

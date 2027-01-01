@@ -1,5 +1,7 @@
 import { queryOne, type Queryable } from "@/lib/db/query";
+import { FieldRuleError } from "@/lib/field-rules";
 import { DEFAULT_SERVER_TIME_ZONE } from "@/lib/timezone";
+import { readTypedDate, typedDateHint, typedDay, type TypedDate } from "@/lib/typed-date";
 import { resolveRelativeDateRange } from "@/lib/query-filters";
 
 export { DEFAULT_SERVER_TIME_ZONE };
@@ -85,7 +87,6 @@ export function zonedWallClockToUTC(year: number, month1to12: number, day: numbe
   return new Date(guess.getTime() - offsetMs);
 }
 
-const WALL_CLOCK = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/;
 // Ends with a time that isn't the offset of a time zone: "28 Dec 2026 10:00", "12/28/2026 9:00 PM".
 const ENDS_WITH_TIME = /(?<![+\-:.\d])\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:[ap]m)?$/i;
 
@@ -95,38 +96,54 @@ export function isWallClockText(value: unknown): value is string {
 }
 
 /**
- * A date and time given as text. Without a time zone it is the workspace's own time: `new Date()`
- * would read it in the server's zone, which is UTC in production, so "10:00" became 15:30 in India.
- * A text with a zone, a date without a time and anything else are read as they are. Null when it
- * isn't a date, or a day that doesn't exist.
+ * The moment a read date (lib/typed-date.ts) means. With a time zone in the text, that moment. A time
+ * without one is the workspace's own time. A day without a time is kept as its day at 00:00 UTC, as a
+ * Date field is.
  */
-export function parseInWorkspaceZone(value: unknown, timeZone: string): Date | null {
-  if (value === null || value === undefined || value === "") return null;
-  const wallClock = isWallClockText(value);
-  const match = wallClock ? WALL_CLOCK.exec(value.trim()) : null;
-  if (match) {
-    const [year, month, day, hour, minute, second] = match.slice(1).map((part) => Number(part ?? 0));
-    const real = new Date(Date.UTC(year, month - 1, day));
-    // 30 February would quietly become 2 March.
-    if (real.getUTCMonth() !== month - 1 || real.getUTCDate() !== day || hour > 23 || minute > 59 || second > 59) return null;
-    return new Date(zonedWallClockToUTC(year, month, day, hour, minute, timeZone).getTime() + second * 1000);
-  }
-  const date = value instanceof Date ? value : new Date(String(value));
-  if (Number.isNaN(date.getTime())) return null;
-  // Another spelling of a time without a zone was read in the server's zone: its clock is what was meant.
-  if (wallClock) return new Date(zonedWallClockToUTC(date.getFullYear(), date.getMonth() + 1, date.getDate(), date.getHours(), date.getMinutes(), timeZone).getTime() + date.getSeconds() * 1000);
-  return date;
+export function typedDateMoment(date: TypedDate, timeZone: string): Date {
+  const { year, month, day, hour, minute, second, millisecond, offsetMinutes } = date;
+  if (hour === null) return new Date(Date.UTC(year, month - 1, day));
+  if (offsetMinutes !== null) return new Date(Date.UTC(year, month - 1, day, hour, minute, second, millisecond) - offsetMinutes * 60_000);
+  return new Date(zonedWallClockToUTC(year, month, day, hour, minute, timeZone).getTime() + second * 1000 + millisecond);
 }
 
 /**
+ * A date and time given as text. Without a time zone it is the workspace's own time: `new Date()`
+ * would read it in the server's zone, which is UTC in production, so "10:00" became 15:30 in India.
+ * A text with a zone and a date without a time are read as they are. The text is read by the one
+ * reader of typed dates (lib/typed-date.ts): 05/01/2027 is 5 January, as the CRM shows it, and never
+ * `new Date(text)`, which read it as 1 May (audit Jan 2027, INT-17). Null when it isn't a date it
+ * reads, or a day that doesn't exist.
+ */
+export function parseInWorkspaceZone(value: unknown, timeZone: string): Date | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  const read = readTypedDate(value);
+  return read ? typedDateMoment(read, timeZone) : null;
+}
+
+const TIME_LABELS: Record<string, string> = { dueAt: "Due at", completedAt: "Completed at", slaTarget: "Deadline", expectedCloseDate: "Expected close date" };
+// Written the way the database reads by itself, whatever its settings: 2027-01-05, alone or with a time and a zone.
+const YEAR_FIRST_TEXT = /^\d{4}-\d{2}-\d{2}(?:$|[T ])/;
+
+/**
  * A record's own times on their way into the database: a text without a time zone becomes the moment
- * it means in the workspace. Reads the workspace's zone only when there is such a text.
+ * it means in the workspace. Reads the workspace's zone only when there is such a text. A date typed
+ * another way ("05/01/2027", "5 Jan 2027") is read by the reader of typed dates and handed on as its
+ * day: the database would read 05/01 as 1 May. What the reader refuses is refused here, with what to
+ * write (the message of an import's row and of the API's answer).
  */
 export async function withWorkspaceTimes<T extends Record<string, unknown>>(tenantId: string | null | undefined, values: T, keys: string[]): Promise<T> {
-  const given = keys.filter((key) => isWallClockText(values[key]));
-  if (!tenantId || !given.length) return values;
-  const timeZone = await getTenantTimeZone(tenantId);
-  return { ...values, ...Object.fromEntries(given.map((key) => [key, parseInWorkspaceZone(values[key], timeZone)?.toISOString() ?? values[key]])) };
+  const typed = keys.filter((key) => typeof values[key] === "string" && !!(values[key] as string).trim() && (isWallClockText(values[key]) || !YEAR_FIRST_TEXT.test((values[key] as string).trim())));
+  if (!tenantId || !typed.length) return values;
+  const timeZone = typed.some((key) => isWallClockText(values[key])) ? await getTenantTimeZone(tenantId) : "UTC";
+  const next: Record<string, unknown> = {};
+  for (const key of typed) {
+    const read = readTypedDate(values[key]);
+    if (!read) throw new FieldRuleError({ [key]: typedDateHint() }, `${TIME_LABELS[key] ?? "Date"}: ${typedDateHint()}`);
+    next[key] = read.hour === null ? typedDay(read) : typedDateMoment(read, timeZone).toISOString();
+  }
+  return { ...values, ...next };
 }
 
 /**
@@ -159,13 +176,12 @@ export function isOnDay(actual: unknown, expected: unknown, timeZone: string): b
   return `${year}-${String(month).padStart(2, "0")}-${String(date).padStart(2, "0")}` === day;
 }
 
-// The automation builder's value is a plain text box: "1 Jan 2027" is the same day as "2027-01-01".
+// The automation builder's value is a plain text box: "1 Jan 2027" and "01/01/2027" are the same day as "2027-01-01".
 function isoDay(value: unknown): string {
   const text = String(value ?? "").trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(text) || !/\d{4}/.test(text) || /[:T]\d|\dT/.test(text)) return text;
-  const date = new Date(text);
-  if (Number.isNaN(date.getTime())) return text;
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  const read = readTypedDate(text);
+  return read && read.hour === null ? typedDay(read) : text;
 }
 
 /** The workspace's zone for isBeforeOrAfter and isOnDay, read only when these conditions compare with a date. */

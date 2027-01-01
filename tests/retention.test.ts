@@ -8,6 +8,8 @@ const dbMocks = vi.hoisted(() => {
 });
 vi.mock("@/lib/db/query", () => dbMocks);
 
+import { readFileSync } from "node:fs";
+import { AUDIT_LOG_DEFAULT_DAYS, AUDIT_LOG_MIN_DAYS, AUDIT_LOG_TOO_SHORT, auditLogKeptText } from "@/lib/audit-log-period";
 import {
   getOrCreateDataRetentionPolicyForTenantId,
   updateDataRetentionPolicyForTenantId,
@@ -22,7 +24,7 @@ function policyRow(overrides: Record<string, unknown> = {}) {
     leadRetentionDays: 365,
     opportunityRetentionDays: 730,
     activityRetentionDays: 180,
-    auditLogRetentionDays: 90,
+    auditLogRetentionDays: 400,
     deletedRecordsRetentionDays: 30,
     marketplaceAppLogRetentionDays: 90,
     lastEnforcedAt: null,
@@ -79,6 +81,43 @@ describe("data retention policy CRUD", () => {
       const updated = await updateDataRetentionPolicyForTenantId("tenant-a", { leadRetentionDays: 180 });
       expect((updated as any).leadRetentionDays).toBe(180);
     });
+
+    // Owner, 1 Jan 2027: the audit log is kept at least 365 days, whoever sets it.
+    it.each([1, 90, 364, "364"])("refuses an audit log period of %s days", async (days) => {
+      dbMocks.queryOne.mockResolvedValueOnce(policyRow());
+      await expect(updateDataRetentionPolicyForTenantId("tenant-a", { auditLogRetentionDays: days })).rejects.toThrow("Keep the audit log for at least 365 days.");
+      expect(dbMocks.queryOne).toHaveBeenCalledTimes(1); // only the look at the row, no update
+    });
+
+    it.each([[365, 365], ["400", 400], [0, null], [null, null], ["", null]])("takes an audit log period of %s", async (days, stored) => {
+      dbMocks.queryOne.mockResolvedValueOnce(policyRow()).mockResolvedValueOnce(policyRow());
+      await updateDataRetentionPolicyForTenantId("tenant-a", { auditLogRetentionDays: days });
+      const [sql, params] = dbMocks.queryOne.mock.calls.at(-1)!;
+      expect(sql).toContain('"auditLogRetentionDays" = $2');
+      expect(params[1]).toBe(stored);
+    });
+
+    it("leaves the other periods without that minimum", async () => {
+      dbMocks.queryOne.mockResolvedValueOnce(policyRow()).mockResolvedValueOnce(policyRow());
+      await updateDataRetentionPolicyForTenantId("tenant-a", { deletedRecordsRetentionDays: 30, marketplaceAppLogRetentionDays: 7 });
+      expect(dbMocks.queryOne.mock.calls.at(-1)![1].slice(1, 3)).toEqual([30, 7]);
+    });
+  });
+});
+
+describe("how long the audit log is kept", () => {
+  it("is 400 days from the start and never under 365, in the code and in migration 0236", () => {
+    expect([AUDIT_LOG_DEFAULT_DAYS, AUDIT_LOG_MIN_DAYS]).toEqual([400, 365]);
+    expect(AUDIT_LOG_TOO_SHORT).toBe("Keep the audit log for at least 365 days.");
+    const sql = readFileSync("migrations/0236_audit_log_period.sql", "utf8");
+    expect(sql).toContain(`alter column "auditLogRetentionDays" set default ${AUDIT_LOG_DEFAULT_DAYS}`);
+    expect(sql).toContain(`set "auditLogRetentionDays" = ${AUDIT_LOG_DEFAULT_DAYS} where "auditLogRetentionDays" < ${AUDIT_LOG_MIN_DAYS}`);
+    expect(sql).toContain(`check ("auditLogRetentionDays" is null or "auditLogRetentionDays" >= ${AUDIT_LOG_MIN_DAYS})`);
+  });
+
+  it("is said in one line", () => {
+    expect(auditLogKeptText(400)).toBe("Kept for 400 days.");
+    expect(auditLogKeptText(null)).toBe("Kept with no end date.");
   });
 });
 

@@ -184,6 +184,29 @@ describe("preview step", () => {
         // One row, and its message is the reason: only the row number is added.
         expect(html).toMatch(/<span class="block text-xs text-muted-foreground">row 3<\/span>/);
     });
+    it("shows how each date column will be read, and marks what will be refused (audit Jan 2027, INT-17)", () => {
+        const preview = { total: 6, wouldCreate: 4, wouldUpdate: 0, wouldSkip: 0, wouldFail: 2, isDestructive: false, sampleErrors: [] };
+        const html = render(createElement(PreviewStep, {
+            module: "LEAD", loading: false, error: null, onRetry: noop, onEditMapping: noop, preview,
+            dates: [
+                { header: "DOB", label: "Date of birth", samples: [{ typed: "05/01/2004", read: "5 Jan 2004" }, { typed: "25/01/2004", read: "25 Jan 2004" }, { typed: "13/25/2004", read: null }], refused: 2 },
+                { header: "Visit", label: "Campus visit", samples: [{ typed: "2027-01-05 10:00", read: "5 Jan 2027, 10:00" }], refused: 0 },
+            ],
+        }));
+        expect(html).toContain("data-preview-dates");
+        expect(html).toContain("How dates will be read");
+        expect(html).toContain("Date of birth");
+        expect(html).toContain("column “DOB”");
+        expect(html).toContain("05/01/2004 → 5 Jan 2004");
+        expect(html).toContain("25/01/2004 → 25 Jan 2004");
+        expect(html).toContain("13/25/2004 → can’t be read");
+        expect(html).toContain("2 values in this column can’t be read as a date. Write dates as 2027-01-05 or 05/01/2027.");
+        expect(html).toContain("2027-01-05 10:00 → 5 Jan 2027, 10:00");
+        // Nothing about dates for a file without a date column, and nothing before the dry run is back.
+        expect(render(createElement(PreviewStep, { module: "LEAD", loading: false, error: null, onRetry: noop, onEditMapping: noop, preview, dates: [] }))).not.toContain("data-preview-dates");
+        expect(render(createElement(PreviewStep, { module: "LEAD", loading: false, error: null, onRetry: noop, onEditMapping: noop, preview }))).not.toContain("data-preview-dates");
+        expect(render(createElement(PreviewStep, { module: "LEAD", loading: true, error: null, onRetry: noop, onEditMapping: noop, preview: null, dates: [{ header: "DOB", label: "Date of birth", samples: [], refused: 0 }] }))).not.toContain("data-preview-dates");
+    });
     it("shows loading and errors with a retry", () => {
         expect(render(createElement(PreviewStep, { module: "LEAD", preview: null, loading: true, error: null, onRetry: noop, onEditMapping: noop }))).toContain('role="status"');
         const failed = render(createElement(PreviewStep, { module: "LEAD", preview: null, loading: false, error: "Request timed out.", onRetry: noop, onEditMapping: noop }));

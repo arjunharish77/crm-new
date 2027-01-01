@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getPublishedCatalog } from "@/lib/catalog-snapshot-server";
 import { validOrigin } from "@/lib/lead-capture";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
+import { readTextAtMost, tooLargeResponse } from "@/lib/read-at-most";
 import { recommenderAnswersSchema } from "@/lib/recommender-input";
 import { matchingCourses, type RecommenderAnswers } from "@/lib/recommender-matching";
 import { answerFollowup, classifyWithGroq, hasPersonalDetails, inferFollowup, intents, OUT_OF_SCOPE } from "@/lib/recommender-followup";
@@ -21,7 +22,9 @@ export async function POST(request: Request) {
   if (!validOrigin(request)) return NextResponse.json({ error: "Invalid request." }, { status: 403, headers });
   if (!checkRateLimit("recommender-followup-ip", clientIp(request), 12, 10 * 60_000).allowed)
     return NextResponse.json({ error: "Too many questions. Try again in a few minutes." }, { status: 429, headers });
-  const raw = await request.text().catch(() => "");
+  const { tooLarge, body } = await readTextAtMost(request);
+  if (tooLarge) return tooLargeResponse();
+  const raw = body ?? "";
   if (raw.length > 1600) return NextResponse.json({ error: "Question is too long." }, { status: 400, headers });
   let json: unknown;
   try { json = JSON.parse(raw); } catch { return NextResponse.json({ error: "Invalid question." }, { status: 400, headers }); }

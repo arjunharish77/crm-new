@@ -129,8 +129,8 @@ export async function getVoiceProviderSettings(tenantId: string, viewer?: KeyHin
 }
 
 export async function saveVoiceProviderSettings(tenantId: string, userId: string, input: ProviderSettingsInput, viewer?: KeyHintViewer) {
-    const { config } = await readStored(tenantId);
-    const next: StoredConfig = { ...config };
+    // Only what changed, merged into the row: the same row holds settings saved from elsewhere (bot minutes a day).
+    const next: StoredConfig = {};
     for (const provider of VOICE_PROVIDERS) {
         const field = KEY_FIELDS[provider];
         const value = input[field as keyof ProviderSettingsInput];
@@ -152,7 +152,7 @@ export async function saveVoiceProviderSettings(tenantId: string, userId: string
     }
     await execute(
         `insert into "VoiceProviderSettings" ("tenantId", config, "updatedBy", "updatedAt") values ($1, $2, $3, now())
-         on conflict ("tenantId") do update set config = excluded.config, "updatedBy" = excluded."updatedBy", "updatedAt" = now()`,
+         on conflict ("tenantId") do update set config = "VoiceProviderSettings".config || excluded.config, "updatedBy" = excluded."updatedBy", "updatedAt" = now()`,
         [tenantId, next, userId],
     );
     // G5 §3.5: one CREDENTIAL_CHANGED row naming the keys that were replaced or removed (never values).
@@ -428,7 +428,7 @@ export async function claudeCapReached(tenantId: string) {
     return settings.claude.spentThisMonthUsd >= settings.claude.monthlyCapUsd;
 }
 
-async function tenantAdminIds(tenantId: string) {
+export async function tenantAdminIds(tenantId: string) {
     const rows = await queryAsSystem<{ id: string }>(
         `select u.id from "User" u join "Role" r on r.id = u."roleId"
          where u."tenantId" = $1 and u."deletedAt" is null and coalesce(u.status, 'ACTIVE') = 'ACTIVE'

@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({ query: vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []), queryOne: vi.fn(), execute: vi.fn() }));
 vi.mock("@/lib/db/query", () => ({ ...db, jsonbParam: (v: unknown) => v }));
 vi.mock("@/lib/server/module-entitlements", () => ({ assertTenantModule: vi.fn(async () => undefined) }));
+// A preview asks whether the caller can open the record (tests/external-push-access.test.ts); here they can.
+vi.mock("@/lib/server/crm", () => ({ assertRecordVisibleForUser: vi.fn(async () => undefined) }));
 
 import { previewExternalIntegrationPush } from "@/lib/repositories/external-integrations-postgres";
 

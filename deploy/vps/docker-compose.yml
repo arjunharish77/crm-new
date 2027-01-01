@@ -121,6 +121,8 @@ services:
       args:
         APP_URL: https://${APP_DOMAIN}
     restart: unless-stopped
+    # Running requests get up to 20 seconds (src/lib/server/web-shutdown.ts), then the connections close.
+    stop_grace_period: 30s
     logging: *default-logging
     mem_limit: 2g
     mem_reservation: 768m
@@ -177,6 +179,8 @@ services:
       args:
         APP_URL: https://${APP_DOMAIN}
     restart: unless-stopped
+    # Running jobs get up to 100 seconds (src/lib/server/worker-shutdown.ts), then the clean-up.
+    stop_grace_period: 120s
     logging: *default-logging
     mem_limit: 2g
     mem_reservation: 768m
@@ -194,8 +198,10 @@ services:
     secrets:
       - crm_secret_keyring
       - crm_aws_app_files
-    # The same as `npm run worker`; npm isn't in the image (Dockerfile).
-    command: ["node_modules/.bin/tsx", "scripts/worker.ts"]
+    # What `npm run worker` runs, but with node itself as the container's process: `.bin/tsx` passes Docker's
+    # stop signal on and kills its child if that hasn't answered within 30 ms, so a busy worker never got its
+    # 120 seconds (tests/stop-times.test.ts).
+    command: ["node", "--import", "./node_modules/tsx/dist/loader.mjs", "scripts/worker.ts"]
     volumes:
       - app-storage:/app/storage
     depends_on:

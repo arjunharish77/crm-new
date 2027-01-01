@@ -23,6 +23,9 @@ type Options = {
   inspectExit?: number;
   configExit?: number;
   migrateSleep?: number;
+  /** The worker's own last lines (scripts/worker.ts, worker-shutdown.ts). */
+  workerLog?: string;
+  stopWorkerExit?: number;
   env?: string;
   /** What the image probe answers: a G5 image (ships scripts/secrets-rewrap.ts), a pre-G5 image, or nothing. */
   image?: "g5" | "pre-g5" | "unreadable";
@@ -64,6 +67,8 @@ case "$args" in
               : `echo "Migration compatibility check passed. 170 migration file(s) all applied and unmodified."; exit 0`
     } ;;
   *"db-migrate-local.js --upgrade"*) if [ -d "${lock}" ]; then echo "  lock=held" >> "${vps.log}"; fi; ${opts.migrateSleep ? `sleep ${opts.migrateSleep};` : ""} exit ${opts.migrateExit ?? 0} ;;
+  *" stop -t 120 worker") exit ${opts.stopWorkerExit ?? 0} ;;
+  *" logs "*) printf '%s\\n' '${opts.workerLog ?? ""}' ;;
   *" up -d "*) exit ${opts.upExit ?? 0} ;;
   *"exec -T web node -e"*) exit ${opts.healthExit ?? 0} ;;
 esac
@@ -82,6 +87,7 @@ const versionAfter = (calls: string[], needle: string | RegExp) => calls[idx(cal
 const envVersion = (vps: FakeVps) => readFileSync(join(vps.vps, ".env"), "utf8").match(/CRM_VERSION=(.*)\n?$/)?.[1];
 const history = (vps: FakeVps) => (existsSync(join(vps.vps, ".deploy-history")) ? readFileSync(join(vps.vps, ".deploy-history"), "utf8") : "");
 const STOP = / stop web worker$/;
+const STOP_WORKER = / stop -t 120 worker$/;
 const MIGRATE = "run --rm --no-deps -T migrate node scripts/db-migrate-local.js --upgrade";
 const UP = "up -d --no-deps --wait --wait-timeout 300 web worker";
 
@@ -115,6 +121,35 @@ describe("deploy.sh safe migration flow (OPS-5, B2-4)", { timeout: 30_000 }, () 
     expect(run.stdout).toContain("Pending migrations: 0170_secret_access.sql 0171_x.sql");
     expect(envVersion(vps)).toBe("sha-new");
     expect(history(vps)).toMatch(/ sha-new migrated\n$/);
+  });
+
+  // OPS-07 (January 2027 audit): running jobs get up to 120 seconds, and web keeps answering meanwhile.
+  it.each([["without", false], ["with", true]])("%s pending migrations: the worker stops first, with time for its jobs, while web still runs", (_name, pending) => {
+    const vps = setup({ pending, workerLog: '{"level":"info","msg":"worker.stopped","running":3,"unfinished":1}' });
+    const run = vps.run("deploy.sh", ["sha-new"]);
+    expect(run.status, run.stderr).toBe(0);
+    const calls = vps.calls();
+    expect(calls.filter((call) => STOP_WORKER.test(call))).toHaveLength(1);
+    expect(idx(calls, STOP_WORKER)).toBeGreaterThan(idx(calls, "check-migrations-applied.js"));
+    expect(idx(calls, STOP_WORKER)).toBeLessThan(idx(calls, pending ? STOP : UP));
+    expect(run.stdout.match(/Jobs running when the worker stopped.*/g)).toEqual(["Jobs running when the worker stopped: 3 (not finished in time: 1; the new worker starts those again)"]);
+  });
+
+  it("says only the number when every job finished, and nothing when the old worker didn't write it", () => {
+    const all = setup({ workerLog: '{"level":"info","msg":"worker.stopped","running":2,"unfinished":0}' });
+    expect(all.run("deploy.sh", ["sha-new"]).stdout).toMatch(/Jobs running when the worker stopped: 2\n/);
+    const old = setup({ workerLog: "[worker] shutting down" });
+    const run = old.run("deploy.sh", ["sha-new"]);
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout).not.toContain("Jobs running");
+  });
+
+  it("starts the previous version again when the worker can't be stopped", () => {
+    const vps = setup({ stopWorkerExit: 1 });
+    const run = vps.run("deploy.sh", ["sha-new"]);
+    expect(run.status).not.toBe(0);
+    expect(envVersion(vps)).toBe("sha-old");
+    expect(versionAfter(vps.calls(), UP)).toBe("  version=sha-old");
   });
 
   it("aborts before stopping anything when the backup fails", () => {

@@ -5,11 +5,14 @@ import { verifyOtpHash } from "@/lib/otp";
 import { queueAutoCrmPush } from "@/lib/crm-sync";
 import { editToken, ownsLead, validOrigin } from "@/lib/lead-capture";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
+import { readJsonAtMost, tooLargeResponse } from "@/lib/read-at-most";
 
 export async function POST(request: Request) {
   const token = editToken(request);
   if (!token || !validOrigin(request)) return NextResponse.json({ error: "Invalid form session." }, { status: 403 });
-  const parsed = z.object({ leadId: z.string().uuid(), otp: z.string().regex(/^\d{4,6}$/) }).safeParse(await request.json().catch(() => null));
+  const { tooLarge, body } = await readJsonAtMost(request);
+  if (tooLarge) return tooLargeResponse();
+  const parsed = z.object({ leadId: z.string().uuid(), otp: z.string().regex(/^\d{4,6}$/) }).safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "Enter your email verification code." }, { status: 400 });
   if (!checkRateLimit("otp-verify", clientIp(request), 30, 600000).allowed) return NextResponse.json({ error: "Too many attempts. Try again later." }, { status: 429 });
   const db = await pool.connect();

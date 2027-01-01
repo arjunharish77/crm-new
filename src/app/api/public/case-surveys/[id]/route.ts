@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { badRequest, serverError } from "@/lib/server/http";
 import { getCaseSurveyForPublic, submitCaseSurveyResponse } from "@/lib/repositories/case-survey-postgres";
+import { readJsonAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -21,7 +22,8 @@ export async function GET(_request: Request, { params }: Params) {
 export async function POST(request: Request, { params }: Params) {
   try {
     const { id } = await params;
-    const body = await request.json().catch(() => null);
+    const { body, tooLarge } = await readJsonAtMost(request, 16 * 1024);
+    if (tooLarge) return tooLargeResponse();
     if (typeof body?.score !== "number") return badRequest("score is required");
     const updated = await submitCaseSurveyResponse(id, { score: body.score, comment: body.comment ?? null });
     return NextResponse.json(updated);

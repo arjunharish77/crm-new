@@ -39,6 +39,7 @@ The independent public website **unnatividya.com** (Next.js app in `apps/unnativ
 
 | Item | Status | Release |
 |---|---|---|
+| **Limits on what a visitor can send (WEB-01, WEB-02; the owner allowed exactly these two findings of the January 2027 audit):** public routes and the admin sign-in take at most 16 KB (`src/lib/read-at-most.ts`); Caddy allows 64 KB for the site and 5 MB for the signed-in CMS (the fees sheet is its largest request). Admin sign-in: 20 tries per 15 minutes from one address, whatever the email; passwords at most 200 characters, also in `scripts/create-admin.js`. The in-memory limiter holds at most 50,000 counters. `scripts/request-limits-smoke.mts` | locally tested, 1 Jan 2027 | not released |
 | Website launch, design refresh, platform enhancements (conversion tracking, shortlist, catalog/DB sync, FAQs), GA4 fixes | deployed | Aug 2026 |
 | Increments 1–72 (master plan), wave 0 / increment 73 | deployed | by 5 Oct 2026 |
 | Waves 1–3 (74–76: trust fixes, claims register, UGC-DEB check, category fees, intakes, publishing checklist, GA4 only, SEO metadata, last-good snapshot, consent/newsletter, CMS article editor, website CI), increments 77–87 (Groq recommender, cost planner, fee review batch, eligibility checker, weekly source checks, Apply form v2, NIRF), UI redesign (88), Wave 4 (89–95), Wave 5 (96–101), 102–104 (layout fixes, admin Save and publish, social links YouTube/Instagram/Facebook) | deployed | 26 Oct 2026 |

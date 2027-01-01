@@ -44,7 +44,7 @@ export const draftsModule: McpModule = {
       name: "save_email_template_draft",
       title: "Save an email template draft",
       description: "Write a new email template as a draft, or change one that is still an unused draft. Merge fields are written {{lead_name}}; list_email_templates has them. Nothing is submitted, approved or sent: a person does that in the CRM. For a series of emails, save one template each.",
-      version: 1, level: "everyday", callers: ["PERSON"], permission: { allowed: isAdmin }, choices: ["purpose"],
+      version: 1, level: "everyday", overwrites: true, callers: ["PERSON"], permission: { allowed: isAdmin }, choices: ["purpose"],
       input: z.strictObject({
         templateId: plainId("The draft to change; leave out for a new template").optional(),
         name: line(120).optional().describe("For a new template"),
@@ -102,7 +102,7 @@ export const draftsModule: McpModule = {
       name: "save_campaign_draft",
       title: "Save an email campaign draft",
       description: "Make an email campaign as a draft, or change one that is still a draft. Its email is a marketing template, or a subject and plain text without merge fields. Its audience is a view (create_view makes one). It can't set dates, submit, approve or send: a person does that in the CRM. One campaign is one email; for a series make one draft each and tell the person that the timing between them is set in the CRM.",
-      version: 1, level: "everyday", callers: ["PERSON"], permission: { allowed: mayWriteCampaigns }, workspaceModules: CAMPAIGNS_ON, choices: ["audienceRecords"],
+      version: 1, level: "everyday", overwrites: true, callers: ["PERSON"], permission: { allowed: mayWriteCampaigns }, workspaceModules: CAMPAIGNS_ON, choices: ["audienceRecords"],
       input: z.strictObject({
         campaignId: plainId("The draft to change; leave out for a new campaign").optional(),
         name: line(200).optional(),

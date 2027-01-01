@@ -31,6 +31,19 @@ An AI app never gets more than the person has. Somebody who sees only their own 
 
 **Read and change** works only when **Let AI apps change records** is on, in the tab **Settings**.
 
+## Messages and calls after an AI change
+
+An AI app adds a lead, and your automation wants to send a welcome message. Who decides if it goes out? In **Settings** you find **Changes made by an AI app may set off messages and calls**.
+
+- **Off** (the start): the message, first call or voice bot call waits in [AI requests](my-work/ai-requests) until a person confirms it. Notes, tasks and status changes run at once.
+- **On**: it goes out as after a change by a person, without anybody looking at it first.
+
+Leave it off unless you trust every text that reaches your records. Words in a form or a message can mislead an AI app.
+
+A new or changed phone number or email of a record always waits for a person, whatever you choose here.
+
+> Note: a marketing campaign that you scheduled goes to everybody who fits it on that day, also to leads an AI app added. Changes in other systems that listen to your CRM aren't held either.
+
 People who may build [portals](service/portals) can also change a draft and put it on staging that way. No AI app can publish to live. See [Build a portal with an AI app](service/portal-ai).
 
 ## Phone numbers and emails

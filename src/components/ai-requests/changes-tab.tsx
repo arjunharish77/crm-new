@@ -17,11 +17,12 @@ import { useUrlState } from "@/hooks/use-url-state";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime, formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { describeChange, formatChangeValue } from "@/lib/display/change-value";
-import { AI_UNDO_MAX, type AiChange, type AiUndoResult } from "@/lib/mcp/ai-changes";
+import { AI_UNDO_MAX, type AiChange, type AiHeldContact, type AiUndoResult } from "@/lib/mcp/ai-changes";
+import { REQUEST_STATE_LABELS } from "@/lib/mcp/request-view";
 import { ChangeWindow } from "./change-window";
-import { CHANGE_STATE_LABELS, CHANGE_STATE_TONES, OUTCOME_LABELS, OUTCOME_TONES, UNDO_IS_A_CHANGE } from "./words";
+import { CHANGE_STATE_LABELS, CHANGE_STATE_TONES, OUTCOME_LABELS, OUTCOME_TONES, REQUEST_TONES, UNDO_IS_A_CHANGE } from "./words";
 
-type Answer = { changes: AiChange[]; hasMore: boolean };
+type Answer = { changes: AiChange[]; hasMore: boolean; held: AiHeldContact[] };
 
 /** What several undos did, one line each. */
 function ResultsWindow({ results, onClose }: { results: AiUndoResult[]; onClose: () => void }) {
@@ -48,9 +49,43 @@ function ResultsWindow({ results, onClose }: { results: AiUndoResult[]; onClose:
     );
 }
 
-// AI changes (docs/crm/modules/mcp.md): what AI apps and agents changed in the CRM, newest first, with Undo.
+const HEADING = "px-1 text-xs font-medium text-muted-foreground";
+
+/** Messages and calls that an AI change set off. Only the person who decides can open one. */
+function HeldContacts({ held, openRequest }: { held: AiHeldContact[]; openRequest: (id: string) => void }) {
+    return (
+        <section className="space-y-1.5" aria-label="Messages and calls after an AI change">
+            <h2 className={HEADING}>Messages and calls after an AI change</h2>
+            <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+                {held.map((entry) => {
+                    const line = (
+                        <>
+                            <span className="min-w-0 flex-1">
+                                <span className="block truncate text-sm font-medium">{entry.record.name}</span>
+                                <span className="block truncate text-xs text-muted-foreground" title={formatWorkspaceDateTime(entry.at)}>{entry.by} · {formatWorkspaceRelativeTime(entry.at)}{entry.mine ? "" : " · for somebody else to decide"}</span>
+                            </span>
+                            <StatusBadge tone={REQUEST_TONES[entry.state]}>{REQUEST_STATE_LABELS[entry.state]}</StatusBadge>
+                        </>
+                    );
+                    return (
+                        <li key={entry.requestId}>
+                            {entry.mine ? (
+                                <button type="button" onClick={() => openRequest(entry.requestId)} className="flex min-h-10 w-full items-center gap-3 px-3 py-2 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                                    {line}<ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                                </button>
+                            ) : <div className="flex min-h-10 items-center gap-3 px-3 py-2">{line}</div>}
+                        </li>
+                    );
+                })}
+            </ul>
+        </section>
+    );
+}
+
+// AI changes (docs/crm/modules/mcp.md): what AI apps and agents changed in the CRM, with Undo. Contact comes first: the
+// messages and calls that wait for a person, then changed phone numbers and emails; the rest newest first.
 // The open one is in the address (?change=).
-export function ChangesTab() {
+export function ChangesTab({ openRequest }: { openRequest: (id: string) => void }) {
     const confirm = useConfirm();
     const [open, setOpen] = useUrlState<string>("change", "");
     const [list, setList] = useState<(Answer & { page: number }) | null>(null);
@@ -72,7 +107,7 @@ export function ChangesTab() {
             setList((current) => {
                 const before = page > 1 ? current?.changes ?? [] : [];
                 const seen = new Set(before.map((change) => change.id));
-                return { page, hasMore: answer.hasMore, changes: [...before, ...answer.changes.filter((change) => !seen.has(change.id))] };
+                return { page, hasMore: answer.hasMore, held: page > 1 ? current?.held ?? [] : answer.held, changes: [...before, ...answer.changes.filter((change) => !seen.has(change.id))] };
             });
         } catch {
             if (latest.current === turn) setFailed(true);
@@ -110,12 +145,17 @@ export function ChangesTab() {
 
     if (failed && !list) return <ErrorState description="The AI changes couldn't be loaded." onRetry={() => void load()} />;
     if (!list) return <TableSkeleton rows={6} columns={1} hasToolbar={false} />;
+    const groups = [{ title: "Phone numbers and emails", changes: list.changes.filter((change) => change.contact) }, { title: "Other changes", changes: list.changes.filter((change) => !change.contact) }].filter((group) => group.changes.length);
     return (
         <>
+            {list.held.length ? <div className="mb-4"><HeldContacts held={list.held} openRequest={openRequest} /></div> : null}
             {list.changes.length === 0 && !list.hasMore ? <EmptyState icon={<History />} title="No AI changes" description="What your AI apps and agents change in the CRM appears here for 90 days, with Undo where that is possible." /> : (
                 <div className="space-y-3">
+                    {groups.map((group) => (
+                    <section key={group.title} className="space-y-1.5" aria-label={group.title}>
+                    {groups.length > 1 || group.changes[0]?.contact || list.held.length ? <h2 className={HEADING}>{group.title}</h2> : null}
                     <ul className="divide-y overflow-hidden rounded-xl border bg-card">
-                        {list.changes.map((change) => {
+                        {group.changes.map((change) => {
                             const offered = change.undo.state === "OFFERED";
                             const values = change.undo.state === "NONE" && !change.changes.some((field) => !field.beforeUnknown) ? change.undo.note : change.changes.map(describeChange).join(" · ");
                             return (
@@ -136,6 +176,8 @@ export function ChangesTab() {
                             );
                         })}
                     </ul>
+                    </section>
+                    ))}
                     {failed ? <ErrorState variant="inline" description="The rest couldn't be loaded." onRetry={() => void load(list.page + 1)} /> : list.hasMore ? <Button variant="outline" size="sm" isLoading={loadingMore} onClick={() => void load(list.page + 1)}>Show more</Button> : null}
                 </div>
             )}

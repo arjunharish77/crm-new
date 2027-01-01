@@ -199,7 +199,8 @@ describe("a chat whose lead was deleted", () => {
     [/update public\."WhatsAppConversation" c set "contactUserId"/, () => [chat(leadId)]],
     [/from public\."WhatsAppConversation" c where c\."tenantId" = \$1 and c\."numberId" = \$2\s+and \(c\."contactUserId" = \$3/, () => [chat(leadId)]],
     [/select 1 from "Lead" where "tenantId" = \$1 and id = \$2 and "deletedAt" is null/, () => (live ? [{}] : [])],
-    [/select id from "Lead" where "tenantId" = \$1 and "deletedAt" is null and regexp_replace/, () => leadsWithNumber.map((id) => ({ id }))],
+    // A lead merged into another no longer has the number (audit Jan 2027, INT-07): the look-up names both conditions.
+    [/select id from "Lead" where "tenantId" = \$1 and "deletedAt" is null and "mergedIntoId" is null and regexp_replace/, () => leadsWithNumber.map((id) => ({ id }))],
   ];
   const unlinked = /update public\."WhatsAppConversation" set "leadId" = null/;
 

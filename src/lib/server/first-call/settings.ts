@@ -18,6 +18,7 @@ import type { Staff } from "./access";
 import { peopleFor } from "./people";
 import { ruleFor, type StoredRule } from "./start";
 import { FirstCallError, loadCallSettings, loadClock, openCallOf } from "./store";
+import { liveLead } from "@/lib/server/live-lead";
 
 // Settings › Calling › First calls: the rules, their order, what counts for the whole workspace, and the test with a
 // real lead. For admins only: the routes ask for that.
@@ -49,7 +50,7 @@ async function firstCallOptions(tenantId: string, reader?: Staff): Promise<First
     newsTemplates(tenantId), phoneState(tenantId), smsReady(tenantId).catch(() => false),
     withTransaction({ id: "", tenantId }, async (tx) => (await whatsAppState(tx, tenantId)) === "ON").catch(() => false),
     queryOne<{ pages: number; holidays: number }>(`select (select count(*)::int from "BookingPage" where "tenantId" = $1 and "isActive") as pages, (select count(*)::int from "VoiceBotHoliday" where "tenantId" = $1 and date >= current_date) as holidays`, [tenantId]),
-    !reader || isFieldHidden(reader as never, "leads", "source") ? [] : query<{ source: string }>(`select trim(source) as source from "Lead" where "tenantId" = $1 and "deletedAt" is null and nullif(trim(source), '') is not null group by 1 order by count(*) desc, 1 limit 100`, [tenantId]),
+    !reader || isFieldHidden(reader as never, "leads", "source") ? [] : query<{ source: string }>(`select trim(source) as source from "Lead" where "tenantId" = $1 and ${liveLead()} and nullif(trim(source), '') is not null group by 1 order by count(*) desc, 1 limit 100`, [tenantId]),
   ]);
   return { sources: sources.map((row) => row.source), teams, people, opportunityTypes, bots, templates, phone, sms, whatsapp, bookingPages: !!counts?.pages, holidays: counts?.holidays ?? 0 };
 }

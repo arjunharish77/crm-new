@@ -118,7 +118,7 @@ export const casesModule: McpModule = {
     defineTool({
       name: "create_case",
       title: "Create a case",
-      description: "Opens a service desk case. With a leadId the lead is the requester, unless you name someone else. A queue gives it to one of its members; without queue and lead it belongs to this account. Nothing is sent to the customer.",
+      description: "Opens a service desk case. With a leadId the lead is the requester, unless you name someone else. A queue gives it to one of its members; without queue and lead it belongs to this account. A message the workspace sends about new cases waits for a person's confirm unless the workspace allows it.",
       version: 1, level: "everyday", callers: EVERYONE, workspaceModules: SERVICE_DESK, permission: BY_CASE,
       input: z.strictObject({
         subject: z.string().trim().min(3).max(300), description: body.optional().describe("What it is about"), typeId: choiceId("A type").optional(), priorityId: choiceId("A priority").optional(), queueId: choiceId("A queue").optional(),
@@ -134,7 +134,7 @@ export const casesModule: McpModule = {
       name: "update_case",
       title: "Change a case",
       description: "Changes the status, priority or type of one case; an open status also reopens a closed one. To close it use close_case, to give it to someone else assign_case.",
-      version: 1, level: "everyday", callers: EVERYONE, workspaceModules: SERVICE_DESK, permission: BY_CASE,
+      version: 1, level: "everyday", overwrites: true, callers: EVERYONE, workspaceModules: SERVICE_DESK, permission: BY_CASE,
       input: z.strictObject({ caseId, statusId: choiceId("An open status").optional(), priorityId: choiceId("A priority").optional(), typeId: choiceId("A type").optional() }),
       async run(context, { caseId: id, ...changes }) {
         if (!Object.values(changes).some(Boolean)) throw new ToolError("Say what to change.");

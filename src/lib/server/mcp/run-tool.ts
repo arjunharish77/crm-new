@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { canUseApplications } from "@/lib/application-access";
+import { withAiOrigin, type AiOrigin } from "@/lib/server/ai-origin";
 import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { canUseModule } from "@/lib/module-access";
 import { errorDetail, logEvent } from "@/lib/server/logger";
@@ -12,7 +13,7 @@ import { explain } from "@/lib/server/mcp/explain";
 import { hideForCaller, readerOf } from "@/lib/server/mcp/hide";
 import { takeMcpChange, takeMcpRecords } from "@/lib/server/mcp/limits";
 import { offeredWorkspacePrompts } from "@/lib/server/mcp/prompts";
-import { createRequest } from "@/lib/server/mcp/request-store";
+import { createRequest, heldContactOf } from "@/lib/server/mcp/request-store";
 import { meansCaller } from "@/mcp/inputs";
 import { findTool, MCP_PROMPTS, MCP_TOOLS } from "@/mcp/registry";
 import type { McpTool, ToolAnswer, ToolContext } from "@/mcp/types";
@@ -28,6 +29,11 @@ export type ToolResult = { ok: boolean; text: string };
 
 export const within = <T>(caller: McpCaller, run: () => Promise<T>) =>
   runWithTenantContext({ tenantId: caller.tenantId, userId: caller.user.id, roleId: caller.user.roleId ?? null }, run);
+
+/** One tool call is one change: what it sets off, now or later, is known by this. */
+const originOf = (caller: McpCaller): AiOrigin => ({
+  ref: randomUUID(), kind: caller.kind === "AGENT" ? "AI_AGENT" : "AI_APP", id: caller.agentId ?? caller.appId, label: caller.appName, userId: caller.user.id, agentId: caller.agentId, connectionId: caller.connectionId,
+});
 
 /** May this caller use this tool? The tool list and every call ask the same question. */
 export function mayUseTool(caller: McpCaller, tool: McpTool, isModuleOn: (key: string) => boolean) {
@@ -110,9 +116,19 @@ export async function runTool(caller: McpCaller, name: string, args: unknown, fi
     try {
       if (tool.level !== "read") assertNoHiddenMarkers(input.data);
       if (tool.level === "everyday") giveBack = await takeMcpChange(caller);
-      const context: ToolContext = { caller, reader: readerOf(caller), writer: caller.user };
+      const context: ToolContext = {
+        caller, reader: readerOf(caller), writer: caller.user,
+        ask: async (prepared) => {
+          const { requestId, expiresAt, confirmIn } = (await createRequest(caller, tool, prepared)).data as { requestId: string; expiresAt: string; confirmIn: string };
+          return { requestId, expiresAt, confirmIn };
+        },
+      };
       // A sensitive tool only prepares here. There is no way from an AI app to its Confirm.
-      const answer = tool.level === "sensitive" ? await createRequest(caller, tool, await tool.request.prepare(context, input.data)) : await tool.run(context, input.data);
+      const origin = originOf(caller);
+      const answer = await withAiOrigin(origin, async () => (tool.level === "sensitive" ? createRequest(caller, tool, await tool.request.prepare(context, input.data)) : tool.run(context, input.data)));
+      // Messages and calls it would have set off wait for a person: the AI says so instead of "done".
+      const held = tool.level === "everyday" ? await heldContactOf(caller.tenantId, origin.ref) : null;
+      if (held && answer.data && typeof answer.data === "object") answer.data = { ...answer.data, contactWaiting: held };
       giveBack = null; // Done: from here on the change counts, whatever happens to the answer.
       if (tool.level === "read") await takeMcpRecords(caller, answer.count ?? answer.recordIds?.length ?? 0);
       const text = JSON.stringify(hideForCaller(caller, answer.data));

@@ -3,7 +3,8 @@ import { checkRecordValues, describeFieldRuleErrors, fieldRuleKind, FieldRuleErr
 import { matchOptionValue, matchOptionValues, type FieldOption } from "@/lib/option-match";
 import { execute, query, type Queryable } from "@/lib/db/query";
 import { DEFAULT_PHONE_COUNTRY, phoneForStorage, type CountryCode } from "@/lib/phone";
-import { getTenantTimeZone, isWallClockText, parseInWorkspaceZone } from "@/lib/server/date-format";
+import { getTenantTimeZone, isWallClockText, typedDateMoment } from "@/lib/server/date-format";
+import { readTypedDate, typedDateHint } from "@/lib/typed-date";
 import { fieldRuleColumnsSql } from "@/lib/server/field-rule-columns";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 
@@ -40,6 +41,19 @@ type StoredValue = { valueString: string | null; valueNumber: number | null; val
 
 const EMPTY: StoredValue = { valueString: null, valueNumber: null, valueBoolean: null, valueDate: null, valueJson: null };
 
+/**
+ * A Date or Date and time field was given a text the reader of typed dates refuses (lib/typed-date.ts).
+ * Its message is the old code, for the callers that know that; `hint` says what to write. A save and
+ * its previews refuse the write with that hint beside the field, as for a value that breaks a rule.
+ */
+export class DateNotReadError extends Error {
+  readonly hint = typedDateHint();
+  constructor() {
+    super("CUSTOM_FIELD_VALUE_INVALID");
+    this.name = "DateNotReadError";
+  }
+}
+
 // The column a value goes in, by field type. Returns null for an empty value (the row is removed).
 // A Phone field is stored as E.164 like the lead's own phone; a value that is not a phone number
 // throws PhoneValidationError.
@@ -70,13 +84,18 @@ export function toStoredValue(type: string, value: unknown, options: { phoneCoun
       return { ...EMPTY, valueBoolean: value === true || value === "true" || value === 1 || value === "1" };
     case "DATE":
     case "DATETIME": {
+      // Read by the one reader of typed dates: 05/01/2027 is 5 January, as the CRM shows it; `new Date(text)`
+      // read it as 1 May (audit Jan 2027, INT-17). What it doesn't read is refused, never guessed.
       // A time without a zone (an import, the API, an automation's step) is the workspace's time. A
       // Date field is a day: a time sent with it is dropped, or an evening became the next day.
-      const wallClock = isWallClockText(value);
-      const dayOnly = String(type).toUpperCase() === "DATE" && wallClock;
-      const date = wallClock && (dayOnly || options.timeZone) ? parseInWorkspaceZone(value, dayOnly ? "UTC" : options.timeZone!) : new Date(String(value));
-      if (dayOnly && date) date.setUTCHours(0, 0, 0, 0);
-      if (!date || Number.isNaN(date.getTime())) throw new Error("CUSTOM_FIELD_VALUE_INVALID");
+      if (value instanceof Date) {
+        if (Number.isNaN(value.getTime())) throw new DateNotReadError();
+        return { ...EMPTY, valueDate: value.toISOString() };
+      }
+      const read = readTypedDate(value);
+      if (!read) throw new DateNotReadError();
+      const dayOnly = String(type).toUpperCase() === "DATE" && read.offsetMinutes === null;
+      const date = typedDateMoment(dayOnly ? { ...read, hour: null } : read, options.timeZone ?? "UTC");
       return { ...EMPTY, valueDate: date.toISOString() };
     }
     case "MULTI_SELECT":
@@ -111,8 +130,9 @@ export function customValueAsStored(definition: { type: string; options: unknown
 type Pending = { definition: FieldDefinitionRow; stored: StoredValue | null };
 
 // The values of a write that are custom fields of the record, each in the column it is stored in.
-// A value of the wrong kind throws, or with `skipInvalid` is left out.
-function pendingWrites(definitions: FieldDefinitionRow[], values: Record<string, unknown>, options: { phoneCountry?: CountryCode; timeZone?: string; skipInvalid?: boolean }): Pending[] {
+// A value of the wrong kind throws, or with `skipInvalid` is left out. A date that can't be read is
+// noted in `unread` (field key -> what to write) instead: the write is then refused with that message.
+function pendingWrites(definitions: FieldDefinitionRow[], values: Record<string, unknown>, options: { phoneCountry?: CountryCode; timeZone?: string; skipInvalid?: boolean }, unread: Record<string, string>): Pending[] {
   const pending: Pending[] = [];
   for (const definition of definitions) {
     if (!(definition.key in values)) continue;
@@ -120,6 +140,7 @@ function pendingWrites(definitions: FieldDefinitionRow[], values: Record<string,
       pending.push({ definition, stored: toStoredValue(definition.type, optionSpelling(definition, values[definition.key]), { phoneCountry: options.phoneCountry, timeZone: options.timeZone }) });
     } catch (error) {
       if (options.skipInvalid) continue;
+      if (error instanceof DateNotReadError) { unread[definition.key] = error.hint; continue; }
       throw error;
     }
   }
@@ -206,7 +227,10 @@ export async function saveCustomFieldValues(
   const needsZone = definitions.some((definition) => String(definition.type).toUpperCase() === "DATETIME" && isWallClockText(values[definition.key]));
   const timeZone = needsZone ? await getTenantTimeZone(tenantId, client) : undefined;
   const saved: string[] = [];
-  let pending = pendingWrites(definitions, values, { phoneCountry, timeZone, skipInvalid: options.skipInvalid });
+  const unread: Record<string, string> = {};
+  let pending = pendingWrites(definitions, values, { phoneCountry, timeZone, skipInvalid: options.skipInvalid }, unread);
+  // A date nobody can read is told to the person beside its field, with what to write, before anything is written.
+  if (Object.keys(unread).length) throw new FieldRuleError(unread, describeFieldRuleErrors(definitions, unread));
   const refusal = await brokenRules(tenantId, object, recordId, definitions, pending, values, options.rules, client);
   if (refusal) {
     if (!options.skipInvalid) throw new FieldRuleError(refusal.errors, describeFieldRuleErrors(definitions, refusal.errors), refusal.leftBehind.map((item) => item.parentKey));
@@ -265,7 +289,9 @@ export function checkCustomFieldWrite(input: {
   now?: Date;
 }): { refusal: CustomFieldRefusal | null; after: Record<string, unknown> } {
   const values = input.values && typeof input.values === "object" ? input.values : {};
-  const pending = pendingWrites(input.definitions, values, { phoneCountry: input.phoneCountry, timeZone: input.timeZone });
+  const unread: Record<string, string> = {};
+  const pending = pendingWrites(input.definitions, values, { phoneCountry: input.phoneCountry, timeZone: input.timeZone }, unread);
+  if (Object.keys(unread).length) return { refusal: { errors: unread, leftBehind: [] }, after: input.current };
   const refusal = heldToRules(input.definitions, pending, input.mode)
     ? refusalOf(input.definitions, pending, values, input.current, input.mode, { now: input.now ?? new Date(), timeZone: input.timeZone })
     : null;

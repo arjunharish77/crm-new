@@ -10,6 +10,8 @@ export type McpWorkspaceSettings = {
   changesEnabled: boolean;
   showContacts: boolean;
   allowAiNetworks: boolean;
+  /** What an AI app's change sets off may send messages and start calls without a person. Stored beside the limits. */
+  aiMayContact: boolean;
   allowedAppIds: string[];
   limits: Record<string, unknown>;
   noticeAcceptedAt: string | Date | null;
@@ -18,13 +20,14 @@ export type McpWorkspaceSettings = {
 type Admin = { id: string; tenantId: string | null; roleId?: string | null };
 
 export const EMPTY_MCP_SETTINGS: McpWorkspaceSettings = {
-  changesEnabled: false, showContacts: false, allowAiNetworks: false, allowedAppIds: [], limits: {}, noticeAcceptedAt: null,
+  changesEnabled: false, showContacts: false, allowAiNetworks: false, aiMayContact: false, allowedAppIds: [], limits: {}, noticeAcceptedAt: null,
 };
 const SETTINGS_COLUMNS = `"changesEnabled", "showContacts", "allowAiNetworks", "allowedAppIds", "limits", "noticeAcceptedAt"`;
 
 function toSettings(row: any): McpWorkspaceSettings {
   if (!row) return { ...EMPTY_MCP_SETTINGS };
-  return { ...row, allowedAppIds: Array.isArray(row.allowedAppIds) ? row.allowedAppIds : [], limits: row.limits ?? {} };
+  const { mayContact, ...limits } = row.limits ?? {};
+  return { ...row, allowedAppIds: Array.isArray(row.allowedAppIds) ? row.allowedAppIds : [], limits, aiMayContact: mayContact === true };
 }
 
 export async function getMcpWorkspaceSettings(tenantId: string) {
@@ -66,7 +69,7 @@ export async function readMcpAccess(tenantId: string, userId: string, appId: str
 
 export class McpSettingsError extends Error {}
 
-const BOOLEANS = ["changesEnabled", "showContacts", "allowAiNetworks"] as const;
+const BOOLEANS = ["changesEnabled", "showContacts", "allowAiNetworks", "aiMayContact"] as const;
 
 /** A workspace admin's change to the MCP settings. The caller has checked that they are an admin. */
 export async function updateMcpWorkspaceSettings(admin: Admin, input: Record<string, unknown>) {
@@ -91,7 +94,7 @@ export async function updateMcpWorkspaceSettings(admin: Admin, input: Record<str
     const before = toSettings((await tx.query(`select ${SETTINGS_COLUMNS} from "McpWorkspaceSettings" where "tenantId" = $1 for update`, [tenantId])).rows[0]);
     // Names, notes and messages reach the AI company the person uses. An admin says they have read that
     // before anything can be opened (docs/crm/modules/mcp.md, Known limits).
-    if (!before.noticeAcceptedAt && !acceptsNotice && (change.allowedAppIds?.length || change.changesEnabled || change.showContacts || change.allowAiNetworks)) {
+    if (!before.noticeAcceptedAt && !acceptsNotice && (change.allowedAppIds?.length || change.changesEnabled || change.showContacts || change.allowAiNetworks || change.aiMayContact)) {
       throw new McpSettingsError("Read and accept the notice about AI apps first.");
     }
     const next = { ...before, ...change };
@@ -102,7 +105,7 @@ export async function updateMcpWorkspaceSettings(admin: Admin, input: Record<str
               "noticeAcceptedAt" = case when $7 and "noticeAcceptedAt" is null then now() else "noticeAcceptedAt" end,
               "updatedBy" = $8, "updatedAt" = now()
         where "tenantId" = $1 returning ${SETTINGS_COLUMNS}`,
-      [tenantId, next.changesEnabled, next.showContacts, next.allowAiNetworks, jsonbParam(next.allowedAppIds), jsonbParam(next.limits), acceptsNotice, admin.id],
+      [tenantId, next.changesEnabled, next.showContacts, next.allowAiNetworks, jsonbParam(next.allowedAppIds), jsonbParam({ ...next.limits, ...(next.aiMayContact ? { mayContact: true } : {}) }), acceptsNotice, admin.id],
     )).rows[0]);
     await createAuditLog(admin as any, "UPDATE", "MCP_SETTINGS", tenantId, before, after, null, tx as any);
     return after;

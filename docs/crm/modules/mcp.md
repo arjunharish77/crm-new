@@ -313,7 +313,7 @@ Accepted, not changed:
 ### Open points
 
 - The reply round covers WhatsApp chats; email replies are asked for one by one.
-- Everyday case changes set off the workspace's automations, which can message a customer, as when a person makes them.
+- Everyday case changes set off the workspace's automations. Since release A of January 2027 what would message a customer waits for a person (see "Contact after an AI change").
 - The AI changes list reads 90 days of the audit log; a large workspace may need an index.
 
 ## Version 3 (28 Dec 2026)
@@ -361,6 +361,19 @@ Prompt: `build_a_portal`. Code: `src/mcp/modules/portals.ts`, `src/lib/server/mc
 
 `list_first_calls` and `list_bookings` (read level, for people only, not for agents): what the person sees on the two pages, with contact details hidden as everywhere. Nothing is started, taken, booked or moved. Code: `src/mcp/modules/first-calls.ts`. Locally tested, not released.
 
+## Contact after an AI change (1 Jan 2027, release A of the audit; locally tested, not released)
+
+Owner, 1 Jan 2027 (SVC-10): "Workspace chooses".
+
+- **A new, changed or emptied phone or email of an existing record** (custom fields that hold one too) is an AI request, for people's apps and for agents (`src/lib/server/mcp/contact-change.ts`). Other fields of the same call run at once, and the answer says which part waits. The right to edit and the old value are checked again at Confirm.
+- **Setting** "Changes made by an AI app may set off messages and calls" (`limits.mayContact` in `McpWorkspaceSettings`; off by default, admin only, audited, no tool can change it). Off: an automation's message or bot call, a first call, an enquiry call, a case message, a late task's or case's message and a journey's message wait when an AI app's change set them off.
+- **How:** `ai-origin.ts` carries the origin through waits, the backlog, nested automations and jobs; a held step is an `AutomationQueue` row with status `HELD`, which no worker takes; one request per lead and change gathers them (`ai-contact-hold.ts`, `mcp/held-contact.ts`). **The run goes on at once with its other steps**; Confirm sends only the held step, within a minute, and covers the later messages the window lists (automation, step, kind and name, also in automations the run starts), which are stored with the decision; any other step asks again; a step taken out meanwhile isn't sent; a confirmed step doesn't count as another run of the record; after Reject or 24 hours the step is "Declined". Only a bot call that waits for its outcome and a wait for an open or click of that email wait for the decision. No migration.
+- **Who decides:** the person whose app or agent made the change. If they can't open the record, or the message holds a field hidden from them, they can only reject it, and the workspace's admins see it, get one notice and have at least 24 hours (looked at again in every `mcp.upkeep` round). When nobody could read it until it ran out, the admins are told once per round.
+- A confirmed request counts as the person's own act: what it sets off isn't held again.
+- Everyday tools that overwrite values say so (`destructiveHint`; part of SVC-11). Answers still aren't marked as other people's text (release K).
+- Rollback: an older version ignores `HELD` rows, so nothing held goes out; it can't confirm them either.
+- Checks: `scripts/mcp-contact-hold-smoke.ts` (walks the everyday tools that change records), `scripts/mcp-contact-decide-smoke.ts` (who decides, hidden fields, branches that meet), `tests/ai-origin.test.ts`, `tests/mcp-everyday-tools.test.ts`.
+
 ## Pending
 
 - ~~One workspace on, claude.ai tried there~~ done by the owner on 27 Dec 2026: the demo workspace, claude.ai connected, a report that isn't inbuilt ("Pipeline at risk") made from the CRM's records; its totals add up. **ChatGPT is still to be tried**; it needs a Business, Enterprise or Edu account.
@@ -403,7 +416,7 @@ The owner asked to note them all. **Built the same night after the owner's "yes 
 
 ## Known limits and open points
 
-- AI changes set off the workspace's own automations, as a person's changes do.
+- AI changes set off the workspace's own automations; messages and calls among the steps wait for a person unless the admin allows them (see "Contact after an AI change"). Not held: a scheduled or recurring campaign whose audience the record now fits (a person scheduled it), and what an outside system does with a webhook or app event.
 - A refusal by a duplicate rule tells that a matching record exists, as in the CRM.
 - Asking for a WhatsApp message to a lead without a chat makes an empty chat, as opening the chat window does. It shows nowhere until something is sent.
 - Two renewals of the same pass at the same moment close the connection; the person connects again.

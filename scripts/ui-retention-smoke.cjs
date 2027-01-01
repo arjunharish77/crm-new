@@ -21,7 +21,7 @@ async function main() {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const writes = [];
-    let policies = [{ id: "p1", tenantId: "t1", tenantName: "Manipal Online Admissions Workspace", lastEnforcedAt: null, leadRetentionDays: null, opportunityRetentionDays: null, activityRetentionDays: null, auditLogRetentionDays: 90, deletedRecordsRetentionDays: 30, marketplaceAppLogRetentionDays: 90 }];
+    let policies = [{ id: "p1", tenantId: "t1", tenantName: "Manipal Online Admissions Workspace", lastEnforcedAt: null, leadRetentionDays: null, opportunityRetentionDays: null, activityRetentionDays: null, auditLogRetentionDays: 400, deletedRecordsRetentionDays: 30, marketplaceAppLogRetentionDays: 90 }];
     const me = { id: "platform-fixture", name: "Platform fixture", isPlatformAdmin: true, role: { name: "Platform Admin", permissions: { modules: { admin: "full" } } } };
     await page.route("**/api/**", async (route) => {
       const request = route.request();
@@ -36,7 +36,7 @@ async function main() {
         const body = JSON.parse(request.postData());
         const existing = policies.find((policy) => policy.tenantId === tenantId);
         if (existing) Object.assign(existing, body);
-        else policies = [...policies, { id: `p-${tenantId}`, tenantId, tenantName: "Second tenant", lastEnforcedAt: null, leadRetentionDays: null, opportunityRetentionDays: null, activityRetentionDays: null, auditLogRetentionDays: 90, deletedRecordsRetentionDays: 30, marketplaceAppLogRetentionDays: 90 }];
+        else policies = [...policies, { id: `p-${tenantId}`, tenantId, tenantName: "Second tenant", lastEnforcedAt: null, leadRetentionDays: null, opportunityRetentionDays: null, activityRetentionDays: null, auditLogRetentionDays: 400, deletedRecordsRetentionDays: 30, marketplaceAppLogRetentionDays: 90 }];
         return json(existing ?? policies.at(-1));
       }
       if (path === "/api/platform-admin/retention/enforce" && request.method() === "GET") {

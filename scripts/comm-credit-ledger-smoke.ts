@@ -263,18 +263,19 @@ async function ledgerChecks(db: Client, mods: Mods, ctx: { tA: string; tB: strin
   step("concurrency: 20 parallel reserves never overspend (16 of 20 for 3 credits; 2 of 20 for the last 2); journal = buckets");
 
   // Period reset at the tenant's local midnight (Asia/Kolkata, UTC+5:30), computed on read.
-  const lastMinuteJan = new Date("2027-01-31T18:00:00Z"); // 23:30 on 31 January in Kolkata
-  const firstMinuteFeb = new Date("2027-01-31T19:00:00Z"); // 00:30 on 1 February in Kolkata
+  // Far enough ahead to be nobody's current month (January 2027 was, from 1 January 2027, and this failed).
+  const lastMinuteJan = new Date("2047-01-31T18:00:00Z"); // 23:30 on 31 January in Kolkata
+  const firstMinuteFeb = new Date("2047-01-31T19:00:00Z"); // 00:30 on 1 February in Kolkata
   const jan = await reserve(tA, "msg-jan", 2, { now: lastMinuteJan });
   assert.ok(jan.ok && jan.allocations[0].kind === "INCLUDED");
   const feb = await reserve(tA, "msg-feb", 10, { now: firstMinuteFeb });
   assert.ok(feb.ok && feb.allocations.length === 1 && feb.allocations[0].kind === "INCLUDED" && feb.allocations[0].credits === 10, "a full fresh quota (January's 8 unused don't carry over)");
   const periods = (await db.query(`select "periodKey", "periodStart", "grantedCredits"::int as g, "reservedCredits"::int as r from "CommunicationCreditBucket" where "tenantId" = $1 and kind = 'INCLUDED' order by "periodKey"`, [tA])).rows;
-  const febRow = periods.find(row => row.periodKey === "2027-02");
-  assert.equal(new Date(febRow.periodStart).toISOString(), "2027-01-31T18:30:00.000Z", "February starts at local midnight");
-  assert.equal(periods.find(row => row.periodKey === "2027-01").r, 2);
+  const febRow = periods.find(row => row.periodKey === "2047-02");
+  assert.equal(new Date(febRow.periodStart).toISOString(), "2047-01-31T18:30:00.000Z", "February starts at local midnight");
+  assert.equal(periods.find(row => row.periodKey === "2047-01").r, 2);
   const status = await ownerTx(mods, client => credits.getIncludedQuotaStatus(client, tA, firstMinuteFeb));
-  assert.deepEqual([status.period, status.granted, status.remaining], ["2027-02", 10, 0], "Q11 read side");
+  assert.deepEqual([status.period, status.granted, status.remaining], ["2047-02", 10, 0], "Q11 read side");
   step("period reset: 23:30 local -> January bucket, 00:30 local -> new February bucket at full quota, no carryover");
 
   // Super Admin actions, audit, statement.

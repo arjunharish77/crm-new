@@ -72,6 +72,18 @@ const EMBEDDABLE_FORM_HEADERS = [
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // The second guard after .dockerignore (January 2027 audit, OPS-01): a page that builds a file path at run time can
+  // make Next copy the whole folder into the image. None of this is read by the running app. The key has to start
+  // with "/" so it counts for the routes only: there Next puts the project's folder in front of each pattern, while
+  // for its own server files `docs/**` would also take node_modules/<package>/docs. Next copies a top-level .env by
+  // another way; .dockerignore keeps that one out.
+  outputFileTracingExcludes: {
+    "/*": ["deploy", "tests", "docs", "docs-archive", "db-dumps", "storage", "ui-audit-2026-09"].map((folder) => `./${folder}/**/*`).concat("./.env*", "./**/.env*"),
+  },
+  // Server libraries that Node loads from node_modules at run time instead of being compiled into each of the 1,300
+  // routes and pages (the image holds node_modules anyway, see the Dockerfile). Measured 1 Jan 2027: the build
+  // needed 5.7 GB with them and ran out of its 6 GB, 5.0 GB without, and it is two minutes faster.
+  serverExternalPackages: ["bullmq", "ioredis", "nodemailer", "@sentry/node", "undici", "libphonenumber-js", "tldts"],
   transpilePackages: [
     "@mui/material",
     "@mui/system",

@@ -15,12 +15,13 @@ import type { Overview, SettingsChange, TabProps } from "./shared";
 
 const KINDS: McpCallerKind[] = ["PERSON", "AGENT"];
 type LimitDraft = Record<McpCallerKind, Record<McpLimitName, string>>;
-type Draft = { changesEnabled: boolean; showContacts: boolean; allowAiNetworks: boolean; limits: LimitDraft };
+type Toggle = "changesEnabled" | "aiMayContact" | "showContacts" | "allowAiNetworks";
+type Draft = Record<Toggle, boolean> & { limits: LimitDraft };
 
 /** The limits in use: the saved or usual number, never above the highest allowed. */
 function draftOf({ settings, ceilings }: Overview): Draft {
     const limits = Object.fromEntries(KINDS.map((kind) => [kind, Object.fromEntries(MCP_LIMIT_NAMES.map((name) => [name, String(Math.min(settings.limits[kind]?.[name] ?? MCP_DEFAULT_LIMITS[kind][name], ceilings[name]))]))])) as LimitDraft;
-    return { changesEnabled: settings.changesEnabled, showContacts: settings.showContacts, allowAiNetworks: settings.allowAiNetworks, limits };
+    return { changesEnabled: settings.changesEnabled, aiMayContact: settings.aiMayContact, showContacts: settings.showContacts, allowAiNetworks: settings.allowAiNetworks, limits };
 }
 
 const problemOf = (text: string, highest: number) => (/^\d{1,9}$/.test(text.trim()) && Number(text) <= highest ? undefined : `Enter a whole number up to ${highest.toLocaleString("en-IN")}.`);
@@ -37,8 +38,9 @@ export function SettingsTab({ overview, save }: TabProps) {
     const submit = async () => {
         if (hasProblem) return;
         if (draft.showContacts && !saved.showContacts && !(await confirm({ title: "Show phone numbers and emails to AI apps?", description: "They are then sent to the AI company each person uses, for every record that person can see them on.", confirmLabel: "Show them", destructive: true }))) return;
+        if (draft.aiMayContact && !saved.aiMayContact && !(await confirm({ title: "Let AI changes send messages and start calls?", description: "Your automations, first calls and voice bots then write to and call people after a change by an AI app, without anyone looking at it first. Text in a record can mislead an AI app.", confirmLabel: "Allow it", destructive: true }))) return;
         const change: SettingsChange = {};
-        for (const key of ["changesEnabled", "showContacts", "allowAiNetworks"] as const) if (draft[key] !== saved[key]) change[key] = draft[key];
+        for (const key of ["changesEnabled", "aiMayContact", "showContacts", "allowAiNetworks"] as const) if (draft[key] !== saved[key]) change[key] = draft[key];
         // A limit left at its usual number isn't stored, so it keeps following the usual one.
         if (differs(draft.limits, saved.limits)) {
             change.limits = Object.fromEntries(KINDS.map((kind) => [kind, Object.fromEntries(MCP_LIMIT_NAMES.flatMap((name) => {
@@ -50,7 +52,7 @@ export function SettingsTab({ overview, save }: TabProps) {
         await save(change, "AI app settings saved");
         setSaving(false);
     };
-    const toggle = (key: "changesEnabled" | "showContacts" | "allowAiNetworks", label: string, note: string) => (
+    const toggle = (key: Toggle, label: string, note: string) => (
         <div className="flex items-start gap-3">
             <Switch id={`ai-${key}`} className="mt-0.5" checked={draft[key]} disabled={locked} aria-describedby={`ai-${key}-note`} onCheckedChange={(checked) => setDraft({ ...draft, [key]: checked })} />
             <div className="min-w-0">
@@ -73,7 +75,8 @@ export function SettingsTab({ overview, save }: TabProps) {
         <div className="min-w-0 max-w-5xl">
             <Card className="gap-0 px-4 py-1">
                 <Section layout="split" title="Changes" description="What people with “Read and change” may do.">
-                    {toggle("changesEnabled", "Let AI apps change records", "Off: AI apps only read, whoever uses them. On: people with “Read and change” can also create and update records they may change in the CRM.")}
+                    {toggle("changesEnabled", "Let AI apps change records", "Off: AI apps only read, whoever uses them. On: people with “Read and change” can also create and update records they may change in the CRM. A new or changed phone number or email of a record always waits for a person in AI requests.")}
+                    {toggle("aiMayContact", "Changes made by an AI app may set off messages and calls", "Off: a message, first call or voice bot call that such a change would start waits in AI requests until a person confirms it. Notes, tasks and status changes run at once. On: it goes out as after a change by a person. Campaigns a person scheduled, and webhooks to other systems, are never held.")}
                 </Section>
                 <Section layout="split" title="Phone numbers and emails" description="Hidden in every answer unless you turn this on.">
                     {toggle("showContacts", "Show phone numbers and emails", "They are sent to the AI company the person uses. Leave this off unless people really need them.")}

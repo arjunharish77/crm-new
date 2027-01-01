@@ -1,24 +1,28 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isPlatformHostname, requestHostname } from "@/lib/server/tenant-branding-rules";
 
-// Gap checklist: "Add security headers and browser protections" -- CSRF protection for
-// mutating routes. Confirmed by direct audit that this app's auth model already makes classic
-// CSRF (a cross-site page forcing a state change via ambient cookies) a narrow risk rather
-// than a demonstrated one: every mutating route requires a Bearer token via
-// requireCurrentUser/getCurrentUser, which a cross-site form/fetch can't attach, and the one
-// auth cookie is SameSite=Lax (not sent on a cross-site POST at all). This proxy (Next.js 16's
-// renamed middleware convention) adds an explicit, defense-in-depth layer on top of that using
-// the Fetch Metadata `Sec-Fetch-Site`
-// header (sent by every modern browser on every request) rather than parsing Origin/Referer,
-// which are easier for a browser or proxy to omit or rewrite.
+// Writes from another web page (CSRF). A signed-in person is known by the session cookie, which the
+// browser sends by itself; no route asks for anything else. So this check, with the cookie's
+// SameSite=Lax, is the defence against a page elsewhere that makes the person's browser send a
+// write: it is not an extra layer, and a route added under /api is covered only because it runs here
+// (this file is Next.js 16's name for middleware).
 //
-// Routes deliberately exempted below are ones this app expects genuine cross-site traffic to:
-// inbound webhook receivers, SCIM (called by an external IdP), the public form submission
-// endpoint (submitted from a tenant's OWN external website via the iframe embed feature --
-// see EmbedCodeDialog.tsx -- which is unavoidably cross-site from this app's perspective), the
-// other public/*: endpoints (unsubscribe links, exports, invoice delivery -- all reached
-// from outside a logged-in session by design), and the external developer API (/api/v1, API-key
-// authenticated, not cookie/session-based at all).
+// The rule (audit of January 2027, AUTH-02 and AUTH-22): a POST, PUT, PATCH or DELETE to /api is let
+// through only when the browser says it comes from this very address (`Sec-Fetch-Site: same-origin`)
+// or from the person themselves (`none`). `same-site` is refused like `cross-site`: another
+// subdomain of the same domain (a client's own website beside its CRM address, a portal, a forgotten
+// host) is another origin, and SameSite=Lax does not stop it. Without the header (browsers from
+// before 2023, and programs that are not browsers) the write passes only when `Origin` is missing
+// or is this address; a program that is not a browser carries no cookie of a victim.
+//
+// The paths exempted below are meant to be written to from elsewhere, and none of them takes the
+// session cookie as proof: provider callbacks (a token in the address, a signature), SCIM and the
+// external API /api/v1 (keys), and /api/public/* (forms embedded on a client's own website, see
+// EmbedCodeDialog.tsx, lead push, booking pages, payment companies' messages, unsubscribe links,
+// signed downloads). Other addresses called by servers (Plivo, the signed inbound webhooks, the
+// timed jobs, /api/internal) are not exempt and need not be: those callers send neither header.
+// /oauth/* and /mcp are outside /api and are not checked here; a portal's own address is handled
+// by the portal proxy, which refuses both values too.
 const EXEMPT_PREFIXES = ["/api/communications/webhooks", "/api/scim/", "/api/public/", "/api/v1/"];
 
 function isExempt(pathname: string) {
@@ -29,6 +33,17 @@ function isExempt(pathname: string) {
 }
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+// For a request without Sec-Fetch-Site: no Origin (not a browser), or the Origin is the address the
+// browser used. Behind the web server request.url is the app's inner address, so that address is read
+// from Host and X-Forwarded-Proto (Caddy sets it; Next.js fills it in when nothing did).
+function originIsOwn(request: NextRequest) {
+  const origin = request.headers.get("origin");
+  if (origin === null) return true;
+  const host = request.headers.get("host") || request.nextUrl.host;
+  const protocol = request.headers.get("x-forwarded-proto")?.split(",")[0].trim() || request.nextUrl.protocol.replace(/:$/, "");
+  return origin === `${protocol}://${host}`;
+}
 
 // Pages that need a signed-in user. Without the session cookie, the request goes to /login with
 // ?from= so the user comes back here after signing in (UI/UX plan B16). This used to live in a
@@ -78,11 +93,9 @@ function platformProxy(request: NextRequest) {
     return continueWithRequestId(request, requestId);
   }
 
-  // Absent for non-browser clients (server-to-server calls, curl, mobile apps) -- those aren't
-  // the CSRF threat model (there's no victim browser carrying ambient credentials), so this
-  // only ever blocks an actual cross-site browser request.
   const fetchSite = request.headers.get("sec-fetch-site");
-  if (fetchSite === "cross-site") {
+  const fromHere = fetchSite === null ? originIsOwn(request) : fetchSite === "same-origin" || fetchSite === "none";
+  if (!fromHere) {
     const blocked = NextResponse.json({ message: "Cross-site request blocked" }, { status: 403 });
     blocked.headers.set("x-request-id", requestId);
     return blocked;

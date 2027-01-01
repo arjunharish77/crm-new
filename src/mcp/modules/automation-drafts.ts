@@ -71,7 +71,7 @@ export const automationDraftsModule: McpModule = {
       name: "save_automation_draft",
       title: "Save an automation draft",
       description: "Write a new automation as a draft, or change one that get_automation says can be changed. Call describe_automation_options first and use only what it lists. It never switches anything on: a person checks the draft in the CRM, publishes it and switches it on. Changing an automation that is on only adds unpublished changes; what is live keeps running as it was. Tell the person in plain words what every step does, and give them the link. For a series sent to a group of people, use save_journey_draft.",
-      version: 1, level: "everyday", callers: ["PERSON"], permission: { allowed: mayWriteAutomations }, workspaceModules: ["AUTOMATIONS"],
+      version: 1, level: "everyday", overwrites: true, callers: ["PERSON"], permission: { allowed: mayWriteAutomations }, workspaceModules: ["AUTOMATIONS"],
       input: z.strictObject({
         automationId: plainId("The automation to change; leave out for a new one").optional(), version, name: line(120).optional(), description,
         trigger: z.strictObject({ type: trigger, ...typeIds, ...triggerSettings }).optional().describe("What starts it, with its settings from describe_automation_options"), steps,
@@ -93,7 +93,7 @@ export const automationDraftsModule: McpModule = {
       name: "save_journey_draft",
       title: "Save a journey draft",
       description: "Write a marketing journey as a draft: steps that every record of a view goes through, such as a series of emails with waits between them. Or change one that is still a draft. Call describe_automation_options with journeyOf first; create_view makes a view for its audience. It can't approve, start or schedule a journey or add anyone to it: a person does that in the CRM. Give the person the link and say what every step does.",
-      version: 1, level: "everyday", callers: ["PERSON"], permission: { allowed: mayWriteJourneys }, workspaceModules: ["AUTOMATIONS", "MARKETING", "JOURNEY_ORCHESTRATION"], choices: ["records"],
+      version: 1, level: "everyday", overwrites: true, callers: ["PERSON"], permission: { allowed: mayWriteJourneys }, workspaceModules: ["AUTOMATIONS", "MARKETING", "JOURNEY_ORCHESTRATION"], choices: ["records"],
       input: z.strictObject({
         journeyId: plainId("The journey to change; leave out for a new one").optional(), version, name: line(120).optional(), description,
         records: z.enum(["LEADS", "OPPORTUNITIES"]).optional().describe("For a new journey: what goes through it; LEADS unless given"),

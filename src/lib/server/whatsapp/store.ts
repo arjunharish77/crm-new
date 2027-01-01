@@ -8,6 +8,7 @@ import { signalRecordChanged } from "@/lib/server/realtime-record-refs";
 import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
 import type { Contact } from "@/lib/whatsapp/meta-events";
 import { syncWaiting } from "@/lib/server/whatsapp/waiting";
+import { liveLead } from "@/lib/server/live-lead";
 
 // The stored side of a chat: who it is with, its lead, its place on the lead's timeline and who hears about it.
 // Every function runs in the caller's transaction, already inside one workspace.
@@ -32,7 +33,7 @@ export async function loadConversation(client: Queryable, tenantId: string, id: 
 export async function leadsWithPhone(client: Queryable, tenantId: string, phone: string | null): Promise<string[]> {
   if (!phone) return [];
   return (await client.query<{ id: string }>(
-    `select id from "Lead" where "tenantId" = $1 and "deletedAt" is null and regexp_replace(phone, '[^0-9]', '', 'g') = $2 limit 2`, [tenantId, phone.replace(/\D/g, "")])).rows.map((row) => row.id);
+    `select id from "Lead" where "tenantId" = $1 and ${liveLead()} and regexp_replace(phone, '[^0-9]', '', 'g') = $2 limit 2`, [tenantId, phone.replace(/\D/g, "")])).rows.map((row) => row.id);
 }
 
 /** The one live lead with this number; null when there is none, or several (never guessed). */

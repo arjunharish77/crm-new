@@ -20,6 +20,7 @@ import { listOpportunitiesForTenant } from "@/lib/repositories/opportunities-pos
 import { asUuidOrNull } from "@/lib/server/uuid";
 import type { TenantUser } from "@/lib/server/crm";
 import { hideContactsInValue } from "@/lib/server/record-privacy";
+import { liveLead } from "@/lib/server/live-lead";
 
 // A merge token ({{lead.phone}} or @LeadId) is replaced with a harmless value so the rest can be parsed.
 const TOKEN_PATTERN = /\{\{[^{}]*\}\}|@[A-Za-z][A-Za-z0-9]*/g;
@@ -346,7 +347,7 @@ export async function getAgentPopupContextForTenant(user: TenantUser, input: Rec
   let lead: any = null;
   if (phone && user.tenantId && canUseModule(user as any, "leads", "read")) {
     // TR-I3: only a lead this user can open (record scope; fields masked below), as on the lead page.
-    const clauses = ['"tenantId" = $1', `regexp_replace(phone, '[^0-9]', '', 'g') = regexp_replace($2, '[^0-9]', '', 'g')`, '"deletedAt" is null'];
+    const clauses = ['"tenantId" = $1', `regexp_replace(phone, '[^0-9]', '', 'g') = regexp_replace($2, '[^0-9]', '', 'g')`, liveLead()];
     const values: unknown[] = [user.tenantId, phone];
     applyRecordScopeClause(clauses, values, user as any, "LEAD", 1);
     lead = await queryOne<any>(`select id, name, email, phone, company, status, source, "ownerId" from "Lead" where ${clauses.join(" and ")} order by "updatedAt" desc limit 1`, values);

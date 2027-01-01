@@ -7,6 +7,8 @@ import { badRequest, serverError, unauthorized, userMessage } from "@/lib/server
 import { isNetworkAllowedForWorkspace } from "@/lib/server/workspace-networks";
 import { NETWORK_NOT_ALLOWED_MESSAGE } from "@/lib/sign-in-network-message";
 import { clientIpFromRequest } from "@/lib/server/rate-limit";
+import { readJsonAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
+import { longerThan, MAX_PASSWORD_LENGTH, MAX_STEP_TOKEN_LENGTH, PASSWORD_TOO_LONG_MESSAGE, SIGN_IN_BODY_BYTES } from "@/lib/server/sign-in-input";
 
 // Completes a login that was interrupted by a policy-driven password-expiry block (see
 // auth/login/route.ts and auth/mfa/verify/route.ts). The password-change token proves the
@@ -15,11 +17,14 @@ import { clientIpFromRequest } from "@/lib/server/rate-limit";
 // straight from "here's a new password" to a real session, same UX shape as mfa/verify's
 // second step.
 export async function POST(request: Request) {
-  const body = await request.json().catch(() => null);
+  const { body, tooLarge } = await readJsonAtMost(request, SIGN_IN_BODY_BYTES);
+  if (tooLarge) return tooLargeResponse();
   const passwordChangeToken = body?.passwordChangeToken;
   const newPassword = body?.newPassword;
 
   if (!passwordChangeToken || !newPassword) return badRequest("passwordChangeToken and newPassword are required");
+  if (longerThan(passwordChangeToken, MAX_STEP_TOKEN_LENGTH)) return unauthorized("This session has expired -- please log in again");
+  if (longerThan(newPassword, MAX_PASSWORD_LENGTH)) return badRequest(PASSWORD_TOO_LONG_MESSAGE);
 
   const userId = await verifyPasswordChangeToken(String(passwordChangeToken));
   if (!userId) return unauthorized("This session has expired -- please log in again");

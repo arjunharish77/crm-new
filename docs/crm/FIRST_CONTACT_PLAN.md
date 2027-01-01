@@ -1,6 +1,6 @@
 # Faster first contact: plan and owner decisions
 
-Status: **built, reviewed and locally tested 31 Dec 2026, not committed** (approved by the owner the same day: "yes, approved. start building as one release"). How it works now: [first-contact.md](modules/first-contact.md). Migrations on production, the deploy, real calls and messages, and anything paid each need their own yes. Modules: [telephony](modules/telephony.md), [automations](modules/automations.md), [voice-bot](modules/voice-bot.md).
+Status: **built, reviewed and deployed 31 Dec 2026 (`sha-6778466e`)** (approved by the owner the same day: "yes, approved. start building as one release"). How it works now: [first-contact.md](modules/first-contact.md). Real calls and messages, and anything paid each need their own yes. Modules: [telephony](modules/telephony.md), [automations](modules/automations.md), [voice-bot](modules/voice-bot.md).
 
 ## What it is for
 

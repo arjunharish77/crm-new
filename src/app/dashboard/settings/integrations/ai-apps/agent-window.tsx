@@ -44,7 +44,8 @@ export function AgentWindow({ agent, choices, overview, saving, onClose, onSave 
         return [...found];
     }, [choices.tools]);
     const changesSomething = choices.tools.some((tool) => tool.level !== "read" && draft.tools.includes(tool.name));
-    const asksSomeone = choices.tools.some((tool) => tool.level === "sensitive" && draft.tools.includes(tool.name));
+    // Whatever it changes can need a person: a new phone number, or a message that the change would send.
+    const asksSomeone = changesSomething;
     const tick = (names: string[], on: boolean) => set({ tools: on ? [...new Set([...draft.tools, ...names])] : draft.tools.filter((name) => !names.includes(name)) });
 
     const usual = (name: McpLimitName) => Math.min(settings.limits.AGENT?.[name] ?? MCP_DEFAULT_LIMITS.AGENT[name], ceilings[name]);

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { impersonateTenantUser } from "@/lib/server/admin";
 import { forbidden, serverError, unauthorized, badRequest } from "@/lib/server/http";
 import { requirePlatformAdmin } from "@/lib/server/auth";
+import { clientIpFromHeaders } from "@/lib/server/client-ip";
 import { isPrivilegedActionApprovalRequired, createPrivilegedActionRequest } from "@/lib/server/privileged-actions";
 
 export async function POST(request: Request) {
@@ -37,7 +38,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ pendingApproval: true, requestId });
     }
 
-    const result = await impersonateTenantUser(adminUser.id, body.tenantId, body.userId, String(body.reason));
+    // The visit remembers the admin's own session: leaving it goes back there and nowhere else.
+    const result = await impersonateTenantUser(adminUser.id, body.tenantId, body.userId, String(body.reason), {
+      sessionId: adminUser.sessionId ?? null, ipAddress: clientIpFromHeaders(request.headers), userAgent: request.headers.get("user-agent"),
+    });
     // F06 fix (WP05): the impersonation token used to come back in this JSON body for the
     // client to store (sessionStorage/js-cookie) and re-apply itself -- exactly the kind of
     // client-visible, XSS-exposed session token the audit flags. It's now set as the same

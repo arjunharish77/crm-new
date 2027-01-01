@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { serverError } from "@/lib/server/http";
+import { readAtMost } from "@/lib/server/read-at-most";
 import { receiveCallUpdateForSetting } from "@/lib/server/telephony-call-updates";
 
 // The token in the path is this workspace's own secret: most diallers can't add headers or sign
@@ -13,11 +14,10 @@ type RouteContext = { params: Promise<{ settingId: string; token: string }> };
 async function handle(request: Request, context: RouteContext) {
   const { settingId, token } = await context.params;
   try {
-    const declared = Number(request.headers.get("content-length") ?? 0);
-    if (declared > MAX_BODY_BYTES) return NextResponse.json({ message: "Request body too large" }, { status: 413 });
     const method = request.method.toUpperCase();
-    const rawBody = method === "GET" ? "" : await request.text();
-    if (Buffer.byteLength(rawBody, "utf8") > MAX_BODY_BYTES) return NextResponse.json({ message: "Request body too large" }, { status: 413 });
+    // Read with the limit: a body that is too large is dropped while it arrives, whether or not its length was stated.
+    const rawBody = method === "GET" ? "" : await readAtMost(request, MAX_BODY_BYTES);
+    if (rawBody === null) return NextResponse.json({ message: "Request body too large" }, { status: 413 });
 
     const result = await receiveCallUpdateForSetting({
       settingId, token, method,

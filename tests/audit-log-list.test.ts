@@ -64,9 +64,21 @@ describe("listAuditLogPage", () => {
 describe("listAuditLogOptions", () => {
   it("lists people only for an admin", async () => {
     db.query.mockResolvedValueOnce([{ action: "UPDATE", entityType: "LEAD" }, { action: "UPDATE", entityType: "TASK" }]).mockResolvedValueOnce([{ id: "u1", name: null, email: "a@example.com" }]);
-    expect(await listAuditLogOptions(admin)).toEqual({ people: [{ id: "u1", name: "a@example.com" }], actions: ["UPDATE"], entityTypes: ["LEAD", "TASK"] });
+    expect(await listAuditLogOptions(admin)).toEqual({ people: [{ id: "u1", name: "a@example.com" }], actions: ["UPDATE"], entityTypes: ["LEAD", "TASK"], keptForDays: null });
     db.query.mockReset().mockResolvedValue([]);
     expect((await listAuditLogOptions(rep)).people).toEqual([]);
     expect(db.query).toHaveBeenCalledTimes(1);
+  });
+
+  // ENT-05 (1 Jan 2027): a workspace admin sees how long the log is kept, and nothing else of the retention settings.
+  it("tells only an admin how long the log is kept", async () => {
+    db.query.mockImplementation(async (sql: string) => (sql.includes("DataRetentionPolicy") ? [{ days: 400 }] : []));
+    expect((await listAuditLogOptions(admin)).keptForDays).toBe(400);
+    const [sql, values] = db.query.mock.calls.find(([text]) => text.includes("DataRetentionPolicy"))!;
+    expect(values).toEqual(["t1"]);
+    expect(sql).not.toMatch(/\*|lead|opportunity|activity|deletedRecords|marketplace/i);
+    db.query.mockClear();
+    expect(await listAuditLogOptions(rep)).not.toHaveProperty("keptForDays");
+    expect(db.query.mock.calls.some(([text]) => text.includes("DataRetentionPolicy"))).toBe(false);
   });
 });

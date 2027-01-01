@@ -1,6 +1,6 @@
 # Portals, second build: journeys, application fields, automations, interviews
 
-Status: **locally tested, reviewed, 30 Dec 2026** (all six steps, two reviews, help pages, complete run at 16:33 to 16:56); the five kept questions (23 to 27 below) built that evening and locally tested, complete run at 21:50 to 22:11. One release together with the first portals build (owner). Not committed yet. Migrations 0223 to 0229: approved by the owner for production with the next deploy (30 Dec 2026).
+Status: **deployed 31 Dec 2026 (`sha-6778466e`); locally tested and reviewed 30 Dec 2026** (all six steps, two reviews, help pages, complete run at 16:33 to 16:56); the five kept questions (23 to 27 below) built that evening and locally tested, complete run at 21:50 to 22:11. One release together with the first portals build (owner).  Migrations 0223 to 0229: approved by the owner for production with the next deploy (30 Dec 2026).
 
 Application fields in detail: [APPLICATION_FIELDS_PLAN.md](APPLICATION_FIELDS_PLAN.md).
 

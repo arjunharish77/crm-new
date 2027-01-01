@@ -277,3 +277,12 @@ describe("checkSuspiciousLogin", () => {
     expect(crmMocks.createAuditLog).toHaveBeenCalledWith(user, "SUSPICIOUS_LOGIN_NEW_IP", "USER", "user-1", null, null, { ip: "9.9.9.9" });
   });
 });
+
+// Sign-in refuses a longer password (sign-in-input.ts), so nobody may be given one.
+describe("the longest password that can be set", () => {
+  const policy = { minPasswordLength: 8, requireUppercase: false, requireLowercase: false, requireNumbers: false, requireSpecialChars: false, preventPasswordReuse: 0, passwordExpiryDays: 0 };
+  it("is the longest one sign-in accepts", () => {
+    expect(validatePasswordStrength("a".repeat(200), policy)).toEqual([]);
+    expect(validatePasswordStrength("a".repeat(201), policy)).toEqual(["Must be at most 200 characters"]);
+  });
+});

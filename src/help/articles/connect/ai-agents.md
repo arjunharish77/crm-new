@@ -36,7 +36,7 @@ The brief arrives in the notifications of that manager, and nobody else gets it.
 
 ## What keeps it safe
 
-- Some actions, such as sending an email, wait until a person confirms them. Choose that person under **Confirms its requests**. They find them in [AI requests](my-work/ai-requests).
+- Some actions, such as sending an email or changing a phone number, wait until a person confirms them. So do messages and calls that its changes would start, unless your admin allows them. Choose that person under **Confirms its requests**. They find them in [AI requests](my-work/ai-requests). When that person can't open the record, or may not see a detail of it, an admin decides.
 - An agent stops after 90 days. Renew it if you still need it.
 - It stops when the person who looks after it leaves.
 - **Switch off** in its menu refuses its key at once.

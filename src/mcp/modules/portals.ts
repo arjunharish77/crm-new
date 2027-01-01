@@ -112,13 +112,13 @@ export const portalsModule: McpModule = {
       async run({ writer }, input) { const { document, answer } = await createPortalDraft(writer, input); return { data: showIds(document, answer), ...one(answer.id) }; },
     }),
     defineTool({
-      ...build, name: "edit_portal", title: "Change a portal's draft",
+      ...build, overwrites: true, name: "edit_portal", title: "Change a portal's draft",
       description: `Changes the draft of a portal: theme, pages, blocks, forms, menus, shared parts, languages, translations, CSS. Up to ${MAX_EDITS} changes in one call, done in order; all are saved or none. get_portal_kit with part edits shows what each one takes, with an example. The answer has the new revision, an outline of what changed and the problems left. Visitors see nothing of it.`,
       input: z.strictObject({ portalId, revision, edits: z.array(z.looseObject({ do: z.enum(EDIT_NAMES) })).min(1).max(MAX_EDITS).describe("For example { \"do\": \"change_block\", \"blockId\": \"hero-title\", \"props\": { \"text\": \"Apply online\" } }") }),
       async run({ writer }, input) { const { document, answer } = await editPortal(writer, input.portalId, input); return { data: showIds(document, answer), ...one(input.portalId) }; },
     }),
     defineTool({
-      ...build, name: "change_portal_texts", title: "Change a portal's agreement texts", permission: { module: "portals", need: "full" },
+      ...build, overwrites: true, name: "change_portal_texts", title: "Change a portal's agreement texts", permission: { module: "portals", need: "full" },
       description: "The texts that aren't on a page: what people agree to, the text for a parent or guardian, the text when the portal is closed, and what people see for each stage. They count at once, so only for a portal that isn't live yet. Use the words the person gave you.",
       input: z.strictObject({
         portalId, consent: words(2000).optional(), marketing: words(2000).nullable().optional().describe("An extra, optional agreement to receive offers. null: not asked"), guardian: words(2000).optional(), closed: words(1000).optional(),
@@ -133,7 +133,7 @@ export const portalsModule: McpModule = {
       async run({ writer }, { portalId: portal, ...input }) { return { data: { file: await addPicture(writer, portal, input) }, ...one(portal) }; },
     }),
     defineTool({
-      ...build, name: "change_portal_file", title: "Describe a portal's file",
+      ...build, overwrites: true, name: "change_portal_file", title: "Describe a portal's file",
       description: "Changes the name or the description (alt) of a picture, font or PDF of a portal.",
       input: z.strictObject({ portalId, fileId: plainId("From list_portal_files"), name: words(160).optional(), alt: z.string().trim().max(300).optional() }),
       async run({ writer }, input) { return { data: { file: await changeFile(writer, input.portalId, input.fileId, compact({ name: input.name, alt: input.alt }) as { name?: string; alt?: string }) }, ...one(input.portalId) }; },
@@ -151,14 +151,14 @@ export const portalsModule: McpModule = {
       async run({ writer }, input) { return { data: { ...(await portalLink(writer, input.portalId, "PREVIEW", input.version)), shows: input.version ? `version ${input.version}` : "the draft, as it is when it is opened" }, ...one(input.portalId) }; },
     }),
     defineTool({
-      ...build, name: "publish_portal", title: "Put a portal on staging",
+      ...build, overwrites: true, name: "publish_portal", title: "Put a portal on staging",
       description: "Makes a numbered version of the draft and puts it on staging, where the portal's testers try it. Only after the person said so. LIVE is always refused here: a workspace admin publishes to live, in the CRM.",
       choices: ["to"],
       input: z.strictObject({ portalId, to: z.enum(["STAGING", "LIVE"]).default("STAGING"), revision: revision.optional(), version: versionNumber.optional().describe("An older version instead of the draft"), note: words(500).optional().describe("What is new, for the list of versions") }),
       async run({ writer }, { portalId: portal, ...input }) { const { document, answer } = await putOnline(writer, portal, input); return { data: showIds(document, answer), ...one(portal) }; },
     }),
     defineTool({
-      ...build, name: "restore_portal_version", title: "Bring back a version of a portal",
+      ...build, overwrites: true, name: "restore_portal_version", title: "Bring back a version of a portal",
       description: "Puts an older version into the draft. The draft as it is now is kept as a version first. Staging and live don't change.",
       input: z.strictObject({ portalId, version: versionNumber, revision }),
       async run({ writer }, input) { const { document, answer } = await restorePortal(writer, input.portalId, input.version, input.revision); return { data: showIds(document, answer), ...one(input.portalId) }; },

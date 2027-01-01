@@ -7,6 +7,7 @@ import { hashIdempotentRequestBody, LEAD_CREATE_IDEMPOTENCY_SOURCE } from "@/lib
 import { captureAnswer, captureStatus, leadBody } from "@/lib/server/capture/answer";
 import { runCapture } from "@/lib/server/capture/capture";
 import { apiKeyAuthErrorResponse, badRequest, conflict, forbidden, serverError } from "@/lib/server/http";
+import { API_RECORD_BODY_BYTES, readAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
 import { apiKeyFlagAccess } from "@/lib/contact-flag-intake";
 import { prepareApiFlagIntake } from "@/lib/server/contact-flag-intake";
 
@@ -40,7 +41,8 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const url = new URL(request.url);
-    const rawBody = await request.text();
+    const rawBody = await readAtMost(request, API_RECORD_BODY_BYTES);
+    if (rawBody === null) return tooLargeResponse();
     return await runApiKeyRequest(request, { method: "POST", path: url.pathname, rawBody }, async ({ apiKey, tenantId }) => {
       if (!hasApiKeyPermission(apiKey.permissions, "leads", "create")) {
         return forbidden("This API key does not have permission to create leads");

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-    applySavedMapping, autoMatchColumns, buildSampleCsv, builtInImportFields, checkCsvFileMeta, checkCsvText, customImportFields, duplicateTargets,
+    applySavedMapping, autoMatchColumns, buildSampleCsv, builtInImportFields, checkCsvFileMeta, checkCsvText, customImportFields, dateColumnPreviews, duplicateTargets,
     mappingsToPayload, missingRequiredFields, normalizeHeader, parseWizardModule, projectRows, setColumnMapping, MAX_FILE_BYTES,
     type ImportFieldOption,
 } from "@/components/imports/import-mapping";
@@ -136,5 +136,34 @@ describe("sample CSV", () => {
         expect(parsed.file.rows[0].name).toBe("Demo Student 1");
         const matched = autoMatchColumns(parsed.file.headers, fields);
         expect(Object.values(matched)).toEqual(fields.map((field) => field.key));
+    });
+});
+
+// Audit of January 2027, INT-17: the preview shows how each date column will be read, by the reader the server uses.
+describe("dateColumnPreviews", () => {
+    const fields = [...builtInImportFields("OPPORTUNITY"), ...customImportFields([{ key: "dob", label: "Date of birth", type: "DATE" }, { key: "visit", label: "Campus visit", fieldType: "DATETIME" }, { key: "city", label: "City", type: "TEXT" }])];
+    const headers = ["Title", "Born", "Visit", "Close", "City", "Unused"];
+    const mappings = { Title: "title", Born: "customFields.dob", Visit: "customFields.visit", Close: "expectedCloseDate", City: "customFields.city", Unused: "" };
+    const row = (Born: string, Visit = "", Close = "", City = "05/01/2004") => ({ Title: "x", Born, Visit, Close, City, Unused: "05/01/2004" });
+
+    it("shows the first values of every column mapped to a date, as they will be read", () => {
+        const rows = [row("05/01/2004", "05/01/2027, 09:15 PM", "2027-03-31"), row("25/01/2004", "", "31/03/2027"), row("05/01/2004"), row(""), row("5 Jan 2004"), row("12/11/2003")];
+        expect(dateColumnPreviews(rows, headers, mappings, fields)).toEqual([
+            { header: "Born", label: "Date of birth", samples: [{ typed: "05/01/2004", read: "5 Jan 2004" }, { typed: "25/01/2004", read: "25 Jan 2004" }, { typed: "5 Jan 2004", read: "5 Jan 2004" }], refused: 0 },
+            { header: "Visit", label: "Campus visit", samples: [{ typed: "05/01/2027, 09:15 PM", read: "5 Jan 2027, 21:15" }], refused: 0 },
+            { header: "Close", label: "Expected close date", samples: [{ typed: "2027-03-31", read: "31 Mar 2027" }, { typed: "31/03/2027", read: "31 Mar 2027" }], refused: 0 },
+        ]);
+    });
+    it("marks and counts the values that will be refused, and always shows one of them", () => {
+        const rows = [row("05/01/2004"), row("06/01/2004"), row("07/01/2004"), row("13/25/2004"), row("05/01/04"), row(" 13/25/2004 ")];
+        expect(dateColumnPreviews(rows, headers, mappings, fields)).toEqual([
+            { header: "Born", label: "Date of birth", samples: [{ typed: "05/01/2004", read: "5 Jan 2004" }, { typed: "06/01/2004", read: "6 Jan 2004" }, { typed: "07/01/2004", read: "7 Jan 2004" }, { typed: "13/25/2004", read: null }], refused: 3 },
+        ]);
+        expect(dateColumnPreviews([row("soon"), row("05/01/2004")], headers, mappings, fields)[0]).toEqual({ header: "Born", label: "Date of birth", samples: [{ typed: "soon", read: null }, { typed: "05/01/2004", read: "5 Jan 2004" }], refused: 1 });
+    });
+    it("leaves out a date column without values, and columns that aren't dates", () => {
+        expect(dateColumnPreviews([row(""), row("  ")], headers, mappings, fields)).toEqual([]);
+        expect(dateColumnPreviews([row("05/01/2004")], headers, { ...mappings, Born: "" }, fields)).toEqual([]);
+        expect(dateColumnPreviews([row("05/01/2004")], headers, mappings, null)).toEqual([]);
     });
 });

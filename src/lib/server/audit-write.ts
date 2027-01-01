@@ -3,6 +3,7 @@ import { execute, queryOneAsSystem, type Queryable } from "@/lib/db/query";
 import { getTenantContext } from "@/lib/db/tenant-context";
 import { withUserManagementContext } from "@/lib/server/user-management-context";
 import { auditMetadataFor, type ChangeSource } from "@/lib/change-source";
+import { aiAuditMark } from "@/lib/server/ai-origin";
 
 export type AuditWriter = {
   id: string;
@@ -43,7 +44,9 @@ export async function writeAuditRow(
   const ambient = getTenantContext();
   if (!client && ambient?.tenantId && ambient.tenantId !== user.tenantId && !platformActor) throw new Error("FORBIDDEN");
   const base = auditMetadataFor(user);
-  const metadata = base || row.extraMetadata ? { ...(base ?? {}), ...(row.extraMetadata ?? {}) } : null;
+  // Set off by an AI app's change, or confirmed by a person: what the worker starts later asks for it (ai-origin.ts).
+  const ai = aiAuditMark(user.changeSource);
+  const metadata = base || ai || row.extraMetadata ? { ...(base ?? {}), ...(ai ?? {}), ...(row.extraMetadata ?? {}) } : null;
   const id = randomUUID();
   const insert = async () => {
     const count = await execute(

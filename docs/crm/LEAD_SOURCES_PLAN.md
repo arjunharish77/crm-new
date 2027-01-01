@@ -1,6 +1,6 @@
 # Lead sources and capture rules: plan and owner decisions
 
-Status: **approved by the owner 31 Dec 2026 ("yes, approved. start building as one release"), locally tested.** One migration, 0230, approved for production by the owner on 31 Dec 2026; the deploy needs its own yes. What was built and every choice made on the way: [LEDGER](../LEDGER.md), entry of 31 Dec 2026. Module docs: [integrations-api](modules/integrations-api.md), [core-records](modules/core-records.md). Covers part of MH-3.
+Status: **approved by the owner 31 Dec 2026 ("yes, approved. start building as one release"), deployed 31 Dec 2026 (`sha-6778466e`).** One migration, 0230. What was built and every choice made on the way: [LEDGER](../LEDGER.md), entry of 31 Dec 2026. Module docs: [integrations-api](modules/integrations-api.md), [core-records](modules/core-records.md). Covers part of MH-3.
 
 ## The owner's answers (31 Dec 2026)
 

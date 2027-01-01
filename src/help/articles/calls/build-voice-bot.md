@@ -32,7 +32,7 @@ You need Groq or Sarvam to hear the caller, Claude or Groq to talk, and Google o
    - **Fields**: what the bot must find out, such as the course or the intake.
    - **Mapping**: which answers to copy to the lead or opportunity.
    - **Knowledge**: what the bot can answer from: your own questions and answers, documents, web pages or programmes.
-   - **Calling**: days and hours, the number, how often to try again, and calls per day.
+   - **Calling**: days and hours, the number, how often to try again, calls per day, and the countries the bot may call.
 5. Save your changes.
 
 ![When and how often the bot calls](calls-bot-calling)

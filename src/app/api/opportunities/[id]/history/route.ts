@@ -16,6 +16,11 @@ export async function GET(
     if (error instanceof Error && error.message === "UNAUTHORIZED") {
       return unauthorized();
     }
+    // Not the caller's to open (record scope, reporting line, a type with "View" off): the same answer
+    // as an opportunity that does not exist, as on GET /api/opportunities/[id].
+    if (error instanceof Error && error.message === "OPPORTUNITY_NOT_FOUND") {
+      return NextResponse.json(null, { status: 404 });
+    }
 
     return serverError("Failed to fetch opportunity history", error);
   }

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requirePlatformAdmin } from "@/lib/server/auth";
+import { clientIpFromHeaders } from "@/lib/server/client-ip";
 import { claimApprovedImpersonation } from "@/lib/server/privileged-actions";
 import { badRequest, forbidden, serverError, unauthorized } from "@/lib/server/http";
 
@@ -10,7 +11,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   try {
     const user = await requirePlatformAdmin(request);
     const { id } = await params;
-    const result = await claimApprovedImpersonation(user, id);
+    const result = await claimApprovedImpersonation(user, id, { ipAddress: clientIpFromHeaders(request.headers), userAgent: request.headers.get("user-agent") });
     // F06 fix (WP05): same reasoning as /api/platform-admin/impersonate -- the session token is
     // set as an HttpOnly cookie server-side rather than handed to the client in the JSON body.
     const response = NextResponse.json({ user: result.user });

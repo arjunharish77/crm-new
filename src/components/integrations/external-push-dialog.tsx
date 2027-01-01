@@ -37,6 +37,15 @@ interface PreviewState {
     authType: string;
 }
 
+/**
+ * On an opportunity's own page: its lead can be one this person can't open (a colleague's lead, a role
+ * without Leads). The server checks each record and says the lead isn't there; the opportunity is then
+ * sent alone. On a lead's own page the lead is what is being pushed, so nothing changes there.
+ */
+export function leadIsClosed(error: unknown, ids: { leadId?: string | null; opportunityId?: string | null }): boolean {
+    return !!ids.leadId && !!ids.opportunityId && (error as { body?: { code?: string } } | null)?.body?.code === "LEAD_NOT_FOUND";
+}
+
 function ExternalPushDialogContent({ open, onClose, leadId, opportunityId, linkedOpportunities, onPushed }: ExternalPushDialogProps) {
     const { user } = useAuth();
     // Settings is for admins; anyone else is told whom to ask.
@@ -50,6 +59,9 @@ function ExternalPushDialogContent({ open, onClose, leadId, opportunityId, linke
     const [loadingPreview, setLoadingPreview] = useState(false);
     const [sending, setSending] = useState(false);
     const [result, setResult] = useState<any>(null);
+    // The opportunity's lead turned out to be closed to this person: only the opportunity is sent.
+    const [leadClosed, setLeadClosed] = useState(false);
+    const sentLeadId = leadClosed ? null : leadId;
 
     const showOpportunityPicker = Boolean(leadId) && !opportunityId && (linkedOpportunities?.length ?? 0) > 1;
     const effectiveOpportunityId = opportunityId || (showOpportunityPicker
@@ -76,6 +88,7 @@ function ExternalPushDialogContent({ open, onClose, leadId, opportunityId, linke
             setResult(null);
             setPreview(null);
             setSelectedOpportunityId("");
+            setLeadClosed(false);
         }
     }, [open]);
 
@@ -88,13 +101,16 @@ function ExternalPushDialogContent({ open, onClose, leadId, opportunityId, linke
         setLoadingPreview(true);
         apiFetch(`/external-integrations/${integrationId}/push`, {
             method: "POST",
-            body: JSON.stringify({ leadId, opportunityId: effectiveOpportunityId, dryRun: true }),
+            body: JSON.stringify({ leadId: sentLeadId, opportunityId: effectiveOpportunityId, dryRun: true }),
         })
             .then((data) => setPreview(data))
-            .catch(() => setPreview(null))
+            .catch((error) => {
+                setPreview(null);
+                if (leadIsClosed(error, { leadId: sentLeadId, opportunityId })) setLeadClosed(true);
+            })
             .finally(() => setLoadingPreview(false));
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [open, integrationId, effectiveOpportunityId, showOpportunityPicker, selectedOpportunityId, result]);
+    }, [open, integrationId, effectiveOpportunityId, showOpportunityPicker, selectedOpportunityId, result, leadClosed]);
 
     const handleSend = async () => {
         if (!integrationId) return;
@@ -102,7 +118,7 @@ function ExternalPushDialogContent({ open, onClose, leadId, opportunityId, linke
         try {
             const data = await apiFetch(`/external-integrations/${integrationId}/push`, {
                 method: "POST",
-                body: JSON.stringify({ leadId, opportunityId: effectiveOpportunityId }),
+                body: JSON.stringify({ leadId: sentLeadId, opportunityId: effectiveOpportunityId }),
             });
             setResult(data);
             onPushed?.();
@@ -189,6 +205,7 @@ function ExternalPushDialogContent({ open, onClose, leadId, opportunityId, linke
                     {!result && (
                         <div className="space-y-1.5">
                             <Label>Request Preview</Label>
+                            {leadClosed ? <p className="text-xs text-muted-foreground">Only the opportunity is sent. Its lead is one you can&apos;t open.</p> : null}
                             {loadingPreview ? (
                                 <div className="flex items-center gap-2 rounded-md border p-3 text-sm text-muted-foreground">
                                     <Loader2 className="size-4 animate-spin" />

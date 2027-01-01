@@ -5,10 +5,13 @@ import {
 } from "@/lib/server/crm";
 import { runCapture } from "@/lib/server/capture/capture";
 import { canSeeLead, canSeeOpportunity } from "@/lib/server/capture/view";
-import { logCallDispositionForTenant } from "@/lib/server/dispositions";
+import { CONTACT_LEFT, logCallDispositionForTenant } from "@/lib/server/dispositions";
+import { customCaptureField } from "@/lib/capture/rules";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import type { McpCaller } from "@/lib/server/mcp/access";
 import { assertActivePerson, assertCustomFields, assertMayChangeFields, readWhen } from "@/lib/server/mcp/change-checks";
+import { changeAndAsk, contactFieldsAmong, contactRequest, splitContacts, type ChangeInput } from "@/lib/server/mcp/contact-change";
+import { portalHearsOf, STAGE_WAITS, stageRequest, type StagePayload } from "@/lib/server/mcp/stage-request";
 import { recordAccessLevel } from "@/lib/server/record-scope";
 import { assertTaskLinksAllowed } from "@/lib/server/task-links";
 import { createTaskForTenant, getTaskForTenant, updateTaskForTenant } from "@/lib/server/tasks";
@@ -22,6 +25,8 @@ import { defineTool, ToolError, type McpModule, type ToolContext } from "@/mcp/t
 // Changes that are done at once (level "everyday"): the ones a person makes all day and can put right
 // again. Each goes through the CRM's own function as that person, so its rules, history, automations and
 // notifications are the same as on the screen. What comes back is read again with the reader's eyes.
+// Two things wait for a person (SVC-10): a changed phone or email of a record that is there (contact-change.ts), and,
+// unless the workspace allows it, every message or call a change would set off (lib/server/ai-origin.ts).
 
 type User = any;
 const EVERYONE = ["PERSON", "AGENT"] as const;
@@ -38,13 +43,13 @@ const somethingToChange = (changes: Record<string, unknown>) => {
   if (!Object.keys(changes).length) throw new ToolError("Say what to change.");
 };
 
-async function leadAnswer({ caller, reader }: ToolContext, id: string, done: string) {
+async function leadAnswer({ caller, reader }: ToolContext, id: string, done: string, more: object = {}) {
   const row = await getLeadForTenant(reader as User, id);
-  return { data: { done, lead: row ? leadShape(caller, row) : { id, url: recordLink("lead", id) } }, recordType: "LEAD", recordIds: [id] };
+  return { data: { done, ...more, lead: row ? leadShape(caller, row) : { id, url: recordLink("lead", id) } }, recordType: "LEAD", recordIds: [id] };
 }
-async function opportunityAnswer({ caller, reader }: ToolContext, id: string, done: string) {
+async function opportunityAnswer({ caller, reader }: ToolContext, id: string, done: string, more: object = {}) {
   const row = await getOpportunityForTenant(reader as User, id);
-  return { data: { done, opportunity: row ? opportunityShape(caller, (await withOpenLinks(reader, [row as any]))[0]) : { id, url: recordLink("opportunity", id) } }, recordType: "OPPORTUNITY", recordIds: [id] };
+  return { data: { done, ...more, opportunity: row ? opportunityShape(caller, (await withOpenLinks(reader, [row as any]))[0]) : { id, url: recordLink("opportunity", id) } }, recordType: "OPPORTUNITY", recordIds: [id] };
 }
 async function taskAnswer({ reader }: ToolContext, id: string, done: string) {
   const row = await getTaskForTenant(reader as User, id);
@@ -110,8 +115,8 @@ export const changesModule: McpModule = {
     defineTool({
       name: "create_lead",
       title: "Create a lead",
-      description: "Creates one lead, owned by the signed-in person (for an agent, by the person whose records it works with, or as the workspace assigns new leads). Somebody who is a lead already isn't entered twice: that lead is updated by the workspace's capture rules, and the answer says so.",
-      version: 1, level: "everyday", callers: EVERYONE, permission: { module: "leads", need: "write" }, choices: ["status", "source"],
+      description: "Creates one lead, owned by the signed-in person (for an agent, by the person whose records it works with, or as the workspace assigns new leads). Somebody who is a lead already isn't entered twice: that lead is updated by the workspace's capture rules, except its phone and email, and the answer says so. A message or call the workspace sends new leads waits for a person's confirm unless the workspace allows it; the answer then has contactWaiting.",
+      version: 1, level: "everyday", overwrites: true, callers: EVERYONE, permission: { module: "leads", need: "write" }, choices: ["status", "source"],
       input: z.strictObject({
         name: text(200), phone: text(40, "With the country code, e.g. +91…").optional(), email: z.email().max(254).optional(), company: text(200).optional(),
         source: text(120, "Where the lead came from").optional(), status: text(80, "A key from list_lead_statuses; left out, the workspace's first one").optional(), customFields,
@@ -120,22 +125,26 @@ export const changesModule: McpModule = {
         const user = context.writer as User;
         assertLeadAction(user, "create");
         await assertCustomFields(user, "LEAD", input.customFields);
-        const { answer } = await runCapture({
-          actor: user, origin: { way: "AI_APP" }, lead: { values: given(input, []) }, creatorOwns: creatorOwns(context.caller),
+        // On a lead that is there, a phone or email is neither filled in nor replaced here: that takes a person's confirm.
+        const contacts = ["phone", "email", ...(await contactFieldsAmong(user, "lead", Object.keys(input.customFields ?? {}), null)).map((field) => customCaptureField(field.key))];
+        const { answer, outcome } = await runCapture({
+          actor: user, origin: { way: "AI_APP", unproven: contacts }, lead: { values: given(input, []) }, creatorOwns: creatorOwns(context.caller),
           canOpenLead: async (id, tx) => (await canSeeLead(user, id, tx)) && mayDo(() => assertLeadAction(user, "edit")),
           answer: ({ lead }) => ({ id: lead!.leadId, result: lead!.result }),
         });
         if (answer.result !== "CREATED" && !(await canSeeLead(user, answer.id))) {
           return { data: { done: "Nothing was created: this person is a lead already, one that isn't open to this account. Somebody else works on it." }, recordType: "LEAD", recordIds: [] };
         }
-        return leadAnswer(context, answer.id, answer.result === "CREATED" ? "The lead was created." : `Nobody was entered twice: this person was a lead already. ${answer.result === "UPDATED" ? "That lead was updated by the workspace's capture rules." : "Nothing on that lead was changed."}`);
+        // Whether it differs from what is there isn't said: with contact details hidden, that would confirm a guess.
+        const leftAlone = contacts.some((key) => outcome?.lead?.fields.some((field) => field.key === key)) ? " Its phone and email were left as they are; to change them use update_lead, which a person confirms." : "";
+        return leadAnswer(context, answer.id, answer.result === "CREATED" ? "The lead was created." : `Nobody was entered twice: this person was a lead already. ${answer.result === "UPDATED" ? "That lead was updated by the workspace's capture rules." : "Nothing on that lead was changed."}${leftAlone}`);
       },
     }),
     defineTool({
       name: "update_lead",
       title: "Change a lead",
-      description: "Changes only the fields you give, on one lead. The owner can't be changed here.",
-      version: 1, level: "everyday", callers: EVERYONE, permission: { module: "leads", need: "write" }, choices: ["status", "source"],
+      description: "Changes only the fields you give, on one lead, and replaces what was there. Name, company, source, status and other fields change at once. A new, changed or emptied phone or email (also in a custom field) doesn't: a person confirms it in the CRM first, and the answer says what waits. The owner can't be changed here.",
+      version: 1, level: "everyday", overwrites: true, request: contactRequest, callers: EVERYONE, permission: { module: "leads", need: "write" }, choices: ["status", "source"],
       input: z.strictObject({
         leadId: recordId("lead"), name: text(200).optional(), phone: emptied(40, "With the country code").optional(), email: z.union([z.email().max(254), z.null()]).optional(),
         company: emptied(200, "Company").optional(), source: emptied(120, "Source").optional(), status: text(80, "A key from list_lead_statuses").optional(), customFields,
@@ -148,15 +157,18 @@ export const changesModule: McpModule = {
         await assertRecordVisibleForUser(user, "LEAD", input.leadId);
         assertMayChangeFields(user, "LEAD", Object.keys(changes));
         await assertCustomFields(user, "LEAD", input.customFields);
-        if (!(await updateLeadForTenant(user, input.leadId, changes))) throw new Error("LEAD_NOT_FOUND");
-        return leadAnswer(context, input.leadId, "The lead was changed.");
+        const parts = await splitContacts(context.caller, "lead", input.leadId, changes as ChangeInput);
+        const { done, ...more } = await changeAndAsk(context, parts, "The lead was changed.", async () => {
+          if (!(await updateLeadForTenant(user, input.leadId, parts.rest))) throw new Error("LEAD_NOT_FOUND");
+        });
+        return leadAnswer(context, input.leadId, done, more);
       },
     }),
     defineTool({
       name: "create_opportunity",
       title: "Create an opportunity",
       description: "Creates one opportunity on a lead, owned by the signed-in person. Where the workspace's capture rules say that the lead has this opportunity already, that one is updated instead, and the answer says so.",
-      version: 1, level: "everyday", callers: EVERYONE, permission: { module: "opportunities", need: "write" }, choices: ["priority"],
+      version: 1, level: "everyday", overwrites: true, callers: EVERYONE, permission: { module: "opportunities", need: "write" }, choices: ["priority"],
       input: z.strictObject({
         leadId: recordId("lead"), typeId: plainId("From list_opportunity_types"), title: text(200), stageId: plainId("A stage of that type; left out, its first one").optional(),
         amount: z.number().min(0).max(1e12).optional(), expectedCloseDate: day.optional(), priority: priority.optional(), customFields,
@@ -171,7 +183,7 @@ export const changesModule: McpModule = {
         await assertCustomFields(user, "OPPORTUNITY", input.customFields, input.typeId);
         const { typeId, ...rest } = given(input, []) as any;
         const { answer } = await runCapture({
-          actor: user, origin: { way: "AI_APP" }, opportunity: { leadId: input.leadId, typeId, values: rest }, creatorOwns: creatorOwns(context.caller),
+          actor: user, origin: { way: "AI_APP", unproven: (await contactFieldsAmong(user, "opportunity", Object.keys(input.customFields ?? {}), input.typeId)).map((field) => customCaptureField(field.key)) }, opportunity: { leadId: input.leadId, typeId, values: rest }, creatorOwns: creatorOwns(context.caller),
           canOpenOpportunity: async (id, tx) => (await canSeeOpportunity(user, id, tx)) && mayDo(() => assertOpportunityRecordsAction(user, "edit", [id], tx)),
           answer: ({ opportunity }) => ({ id: opportunity!.opportunityId, result: opportunity!.result }),
         });
@@ -183,8 +195,8 @@ export const changesModule: McpModule = {
     defineTool({
       name: "update_opportunity",
       title: "Change an opportunity",
-      description: "Changes only the fields you give, on one opportunity. To move it to another stage use move_opportunity_stage; the owner can't be changed here.",
-      version: 1, level: "everyday", callers: EVERYONE, permission: { module: "opportunities", need: "write" }, choices: ["priority"],
+      description: "Changes only the fields you give, on one opportunity, and replaces what was there. A phone number or email in a custom field waits for a person's confirm in the CRM; the rest changes at once. To move it to another stage use move_opportunity_stage; the owner can't be changed here.",
+      version: 1, level: "everyday", overwrites: true, request: contactRequest, callers: EVERYONE, permission: { module: "opportunities", need: "write" }, choices: ["priority"],
       input: z.strictObject({
         opportunityId: recordId("opportunity"), title: text(200).optional(), amount: z.number().min(0).max(1e12).nullable().optional(),
         expectedCloseDate: day.nullable().optional(), priority: priority.optional(), customFields,
@@ -196,15 +208,18 @@ export const changesModule: McpModule = {
         const row = await ownOpportunity(user, input.opportunityId);
         assertMayChangeFields(user, "OPPORTUNITY", Object.keys(changes), row.opportunityTypeId);
         await assertCustomFields(user, "OPPORTUNITY", input.customFields, row.opportunityTypeId);
-        if (!(await updateOpportunityForTenant(user, input.opportunityId, changes, { stageRules: true }))) throw new Error("OPPORTUNITY_NOT_FOUND");
-        return opportunityAnswer(context, input.opportunityId, "The opportunity was changed.");
+        const parts = await splitContacts(context.caller, "opportunity", input.opportunityId, changes as ChangeInput);
+        const { done, ...more } = await changeAndAsk(context, parts, "The opportunity was changed.", async () => {
+          if (!(await updateOpportunityForTenant(user, input.opportunityId, parts.rest, { stageRules: true }))) throw new Error("OPPORTUNITY_NOT_FOUND");
+        });
+        return opportunityAnswer(context, input.opportunityId, done, more);
       },
     }),
     defineTool({
       name: "move_opportunity_stage",
       title: "Move an opportunity to another stage",
-      description: "Moves one opportunity to another stage of its own type. A closed stage (won or lost) needs a reason, which is kept in its history; ask the person for it. Where list_opportunity_types gives reasons for the stage, use one of those words for word. If the answer says fields have to be filled in first, ask for them and use update_opportunity.",
-      version: 1, level: "everyday", callers: EVERYONE, permission: { module: "opportunities", need: "write" },
+      description: "Moves one opportunity to another stage of its own type. A closed stage (won or lost) needs a reason, which is kept in its history; ask the person for it. Where list_opportunity_types gives reasons for the stage, use one of those words for word. If the answer says fields have to be filled in first, ask for them and use update_opportunity. Where the applicant hears of a new stage from a portal, a person confirms the move in the CRM first; the answer then says that it waits.",
+      version: 1, level: "everyday", overwrites: true, request: stageRequest, callers: EVERYONE, permission: { module: "opportunities", need: "write" },
       input: z.strictObject({ opportunityId: recordId("opportunity"), stageId: plainId("A stage's id from list_opportunity_types"), reason: text(1_000, "Why it was won or lost").optional() }),
       async run(context, input) {
         const user = context.writer as User;
@@ -214,6 +229,10 @@ export const changesModule: McpModule = {
         if (!stage) throw new ToolError("Nothing was changed: that stage doesn't belong to this opportunity's type.");
         if (row.stageId === stage.id) throw new ToolError("The opportunity is already in that stage.");
         if (stage.isClosed && !input.reason) throw new ToolError(`Nothing was changed: "${stage.name}" closes the opportunity, so a reason is needed.`);
+        if (await portalHearsOf(user.tenantId, { opportunityId: input.opportunityId })) {
+          const payload: StagePayload = { recordType: "opportunity", recordId: input.opportunityId, stageId: stage.id, before: row.stageId ?? null, reason: input.reason ?? null, customFields: null };
+          return opportunityAnswer(context, input.opportunityId, STAGE_WAITS, { waiting: await context.ask({ payload, recordType: "OPPORTUNITY", recordIds: [input.opportunityId] }) });
+        }
         if (!(await updateOpportunityForTenant(user, input.opportunityId, { stageId: stage.id, stageChangeNote: input.reason }, { stageRules: true }))) throw new Error("OPPORTUNITY_NOT_FOUND");
         return opportunityAnswer(context, input.opportunityId, `Moved to ${stage.name}.`);
       },
@@ -273,7 +292,7 @@ export const changesModule: McpModule = {
       name: "update_task",
       title: "Change a task",
       description: "Changes only what you give, on one task. To finish it use complete_task.",
-      version: 1, level: "everyday", callers: EVERYONE, permission: { module: "tasks", need: "write" }, choices: ["priority", "status"],
+      version: 1, level: "everyday", overwrites: true, callers: EVERYONE, permission: { module: "tasks", need: "write" }, choices: ["priority", "status"],
       input: z.strictObject({
         taskId: recordId("task"), title: text(300).optional(), description: taskFields.description.optional(), priority: taskFields.priority.optional(),
         status: z.enum(["OPEN", "IN_PROGRESS", "CANCELLED"]).optional(), dueAt: taskFields.dueAt.optional(), reminderAt: taskFields.reminderAt.optional(), owner: personId.optional(),
@@ -309,8 +328,8 @@ export const changesModule: McpModule = {
     defineTool({
       name: "log_call_outcome",
       title: "Log a call's outcome",
-      description: "Logs how a call went, on a call or on a lead or opportunity. list_call_outcomes has the outcomes and what each one needs. Where the workspace has set it up, this also changes the lead's status or the opportunity's stage.",
-      version: 1, level: "everyday", callers: EVERYONE, workspaceModules: ["TELEPHONY"], choices: ["interestLevel"],
+      description: "Logs how a call went, on a call or on a lead or opportunity. list_call_outcomes has the outcomes and what each one needs. Where the workspace has set it up, this also changes the lead's status or the opportunity's stage. A phone number or email logged here is kept with the call, never copied to the lead.",
+      version: 1, level: "everyday", overwrites: true, callers: EVERYONE, workspaceModules: ["TELEPHONY"], choices: ["interestLevel"],
       permission: { none: "The call, lead or opportunity itself has to be open to the account, as on the CRM's outcome form." },
       input: z.strictObject({
         outcomeId: plainId("From list_call_outcomes: the sub-outcome's id where the outcome has some"), callId: plainId("The call, from list_calls").optional(),
@@ -333,7 +352,7 @@ export const changesModule: McpModule = {
         const updated = row.mapping ?? {};
         return {
           data: compact({
-            done: "The outcome was logged.", callbackTaskId: row.taskId,
+            done: `The outcome was logged.${updated.notes?.includes(CONTACT_LEFT) ? " The phone number or email in it wasn't copied to the record: use update_lead for that, which a person confirms." : ""}`, callbackTaskId: row.taskId,
             leadChanged: updated.lead === "updated" || null, opportunityChanged: updated.opportunity === "updated" || null,
           }),
           recordType: row.leadId ? "LEAD" : row.opportunityId ? "OPPORTUNITY" : "CALL", recordIds: [row.leadId ?? row.opportunityId ?? row.callLogId ?? row.id],

@@ -5,6 +5,7 @@
 // (IMPORT_FIELDS), so both entry points send the server the same targets. Custom fields are sent as
 // "customFields.<key>", which the import engine (mapImportRow → nestCustomFieldTargets) understands.
 import { IMPORT_FIELDS, parseCsv } from "@/app/dashboard/settings/integrations/integrations-shared";
+import { describeTypedDate, readTypedDate } from "@/lib/typed-date";
 
 export type WizardModule = "LEAD" | "OPPORTUNITY";
 export type DuplicateMode = "SKIP" | "UPDATE" | "CREATE";
@@ -235,6 +236,49 @@ export function mappingsToPayload(headers: string[], mappings: ColumnMappings): 
 export function projectRows(rows: Record<string, string>[], headers: string[], mappings: ColumnMappings): Record<string, string>[] {
     const mapped = headers.filter((header) => mappings[header]);
     return rows.map((row) => Object.fromEntries(mapped.map((header) => [header, row[header] ?? ""])));
+}
+
+/** How one column mapped to a date will be read: its first values, and how many values the import will refuse. */
+export interface DateColumnPreview {
+    header: string;
+    /** The field the column fills. */
+    label: string;
+    /** `read`: the day in words nobody can take for another ("5 Jan 2004"); null when the value can't be read as a date. */
+    samples: Array<{ typed: string; read: string | null }>;
+    refused: number;
+}
+
+const DATE_FIELD_TYPES = new Set(["Date", "Date and time"]);
+
+/**
+ * For the preview step: every column mapped to a Date or Date and time field, with its first few different
+ * values as the server will read them (the same reader, lib/typed-date.ts: 05/01/2004 is 5 January), and the
+ * number of values it will refuse. When some are refused, one of them is always among the values shown.
+ */
+export function dateColumnPreviews(rows: Record<string, string>[], headers: string[], mappings: ColumnMappings, fields: ImportFieldOption[] | null | undefined, shown = 3): DateColumnPreview[] {
+    const byKey = new Map((fields ?? []).map((field) => [field.key, field]));
+    const previews: DateColumnPreview[] = [];
+    for (const header of headers) {
+        const field = byKey.get(mappings[header] ?? "");
+        if (!field || !DATE_FIELD_TYPES.has(field.type)) continue;
+        const seen = new Set<string>();
+        const samples: DateColumnPreview["samples"] = [];
+        let refused = 0, refusedShown = false;
+        for (const row of rows) {
+            const typed = String(row[header] ?? "").trim();
+            if (!typed) continue;
+            const date = readTypedDate(typed);
+            if (!date) refused += 1;
+            if (seen.has(typed)) continue;
+            seen.add(typed);
+            if (samples.length < shown || (!date && !refusedShown)) {
+                samples.push({ typed, read: date ? describeTypedDate(date) : null });
+                refusedShown ||= !date;
+            }
+        }
+        if (samples.length) previews.push({ header, label: field.label, samples, refused });
+    }
+    return previews;
 }
 
 // The server refuses an import above 10 MB (MAX_IMPORT_BODY_BYTES in lib/server/import-body.ts); stay

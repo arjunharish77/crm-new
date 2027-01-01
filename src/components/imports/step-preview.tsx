@@ -5,7 +5,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { formatCount } from "@/lib/display/format";
 import type { ImportPreview } from "@/app/dashboard/settings/integrations/integrations-shared";
-import { MODULE_NOUN, type WizardModule } from "./import-mapping";
+import { typedDateHint } from "@/lib/typed-date";
+import { MODULE_NOUN, type DateColumnPreview, type WizardModule } from "./import-mapping";
 
 function Stat({ label, value, tone }: { label: string; value: number; tone?: "warn" | "bad" }) {
     return (
@@ -18,9 +19,11 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: "wa
 
 // Step 4: the server's dry run (same mapping and duplicate check as the real import, nothing
 // written): how many rows would be created, updated, skipped or fail, with sample row problems.
-export function PreviewStep({ module, preview, loading, error, onRetry, onEditMapping }: {
+// `dates`: the columns mapped to a date, with their first values as they will be read (import-mapping.ts).
+export function PreviewStep({ module, preview, dates = [], loading, error, onRetry, onEditMapping }: {
     module: WizardModule;
     preview: ImportPreview | null;
+    dates?: DateColumnPreview[];
     loading: boolean;
     error: string | null;
     onRetry: () => void;
@@ -100,6 +103,30 @@ export function PreviewStep({ module, preview, loading, error, onRetry, onEditMa
                                 {preview.sampleErrors.map((item) => <li key={`e-${item.row}-${item.message}`} className="break-words"><span className="font-medium tabular-nums">Row {item.row}:</span> {item.message}</li>)}
                             </ul>
                             <p className="mt-2 text-xs text-muted-foreground">Row numbers count data rows (row 1 is the first row under the header). Fix the file, or the mapping, and preview again; the full list is in the row report after the import.</p>
+                        </div>
+                    ) : null}
+
+                    {dates.length > 0 ? (
+                        <div data-preview-dates className="min-w-0">
+                            <h3 className="text-sm font-medium">How dates will be read</h3>
+                            <ul className="mt-2 space-y-1.5 rounded-lg border p-3 text-sm">
+                                {dates.map((column) => (
+                                    <li key={column.header} className="break-words">
+                                        <span className="font-medium">{column.label}</span> <span className="text-muted-foreground">(column “{column.header}”)</span>:{" "}
+                                        {column.samples.map((sample, index) => (
+                                            <span key={sample.typed} className={sample.read ? "tabular-nums" : "tabular-nums text-destructive"}>
+                                                {index > 0 ? <span className="text-muted-foreground">; </span> : null}{sample.typed} → {sample.read ?? "can’t be read"}
+                                            </span>
+                                        ))}
+                                        {column.refused > 0 ? (
+                                            <span className="block text-xs text-destructive">
+                                                {formatCount(column.refused)} {column.refused === 1 ? "value" : "values"} in this column can’t be read as a date. {typedDateHint()}
+                                            </span>
+                                        ) : null}
+                                    </li>
+                                ))}
+                            </ul>
+                            <p className="mt-2 text-xs text-muted-foreground">A date written in numbers is read day first, as the CRM shows dates: 05/01/2027 is 5 January 2027.</p>
                         </div>
                     ) : null}
 

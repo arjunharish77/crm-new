@@ -21,13 +21,14 @@ import { assertFilterGroupsSupported, buildGroupedFilterClause, escapeLike, norm
 import { normalizePhoneFilterValues } from "@/lib/phone-filters";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { filterTimeZone, listFilterColumns, searchableName, searchClause } from "@/lib/server/list-filters";
-import { isFieldHidden, restoreContactsInText } from "@/lib/server/record-privacy";
+import { hideContactsInText, isFieldHidden, restoreContactsInText } from "@/lib/server/record-privacy";
 import { substituteUserTokens } from "@/lib/server/user-token-filters";
 import { canUseModule } from "@/lib/module-access";
 import { fieldPermissionMap, maskCustomFieldsForUser, maskFieldsForUser, sanitizeWritePayload } from "@/lib/server/field-permissions";
 import { customFieldFilterColumns, customFieldInputOf, customFieldsByRecord, saveCustomFieldValues } from "@/lib/repositories/custom-field-values-postgres";
 import { fieldRuleModeFor } from "@/lib/server/field-rules";
 import { canOpenLinked } from "@/lib/server/open-links";
+import { withWorkspaceTimes } from "@/lib/server/date-format";
 import { addOpenLeadClause, applyRecordScopeClause } from "@/lib/server/record-scope";
 import { checkStageMove, stageWithRules } from "@/lib/server/stage-rules";
 import { customKeyOf, readStageRules, type StageRules } from "@/lib/stage-rules";
@@ -275,9 +276,10 @@ async function getContacts(user: TenantUser, leadIds: string[]) {
   }));
 }
 
-async function getOwnerNames(ownerIds: string[]) {
+// Of this workspace only: an owner id that isn't this workspace's never brings a name with it (audit Jan 2027, AUTHZ-04).
+async function getOwnerNames(tenantId: string | null | undefined, ownerIds: string[]) {
   if (!ownerIds.length) return new Map<string, string>();
-  const rows = await query<{ id: string; name: string | null; email: string }>('select id, name, email from "User" where id = any($1::text[])', [ownerIds]);
+  const rows = await query<{ id: string; name: string | null; email: string }>('select id, name, email from "User" where id = any($1::text[]) and "tenantId" is not distinct from $2', [ownerIds, tenantId ?? null]);
   return new Map((rows ?? []).map((row) => [row.id, personName(row, "")]));
 }
 
@@ -314,7 +316,7 @@ async function decorateOpportunities(user: TenantUser, opportunities: any[]) {
     getContacts(user, leadIds),
     getPredictiveScoreMap(user.tenantId, opportunities.map((opportunity) => opportunity.id)),
     getPendingNbaCountMap(user.tenantId, opportunities.map((opportunity) => opportunity.id)),
-    getOwnerNames(ownerIds),
+    getOwnerNames(user.tenantId, ownerIds),
     customFieldsByRecord(user.tenantId, "OPPORTUNITY", opportunities.map((opportunity) => opportunity.id)),
     getTimings(user, opportunities.map((opportunity) => opportunity.id)),
   ]);
@@ -598,6 +600,8 @@ export async function createOpportunityForTenant(user: TenantUser, payload: Reco
   if (!selectedType || selectedType.isActive === false || !stageId || !selectedType.stages?.some((stage: {id:string}) => stage.id === stageId)) throw new Error("INVALID_OPPORTUNITY_REFERENCE");
   const id = randomUUID();
   const now = new Date().toISOString();
+  // A close date typed as the CRM shows it (05/01/2027) is read by the reader of typed dates; the database read it as 1 May.
+  const { expectedCloseDate } = await withWorkspaceTimes(user.tenantId, { expectedCloseDate: payload.expectedCloseDate || null }, ["expectedCloseDate"]);
   let created: any = null;
 
   const write = async (tx: TransactionClient) => {
@@ -617,7 +621,7 @@ export async function createOpportunityForTenant(user: TenantUser, payload: Reco
         stageId,
         payload.title,
         payload.amount ?? null,
-        payload.expectedCloseDate || null,
+        expectedCloseDate,
         payload.priority || "MEDIUM",
         [],
         user.id,
@@ -707,7 +711,7 @@ export async function updateOpportunityForTenant(user: TenantUser, id: string, p
   if (typeof sanitized.title === "string") sanitized.title = restoreContactsInText(user, existing.title, sanitized.title);
   if (sanitized.title !== undefined) patch.push(["title", sanitized.title]);
   if (sanitized.amount !== undefined) patch.push(["amount", sanitized.amount]);
-  if (sanitized.expectedCloseDate !== undefined) patch.push(['"expectedCloseDate"', sanitized.expectedCloseDate]);
+  if (sanitized.expectedCloseDate !== undefined) patch.push(['"expectedCloseDate"', (await withWorkspaceTimes(user.tenantId, sanitized, ["expectedCloseDate"])).expectedCloseDate]);
   if (sanitized.priority !== undefined) patch.push(["priority", sanitized.priority]);
   if (sanitized.opportunityTypeId !== undefined) patch.push(['"opportunityTypeId"', sanitized.opportunityTypeId]);
   const where = buildWhere(user, null);
@@ -888,7 +892,13 @@ export async function deleteOpportunitiesForTenant(user: TenantUser, ids: string
 }
 
 export async function getOpportunityHistoryForTenant(user: TenantUser, opportunityId: string) {
-  const history = await query<any>(
+  // Only for someone who can open the opportunity: the same scoped read as its own page, so record scope,
+  // the reporting line and a type with "View" off all apply (audit Jan 2027, AUTHZ-03: the history used
+  // to answer for any id of the workspace). Not theirs reads as not there.
+  const opportunity = canUseModule(user as any, "opportunities", "read") ? await fetchRawOpportunity(user, opportunityId) : null;
+  if (!opportunity) throw new Error("OPPORTUNITY_NOT_FOUND");
+  // How it moved between stages says which stage it is in: hidden together with the Stage field.
+  const history = isFieldHidden(user, "opportunities", "stageId", opportunity.opportunityTypeId) ? [] : await query<any>(
     `select id, "tenantId", "opportunityId", "fromStageId", "toStageId", "changedById", "changedAt", notes, reason
      from "OpportunityStageHistory"
      where "opportunityId" = $1 and ${user.tenantId ? '"tenantId" = $2' : '"tenantId" is null'}
@@ -903,6 +913,9 @@ export async function getOpportunityHistoryForTenant(user: TenantUser, opportuni
   const userMap = new Map(users.map((record) => [record.id, record]));
   return history.map((item) => ({
     ...item,
+    // Written by people: the numbers and addresses hidden from this person are taken out, as in the record's notes.
+    notes: hideContactsInText(user, item.notes),
+    reason: hideContactsInText(user, item.reason),
     fromStage: item.fromStageId ? stageMap.get(item.fromStageId) ?? null : null,
     toStage: stageMap.get(item.toStageId) ?? { name: "Unknown", label: "Unknown" },
     changedBy: userMap.get(item.changedById) ?? { name: "Unknown User", email: "" },

@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { isChatNotification, isChatOnScreen, openChatFromNotification } from "@/lib/whatsapp/open-chat";
 import { isAboutSeveralTickets, isTicketMessageOnScreen, ticketAlertLink } from "@/components/internal-tickets/ticket-alert";
 import { isFirstCallOffer } from "@/lib/first-call/offer";
+import { openLiveStream } from "@/lib/live-stream";
 import { REALTIME_RESYNC_EVENT, RECORD_INVALIDATED_EVENT } from "@/lib/realtime-events";
 
 interface Notification {
@@ -79,11 +80,11 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         // F06 fix (WP05): no more raw session token in the SSE URL (query strings end up in
         // server/proxy logs and browser history) -- EventSource sends the HttpOnly session
         // cookie automatically for this same-origin request, the same way a normal fetch does.
-        const eventSource = new EventSource(`${API_URL}/notifications/sse`);
         const openedAt = Date.now();
         let connectedBefore = false;
 
-        eventSource.onmessage = (event) => {
+        // It comes back by itself, also after a restart of the CRM; no polling fallback is used.
+        return openLiveStream(`${API_URL}/notifications/sse`, (event) => {
             let payload: any;
             try {
                 payload = JSON.parse(event.data);
@@ -151,15 +152,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
                     ...(ticket ? { action: { label: isAboutSeveralTickets(newNotification.data) ? "Open tickets" : "Open ticket", onClick: () => { readRef.current(newNotification.id); router.push(ticket); } } } : {}),
                 });
             }
-        };
-
-        eventSource.onerror = () => {
-            // EventSource reconnects automatically; no polling fallback is used.
-        };
-
-        return () => {
-            eventSource.close();
-        };
+        });
     }, [isAuthenticated, router]);
 
     const otherTabs = useRef<BroadcastChannel | null>(null);

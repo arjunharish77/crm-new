@@ -2,6 +2,7 @@ import { appBaseUrlString } from "@/lib/app-url";
 import { recordOf } from "@/lib/custom-field-usage";
 import { query } from "@/lib/db/query";
 import { getOnboardingReadinessForTenant } from "@/lib/repositories/onboarding-readiness-postgres";
+import { COUNTS_AS_RUN_SQL } from "@/lib/server/ai-contact-hold";
 import { getEmailSetupForTenant } from "@/lib/server/comm-email-setup";
 import { getConnectorHealthForTenant } from "@/lib/server/connector-health";
 import { getCustomFieldUsageForTenant } from "@/lib/server/custom-field-usage";
@@ -84,7 +85,7 @@ async function automations(reader: User): Promise<PartAnswer> {
     `select a.id, a.name, coalesce(r.runs, 0)::int as runs, coalesce(r.failed, 0)::int as failed, coalesce(w.late, 0)::int as late
        from "AutomationV2" a
        left join (select "automationId", count(*) as runs, count(*) filter (where status = 'FAILED') as failed from "AutomationExecution"
-                   where "tenantId" = $1 and "startedAt" > now() - interval '7 days' group by 1) r on r."automationId" = a.id
+                   where "tenantId" = $1 and "startedAt" > now() - interval '7 days' and ${COUNTS_AS_RUN_SQL} group by 1) r on r."automationId" = a.id
        left join (select "automationId", count(*) as late from "AutomationQueue" where "tenantId" = $1 and status = 'PENDING' and "runAt" < now() - interval '1 hour' group by 1) w on w."automationId" = a.id
       where a."tenantId" = $1 and a."isActive" and a."deletedAt" is null and (r.failed > 0 or w.late > 0)
         and not exists (select 1 from "MarketingJourney" j where j."tenantId" = a."tenantId" and j."automationId" = a.id)

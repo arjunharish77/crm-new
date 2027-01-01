@@ -1,6 +1,7 @@
 import { redactForLog } from "@/lib/log-redaction";
 import { after, NextResponse } from "next/server";
 import { runInWorkspace } from "@/lib/db/tenant-context";
+import { readAtMost } from "@/lib/server/read-at-most";
 import {
   findPlivoCall,
   inboundPlivoTarget,
@@ -76,8 +77,8 @@ export async function POST(request: Request, context: { params: Promise<{ tenant
 
 async function plivoCallback(request: Request, tenantId: string, action: string) {
   try {
-    const body = await request.text();
-    if (Buffer.byteLength(body) > MAX_BODY_BYTES) return new Response("Payload too large", { status: 413 });
+    const body = await readAtMost(request, MAX_BODY_BYTES);
+    if (body === null) return new Response("Payload too large", { status: 413 });
     const form = new URLSearchParams(body);
     let verification: Awaited<ReturnType<typeof verifyPlivoRequest>>;
     try {

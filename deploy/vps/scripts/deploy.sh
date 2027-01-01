@@ -13,7 +13,8 @@
 #    (a file that failed on an earlier run) counts as pending: the runner retries it. Recovery after
 #    a failed migration: fix the migration, publish a new image and deploy it; the FAILED row is
 #    replaced when the file applies.
-# 3. No pending migration: start the new web and worker as before (a quick swap).
+# 3. No pending migration: stop the worker (its running jobs get up to 2 minutes; web keeps answering),
+#    then start the new web and worker (a quick swap).
 # 4. Pending migrations (the owner's rule, phase A HANDOFF §5):
 #    a. an off-server backup first: backup-offsite.sh --label predeploy --tag <version>. If it fails,
 #       or off-server backups aren't set up (.env.backup missing), the deploy stops before anything
@@ -22,7 +23,7 @@
 #    b. take the backup lock (backups/.offsite.lock, the one backup-offsite.sh uses) and hold it until
 #       the migration is over, so the nightly backup can't dump a half-migrated database (it fails
 #       with exit 6 and alerts instead; don't deploy in the 02:30-04:00 IST backup window);
-#    c. stop web and worker (voice-bot, ml-service and the website keep running; Caddy shows the
+#    c. stop the worker as in 3, then web (voice-bot, ml-service and the website keep running; Caddy shows the
 #       maintenance page). From here a signal (Ctrl-C, a dropped SSH session) starts the previous
 #       version again instead of leaving the CRM down;
 #    d. migrate with the migration login (the `migrate` compose service, whose DIRECT_DATABASE_URL
@@ -92,6 +93,22 @@ abort() {
   echo "!! $1" >&2
   set_version "${PREVIOUS:-$VERSION}"
   exit 1
+}
+
+# The worker stops first, while web still answers: its running jobs get up to 120 seconds (`-t` as well as
+# stop_grace_period in docker-compose.yml, because a container keeps the stop time it was created with).
+# Then one line with how many jobs were running, when the worker wrote it (src/lib/server/worker-shutdown.ts).
+stop_worker() {
+  echo "==> Stopping the worker (running jobs get up to 2 minutes to finish)"
+  "${DC[@]}" stop -t 120 worker || return 1
+  local line running unfinished
+  line="$("${DC[@]}" logs --no-log-prefix --tail 5 worker 2>/dev/null | grep -F '"msg":"worker.stopped"' | tail -1 || true)"
+  running="$(sed -n 's/.*"running":\([0-9][0-9]*\).*/\1/p' <<< "$line")"
+  unfinished="$(sed -n 's/.*"unfinished":\([0-9][0-9]*\).*/\1/p' <<< "$line")"
+  if [ -n "$running" ]; then
+    [ "${unfinished:-0}" = 0 ] || running="$running (not finished in time: $unfinished; the new worker starts those again)"
+    echo "    Jobs running when the worker stopped: $running"
+  fi
 }
 
 set_version "$VERSION"
@@ -184,9 +201,10 @@ if [ "${SKIP_MIGRATE:-0}" != "1" ]; then
     mkdir "$LOCK_DIR" 2>/dev/null || abort "A backup run holds $LOCK_DIR (it started after the pre-deploy backup); retry when it has finished. Nothing was stopped or migrated."
     LOCK_HELD=1
 
-    echo "==> Stopping web and worker for the migration (Caddy shows the maintenance page)"
     STOPPED=1
     trap 'revert "Interrupted by a signal; the previous version was started again. Migrations that completed stay applied."' INT TERM HUP
+    stop_worker || revert "Couldn't stop the worker; nothing was migrated."
+    echo "==> Stopping web for the migration (Caddy shows the maintenance page)"
     "${DC[@]}" stop web worker || revert "Couldn't stop web and worker; nothing was migrated."
 
     echo "==> Applying migrations"
@@ -194,6 +212,13 @@ if [ "${SKIP_MIGRATE:-0}" != "1" ]; then
       || revert "Migrations failed; the previous version was started again on the partly migrated schema (additive migrations only). Each file is its own transaction: earlier files stay applied, the failing one was rolled back and is retried on the next deploy."
     release_lock
   fi
+fi
+
+if [ "$STOPPED" = 0 ]; then
+  # Without this, `up` would stop both and start web only after the worker's last job.
+  STOPPED=1
+  trap 'revert "Interrupted by a signal; the previous version was started again."' INT TERM HUP
+  stop_worker || revert "Couldn't stop the worker."
 fi
 
 echo "==> Starting web and worker"

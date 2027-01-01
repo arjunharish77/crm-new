@@ -21,6 +21,7 @@ import { getOpportunityDialLeadForTenant, getOpportunityForTenant } from "@/lib/
 import { getTelephonySettingsForTenant, prepareTelephonySettings } from "@/lib/server/telephony-settings";
 import { callerIdForUser } from "@/lib/server/telephony-routing";
 import type { TenantUser } from "@/lib/server/crm";
+import { liveLead } from "@/lib/server/live-lead";
 
 const CLICK_TO_CALL_TIMEOUT_MS = 10_000;
 const CLICK_TO_CALL_MAX_RESPONSE_BYTES = 16 * 1024;
@@ -51,7 +52,7 @@ async function campaignLeadToDial(user: TenantUser, record: { leadId: string } |
      from "CallCampaignMember" m
      join "CallCampaign" c on c."tenantId" = m."tenantId" and c.id = m."campaignId" and c.status = 'ACTIVE' and c."dialledBy" = 'PEOPLE'
      left join "Opportunity" o on o."tenantId" = m."tenantId" and o.id = m."opportunityId" and o."deletedAt" is null
-     join "Lead" l on l."tenantId" = m."tenantId" and l.id = coalesce(m."leadId", o."leadId") and l."deletedAt" is null
+     join "Lead" l on l."tenantId" = m."tenantId" and l.id = coalesce(m."leadId", o."leadId") and ${liveLead("l")}
      where m."tenantId" = $1 and m."${column}" = $2`,
     [user.tenantId, id],
   );
@@ -66,7 +67,7 @@ async function campaignLeadToDial(user: TenantUser, record: { leadId: string } |
 async function firstCallToDial(user: TenantUser, column: "leadId" | "opportunityId", id: string): Promise<DialledLead | null> {
   return queryOne<DialledLead>(
     `select l.id, case when l."phoneReviewReason" is null then nullif(btrim(l.phone), '') end as number
-     from "FirstCall" f join "Lead" l on l."tenantId" = f."tenantId" and l.id = f."leadId" and l."deletedAt" is null
+     from "FirstCall" f join "Lead" l on l."tenantId" = f."tenantId" and l.id = f."leadId" and ${liveLead("l")}
      where f."tenantId" = $1 and f."${column}" = $2 and f."endedAt" is null and ((f.status = 'CALLING' and f."takenBy" = $3)
        or (f.status = 'RINGING' and exists (select 1 from "FirstCallOffer" o where o."firstCallId" = f.id and o."userId" = $3 and o.kind = 'RING' and o.status = 'OPEN')))`,
     [user.tenantId, id, user.id],

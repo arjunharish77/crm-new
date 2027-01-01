@@ -6,6 +6,7 @@ import { buildApiKeyWriteActor, ApiKeyAuthenticationError, runApiKeyRequest, has
 import { opportunityListQuery } from "@/lib/server/api-list-query";
 import { listOpportunitiesForTenantByType } from "@/lib/server/crm";
 import { apiKeyAuthErrorResponse, badRequest, forbidden, serverError } from "@/lib/server/http";
+import { API_RECORD_BODY_BYTES, readAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
 
 // Second endpoint in the developer-facing API surface, alongside /api/v1/leads -- same
 // API-key-only auth, permission-scoping, rate-limit, IP-allowlist, and last-used tracking via
@@ -33,7 +34,8 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const url = new URL(request.url);
-    const rawBody = await request.text();
+    const rawBody = await readAtMost(request, API_RECORD_BODY_BYTES);
+    if (rawBody === null) return tooLargeResponse();
     return await runApiKeyRequest(request, { method: "POST", path: url.pathname, rawBody }, async ({ apiKey, tenantId }) => {
       if (!hasApiKeyPermission(apiKey.permissions, "opportunities", "create")) {
         return forbidden("This API key does not have permission to create opportunities");

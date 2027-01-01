@@ -3,6 +3,7 @@ import { z } from "zod";
 import { pool } from "@/lib/db";
 import { contactSchema, CONTACT_CONSENT_TEXT, CONTACT_CONSENT_VERSION, editToken, ownsLead, preferencesSchema, resolvePreferences, validOrigin, PreferenceChoiceError } from "@/lib/lead-capture";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
+import { readJsonAtMost, tooLargeResponse } from "@/lib/read-at-most";
 import { MARKETING_CONSENT_TEXT, MARKETING_CONSENT_VERSION, requestSubscription } from "@/lib/newsletter";
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -10,7 +11,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const token = editToken(request);
   if (!token || !validOrigin(request) || !z.string().uuid().safeParse(id).success) return NextResponse.json({ error: "Invalid form session." }, { status: 403 });
   if (!checkRateLimit("lead-preferences", clientIp(request), 30, 600000).allowed) return NextResponse.json({ error: "Too many requests. Try again later." }, { status: 429 });
-  const json = await request.json().catch(() => null);
+  const { tooLarge, body: json } = await readJsonAtMost(request);
+  if (tooLarge) return tooLargeResponse();
   const contact = z.object({ contact: contactSchema }).strict().safeParse(json);
   const input = preferencesSchema.safeParse(json);
   const feeCategoryProvided = input.success && input.data.feeCategoryKey !== undefined;

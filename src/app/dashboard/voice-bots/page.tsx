@@ -12,6 +12,7 @@ import { voiceBotAccess } from "@/lib/voice-bot-access-level";
 import { BotsPanel } from "@/components/voice-bots/bots-panel";
 import { NumbersPanel } from "@/components/voice-bots/numbers-panel";
 import { HolidaysPanel } from "@/components/voice-bots/holidays-panel";
+import { LimitsPanel } from "@/components/voice-bots/limits-panel";
 import { ProvidersPanel } from "@/components/voice-bots/providers-panel";
 import { CreateBotDialog } from "@/components/voice-bots/create-bot-dialog";
 import { DashboardPanel } from "@/components/voice-bots/dashboard-panel";
@@ -21,12 +22,13 @@ const TABS = [
     { value: "bots", label: "Bots" },
     { value: "numbers", label: "Numbers" },
     { value: "holidays", label: "Holidays" },
+    { value: "limits", label: "Limits" },
     { value: "providers", label: "Providers" },
 ] as const;
 type Tab = (typeof TABS)[number]["value"];
 
 // Voice bots (voice bot plan §4.3, wave B): the bots, which Plivo numbers they answer, days they
-// don't call, and the AI and voice providers. For people with the Manage level (decision 18).
+// don't call, the minutes they may talk in a day, and the AI and voice providers. For people with the Manage level (decision 18).
 function VoiceBotsPage() {
     const { user } = useAuth();
     const [tab, setTab] = usePageTab<Tab>(TABS, "overview");
@@ -52,6 +54,7 @@ function VoiceBotsPage() {
                 {tab === "bots" ? <BotsPanel onCreate={() => setCreateOpen(true)} /> : null}
                 {tab === "numbers" ? <NumbersPanel /> : null}
                 {tab === "holidays" ? <HolidaysPanel /> : null}
+                {tab === "limits" ? <LimitsPanel /> : null}
                 {tab === "providers" ? <ProvidersPanel /> : null}
             </div>
             <CreateBotDialog open={createOpen} onClose={() => setCreateOpen(false)} />

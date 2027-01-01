@@ -51,6 +51,8 @@ export function getUserFriendlyError(error: ApiError | Error | any): string {
     // Our own words say more than the general text for the status. Not for a sign-out (401) or a fault of
     // the server (5xx), whose text may be anything.
     const ours = status >= 400 && status < 500 && status !== 401 ? plainSentence(message) : null;
+    // The web server refuses a too large request by itself, with no text or only the status's English name.
+    if (status === 413 && (!ours || /^(?:Request Entity|Payload|Content) Too Large/i.test(message))) return 'This is too large to send. Make it smaller and try again.';
     if (ours) return ours;
 
     // Check for specific error patterns in message

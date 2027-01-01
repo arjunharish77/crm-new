@@ -303,7 +303,10 @@ async function startBot(tenantId: string, id: string): Promise<void> {
   const call = await callById(tenantId, id);
   if (!call || call.status !== "BOT") return;
   const { queueVoiceBotCallAsSystem } = await import("@/lib/server/voice-bot-calls");
-  const queued = !(await botWorks(call)) ? { callId: null, reason: "OFF" } : await queueVoiceBotCallAsSystem(tenantId, call.settings.bot.id!, { leadId: call.leadId, opportunityId: call.opportunityId }, { trigger: "ENQUIRY" }).catch(() => ({ callId: null, reason: "SERVICE" }));
+  const { botMinutesLeft } = await import("@/lib/server/voice-bot-minutes");
+  // Without minutes left today its call would wait for the next day.
+  const usedUp = async () => (await botMinutesLeft(tenantId).catch(() => null)) === "USED";
+  const queued = !(await botWorks(call)) ? { callId: null, reason: "OFF" } : (await usedUp()) ? { callId: null, reason: "MINUTES_USED" } : await queueVoiceBotCallAsSystem(tenantId, call.settings.bot.id!, { leadId: call.leadId, opportunityId: call.opportunityId }, { trigger: "ENQUIRY" }).catch(() => ({ callId: null, reason: "SERVICE" }));
   await changeCalls(tenantId, async (tx) => {
     const now = await callById(tenantId, id, tx);
     // Stopped or taken by somebody in the meantime: the bot doesn't call as well.

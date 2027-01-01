@@ -191,7 +191,9 @@ async function main() {
         }
         await dispatchVoiceBotCalls({ tenantId });
         const active = (await q(`select id from "VoiceBotCall" where "tenantId" = $1 and status = 'DIALING'`, [tenantId])).rows.map((row) => row.id);
-        equal(active.length, MAX_ACTIVE_CALLS_PER_WORKSPACE, "at most two calls run at once");
+        // Should this ever differ, the message says what became of each call.
+        const states = (await q(`select status, "blockedReason", error, "notBefore" <= now() as due from "VoiceBotCall" where "tenantId" = $1 order by "createdAt"`, [tenantId])).rows;
+        equal(active.length, MAX_ACTIVE_CALLS_PER_WORKSPACE, `at most two calls run at once: ${JSON.stringify(states)}`);
         check(active.includes(firstCallId), "the oldest call goes first");
         const request = plivoCalls[0];
         equal([request.from, request.to, request.machine_detection, request.ring_timeout], ["+918000000000", "+919876543210", "true", 30], "Plivo is asked to call the lead from the bot's number, detecting machines");
@@ -233,6 +235,13 @@ async function main() {
         equal(await ringsAtHandOver(), 2, "someone on both of the team's lists is rung once");
         await q(`delete from "TeamMember" where "teamId" = $1`, [teamId]);
         equal(await ringsAtHandOver(), 2, "someone whose main team it is gets the call too");
+        // A premium-rate number in a profile isn't rung: the next person is. A colleague abroad is.
+        await q(`update "User" set phone = '+449098790123' where id = $1`, [ownerId]);
+        await q(`update "User" set phone = '+447400123456' where id = $1`, [agentId]);
+        equal(await ringsAtHandOver(), 1, "a hand-over leaves out a premium-rate number");
+        equal((await q(`select transfer -> 'targets' -> 0 ->> 'phone' as phone from "VoiceBotCall" where id = $1`, [firstCallId])).rows[0].phone, "+447400123456", "and rings the next person, abroad too");
+        await q(`update "User" set phone = '+919000000001' where id = $1`, [ownerId]);
+        await q(`update "User" set phone = '+919000000002' where id = $1`, [agentId]);
         plivoTransfers.length = 0;
         await q(`delete from "Notification" where "tenantId" = $1`, [tenantId]);
         const transfer = await requestVoiceBotTransfer(sessionId, { reason: "wants to apply", transcript: [{ role: "caller", text: "Mujhe kisi se baat karni hai" }] });

@@ -28,6 +28,7 @@ Workflow automations (AutomationV2 builder at `/dashboard/automations-v2`) trigg
 
 | Item | Status | Release |
 |---|---|---|
+| **Steps that wait for a person after an AI app's change (SVC-10):** a message or bot call stops as a queue row with status `HELD` and is sent when the person confirms the AI request, or marked "Declined"; the run's other steps don't wait for it. Runs started by people, forms, schedules, imports and API keys are never held. [mcp.md](mcp.md) | locally tested, 1 Jan 2027 (release A of the audit) | not released |
 | **Activity and task triggers "on an opportunity" (28 Dec 2026):** the opportunity's type is looked up for matching, only for automations whose live trigger has `publishedForOpportunity`, set by the server at publishing. The list and the builder say "Doesn't start yet: publish it again". Nothing from before the publishing starts a run; `scripts/automation-opportunity-triggers-smoke.ts` | implemented locally, locally tested | — |
 | **Publish what is on the screen (28 Dec 2026):** the builder sends the version of the draft with Publish and autosave (`automationDraftVersion`); another version gives 409 and a Reload button. Before, whatever was stored went live | implemented locally, locally tested | — |
 | **Drafts written by an AI app (28 Dec 2026):** a mark in the draft (`src/lib/automation-ai-mark.ts`), set only from how the caller signed in; shown in the list, the builder, the publish window and the journeys panel ([mcp](mcp.md)) | implemented locally, locally tested | — |

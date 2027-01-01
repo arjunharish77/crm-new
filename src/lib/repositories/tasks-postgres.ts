@@ -4,6 +4,7 @@ import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { auditMetadataFor } from "@/lib/change-source";
 import { withTransaction } from "@/lib/db/transaction";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
+import { aiOriginOfRecord, readAiOrigin, withAiOrigin } from "@/lib/server/ai-origin";
 import { createUserNotification } from "@/lib/server/notifications";
 import { getActiveTaskSlaPolicyForPriority } from "@/lib/repositories/task-sla-policies-postgres";
 import { enqueueWebhookEvent } from "@/lib/server/webhook-outbox";
@@ -240,7 +241,8 @@ async function hydrate(user: TenantUser, tasks: any[]) {
   const taskIds = tasks.map((task) => task.id);
   const parentTaskIds = [...new Set(tasks.map((task) => task.parentTaskId).filter(Boolean))];
   const [users, leads, opportunities, linkedActivities, parentTasks, checklistItems, dependencies, subtaskCounts] = await Promise.all([
-    rowsByIds("User", "id, name, email", userIds),
+    // Of this workspace only (audit Jan 2027, AUTHZ-04).
+    rowsByIds("User", "id, name, email", userIds, user.tenantId),
     rowsByIds("Lead", "id, name, email, company, " + LEAD_CAN_BE_CALLED, leadIds, user.tenantId),
     rowsByIds("Opportunity", 'id, title, amount, "opportunityTypeId"', opportunityIds, user.tenantId),
     linkedActivityRows(user, activityIds),
@@ -374,8 +376,11 @@ async function audit(user: TenantUser, action: string, taskId: string, before: u
 }
 
 async function emitTaskAutomation(user: TenantUser, action: "CREATED" | "UPDATED" | "COMPLETED" | "REMINDER" | "OVERDUE", task: Record<string, any>) {
+  // Which AI app a task goes back to is for the CRM itself, not for webhooks, apps and steps.
+  const { aiOrigin: _aiOrigin, ...metadata } = (task.metadata ?? {}) as Record<string, unknown>;
   const baseRecord = {
     ...task,
+    ...(task.metadata ? { metadata } : {}),
     taskId: task.id,
     leadId: task.leadId ?? null,
     opportunityId: task.opportunityId ?? null,
@@ -1035,6 +1040,8 @@ export async function deleteTaskForTenant(user: TenantUser, id: string) {
 
 // The scheduled jobs below work on rows of every workspace; each row is handled as its own workspace.
 const inWorkspace = <T>(tenantId: string, work: () => Promise<T>) => runWithTenantContext({ tenantId, userId: null, roleId: null }, work);
+/** The AI app that last set this task, or whose change made an automation add it: what its time starts waits for a person (SVC-10). */
+const originOfTask = (task: { id: string; tenantId: string; metadata?: { aiOrigin?: unknown } | null }) => aiOriginOfRecord(task.tenantId, "TASK", task.id, readAiOrigin(task.metadata?.aiOrigin));
 
 // WP07 (F04): BACKGROUND_JOB, disposition B -- worker-invoked recurring job, discovers due
 // tasks across every tenant at once (per-task updates further down keep the ordinary
@@ -1063,7 +1070,7 @@ export async function processDueTaskReminders(now = new Date()) {
         `update "Task" set "reminderAt" = null, metadata = coalesce(metadata, '{}'::jsonb) || $1::jsonb, "updatedAt" = $2 where id = $3 and "reminderAt" <= $2 returning id`,
         [{ reminderFiredAt: now.toISOString() }, now.toISOString(), task.id]);
       if (!claimed) return;
-      await emitTaskAutomation({ id: task.ownerId, tenantId: task.tenantId }, "REMINDER", task);
+      await withAiOrigin(await originOfTask(task), () => emitTaskAutomation({ id: task.ownerId, tenantId: task.tenantId }, "REMINDER", task));
       // Reminders always notify the owner directly -- previously a reminder only fired an
       // automation event, so a tenant with no "notify_user" automation configured got no
       // notification of any kind. This delivers over the existing Postgres LISTEN/NOTIFY ->
@@ -1144,7 +1151,7 @@ export async function processOverdueTaskAutomations(now = new Date()) {
         `update "Task" set metadata = coalesce(metadata, '{}'::jsonb) || $1::jsonb, "updatedAt" = $2 where id = $3 and coalesce(metadata->>'overdueAutomationEmittedAt', '') = '' returning id`,
         [{ overdueAutomationEmittedAt: now.toISOString() }, now.toISOString(), task.id]);
       if (!claimed) return;
-      await emitTaskAutomation({ id: task.ownerId, tenantId: task.tenantId }, "OVERDUE", { ...task, metadata, overdue: true });
+      await withAiOrigin(await originOfTask(task), () => emitTaskAutomation({ id: task.ownerId, tenantId: task.tenantId }, "OVERDUE", { ...task, metadata, overdue: true }));
       processed.push({ taskId: task.id });
     });
   }

@@ -4,13 +4,13 @@ import { answer, mcpSettingsFailure, readJsonObject, requireMcpAdmin } from "@/l
 import { getWorkspaceNetworkPolicy } from "@/lib/server/workspace-networks";
 
 // Settings › AI apps and agents: what the workspace allows. Workspace admins only.
-const FIELDS = new Set(["acceptNotice", "changesEnabled", "showContacts", "allowAiNetworks", "allowedAppIds", "limits"]);
+const FIELDS = new Set(["acceptNotice", "changesEnabled", "showContacts", "allowAiNetworks", "aiMayContact", "allowedAppIds", "limits"]);
 
 async function overview(tenantId: string, settings: McpWorkspaceSettings) {
   const [apps, ceilings, stopped, network] = await Promise.all([listMcpApps(), getMcpCeilings(), isMcpStopped(), getWorkspaceNetworkPolicy(tenantId)]);
   return {
     settings: {
-      changesEnabled: settings.changesEnabled, showContacts: settings.showContacts, allowAiNetworks: settings.allowAiNetworks,
+      changesEnabled: settings.changesEnabled, showContacts: settings.showContacts, allowAiNetworks: settings.allowAiNetworks, aiMayContact: settings.aiMayContact,
       allowedAppIds: settings.allowedAppIds, limits: settings.limits, noticeAcceptedAt: settings.noticeAcceptedAt,
     },
     // Names only: how an app is recognised is the platform's business.

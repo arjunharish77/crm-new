@@ -20,6 +20,7 @@ import { acceptFirstCall, declineFirstCall, giveFirstCall, sayFirstCallResult, s
 import { firstCallDetail } from "../src/lib/server/first-call/list";
 import { bookedCallOver, offerBookedCall, studentCameBack } from "../src/lib/server/first-call/signals";
 import { changeCalls } from "../src/lib/server/first-call/store";
+import { dispatchVoiceBotCalls } from "../src/lib/server/voice-bot-calls";
 import { restoreFromRecycleBin } from "../src/lib/server/recycle-bin";
 import { saveTelephonySettingsForTenant } from "../src/lib/server/telephony-settings";
 import { setTelephonyTransportForTests } from "../src/lib/server/telephony-transport";
@@ -362,6 +363,29 @@ async function main() {
     await firstCallBotEnded(tenantId, (await call(refusedBot)).voiceBotCallId, { status: "FAILED", outcome: "FAILED", blockedReason: null });
     same([(await call(refusedBot)).status, (await call(refusedBot)).tryNo], ["OFFERING", 0], "the bot's call failed: people at once, and no try is used");
     await clear();
+    const abroad = await lead({ phone: "+447400123456" });
+    await until(async () => (await call(abroad))?.status === "OFFERING", "a number the bot may not call: people do, at once");
+    same((await q(`select status, "blockedReason" from "VoiceBotCall" where "leadId" = $1`, [abroad])).map((row) => [row.status, row.blockedReason]), [["BLOCKED", "OTHER_COUNTRY"]], "and the bot's list says why it didn't");
+    await clear();
+    await q(`update "VoiceBot" set config = '{"calling":{"days":[0,1,2,3,4,5,6],"start":"00:00","end":"23:59","skipHolidays":false},"dailyLimit":1000,"retries":{"attempts":3,"gapsMinutes":[120,1440]}}' where id = $1`, [botId]);
+    // Refused only when it is about to be dialled: the lead's number was changed meanwhile, or the bot's countries.
+    await q(`update "VoiceBotCall" set status = 'CANCELLED' where "tenantId" = $1 and status = 'QUEUED'`, [tenantId]);
+    const changed = await botLead("queued");
+    await q(`update "VoiceBotCall" set phone = '+447400123456' where "leadId" = $1`, [changed]);
+    await dispatchVoiceBotCalls({ tenantId, place: async () => undefined });
+    same((await call(changed)).status, "OFFERING", "refused just before dialling: people do, at once");
+    await clear();
+    // The day's bot minutes are used up.
+    const ranOut = await botLead("queued while there were minutes left");
+    await q(`insert into "VoiceBotCall" (id, "tenantId", "botId", trigger, status, phone, "dialedAt", "answeredAt", "endedAt", "durationSeconds", "processedAt") values ('used-' || $1, $1, $2, 'INBOUND', 'COMPLETED', '+919811111111', now(), now(), now(), 36000, now())`, [tenantId, botId]);
+    await dispatchVoiceBotCalls({ tenantId, place: async () => undefined });
+    same([(await call(ranOut)).status, (await q(`select status, "blockedReason" from "VoiceBotCall" where "leadId" = $1`, [ranOut])).map((row) => [row.status, row.blockedReason])], ["OFFERING", [["BLOCKED", "MINUTES_USED"]]], "the minutes ran out while the bot's call waited: people do, at once, and the bot doesn't call tomorrow");
+    await clear();
+    const usedUp = await lead();
+    await until(async () => (await call(usedUp))?.status === "OFFERING", "with the minutes used up the bot isn't asked at all: people do, at once");
+    same((await q(`select id from "VoiceBotCall" where "leadId" = $1`, [usedUp])).length, 0, "and no bot call is left waiting");
+    await clear();
+    await q(`delete from "VoiceBotCall" where id = 'used-' || $1`, [tenantId]);
     const late = await botLead("queued"), lateBot = (await call(late)).voiceBotCallId;
     await due(late);
     same((await call(late)).status, "BOT", "a queued bot call has some minutes to begin");

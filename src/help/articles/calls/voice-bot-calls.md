@@ -38,7 +38,7 @@ Press **To listen**. Claude reads each answered call and shows here the ones a p
 
 ### What does "Not called" mean?
 
-The CRM didn't make the call, for example because the student opted out. Open the call to see the reason.
+The CRM didn't make the call, for example because the student opted out, the number is in a country this bot may not call, or today's bot minutes are used up. Open the call to see the reason.
 
 ### Why do I see fewer calls than my colleague?
 

@@ -4,12 +4,15 @@ import { pool } from "@/lib/db";
 import { createOtp, hashOtp } from "@/lib/otp";
 import { editToken, ownsLead, validOrigin } from "@/lib/lead-capture";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
+import { readJsonAtMost, tooLargeResponse } from "@/lib/read-at-most";
 import { sendOtpEmail } from "@/lib/zeptomail";
 
 export async function POST(request: Request) {
   const token = editToken(request);
   if (!token || !validOrigin(request)) return NextResponse.json({ error: "Invalid form session." }, { status: 403 });
-  const parsed = z.object({ leadId: z.string().uuid() }).safeParse(await request.json().catch(() => null));
+  const { tooLarge, body } = await readJsonAtMost(request);
+  if (tooLarge) return tooLargeResponse();
+  const parsed = z.object({ leadId: z.string().uuid() }).safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   if (!checkRateLimit("otp-send-ip", clientIp(request), 20, 600000).allowed || !checkRateLimit("otp-send-lead", parsed.data.leadId, 5, 600000).allowed)
     return NextResponse.json({ error: "Too many code requests. Try again later." }, { status: 429 });

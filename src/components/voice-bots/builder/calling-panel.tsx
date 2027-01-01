@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Plus, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { isPhoneCountry, PHONE_COUNTRIES, phoneCountry, type CountryCode } from "@/lib/phone-client";
 import { WEEKDAYS, type VoiceBotConfig } from "@/lib/voice-bot-config";
+import { ChoiceList } from "@/components/targets/choice-list";
 import { Section } from "@/components/common/section";
 import { FormField } from "@/components/common/form-field";
 import { SelectField } from "./select-field";
@@ -78,6 +80,8 @@ export function CallingPanel({ config, update, numbers, timeError }: {
                     </div>
                 </Section>
 
+                <CallCountries config={config} update={update} className="@4xl:col-span-12" />
+
                 <EnquiryCalls config={config} update={update} className="@4xl:col-span-7" />
 
                 <Section id="calling-number" className="@4xl:col-span-5" title="Calling from" description="The Plivo number callers see. It should be a number the bot also answers, so callbacks reach it.">
@@ -106,7 +110,7 @@ export function CallingPanel({ config, update, numbers, timeError }: {
                     ) : null}
                 </Section>
 
-                <Section id="calling-limits" className="@container @4xl:col-span-5" title="Limits" description="Keeps calls short and within the free tiers.">
+                <Section id="calling-limits" className="@container @4xl:col-span-5" title="Limits" description={<>For this bot. The minutes a day of all bots together are set in <Link href="/dashboard/voice-bots?tab=limits" className="text-primary hover:underline">Limits</Link>.</>}>
                     <div className="grid items-start gap-3 @sm:grid-cols-3">
                         <FormField id="calling-daily" label="Calls per day" help="Shown as “x of y used”.">
                             <Input type="number" inputMode="numeric" min={1} max={1000} value={config.dailyLimit} onChange={(event) => update({ dailyLimit: clamp(Number(event.target.value), 1, 1000) })} />
@@ -125,6 +129,25 @@ export function CallingPanel({ config, update, numbers, timeError }: {
 }
 
 const chip = "inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+// Where the bot may call (owner, 1 Jan 2027). The server refuses every other number, and premium-rate ones always.
+function CallCountries({ config, update, className }: { config: VoiceBotConfig; update: (patch: Partial<VoiceBotConfig>) => void; className?: string }) {
+    const [own, setOwn] = useState<CountryCode | null>(null);
+    useEffect(() => {
+        apiFetch<{ defaultPhoneCountry?: string }>("/settings/phone").then((data) => setOwn(phoneCountry(data.defaultPhoneCountry))).catch(() => undefined);
+    }, []);
+    const ownName = PHONE_COUNTRIES.find((country) => country.code === own)?.name ?? "Your own country";
+    return (
+        <Section id="calling-countries" className={className} title="Countries this bot may call" description="Calls to other countries cost more. Premium-rate and special numbers are never called, in any country.">
+            <div className="flex flex-wrap items-center gap-2">
+                <span className={`${chip} border-primary bg-primary/10 font-medium`}>{ownName}<span className="text-xs font-normal text-muted-foreground">always on</span></span>
+                <ChoiceList label="Other countries" placeholder="Add other countries" className="w-72 max-w-full"
+                    options={PHONE_COUNTRIES.filter((country) => country.code !== own).map((country) => ({ id: country.code, label: country.name }))}
+                    value={config.callCountries.filter((code) => code !== own)} onChange={(codes) => update({ callCountries: codes.filter(isPhoneCountry) })} />
+            </div>
+        </Section>
+    );
+}
 
 // New enquiries (plan §5, wave F): leads from the chosen sources are called within about a minute.
 function EnquiryCalls({ config, update, className }: { config: VoiceBotConfig; update: (patch: Partial<VoiceBotConfig>) => void; className?: string }) {

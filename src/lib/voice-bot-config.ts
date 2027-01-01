@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isPhoneCountry } from "@/lib/phone-client";
 
 // A voice bot's settings (voice bot plan §4.3; decisions 2026-10-26/27). Shared by the server,
 // which checks every save against this schema, and the builder screens.
@@ -105,6 +106,9 @@ export const voiceBotConfigSchema = z.object({
         typeId: z.string().max(100).nullable().default(null),
     }).default({ mode: "LATEST_OPEN", typeId: null }),
     outboundNumber: z.string().max(20).nullable().default(null),
+    // Countries this bot may call besides the workspace's own, which is always on (owner, 1 Jan 2027).
+    // Premium-rate and special numbers are never called: src/lib/server/voice-bot-dial-rule.ts.
+    callCountries: z.array(z.string().refine(isPhoneCountry, "Choose a country from the list")).max(250).transform((codes) => [...new Set(codes)]).default([]),
     calling: z.object({
         days: z.array(z.number().int().min(0).max(6)).min(1, "Choose at least one day").default([1, 2, 3, 4, 5, 6]),
         start: time.default("10:00"),
@@ -130,6 +134,10 @@ export const voiceBotConfigSchema = z.object({
 export type VoiceBotConfig = z.infer<typeof voiceBotConfigSchema>;
 
 export const DEFAULT_VOICE_BOT_CONFIG: VoiceBotConfig = voiceBotConfigSchema.parse({});
+
+// Minutes all bots of a workspace may talk in a day, calls in both directions (owner, 1 Jan 2027). Kept with the
+// workspace's voice bot settings, not with a bot: src/lib/server/voice-bot-minutes.ts.
+export const BOT_MINUTES_A_DAY = { default: 600, min: 10, max: 10_000 } as const;
 
 export type VoiceBotStatus = "DRAFT" | "LIVE" | "PAUSED";
 

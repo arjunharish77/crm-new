@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { forbidden, notFound, serverError, unauthorized, userMessage } from "@/lib/server/http";
+import { readAtMost } from "@/lib/server/read-at-most";
 import { requireVoiceBotAccess, type VoiceBotAccess } from "@/lib/server/voice-bot-access";
 
 // Shared by the /api/voice-bots routes: the signed-in user, the module and access check, and
@@ -54,6 +55,9 @@ const MESSAGES: Record<string, string> = {
     VOICE_BOT_CALL_NOT_LIVE: "The bot isn't live. Make it live first (or use Call my phone to test it).",
     VOICE_BOT_CALL_PLIVO_OFF: "Turn on the Plivo connector in Settings › Phone system first.",
     VOICE_BOT_CALL_PHONE_INVALID: "Enter your phone number, or add one to your profile.",
+    VOICE_BOT_CALL_NUMBER_REFUSED: "The bot may not call this number.",
+    VOICE_BOT_CALL_MINUTES_USED: "Today's bot minutes are used up, or held by calls that are still running. Try again later, or raise the limit in Voice bots › Limits.",
+    VOICE_BOT_MINUTES_INVALID: "Set the bot minutes a day to a whole number from 10 to 10,000.",
     VOICE_BOT_CALL_TEST_RUNNING: "A test call to your phone is already on its way. Wait for it to finish.",
     PUBLIC_APP_URL_MISSING: "Your CRM's web address isn't set up, so calls can't reach it. Ask the people who run your CRM to set it.",
     PUBLIC_APP_URL_INVALID: "Your CRM's web address isn't valid, so calls can't reach it. Ask the people who run your CRM to check it.",
@@ -86,6 +90,8 @@ export async function voiceBotRoute(request: Request, need: Exclude<VoiceBotAcce
             const { source, botName } = (error as any).detail as { source: string; botName: string };
             return userMessage(`"${source}" is already called on new enquiries by the live bot "${botName}". A source can belong to one live bot only: remove it here or from that bot.`, 409);
         }
+        // The sentence names the number's country and the countries this bot calls.
+        if (code === "VOICE_BOT_CALL_NUMBER_REFUSED" && typeof (error as any).detail === "string") return userMessage((error as any).detail, 400);
         if (MESSAGES[code]) return userMessage(MESSAGES[code], code === "VOICE_BOT_NAME_TAKEN" ? 409 : 400);
         return serverError("The voice bot request failed", error);
     }
@@ -101,9 +107,9 @@ export async function readJson(request: Request) {
 export async function voiceBotServiceRoute(request: Request, handler: (body: Record<string, any>) => Promise<Response>) {
     const { voiceBotServiceConfig, verifyVoiceBotSignature, SIGNATURE_HEADER } = await import("@/lib/server/voice-bot-service");
     const { secret, configured } = voiceBotServiceConfig();
-    const raw = await request.text();
+    const raw = await readAtMost(request, 2_000_000);
     const path = new URL(request.url).pathname;
-    if (!configured || raw.length > 2_000_000 || !verifyVoiceBotSignature(secret, request.headers.get(SIGNATURE_HEADER), request.method, path, raw)) return notFound();
+    if (!configured || raw === null || !verifyVoiceBotSignature(secret, request.headers.get(SIGNATURE_HEADER), request.method, path, raw)) return notFound();
     let body: Record<string, any> = {};
     try {
         const parsed = raw ? JSON.parse(raw) : {};

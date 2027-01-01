@@ -10,6 +10,29 @@ You may not see everything here. Some parts are only for admins, and some depend
 
 ## Latest update
 
+### For everyone
+
+- **After you merge two leads, calls and WhatsApp messages find the lead that stays.** Before, a call from that number looked like a stranger.
+- **Dates are read the way you write them.** `05/01/2027` is 5 January, in a file, on a form and everywhere else. See [Import leads from a file](sales/import-leads).
+- **Alerts come back by themselves** after the CRM was updated. You don't need to load the page again.
+- **Clearer words** when something is too large to send.
+
+### For everyone who uses an AI app
+
+- **A new phone number or email waits for you.** When your AI app wants to change one, you confirm it in **AI requests**.
+- **Messages and calls after an AI change wait too,** unless your admin allows them. See [Confirm what an AI app wants to do](my-work/ai-requests).
+
+### For admins
+
+- **See how dates in your file will be read,** before you start the import. See [Import leads from a file](sales/import-leads).
+- **Voice bots call only your own country,** until you add others for a bot. They never call premium-rate numbers. See [What voice bots do](calls/voice-bots).
+- **Bot minutes a day.** Set how long all bots together may talk. You get a message at 80%. If your bots call other countries, add those now. See [What voice bots do](calls/voice-bots).
+- **Decide if AI changes may start messages and calls.** It is off. See [Let people use the CRM from Claude or ChatGPT](connect/ai-apps).
+- **How long the audit log is kept** now stands on its page. It is at least 365 days. See [See who changed what](settings/audit-log).
+- **What was pushed to another system** is only shown to people who manage integrations. See [Connect the CRM to other systems](connect/integrations).
+
+## 31 December 2026
+
 ### For everyone who makes calls
 
 - **Call new leads within seconds.** The CRM offers each new lead to somebody who is free, with a countdown. Press **Accept and call**. When nobody answers, it asks you again at the right time. Your admin has to set it up. See [Call new leads within seconds](calls/new-leads).

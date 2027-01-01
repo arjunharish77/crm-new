@@ -1,6 +1,5 @@
 import { createObjectDefinition } from "@/lib/repositories/object-definitions";
 import { leadStatusKey } from "@/lib/lead-status-options";
-import { campaignTags } from "@/lib/form-utm";
 import { redactForLog } from "@/lib/log-redaction";
 import { mentionIdsFrom, saveMentions } from "@/lib/server/note-mentions";
 import { assertCanWriteNotes, assertLeadAction, assertTypedAction, canReadRecordModule } from "@/lib/server/template-access";
@@ -1756,69 +1755,6 @@ export async function removeLeadFromLeadListForTenant(user: TenantUser, id: stri
   });
 }
 
-export async function ingestWebsiteVisitForTenant(input: Record<string, unknown>) {
-  const tenantId = String(input.tenantId ?? "");
-  if (!tenantId) throw new Error("TENANT_ID_REQUIRED");
-  const email = typeof input.email === "string" ? input.email.toLowerCase() : "";
-  const leadId = typeof input.leadId === "string" ? input.leadId : "";
-  let lead: any = null;
-  if (leadId) {
-    lead = await queryOne<any>(
-      `select id, name, email from "Lead" where "tenantId" = $1 and id = $2 limit 1`,
-      [tenantId, leadId],
-    );
-  }
-  if (!lead && email) {
-    lead = await queryOne<any>(
-      `select id, name, email from "Lead" where "tenantId" = $1 and lower(email) = $2 limit 1`,
-      [tenantId, email],
-    );
-  }
-  if (!lead?.id) return { tracked: false, reason: "NO_MATCHING_LEAD" };
-
-  // Round-2 plan B21: the visit is recorded as the lead's owner, or else the workspace's
-  // earliest active user, instead of whichever user the database happened to return first.
-  const trackingUser = await queryOne<any>(
-    `select u.id, u.name, u.email, u."tenantId"
-     from "User" u
-     where u."tenantId" = $1 and u.status = 'ACTIVE' and u."deletedAt" is null
-     order by (u.id = (select "ownerId" from "Lead" where "tenantId" = $1 and id = $2)) desc, u."createdAt" asc
-     limit 1`,
-    [tenantId, lead.id],
-  );
-  if (!trackingUser) return { tracked: false, reason: "NO_ACTIVE_USER" };
-  const user: TenantUser = trackingUser;
-
-  const typeId = await ensureSystemActivityType(user, "PAGE_VISIT");
-  const pageUrl = String(input.url ?? "");
-  const title = input.title ? String(input.title) : "Website visit";
-  const referrer = input.referrer ? `\nReferrer: ${input.referrer}` : "";
-  const notes = `${title}${pageUrl ? `\n${pageUrl}` : ""}${referrer}`;
-  const activity = await createActivityForTenant({ ...user, changeSource: { kind: "WEBSITE_TRACKING" } }, {
-    typeId,
-    leadId: lead.id,
-    outcome: "SUCCESS",
-    notes,
-  }, { system: true });
-
-  // The campaign tags of the page's address, or those the tracking script sends beside it.
-  const { utm_source: utmSource = null, utm_medium: utmMedium = null, utm_campaign: utmCampaign = null } = campaignTags([input.url], input) as Record<string, string | undefined>;
-  if (utmSource || utmMedium || utmCampaign) {
-    const { recordAttributionTouch } = await import("@/lib/server/marketing-journeys");
-    await recordAttributionTouch(user, {
-      recordType: "LEAD",
-      recordId: lead.id,
-      source: utmSource,
-      medium: utmMedium,
-      campaign: utmCampaign,
-      channel: "WEBSITE_VISIT",
-      metadata: { url: pageUrl },
-    }).catch(() => undefined);
-  }
-
-  return { tracked: true, activityId: activity.id, leadId: lead.id };
-}
-
 // Permission template actions (16 Dec 2026): Import for leads, or for the row's opportunity / activity
 // type (an update is checked against the matched record's type).
 async function assertImportRowAllowed(user: TenantUser, module: ImportModule, payload: Record<string, unknown>, existingId?: string | null) {
@@ -1868,9 +1804,11 @@ function mapImportRow(row: Record<string, unknown>, mappings: ImportMapping[] | 
 }
 
 // A row as it is looked up and written: "2026-12-28 10:00" in a file is the workspace's 10:00, for the
-// duplicate lookup as for the record (27 Dec 2026).
+// duplicate lookup as for the record (27 Dec 2026). The record's own dates are read here, for the preview
+// and the run alike: an update wrote an opportunity's 05/01/2027 as 1 May (1 Jan 2027).
+const IMPORT_TIMES: Record<string, string[]> = { ACTIVITY: ["dueAt", "completedAt"], OPPORTUNITY: ["expectedCloseDate"] };
 const importRowPayload = (tenantId: string | null | undefined, importModule: string, row: Record<string, unknown>, mappings: ImportMapping[] | undefined) =>
-  importModule === "ACTIVITY" ? withWorkspaceTimes(tenantId, mapImportRow(row, mappings), ["dueAt", "completedAt"]) : Promise.resolve(mapImportRow(row, mappings));
+  withWorkspaceTimes(tenantId, mapImportRow(row, mappings), IMPORT_TIMES[importModule] ?? []);
 
 // The duplicate lookup itself is in lib/server/import-duplicates.ts: the preview and the run ask for
 // a batch of rows at a time (findDuplicatesForImport); the single lookup is kept for a row whose

@@ -181,6 +181,32 @@ describe("admin.ts audit logging", () => {
     expect(dbMocks.executeAsSystem).toHaveBeenCalledWith(expect.stringContaining('insert into "UserSession"'), expect.any(Array), platformAuditMocks.tx);
   });
 
+  // Audit Jan 2027, AUTH-03: leaving the visit goes back to the session it was started from, so the
+  // support session's token names that session. It is signed, and never a platform admin's token.
+  it("keeps the admin's own session id in the support session's token, and the request's address on what is written", async () => {
+    pgAdminMocks.impersonateTenantUser.mockResolvedValueOnce({
+      user: { id: "rep-1", email: "rep@example.com", name: "Rep One", tenantId: "tenant-b", roleId: "role-1" },
+      platformAdminUserId: "platform-admin-1",
+    });
+
+    const started = await impersonateTenantUser("platform-admin-1", "tenant-b", "rep-1", "Support ticket #42", { sessionId: "admin-session-1", ipAddress: "203.0.113.9", userAgent: "Test browser" });
+
+    const claims = JSON.parse(Buffer.from(started.token.split(".")[1], "base64url").toString());
+    expect(claims).toMatchObject({ sub: "rep-1", isPlatformAdmin: false, platformAdminId: null, isImpersonating: true, impersonatedBy: "platform-admin-1", impersonatorSid: "admin-session-1" });
+    const insert = dbMocks.executeAsSystem.mock.calls.find(([sql]) => String(sql).includes('insert into "UserSession"'))!;
+    expect(insert[1]).toEqual(expect.arrayContaining(["203.0.113.9", "Test browser"]));
+    expect(platformAuditMocks.writePlatformAuditRow).toHaveBeenCalledWith(platformAuditMocks.tx, expect.objectContaining({ action: "IMPERSONATION_STARTED", sourceIp: "203.0.113.9" }));
+  });
+
+  it("starts a support session with no way back when the admin's own session is not known", async () => {
+    pgAdminMocks.impersonateTenantUser.mockResolvedValueOnce({
+      user: { id: "rep-1", email: "rep@example.com", name: "Rep One", tenantId: "tenant-b", roleId: "role-1" },
+      platformAdminUserId: "platform-admin-1",
+    });
+    const started = await impersonateTenantUser("platform-admin-1", "tenant-b", "rep-1", "Support ticket #42");
+    expect(JSON.parse(Buffer.from(started.token.split(".")[1], "base64url").toString()).impersonatorSid ?? null).toBeNull();
+  });
+
   it("requires a non-empty reason to start impersonation", async () => {
     await expect(impersonateTenantUser("platform-admin-1", "tenant-b", "rep-1", "   ")).rejects.toThrow("IMPERSONATION_REASON_REQUIRED");
     expect(pgAdminMocks.impersonateTenantUser).not.toHaveBeenCalled();

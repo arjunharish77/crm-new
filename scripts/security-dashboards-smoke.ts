@@ -33,6 +33,7 @@ import * as exportActivity from "../src/lib/server/export-activity";
 import { listPlatformAuditRows } from "../src/lib/server/platform-audit-read";
 import { checkRateLimit } from "../src/lib/server/rate-limit";
 import { createUserSession } from "../src/lib/server/sessions";
+import { emailKeyPart } from "../src/lib/server/sign-in-input";
 import * as signInActivity from "../src/lib/server/sign-in-activity";
 import { POST as signInRoute } from "../src/app/api/auth/login/route";
 import { GET as importReportRoute } from "../src/app/api/integrations/csv/jobs/[id]/report/route";
@@ -243,7 +244,7 @@ async function main() {
         const sixth: Array<{ status: number; body: any }> = [];
         for (const email of [real, none]) {
           for (let i = 0; i < 5; i++) assert.equal((await attempt(email, "wrong")).status, 401);
-          await redis.del(`ratelimit:login:email:${email}`, `ratelimit:login:ip:${address}`);
+          await redis.del(`ratelimit:login:email:${emailKeyPart(email)}`, `ratelimit:login:ip:${address}`);
           sixth.push(await attempt(email, "wrong"));
         }
         equal([sixth[0].status, sixth[0].body?.message, sixth[1].status, sixth[1].body?.message], [429, "Too many failed login attempts. Try again in 30 minute(s).", 429, "Too many failed login attempts. Try again in 30 minute(s)."],

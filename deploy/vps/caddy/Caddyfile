@@ -13,10 +13,23 @@
 (crm_host) {
 	encode zstd gzip
 
-	# Phase B B2-4 (OPS-12 part): bodies over 30 MB are refused (413) before they reach the app.
-	# Attachments are capped at 25 MB (src/lib/storage/attachment-policy.ts).
-	request_body {
+	# Request sizes (audit of January 2027, AUTH-01 and ATK-01; before: Phase B B2-4, OPS-12, 30 MB for every
+	# path). A body over 1 MB is refused (413) before it reaches the app. Only the addresses that take a
+	# file, the rows of a file or a large saved document may send up to 30 MB (attachments are capped at
+	# 25 MB, src/lib/storage/attachment-policy.ts). The app holds a whole body in memory before it knows who
+	# sent it, so the small limit is the rule and the large one the exception.
+	# Two exclusive matchers with the SAME list, so exactly one limit applies to a request (two limits on one
+	# request would both count, and the small one would win). A new upload address goes into both lines;
+	# tests/caddy-upload-paths.test.ts compares the two lines with each other and with the routes in the code.
+	# A "*" stands for one part of the path. Only when it is the pattern's one star and its last character does
+	# it stand for the rest, however many parts.
+	@uploads path /api/cases/*/attachments /api/internal-tickets/files /api/applications/*/documents /api/applications/import /api/targets/import /api/integrations/csv/jobs /api/integrations/csv/preview /api/integrations/inbound/case-messages/* /api/settings/lead-sources/*/uploads/* /api/agency/*/uploads/* /api/settings/branding /api/platform-admin/tenants/*/branding /api/portals/*/assets /api/portals/*/draft /api/portals/templates /api/public/portal-upload/* /api/portal/submissions/*/files /api/communications/whatsapp/chats/*/files /api/communications/whatsapp/chats/*/messages /api/communications/whatsapp/connections/*/templates /api/communications/whatsapp/templates/*/files /api/communications/webhooks/whatsapp/* /api/communications/templates /api/communications/templates/* /api/voice-bots/*/knowledge/documents
+	request_body @uploads {
 		max_size 30MB
+	}
+	@notUploads not path /api/cases/*/attachments /api/internal-tickets/files /api/applications/*/documents /api/applications/import /api/targets/import /api/integrations/csv/jobs /api/integrations/csv/preview /api/integrations/inbound/case-messages/* /api/settings/lead-sources/*/uploads/* /api/agency/*/uploads/* /api/settings/branding /api/platform-admin/tenants/*/branding /api/portals/*/assets /api/portals/*/draft /api/portals/templates /api/public/portal-upload/* /api/portal/submissions/*/files /api/communications/whatsapp/chats/*/files /api/communications/whatsapp/chats/*/messages /api/communications/whatsapp/connections/*/templates /api/communications/whatsapp/templates/*/files /api/communications/webhooks/whatsapp/* /api/communications/templates /api/communications/templates/* /api/voice-bots/*/knowledge/documents
+	request_body @notUploads {
+		max_size 1MB
 	}
 
 	header {
@@ -150,6 +163,27 @@ www.{$UNNATIVIDYA_DOMAIN} {
 
 	@private path /admin* /api* /lead
 	header @private X-Robots-Tag "noindex, nofollow, noarchive"
+
+	# Request sizes (audit of January 2027, WEB-01 and WEB-02; before: no limit). Every public form is under
+	# 2 KB and pages take no body, so 64 KB is the rule (413 above it). The signed-in CMS may send 5 MB: its
+	# largest request is the fees sheet, a file of up to 2 MB that can double when sent as JSON. The admin
+	# sign-in addresses are open to anyone and stay at 64 KB. Three exclusive matchers, so exactly one limit
+	# applies to a request; tests/caddy-website-body-limits.test.ts checks that.
+	@publicBodies not path /api/admin/*
+	request_body @publicBodies {
+		max_size 64KB
+	}
+	@adminSignIn path /api/admin/login/* /api/admin/setup /api/admin/logout
+	request_body @adminSignIn {
+		max_size 64KB
+	}
+	@cmsBodies {
+		path /api/admin/*
+		not path /api/admin/login/* /api/admin/setup /api/admin/logout
+	}
+	request_body @cmsBodies {
+		max_size 5MB
+	}
 
 	reverse_proxy unnatividya-web:3100
 }
