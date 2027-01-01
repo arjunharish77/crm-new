@@ -7,7 +7,8 @@ import { ErrorState } from "@/components/common/error-state";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { CheckCircle2, Star } from "lucide-react";
+import { CheckCircle2, Clock, Star } from "lucide-react";
+import { SURVEY_COMMENT_MAX, SURVEY_COMMENT_TOO_LONG, SURVEY_DAYS } from "@/lib/case-survey";
 import { cn } from "@/lib/utils";
 
 type Survey = { id: string; caseNumber: number; subject: string; respondedAt: string | null; score: number | null };
@@ -17,19 +18,21 @@ type Survey = { id: string; caseNumber: number; subject: string; respondedAt: st
 export default function CaseSurveyPage() {
     const params = useParams();
     const id = params?.id as string;
-    const { data: survey, loading, error, notFound, retry } = usePublicResource<Survey>(`/api/public/case-surveys/${id}`);
-    const [submitError, setSubmitError] = useState(false);
+    const { data: survey, loading, error, notFound, gone, retry } = usePublicResource<Survey>(`/api/public/case-surveys/${id}`);
+    const [submitError, setSubmitError] = useState("");
     const [score, setScore] = useState<number | null>(null);
     const [comment, setComment] = useState("");
     const [submitting, setSubmitting] = useState(false);
     const [done, setDone] = useState(false);
+
+    const tooLong = comment.trim().length > SURVEY_COMMENT_MAX;
 
     useEffect(() => { if (survey?.respondedAt) setDone(true); }, [survey]);
 
     const submit = async () => {
         if (!score) return;
         if (submitting) return;
-        setSubmitError(false);
+        setSubmitError("");
         setSubmitting(true);
         try {
             const res = await fetch(`/api/public/case-surveys/${id}`, {
@@ -37,10 +40,12 @@ export default function CaseSurveyPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ score, comment: comment.trim() || undefined }),
             });
-            if (!res.ok) throw new Error();
+            // A refusal written for the person is shown as it is.
+            const refusal = res.ok ? null : await res.json().catch(() => null);
+            if (!res.ok) throw new Error(refusal?.code === "USER_MESSAGE" ? refusal.message : "");
             setDone(true);
-        } catch {
-            setSubmitError(true);
+        } catch (error) {
+            setSubmitError((error instanceof Error && !(error instanceof TypeError) && error.message) || "Your feedback could not be sent. Your answers are still here; please try again.");
         } finally {
             setSubmitting(false);
         }
@@ -50,6 +55,12 @@ export default function CaseSurveyPage() {
         <div className="mx-auto flex min-h-dvh w-full min-w-0 max-w-md break-words flex-col items-center justify-center p-6 text-center">
             {loading ? (
                 <p className="text-sm text-muted-foreground">Loading…</p>
+            ) : gone ? (
+                <>
+                    <Clock className="mb-4 size-10 text-muted-foreground" />
+                    <h1 className="text-lg font-bold">This survey is closed</h1>
+                    <p className="mt-1 w-full min-w-0 break-words text-sm text-muted-foreground">It could be answered for {SURVEY_DAYS} days after it was sent. If you still need help, please contact the team that helped you.</p>
+                </>
             ) : notFound ? (
                 <p className="text-sm text-muted-foreground">This survey link is no longer valid.</p>
             ) : error ? (
@@ -75,14 +86,17 @@ export default function CaseSurveyPage() {
                     </div>
                     <Label htmlFor="survey-comment" className="mt-4 self-start">Comments (optional)</Label>
                     <Textarea id="survey-comment" disabled={submitting}
-                        className="mt-2"
+                        className="mt-2 max-h-60"
+                        aria-invalid={tooLong}
+                        aria-describedby={tooLong ? "survey-comment-problem" : undefined}
                         rows={3}
-                        placeholder="Anything you'd like to add? (optional)"
+                        placeholder="Anything you'd like to add?"
                         value={comment}
                         onChange={(e) => setComment(e.target.value)}
                     />
-                    {submitError && <p role="alert" className="mt-3 text-sm text-destructive">Your feedback could not be sent. Your answers are still here; please try again.</p>}
-                    <Button className="mt-4" disabled={!score || submitting} onClick={submit}>
+                    {tooLong && <p id="survey-comment-problem" role="alert" className="mt-1 self-start text-left text-sm text-destructive">{SURVEY_COMMENT_TOO_LONG}</p>}
+                    {submitError && <p role="alert" className="mt-3 text-sm text-destructive">{submitError}</p>}
+                    <Button className="mt-4" disabled={!score || tooLong || submitting} onClick={submit}>
                         {submitting ? "Submitting…" : "Submit feedback"}
                     </Button>
                 </>

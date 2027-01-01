@@ -1,6 +1,6 @@
 # Full audit, January 2027: every finding that is not a security detail
 
-Generated on 1 Jan 2027 from the audit parts. Summary, method, fix order and the security items (one line each) are in [AUDIT_2027-01.md](AUDIT_2027-01.md). The entries marked "release A" are built, locally tested and reviewed on 1 Jan 2027; not committed; everything else is open. The text below is the finding as it was found.
+Generated on 1 Jan 2027 from the audit parts. Summary, method, fix order and the security items (one line each) are in [AUDIT_2027-01.md](AUDIT_2027-01.md). The entries marked "release A" are deployed since 1 Jan 2027 (`sha-a0400668`); everything else is open. The text below is the finding as it was found.
 
 Where an entry says "as written per item" or points to a part file, the detail is in that part's own file in the private audit folder on the owner's machine (`~/Unnatify-Audit-2027-01/`). Ids such as ENT-02 or OPS-13 that appear in a fix text belong to findings kept in that folder.
 

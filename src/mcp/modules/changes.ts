@@ -6,7 +6,9 @@ import {
 import { runCapture } from "@/lib/server/capture/capture";
 import { canSeeLead, canSeeOpportunity } from "@/lib/server/capture/view";
 import { CONTACT_LEFT, logCallDispositionForTenant } from "@/lib/server/dispositions";
+import { leftOutWarnings } from "@/lib/capture/left-out";
 import { customCaptureField } from "@/lib/capture/rules";
+import { MOST_TITLE } from "@/lib/record-input";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import type { McpCaller } from "@/lib/server/mcp/access";
 import { assertActivePerson, assertCustomFields, assertMayChangeFields, readWhen } from "@/lib/server/mcp/change-checks";
@@ -31,6 +33,8 @@ import { defineTool, ToolError, type McpModule, type ToolContext } from "@/mcp/t
 type User = any;
 const EVERYONE = ["PERSON", "AGENT"] as const;
 const text = (max: number, what?: string) => (what ? z.string().trim().min(1).max(max).describe(what) : z.string().trim().min(1).max(max));
+/** A name, company or source: how much of it a lead holds is the CRM's own rule (lib/record-input.ts). */
+const MOST_SENT = 2_000;
 const emptied = (max: number, what: string) => z.string().trim().max(max).nullable().describe(`${what}. null empties it.`);
 const when = z.string().regex(/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/)
   .describe("A date and time such as 2026-12-27T15:00. Without a time zone it is the workspace's own time; without a time, 09:00.");
@@ -118,8 +122,8 @@ export const changesModule: McpModule = {
       description: "Creates one lead, owned by the signed-in person (for an agent, by the person whose records it works with, or as the workspace assigns new leads). Somebody who is a lead already isn't entered twice: that lead is updated by the workspace's capture rules, except its phone and email, and the answer says so. A message or call the workspace sends new leads waits for a person's confirm unless the workspace allows it; the answer then has contactWaiting.",
       version: 1, level: "everyday", overwrites: true, callers: EVERYONE, permission: { module: "leads", need: "write" }, choices: ["status", "source"],
       input: z.strictObject({
-        name: text(200), phone: text(40, "With the country code, e.g. +91…").optional(), email: z.email().max(254).optional(), company: text(200).optional(),
-        source: text(120, "Where the lead came from").optional(), status: text(80, "A key from list_lead_statuses; left out, the workspace's first one").optional(), customFields,
+        name: text(MOST_SENT), phone: text(40, "With the country code, e.g. +91…").optional(), email: text(MOST_SENT, "As it was given to you. One that isn't a valid address is left out of the lead and kept on its timeline, and the answer says so").optional(), company: text(MOST_SENT).optional(),
+        source: text(MOST_SENT, "Where the lead came from").optional(), status: text(80, "A key from list_lead_statuses; left out, the workspace's first one").optional(), customFields,
       }),
       async run(context, input) {
         const user = context.writer as User;
@@ -130,14 +134,14 @@ export const changesModule: McpModule = {
         const { answer, outcome } = await runCapture({
           actor: user, origin: { way: "AI_APP", unproven: contacts }, lead: { values: given(input, []) }, creatorOwns: creatorOwns(context.caller),
           canOpenLead: async (id, tx) => (await canSeeLead(user, id, tx)) && mayDo(() => assertLeadAction(user, "edit")),
-          answer: ({ lead }) => ({ id: lead!.leadId, result: lead!.result }),
+          answer: ({ lead }) => ({ id: lead!.leadId, result: lead!.result, warnings: leftOutWarnings(lead!.left) }),
         });
         if (answer.result !== "CREATED" && !(await canSeeLead(user, answer.id))) {
           return { data: { done: "Nothing was created: this person is a lead already, one that isn't open to this account. Somebody else works on it." }, recordType: "LEAD", recordIds: [] };
         }
         // Whether it differs from what is there isn't said: with contact details hidden, that would confirm a guess.
         const leftAlone = contacts.some((key) => outcome?.lead?.fields.some((field) => field.key === key)) ? " Its phone and email were left as they are; to change them use update_lead, which a person confirms." : "";
-        return leadAnswer(context, answer.id, answer.result === "CREATED" ? "The lead was created." : `Nobody was entered twice: this person was a lead already. ${answer.result === "UPDATED" ? "That lead was updated by the workspace's capture rules." : "Nothing on that lead was changed."}${leftAlone}`);
+        return leadAnswer(context, answer.id, answer.result === "CREATED" ? "The lead was created." : `Nobody was entered twice: this person was a lead already. ${answer.result === "UPDATED" ? "That lead was updated by the workspace's capture rules." : "Nothing on that lead was changed."}${leftAlone}`, answer.warnings.length ? { warnings: answer.warnings } : {});
       },
     }),
     defineTool({
@@ -146,8 +150,8 @@ export const changesModule: McpModule = {
       description: "Changes only the fields you give, on one lead, and replaces what was there. Name, company, source, status and other fields change at once. A new, changed or emptied phone or email (also in a custom field) doesn't: a person confirms it in the CRM first, and the answer says what waits. The owner can't be changed here.",
       version: 1, level: "everyday", overwrites: true, request: contactRequest, callers: EVERYONE, permission: { module: "leads", need: "write" }, choices: ["status", "source"],
       input: z.strictObject({
-        leadId: recordId("lead"), name: text(200).optional(), phone: emptied(40, "With the country code").optional(), email: z.union([z.email().max(254), z.null()]).optional(),
-        company: emptied(200, "Company").optional(), source: emptied(120, "Source").optional(), status: text(80, "A key from list_lead_statuses").optional(), customFields,
+        leadId: recordId("lead"), name: text(MOST_SENT).optional(), phone: emptied(40, "With the country code").optional(), email: z.union([z.email().max(254), z.null()]).optional(),
+        company: emptied(MOST_SENT, "Company").optional(), source: emptied(MOST_SENT, "Source").optional(), status: text(80, "A key from list_lead_statuses").optional(), customFields,
       }),
       async run(context, input) {
         const user = context.writer as User;
@@ -170,7 +174,7 @@ export const changesModule: McpModule = {
       description: "Creates one opportunity on a lead, owned by the signed-in person. Where the workspace's capture rules say that the lead has this opportunity already, that one is updated instead, and the answer says so.",
       version: 1, level: "everyday", overwrites: true, callers: EVERYONE, permission: { module: "opportunities", need: "write" }, choices: ["priority"],
       input: z.strictObject({
-        leadId: recordId("lead"), typeId: plainId("From list_opportunity_types"), title: text(200), stageId: plainId("A stage of that type; left out, its first one").optional(),
+        leadId: recordId("lead"), typeId: plainId("From list_opportunity_types"), title: text(MOST_TITLE), stageId: plainId("A stage of that type; left out, its first one").optional(),
         amount: z.number().min(0).max(1e12).optional(), expectedCloseDate: day.optional(), priority: priority.optional(), customFields,
       }),
       async run(context, input) {
@@ -198,7 +202,7 @@ export const changesModule: McpModule = {
       description: "Changes only the fields you give, on one opportunity, and replaces what was there. A phone number or email in a custom field waits for a person's confirm in the CRM; the rest changes at once. To move it to another stage use move_opportunity_stage; the owner can't be changed here.",
       version: 1, level: "everyday", overwrites: true, request: contactRequest, callers: EVERYONE, permission: { module: "opportunities", need: "write" }, choices: ["priority"],
       input: z.strictObject({
-        opportunityId: recordId("opportunity"), title: text(200).optional(), amount: z.number().min(0).max(1e12).nullable().optional(),
+        opportunityId: recordId("opportunity"), title: text(MOST_TITLE).optional(), amount: z.number().min(0).max(1e12).nullable().optional(),
         expectedCloseDate: day.nullable().optional(), priority: priority.optional(), customFields,
       }),
       async run(context, input) {

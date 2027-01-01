@@ -76,6 +76,7 @@ import { toast } from "sonner";
 import { nanoid } from "nanoid";
 
 import { EmbedCodeDialog } from "./EmbedCodeDialog";
+import { EntryRulesSettings } from "./entry-rules-settings";
 import { StyleEditor } from "./style-editor";
 import { ConditionalLogicBuilder } from "./logic-builder";
 import { useFeature } from "@/components/auth/feature-gate";
@@ -136,6 +137,9 @@ function settingsFromForm(form: any) {
         submitButtonText: form.config?.submitButtonText || "Submit",
         spamProtection: form.config?.spamProtection !== false, // Default true
         rateLimit: form.config?.rateLimit || 10,
+        // Only there once somebody chose them, so that older forms show no change.
+        hourlyLimit: form.config?.hourlyLimit as number | null | undefined,
+        codeCheck: form.config?.codeCheck as unknown,
         duplicateAction: form.config?.duplicateAction || "CREATE",
         progressiveProfiling: form.config?.progressiveProfiling || false,
         theme: form.config?.theme || "default",
@@ -1483,6 +1487,7 @@ export function FormEditor({ initialForm, onSaved }: EditorProps) {
                                             onChange={e => setSettings({ ...settings, rateLimit: parseInt(e.target.value) || 10 })}
                                         />
                                     </div>
+                                    <EntryRulesSettings layout={{ fields: fields as any[], tabs: settings.tabs, sections: settings.sections }} codeCheck={settings.codeCheck} hourlyLimit={settings.hourlyLimit} onChange={(change) => setSettings((now) => ({ ...now, ...change }))} />
                                 </div>
 
                                 <div>

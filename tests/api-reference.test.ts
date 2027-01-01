@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { helpArticles } from "@/lib/help/content";
 import { allBlocks } from "@/lib/help/parse";
 import { API_ROUTES, apiReference } from "@/lib/server/api-reference";
+import { captureStatus } from "@/lib/server/capture/answer";
 import { leadListQuery, opportunityListQuery } from "@/lib/server/api-list-query";
 
 vi.mock("@/lib/server/phone", () => ({ getTenantPhoneCountry: vi.fn(async () => "IN") }));
@@ -29,7 +30,7 @@ describe("the API reference", () => {
     const real = routes(ROOT).flatMap((file) => {
       const address = `/api/v1${path.dirname(file).slice(ROOT.length)}`;
       if (LEFT_OUT.some((left) => address === left || address.startsWith(`${left}/`))) return [];
-      return [...readFileSync(file, "utf8").matchAll(/export async function (GET|POST|PUT|PATCH|DELETE)\b/g)].map((match) => `${match[1]!.toLowerCase()} ${address}`);
+      return [...readFileSync(file, "utf8").matchAll(/export (?:async function|const) (GET|POST|PUT|PATCH|DELETE)\b/g)].map((match) => `${match[1]!.toLowerCase()} ${address}`);
     }).sort();
     const described = Object.entries(reference.paths as Any).flatMap(([address, methods]) => Object.keys(methods).map((method) => `${method} ${address}`)).sort();
     expect(described).toEqual(real);
@@ -55,6 +56,14 @@ describe("the API reference", () => {
       for (const status of Object.keys((route as Any).responses)) if (!status.startsWith("2") && !page.includes(`\`${status}\``)) missing.push(status);
     }
     expect(missing).toEqual([]);
+  });
+
+  it("knows every answer an added record can get", () => {
+    const results = reference.components.schemas.Capture.properties.result.enum as string[];
+    const possible = [...new Set([...results.map((result) => captureStatus({ capture: { result: result as "CREATED", message: "" } })), captureStatus({ capture: { result: "EXISTS", message: "", refused: true } })])].map(String).sort();
+    expect(possible).toEqual(["200", "201", "409"]);
+    for (const methods of Object.values(reference.paths as Any)) if (methods.post) expect(Object.keys(methods.post.responses)).toEqual(expect.arrayContaining(possible));
+    for (const result of results) expect(page).toContain(`\`${result}\``);
   });
 
   it("shows examples a program can read", () => {

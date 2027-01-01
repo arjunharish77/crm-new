@@ -3,7 +3,8 @@
  *   - opting out of one channel records the opt-out and adds a consent-history row (with the
  *     unsubscribe link as the source and no user), even when consent was recorded before;
  *   - opting out of everything does so for every channel;
- *   - the record's active journeys stop, and their scheduled steps are cancelled.
+ *   - the record's active journeys stop, and their scheduled steps are cancelled;
+ *   - a mail provider that sends many from one address loses none, and the same one again isn't written each time (Redis).
  * Calls the route handler directly. Temporary tenant, removed afterwards.
  * Run: tsx scripts/unsubscribe-smoke.ts
  */
@@ -61,6 +62,23 @@ async function main() {
     const enrolment = (await q(`select status from "MarketingJourneyEnrollment" where "tenantId" = $1 and "recordId" = $2`, [tenantId, leadId])).rows[0];
     const step = (await q(`select status from "AutomationQueue" where id = $1`, [stepId])).rows[0];
     check(enrolment.status === "UNSUBSCRIBED" && step.status === "CANCELLED", "the record leaves its journeys and their scheduled steps are cancelled");
+
+    // ---- Many from one address of a mail provider (ATK-14, audit of January 2027)
+    if (process.env.REDIS_URL) {
+      const from = `192.0.2.${1 + Math.floor(Math.random() * 250)}`;
+      const oneClick = (outboxId: string, body = "List-Unsubscribe=One-Click") => POST(new Request(`http://local/api/public/unsubscribe/${outboxId}`, { method: "POST", headers: { "x-forwarded-for": from, "x-real-ip": from, "content-type": "application/x-www-form-urlencoded" }, body }), { params: Promise.resolve({ outboxId }) });
+      const unknown = []; for (let n = 0; n < 310; n += 1) unknown.push((await oneClick(randomUUID())).status);
+      check(unknown.filter((status) => status === 404).length === 300 && unknown.at(-1) === 429, "300 ids a minute that don't exist, then the connection waits");
+      const real: string[] = [];
+      for (let n = 0; n < 350; n += 1) { const id = randomUUID(); real.push(id); await q(`insert into "CommunicationOutbox" (id, "tenantId", channel, recipient, body, "entityType", "entityId") values ($1, $2, 'EMAIL', $3, 'Hello', 'CONTACT', $4)`, [id, tenantId, `person${n}@smoke.invalid`, randomUUID()]); }
+      const answers: number[] = []; for (let n = 0; n < real.length; n += 25) answers.push(...(await Promise.all(real.slice(n, n + 25).map((id) => oneClick(id)))).map(({ status }) => status));
+      const kept = Number((await q(`select count(*)::int as n from "CommunicationSuppression" where "tenantId" = $1 and address like 'person%'`, [tenantId])).rows[0].n);
+      check(answers.every((status) => status === 200) && kept === 350, "350 real ones from the same address all count");
+      const again = randomUUID(), record = randomUUID(); await q(`insert into "CommunicationOutbox" (id, "tenantId", channel, recipient, body, "entityType", "entityId") values ($1, $2, 'EMAIL', 'again@smoke.invalid', 'Hello', 'CONTACT', $3)`, [again, tenantId, record]);
+      const same = []; for (let n = 0; n < 20; n += 1) same.push((await oneClick(again, `List-Unsubscribe=One-Click&more=${"x".repeat(n ? 0 : 9000)}`)).status);
+      const rows = Number((await q(`select count(*)::int as n from "CommunicationConsentHistory" where "tenantId" = $1 and "entityId" = $2`, [tenantId, record])).rows[0].n);
+      check(same.every((status) => status === 200) && rows === 5, `the same one twenty times is always a yes, written five times: ${rows}`);
+    }
 
     console.log(`unsubscribe-smoke: ${checks} checks passed`);
   } finally {

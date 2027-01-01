@@ -63,6 +63,6 @@ describe("Marketing Communications module gate", () => {
     // enabled" convention should let this proceed past the gate (and fail later for an
     // unrelated reason: no campaign name given).
     const { upsertMarketingCampaignForTenant } = await import("@/lib/server/marketing-communications");
-    await expect(upsertMarketingCampaignForTenant(TENANT_USER, {})).rejects.toThrow("CAMPAIGN_NAME_REQUIRED");
+    await expect(upsertMarketingCampaignForTenant(TENANT_USER, {})).rejects.toMatchObject({ code: "CAMPAIGN_NAME_REQUIRED" });
   });
 });

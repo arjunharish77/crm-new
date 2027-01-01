@@ -1,16 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const recordProviderWebhookForConfig = vi.fn();
-const checkRateLimit = vi.fn();
+const checkRateLimit = vi.fn(), peekRateLimit = vi.fn(), hasMark = vi.fn(async () => false), setMark = vi.fn(async () => undefined);
 vi.mock("@/lib/server/communications", () => ({ recordProviderWebhookForConfig }));
-vi.mock("@/lib/server/rate-limit", () => ({ checkRateLimit }));
+vi.mock("@/lib/server/rate-limit", () => ({ checkRateLimit, peekRateLimit, hasMark, setMark, connectionFromRequest: () => "203.0.113.7" }));
 
 const params = (configId = "provider-1", token = "t".repeat(64)) => ({ params: Promise.resolve({ configId, token }) });
 
 describe("POST /api/communications/webhooks/provider/[configId]/[token]", () => {
   beforeEach(() => {
     recordProviderWebhookForConfig.mockReset().mockResolvedValue({ ok: true, eventId: "event-1", duplicate: false });
-    checkRateLimit.mockReset().mockResolvedValue({ allowed: true, remaining: 1, resetSeconds: 60 });
+    for (const limiter of [checkRateLimit, peekRateLimit]) limiter.mockReset().mockResolvedValue({ allowed: true, remaining: 1, resetSeconds: 60 });
   });
 
   it("passes the JSON body, connector id and token through and answers 200 without echoing the event", async () => {
@@ -50,13 +50,19 @@ describe("the retired global-secret webhook", () => {
     expect(response.status).toBe(410);
   });
 
-  it("rate-limits per connector before doing any work", async () => {
-    checkRateLimit.mockResolvedValueOnce({ allowed: false, remaining: 0, resetSeconds: 30 });
+  it("rate-limits before doing any work: what was refused per connection, what was accepted per connector", async () => {
     const { POST } = await import("@/app/api/communications/webhooks/provider/[configId]/[token]/route");
-    const response = await POST(new Request("https://crm.example.com/x", { method: "POST", body: "{}" }), params("provider-9"));
-    expect(response.status).toBe(429);
-    expect(checkRateLimit).toHaveBeenCalledWith(expect.objectContaining({ key: expect.stringContaining("provider-9") }));
+    const send = () => POST(new Request("https://crm.example.com/x", { method: "POST", body: "{}" }), params("provider-9"));
+    peekRateLimit.mockResolvedValueOnce({ allowed: false, remaining: 0, resetSeconds: 30 });
+    expect((await send()).status).toBe(429);
+    expect(peekRateLimit).toHaveBeenLastCalledWith(expect.objectContaining({ key: "provider-webhook:refused:203.0.113.7" }));
     expect(recordProviderWebhookForConfig).not.toHaveBeenCalled();
+    recordProviderWebhookForConfig.mockResolvedValue({ ok: true, eventId: "event-1", duplicate: false });
+    expect((await send()).status).toBe(200);
+    expect(checkRateLimit).toHaveBeenLastCalledWith(expect.objectContaining({ key: "provider-webhook:provider-9" }));
+    peekRateLimit.mockImplementation(async ({ key }) => ({ allowed: key !== "provider-webhook:provider-9", remaining: 0, resetSeconds: 30 }));
+    expect((await send()).status).toBe(429);
+    recordProviderWebhookForConfig.mockClear();
   });
 
   it("stops reading a chunked body once it passes 64 KB", async () => {

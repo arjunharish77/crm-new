@@ -3,12 +3,15 @@ import { z } from "zod";
 import { execute, jsonbParam, query, queryOne, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
 import { documentSchema, type PortalDocument } from "@/lib/portals/document";
+import type { ReadyWays } from "@/lib/forms/code-check";
 import { isPackKey } from "@/lib/portals/packs";
 import type { DueWhen } from "@/lib/portals/payments";
 import { portalProblems, type PortalProblem } from "@/lib/portals/problems";
-import { defaultPortalSettings, portalSettingsSchema, readPortalSettings } from "@/lib/portals/settings";
+import { enquiryCheck, enquiryCodeProblem } from "@/lib/portals/enquiry-code";
+import { defaultPortalSettings, portalSettingsSchema, readPortalSettings, type PortalSettings } from "@/lib/portals/settings";
 import { starterDocument } from "@/lib/portals/starters";
 import { writeAuditRow } from "@/lib/server/audit-write";
+import { readyWays } from "@/lib/server/visitor-codes/ready";
 import { assertNews } from "./news";
 import { assertShownFields } from "./shown-fields";
 import { assertMayPublishLive, assertPortals, findPortal, isPortalAdmin, portalCan, submissionScopeSql, type PortalRecord, type PortalUser } from "./access";
@@ -124,6 +127,7 @@ export async function changePortal(user: PortalUser, id: string, raw: unknown) {
   if (settings?.success) {
     const now = await findPortal(tenantId, id), before = readPortalSettings(now.settings);
     await assertSettingsBelongHere(tenantId, settings.data);
+    await assertEnquiryCode(now, before, settings.data);
     await assertNews(tenantId, before.messages.phone, settings.data.messages.phone);
     await assertShownFields(user, tenantId, now.packKey, before.shownFields, settings.data.shownFields);
   }
@@ -133,7 +137,7 @@ export async function changePortal(user: PortalUser, id: string, raw: unknown) {
     if (status && status !== row.status) await logPortal(tx, user, tenantId, id, status === "PAUSED" ? "CLOSED" : "OPENED");
     if (settings) {
       const before = readPortalSettings(row.settings) as Record<string, unknown>, after = settings.data as Record<string, unknown>;
-      const changed = Object.keys(after).filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
+      const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
       if (changed.length) await logPortal(tx, user, tenantId, id, "SETTINGS_CHANGED", null, { changed });
     }
     if (name && name !== row.name) await logPortal(tx, user, tenantId, id, "RENAMED", null, { name });
@@ -152,6 +156,15 @@ async function assertSettingsBelongHere(tenantId: string, settings: ReturnType<t
     const found = await queryOne<{ count: number }>(`select count(*)::int as count from "Program" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, settings.pack.programIds]);
     if (found?.count !== new Set(settings.pack.programIds).size) throw new PortalError("One of the programmes isn't there any more. Choose again.", 400, { fields: { "pack.programIds": "Choose again" } });
   }
+}
+
+/** "Always ask for a code" only where every enquiry form people see can: the live ones, or the draft's before that. */
+async function assertEnquiryCode(row: PortalRecord, before: PortalSettings, after: PortalSettings) {
+  const check = enquiryCheck(after);
+  if (check.mode !== "ALWAYS" || JSON.stringify(check) === JSON.stringify(enquiryCheck(before))) return;
+  const live = row.liveVersionId ? await queryOne<{ document: unknown }>(`select document from "PortalVersion" where "tenantId" = $1 and "portalId" = $2 and id = $3`, [row.tenantId, row.id, row.liveVersionId]) : null;
+  const problem = enquiryCodeProblem(documentSchema.parse(live?.document ?? row.draft), check, await readyWays(row.tenantId));
+  if (problem) throw new PortalError(problem.message, 400, { fields: { "enquiry.code": problem.message } });
 }
 
 /** Its addresses stop answering at once. What people sent in stays with their leads and can still be opened there. */
@@ -193,12 +206,13 @@ export async function writeDraft(tx: Queryable, user: PortalUser, row: PortalRec
 /** The fees a step of a form can wait for: by name and when they are due, without amounts. */
 export const knownFees = (tenantId: string, client?: Queryable) => query<{ id: string; name: string; dueWhen: DueWhen; portalId: string | null }>(`select id, name, "dueWhen", "portalId" from "PortalFee" where "tenantId" = $1 and "isActive" order by position, "createdAt"`, [tenantId], client);
 /** What is wrong with a document, also with what only the database knows (deleted pictures, closed programmes). */
-export async function problemsOf(tenantId: string, portalId: string, document: PortalDocument, client?: Queryable): Promise<PortalProblem[]> {
+export async function problemsOf(tenantId: string, portalId: string, document: PortalDocument, client?: Queryable, knownWays?: ReadyWays): Promise<PortalProblem[]> {
   const assets = await query<{ id: string }>(`select id from "PortalAsset" where "tenantId" = $1 and "portalId" = $2 and "deletedAt" is null`, [tenantId, portalId], client);
   const programs = await query<{ id: string }>(`select id from "Program" where "tenantId" = $1 and "isActive"`, [tenantId], client);
   const fees = (await knownFees(tenantId, client)).filter((fee) => !fee.portalId || fee.portalId === portalId);
-  const portal = await queryOne<{ on: boolean | null }>(`select (settings -> 'interviews' ->> 'on')::boolean as on from "Portal" where "tenantId" = $1 and id = $2`, [tenantId, portalId], client);
-  return portalProblems(document, { interviews: !!portal?.on, fees, assetIds: new Set(assets.map((row) => row.id)), programIds: new Set(programs.map((row) => row.id)) });
+  const portal = await queryOne<{ on: boolean | null; enquiry: unknown }>(`select (settings -> 'interviews' ->> 'on')::boolean as on, settings -> 'enquiry' as enquiry from "Portal" where "tenantId" = $1 and id = $2`, [tenantId, portalId], client);
+  const check = enquiryCheck(readPortalSettings(portal?.enquiry ? { enquiry: portal.enquiry } : {})), ready = check.mode === "ALWAYS" ? knownWays ?? (client ? undefined : await readyWays(tenantId)) : undefined;
+  return portalProblems(document, { interviews: !!portal?.on, ...(ready ? { enquiryCode: { check, ready } } : {}), fees, assetIds: new Set(assets.map((row) => row.id)), programIds: new Set(programs.map((row) => row.id)) });
 }
 export async function draftProblems(user: PortalUser, id: string) {
   const tenantId = await assertPortals(user, "read");
@@ -229,13 +243,14 @@ export async function publishPortal(user: PortalUser, id: string, raw: unknown) 
   if (!checked.success) throw portalInputError(checked.error);
   const { to, versionId, note, baseRevision } = checked.data;
   if (to === "LIVE") assertMayPublishLive(user);
+  const ways = to === "LIVE" ? await readyWays(tenantId) : undefined; // Takes a connection of its own.
   const version = await withTransaction({ id: user.id, tenantId }, async (tx) => {
     const row = await findPortal(tenantId, id, tx, true);
     if (baseRevision !== undefined && !versionId && baseRevision !== row.draftRevision) throw new PortalError("The draft changed since you looked at it. Look at it again before you publish.", 409, { code: "DRAFT_CHANGED", extra: { by: await nameOf(tenantId, row.draftUpdatedBy), at: row.draftUpdatedAt, revision: row.draftRevision } });
     const stored = versionId ? await queryOne<{ id: string; number: number; document: unknown; createdAt: Date }>(`select id, number, document, "createdAt" from "PortalVersion" where "tenantId" = $1 and "portalId" = $2 and id = $3`, [tenantId, id, versionId], tx) : null;
     if (versionId && !stored) throw new PortalError("This version isn't there.", 404);
     const document = documentSchema.parse(stored ? stored.document : row.draft);
-    const problems = (await problemsOf(tenantId, id, document, tx)).filter((problem) => problem.level === "stop");
+    const problems = (await problemsOf(tenantId, id, document, tx, ways)).filter((problem) => problem.level === "stop");
     // Staging is for trying: only live has to be free of what would break for visitors.
     if (to === "LIVE" && problems.length) throw new PortalError(problems.length === 1 ? problems[0].message : `${problems.length} things have to be put right before this can go live.`, 422, { code: "HAS_PROBLEMS", extra: { problems } });
     let target = stored ? { id: stored.id, number: stored.number, createdAt: stored.createdAt } : null;

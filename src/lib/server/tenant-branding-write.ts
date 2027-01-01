@@ -14,6 +14,7 @@ import { BRAND_IMAGE_MAX_BYTES, type BrandAssetKind } from "@/lib/tenant-brandin
 import { BrandingError, canonicalCrmOrigin, dnsInstructions, normalizeTenantSubdomain } from "./tenant-branding-rules";
 import { workspaceBranding, type BrandingRow } from "./tenant-branding-read";
 import { checkBrandingDns } from "./tenant-branding-dns";
+import { forgetClientHostnames } from "./client-hostnames";
 
 export type BrandingActor = { id: string; tenantId: string | null; isPlatformAdmin?: boolean; isImpersonating?: boolean; /** A Super Admin working on this workspace from the platform pages; set only by platformBrandingHandler. */ forPlatform?: boolean };
 
@@ -143,6 +144,8 @@ export async function verifyWorkspaceDomain(user: BrandingActor) {
     await writeAuditRow(user, { action: "TENANT_DOMAIN_DNS_CHECKED", entityType: "TENANT_BRANDING", entityId: user.tenantId!, after: { hostname: initial.domainHostname, verified: valid } }, tx);
     return row.revision + 1;
   });
+  // The address is opened right below, and the CRM and the web server only answer for one they know.
+  if (valid) forgetClientHostnames();
   let ready = false;
   if (valid && process.env.TENANT_CUSTOM_DOMAINS_ENABLED === "true") {
     try {

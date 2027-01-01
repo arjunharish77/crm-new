@@ -92,6 +92,13 @@ Record the date of each check in `docs/LEDGER.md`, without the URLs.
 | `dead-letters-24h>20` | many jobs failed for good in 24 h | Platform admin › Module health |
 | `metric:<name>:unreadable`, `db:unreadable`, `redis:unreadable`, `metrics:unavailable` | the check couldn't read a number (treated as a problem, never as healthy) | the service in question |
 
+**Lines in the web container's log worth knowing** (since release B of the audit, no alert of their own):
+
+| Line | Meaning |
+|---|---|
+| `signed_out_ceiling` | one connection sent more requests in a minute than somebody without a sign-in may; it got 429. Many such lines: [UNDER_ATTACK.md](UNDER_ATTACK.md) |
+| `SLOW_REQUEST` | a route on the shared frame took over 2 seconds; the line has the address without ids and the time |
+
 **Switching the email service off on purpose:** its last heartbeats stay in the table `comm.service_heartbeat`, so `email:service-silent` keeps coming, and Super Admins get a notice every 24 hours, until it runs again or those rows are removed. Expect it for a planned stop; for good, remove the rows (a production database change: the owner's approval first).
 
 ## 5. Sentry (errors inside the app)

@@ -1,6 +1,6 @@
-import { NextResponse } from "next/server";
 import { requireTenantAdmin } from "@/lib/server/auth";
-import { badRequest, conflict, forbidden, notFound, serverError, tooManyRequests, unauthorized } from "@/lib/server/http";
+import { badRequest, conflict, notFound, tooManyRequests } from "@/lib/server/http";
+import { Answered, route } from "@/lib/server/route";
 import { OnboardingError, resendInvitation, revokeInvitation } from "@/lib/server/user-onboarding";
 
 // WP-10 (LEDGER Q6): resend (POST) or revoke (DELETE) a user's invitation. A resend ends the previous
@@ -20,24 +20,12 @@ function onboardingError(error: unknown) {
   }
 }
 
-async function handle(request: Request, params: Promise<{ id: string }>, action: "resend" | "revoke") {
-  try {
-    const admin = await requireTenantAdmin(request);
-    if (!admin.tenantId) return badRequest("A tenant context is required");
-    const { id } = await params;
-    if (action === "resend") return NextResponse.json({ invitation: await resendInvitation(admin, id) });
-    return NextResponse.json(await revokeInvitation(admin, id));
-  } catch (error) {
-    if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
-    if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
-    return onboardingError(error) ?? serverError(action === "resend" ? "Failed to resend the invitation" : "Failed to revoke the invitation", error);
-  }
+async function guard(request: Request) {
+  const admin = await requireTenantAdmin(request);
+  if (!admin.tenantId) throw new Answered(badRequest("A tenant context is required"));
+  return admin;
 }
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  return handle(request, params, "resend");
-}
+export const POST = route({ guard, params: ["id"], failed: "Failed to resend the invitation", onError: onboardingError }, async ({ user, params }) => ({ invitation: await resendInvitation(user, params.id) }));
 
-export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  return handle(request, params, "revoke");
-}
+export const DELETE = route({ guard, params: ["id"], failed: "Failed to revoke the invitation", onError: onboardingError }, ({ user, params }) => revokeInvitation(user, params.id));

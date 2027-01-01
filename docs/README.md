@@ -23,7 +23,8 @@ This folder is the **single source of truth** for the Unnatify CRM, its Communic
 | Full audit of everything, findings only, with the fix order (1 Jan 2027) | [crm/AUDIT_2027-01.md](crm/AUDIT_2027-01.md); every non-security finding with its fix: [crm/AUDIT_2027-01_FINDINGS.md](crm/AUDIT_2027-01_FINDINGS.md) |
 | Old September checklist items (verified against the code 22 Dec 2026) | [crm/LEGACY_GAP_CHECKLIST_OPEN.md](crm/LEGACY_GAP_CHECKLIST_OPEN.md) |
 | VPS, deploys, backups, AWS, env files, emergency switches | [ops/OPERATIONS.md](ops/OPERATIONS.md) |
-| Step-by-step runbooks (kept in place) | [runbooks/BACKUP_AND_RESTORE.md](runbooks/BACKUP_AND_RESTORE.md), [runbooks/REBUILD_ON_NEW_HOST.md](runbooks/REBUILD_ON_NEW_HOST.md), [runbooks/RESTRICTED_LOGIN_RELEASE.md](runbooks/RESTRICTED_LOGIN_RELEASE.md), [runbooks/SECRET_KEYS.md](runbooks/SECRET_KEYS.md) |
+| Step-by-step runbooks (kept in place) | [runbooks/BACKUP_AND_RESTORE.md](runbooks/BACKUP_AND_RESTORE.md), [runbooks/REBUILD_ON_NEW_HOST.md](runbooks/REBUILD_ON_NEW_HOST.md), [runbooks/RESTRICTED_LOGIN_RELEASE.md](runbooks/RESTRICTED_LOGIN_RELEASE.md), [runbooks/SECRET_KEYS.md](runbooks/SECRET_KEYS.md), [runbooks/MONITORING.md](runbooks/MONITORING.md), [runbooks/UNDER_ATTACK.md](runbooks/UNDER_ATTACK.md), [runbooks/COMM_SES_EVENTS_DLQ.md](runbooks/COMM_SES_EVENTS_DLQ.md) |
+| What past releases needed and changed (record only) | [ops/PAST_RELEASES.md](ops/PAST_RELEASES.md) |
 | Unnati Vidya website | [unnatividya/UNNATIVIDYA.md](unnatividya/UNNATIVIDYA.md) |
 | Where every old document went | [ARCHIVE_MAP.md](ARCHIVE_MAP.md) |
 
@@ -46,7 +47,7 @@ This folder is the **single source of truth** for the Unnatify CRM, its Communic
 | [first-contact.md](crm/modules/first-contact.md) | First calls to new leads, booking pages, phone and browser alerts, campaigns that dial on, results to Meta and Google; [plan and decisions](crm/FIRST_CONTACT_PLAN.md) |
 | [reports-analytics.md](crm/modules/reports-analytics.md) | Reports, dashboards, schedules, email/campaign analytics |
 | [data-import-export.md](crm/modules/data-import-export.md) | CSV import and wizard, exports, privacy exports |
-| [integrations-api.md](crm/modules/integrations-api.md) | API v1, API keys, SCIM, webhooks, forms, external push, marketplace, website push; [lead sources and capture rules](crm/LEAD_SOURCES_PLAN.md) (built locally 31 Dec 2026) |
+| [integrations-api.md](crm/modules/integrations-api.md) | API v1, API keys, SCIM, webhooks, forms, external push, marketplace, website push; [lead sources and capture rules](crm/LEAD_SOURCES_PLAN.md) (live since 31 Dec 2026) |
 | [mcp.md](crm/modules/mcp.md) | MCP server for AI apps (Claude, ChatGPT) and automated agents: version 2 deployed 27 Dec 2026 (`sha-fa03a99`); on for the demo workspace only |
 | [platform-admin.md](crm/modules/platform-admin.md) | Tenants, modules, Super Admin, health, emergency suspension, demo workspace |
 | [security-secrets.md](crm/modules/security-secrets.md) | G5 keyring, DB roles, RLS, audits, scanning, privacy and legal (DPDP) |

@@ -164,12 +164,14 @@ describe("POST /api/auth/login", () => {
 
   it("locks an unknown email like an account: the same answer after the usual number of wrong tries", async () => {
     // Without Redis the limiter counts nothing, so the order of the checks is what is read here; the counting itself
-    // is checked with Redis by scripts/security-dashboards-smoke.ts.
+    // is checked by tests/sign-in-locks.test.ts, and with Redis by scripts/sign-in-locks-smoke.ts.
     const route = (await import("node:fs")).readFileSync("src/app/api/auth/login/route.ts", "utf8");
-    const unknown = route.indexOf("login-lockout:unknown:"), compared = route.indexOf("await comparePasswordAgainstDummy(password);");
-    expect(unknown).toBeGreaterThan(0);
-    expect(unknown).toBeLessThan(compared);
-    expect(route.match(/Too many failed login attempts\. Try again in \$\{Math\.ceil\(\w+\.resetSeconds \/ 60\)\} minute\(s\)\./g)).toHaveLength(2);
+    const counted = route.indexOf("await countPasswordTry("), answered = route.indexOf("tooManyRequests(passwordTry.message");
+    expect(counted).toBeGreaterThan(0);
+    expect(answered).toBeGreaterThan(counted);
+    expect(answered).toBeLessThan(route.indexOf("if (!user) {"));
+    expect(answered).toBeLessThan(route.indexOf("await comparePasswordAgainstDummy(password);"));
+    expect(answered).toBeLessThan(route.indexOf("await bcrypt.compare(password, user.password)"));
   });
 
   it("rejects login for a suspended tenant's user with a clear message, even with the correct password", async () => {
@@ -282,7 +284,7 @@ describe("POST /api/auth/login", () => {
 
     expect(res.status).toBe(401);
     const body = await res.json();
-    expect(body.message).toContain("grace period has expired");
+    expect(body.message).toContain("the time to set it up is over");
   });
 
   it("returns passwordExpired + a password-change token instead of a session once the password has expired", async () => {

@@ -49,8 +49,8 @@ export type FeedCaptureField = { label: string; type: ChangeValueType; value: un
 
 export type FeedItem = {
   id: string;
-  kind: "activity" | "note" | "deleted" | "ticket";
-  entity: "ACTIVITY" | "NOTE" | "TICKET";
+  kind: "activity" | "note" | "deleted" | "ticket" | "held";
+  entity: "ACTIVITY" | "NOTE" | "TICKET" | "HELD";
   // The item's own time (an email's original send time, never moved).
   at: string;
   // Where the item sorts when a later event moved it (P2 WP-L activitySortAt); absent = `at`.

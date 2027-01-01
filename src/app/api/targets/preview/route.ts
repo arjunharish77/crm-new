@@ -7,7 +7,7 @@ import { periodEnd, periodStart } from "@/lib/targets";
 
 /** What a target would count in one week or month, before it is saved. */
 export async function POST(request: Request) {
-  return targetAnswer(async () => {
+  return targetAnswer(request, async () => {
     const user = await requireTenantAdmin(request);
     const body = await bodyOf(request);
     const [type, day] = [periodOf(body.periodType), dayOf(body.day)];

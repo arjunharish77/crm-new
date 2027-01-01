@@ -19,6 +19,7 @@ import { hideContactsStrictly } from "@/lib/server/mcp/hide-text";
 import { readLeadStatuses } from "@/lib/server/mcp/reference";
 import { AccessDeniedError } from "@/lib/server/module-access-error";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
+import { emailAddress } from "@/lib/email-address";
 import { hideContactsInText, isFieldHidden } from "@/lib/server/record-privacy";
 import { templateAllows } from "@/lib/template-actions";
 import { ToolError } from "@/mcp/types";
@@ -42,7 +43,6 @@ export const WAITING_DAYS = 14;
 const MAX_PROBLEMS = 100;
 
 const LONGEST = 2_000;
-const EMAIL = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const CUSTOM = "customFields.";
 
 /** Who may prepare one: a workspace admin who may add and import leads, as on the import screen. */
@@ -163,7 +163,7 @@ function readCell(field: ImportField, cell: Cell, context: { statuses: Array<{ k
       throw error;
     }
   }
-  if (type === "EMAIL") return EMAIL.test(text) && text.length <= 320 ? { value: text } : { problem: "Not a complete email address" };
+  if (type === "EMAIL") { const email = emailAddress(text); return email ? { value: email } : { problem: "Not a complete email address" }; }
   if (field.field === "name") return text.length > 200 ? { problem: "Longer than 200 characters" } : /\p{L}/u.test(text) ? { value: text } : { problem: "Not a name" };
   if (NUMBERS.has(type)) return /^-?\d+(?:\.\d+)?$/.test(text) && Number.isFinite(Number(text)) ? { value: Number(text) } : { problem: "Not a number: plain digits only" };
   if (YES_NO.has(type)) return /^(?:true|false)$/i.test(text) ? { value: text.toLowerCase() === "true" } : { problem: "Give true or false" };

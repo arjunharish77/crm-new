@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { MarketplaceAppAuthenticationError, authenticateMarketplaceAppRequest, buildAppScopedActor, hasAppPermission } from "@/lib/server/marketplace-inbound";
-import { getLeadOrOpportunityForConflictCheck, applyModuleUpdate, loadSyncContext, applyFieldMapping, resolveUpdateConflict } from "@/lib/server/marketplace-sync";
+import { leftOutWarnings } from "@/lib/capture/left-out";
+import { updateLeadAsSent } from "@/lib/server/capture/sent-update";
+import { getLeadOrOpportunityForConflictCheck, loadSyncContext, applyFieldMapping, resolveUpdateConflict } from "@/lib/server/marketplace-sync";
 import { badRequest, forbidden, marketplaceAppAuthErrorResponse, serverError } from "@/lib/server/http";
 import { API_RECORD_BODY_BYTES, readAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
 
@@ -27,8 +29,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (!conflict.allowed) return NextResponse.json({ message: conflict.reason, current }, { status: 409 });
 
     const translated = mappings.length ? applyFieldMapping(incoming, mappings, "toCrm") : incoming;
-    const updated = await applyModuleUpdate(user, "leads", id, translated);
-    return NextResponse.json(updated);
+    const { lead, left } = await updateLeadAsSent(user, "APP", id, current, translated);
+    return NextResponse.json(lead && left.length ? { ...lead, warnings: leftOutWarnings(left) } : lead);
   } catch (error) {
     if (error instanceof MarketplaceAppAuthenticationError) return marketplaceAppAuthErrorResponse(error.reason);
     if (error instanceof SyntaxError) return badRequest("Request body must be valid JSON");

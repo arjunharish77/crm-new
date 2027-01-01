@@ -13,6 +13,7 @@ import { ReportScheduleError } from "@/lib/server/reports/calls/email";
 import { RateLimitExceededError } from "@/lib/server/rate-limit";
 import { TaskLinkNotAllowedError } from "@/lib/server/task-link-error";
 import { WhatsAppError } from "@/lib/server/whatsapp/access";
+import { UserError } from "@/lib/user-error";
 import { ToolError } from "@/mcp/types";
 
 const NOT_FOUND = "Not found, or this account can't open it.";
@@ -39,6 +40,7 @@ const REFUSALS: Record<string, string> = {
 export function explain(error: unknown): { outcome: McpOutcome; text: string } | null {
   if (error instanceof McpRefusedError) return { outcome: error.reason === "DAILY_LIMIT" || error.reason === "RATE" ? "LIMIT" : "REFUSED", text: error.message };
   if (error instanceof ToolError) return { outcome: "INVALID", text: error.message };
+  if (error instanceof UserError) return { outcome: error.status === 403 ? "REFUSED" : error.status === 404 ? "NOT_FOUND" : "INVALID", text: error.message };
   if (error instanceof ModuleAccessError || error instanceof AccessDeniedError) return { outcome: "REFUSED", text: error.userMessage };
   if (error instanceof TaskLinkNotAllowedError) return { outcome: "INVALID", text: error.userMessage };
   if (error instanceof UnsupportedFilterError) return { outcome: "INVALID", text: `This list can't be filtered by "${String(error.field).slice(0, 60)}" that way.` };

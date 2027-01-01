@@ -14,7 +14,13 @@ const state = vi.hoisted(() => ({
   moduleEnabled: true,
 }));
 
+// Who hears of the month's limit. "VoiceProviderAlert" gives each level once.
+const alerts = vi.hoisted(() => ({ sent: new Set<string>(), createUserNotification: vi.fn(async (_note: any) => undefined) }));
+vi.mock("@/lib/server/notifications", () => ({ createUserNotification: alerts.createUserNotification }));
+vi.mock("@/lib/server/voice-providers", () => ({ tenantAdminIds: vi.fn(async () => ["admin-1"]) }));
+
 function resetState() {
+  alerts.sent.clear();
   state.settings = null;
   state.templates = [];
   state.usageLogs = [];
@@ -87,6 +93,12 @@ vi.mock("@/lib/db/query", () => ({
         monthSettled: sum(counted.filter((log) => !inFlight(log))),
         monthInFlight: sum(counted.filter(inFlight)),
       };
+    }
+    if (sql.includes('insert into "VoiceProviderAlert"')) {
+      const key = JSON.stringify(params.slice(1));
+      if (alerts.sent.has(key)) return null;
+      alerts.sent.add(key);
+      return { id: params[0] };
     }
     if (sql.includes('as "refusedToday"')) {
       return { refusedToday: String(state.usageLogs.filter((log) => log.status === "BLOCKED_BUDGET").length), latest: state.usageLogs.at(-1)?.status === "BLOCKED_BUDGET" ? state.usageLogs.at(-1).errorMessage : null };
@@ -329,8 +341,43 @@ describe("AI Assistant module", () => {
       const { testAiProviderConnection } = await import("@/lib/server/ai-assistant");
       const result = await testAiProviderConnection(TENANT_USER);
       expect(result.ok).toBe(false);
-      expect(result.message).toContain("401");
+      expect(result.message).toBe("The AI provider didn't accept the API key. An admin can check it in Settings, AI assistant.");
       expect(result.message).not.toContain("sk-real-secret");
+    });
+
+    // SVC-13: a provider's own words go to the server's log only.
+    it.each([
+      [500, "The AI provider couldn't answer. Try again in a moment. If it goes on, an admin can test the connection in Settings, AI assistant."],
+      [400, "The AI provider couldn't answer. Try again in a moment. If it goes on, an admin can test the connection in Settings, AI assistant."],
+      [403, "The AI provider didn't accept the API key. An admin can check it in Settings, AI assistant."],
+      [404, "The AI provider doesn't know this address or model. An admin can check both in Settings, AI assistant."],
+      [429, "The AI provider has too many requests at the moment. Try again in a minute."],
+    ])("an answer of %i is one plain sentence, and the details are only in the log, without the key", async (status, sentence) => {
+      enableProvider();
+      const log = vi.spyOn(console, "warn").mockImplementation(() => undefined), errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      state.leads.push({ tenantId: "tenant-1", id: "lead-1", ownerId: null, name: "Alice" });
+      mockFetchOnce({ ok: false, status, text: '{"error":{"message":"inner detail of org-77 for sk-real-secret, and Bearer abcdefghijkl123"}}' });
+      const { summarizeRecord } = await import("@/lib/server/ai-assistant");
+      const error = await summarizeRecord(TENANT_USER, "LEAD", "lead-1").catch((caught) => caught);
+      expect([error.code, error.message]).toEqual(["AI_PROVIDER_ERROR", sentence]);
+      expect(JSON.stringify(state.usageLogs)).not.toContain("inner detail");
+      expect(state.usageLogs[0].errorMessage).toContain(String(status));
+      const logged = JSON.stringify([...log.mock.calls, ...errorLog.mock.calls]);
+      expect(logged).toContain("inner detail of org-77");
+      expect(logged).toContain("tenant-1");
+      expect(logged).not.toMatch(/sk-real-secret|abcdefghijkl123/);
+    });
+
+    it.each(["draft", "report"])("%s: typed text over 2,000 characters is refused before anything is asked or counted", async (kind) => {
+      enableProvider();
+      state.leads.push({ tenantId: "tenant-1", id: "lead-1", ownerId: null, name: "Alice" });
+      const ai = await import("@/lib/server/ai-assistant");
+      const ask = (text: string) => kind === "draft" ? ai.draftCommunicationVariants(TENANT_USER, { entityType: "LEAD", entityId: "lead-1", channel: "EMAIL", instructions: text }) : ai.generateNlReportDefinition(TENANT_USER, text);
+      global.fetch = vi.fn();
+      await expect(ask("a".repeat(2001))).rejects.toMatchObject({ code: "AI_TEXT_TOO_LONG", message: "This text is too long for the AI assistant. Use at most 2,000 characters." });
+      expect([(global.fetch as any).mock.calls.length, state.usageLogs.length, checkRateLimitMock.mock.calls.length]).toEqual([0, 0, 0]);
+      mockFetchOnce({ ok: true, json: { choices: [{ message: { content: '{"root":"lead","fields":[{"object":"lead","field":"name"}]}' } }] } });
+      await expect(ask(`  ${"a".repeat(2000)}  `)).resolves.toBeTruthy();
     });
 
     it("reports an empty response as a failed connection", async () => {
@@ -481,7 +528,7 @@ describe("AI Assistant module", () => {
       enableProvider({ dailySpendLimitUsd: 1 });
       mockFetchOnce({ ok: false, status: 401, text: "wrong key" });
       const wrongKey = await test();
-      expect([wrongKey.ok, wrongKey.blocked, wrongKey.message.includes("401")]).toEqual([false, undefined, true]);
+      expect([wrongKey.ok, wrongKey.blocked, /API key/.test(wrongKey.message)]).toEqual([false, undefined, true]);
       expect(state.usageLogs[0]).toMatchObject({ module: "CONNECTION_TEST", status: "FAILED", estimatedCostUsd: null });
       global.fetch = vi.fn().mockRejectedValue(Object.assign(new Error("Timed out"), { name: "AbortError" }));
       expect((await test()).message).toBe("The AI provider took too long to answer. Try again.");
@@ -643,15 +690,34 @@ describe("AI Assistant module", () => {
         expect(state.usageLogs.at(-1)).toMatchObject({ status: "BLOCKED_BUDGET", errorMessage: "AI_BUDGET_DAY_REACHED" });
       });
 
-      it("takes no lock and refuses nothing when the workspace has no limit", async () => {
+      // SVC-13: a workspace that never set a monthly limit has 25 dollars; one that set one keeps it.
+      it.each([[null, "24.5", true], [undefined, "24.5", true], [null, "25", false], ["NaN", "25", false], ["200.00", "150", true], ["10.00", "10", false]])("a monthly limit of %s with %s spent: allowed %s", async (limit, spent, allowed) => {
+        enableProvider({ monthlySpendLimitUsd: limit });
+        lead();
+        state.usageLogs.push({ tenantId: "tenant-1", status: "SUCCESS", estimatedCostUsd: spent, createdAt: today() });
+        mockFetchOnce({ ok: true, json: { choices: [{ message: { content: "Summary" } }], usage: { prompt_tokens: 10, completion_tokens: 5 } } });
+        const { summarizeRecord, getAiUsageDashboard } = await import("@/lib/server/ai-assistant");
+        const answer = await summarizeRecord(TENANT_USER, "LEAD", "lead-1").catch((caught) => caught);
+        expect(answer.text ?? answer.message).toBe(allowed ? "Summary" : "This workspace has used up its AI spend limit for this month. It starts again on the 1st. An admin can raise it in Settings › Messaging & AI › AI assistant.");
+        const { budget } = await getAiUsageDashboard(TENANT_USER);
+        expect([Number(budget.monthlySpendLimitUsd), budget.monthlyAlert]).toEqual([limit === "200.00" ? 200 : limit === "10.00" ? 10 : 25, !allowed]);
+      });
+
+      it("tells the admins once at 80% and once when the month's limit stops requests", async () => {
         enableProvider();
         lead();
-        lockMock.keys.length = 0;
-        state.usageLogs.push({ tenantId: "tenant-1", status: "SUCCESS", estimatedCostUsd: "999", createdAt: today() });
-        mockFetchOnce({ ok: true, json: { choices: [{ message: { content: "Summary" } }], usage: { prompt_tokens: 10, completion_tokens: 5 } } });
         const { summarizeRecord } = await import("@/lib/server/ai-assistant");
-        await expect(summarizeRecord(TENANT_USER, "LEAD", "lead-1")).resolves.toMatchObject({ text: "Summary" });
-        expect(lockMock.keys).toEqual([]);
+        const ask = async () => { mockFetchOnce({ ok: true, json: { choices: [{ message: { content: "Summary" } }], usage: { prompt_tokens: 10, completion_tokens: 5 } } }); await summarizeRecord(TENANT_USER, "LEAD", "lead-1").catch(() => undefined); };
+        await ask();
+        expect(alerts.createUserNotification).not.toHaveBeenCalled();
+        state.usageLogs.push({ tenantId: "tenant-1", status: "SUCCESS", estimatedCostUsd: "21", createdAt: today() });
+        await ask();
+        await ask();
+        expect(alerts.createUserNotification.mock.calls.map(([note]) => [note.userId, note.title])).toEqual([["admin-1", "The AI assistant has used 80% of this month's limit"]]);
+        state.usageLogs.push({ tenantId: "tenant-1", status: "SUCCESS", estimatedCostUsd: "4", createdAt: today() });
+        await ask();
+        await ask();
+        expect(alerts.createUserNotification.mock.calls.slice(1).map(([note]) => [note.userId, note.title])).toEqual([["admin-1", "The AI assistant has reached this month's limit of $25.00"]]);
       });
 
       it("shows admins the figure the limit counts", async () => {

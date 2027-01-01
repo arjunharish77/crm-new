@@ -1,7 +1,7 @@
 import { after, NextResponse } from "next/server";
 import { processMetaNews, receiveMetaHook, verifyMetaHook } from "@/lib/server/capture/meta";
 import { serverError, tooManyRequests } from "@/lib/server/http";
-import { checkRateLimit } from "@/lib/server/rate-limit";
+import { webhookGate } from "@/lib/server/rate-limit-keys";
 import { readBytesAtMost } from "@/lib/server/read-at-most";
 
 // Where Meta says that a lead form was filled in, for one workspace's own app. The signature over the body proves the
@@ -13,11 +13,13 @@ const notFound = () => NextResponse.json({ message: "Not found" }, { status: 404
 export async function GET(request: Request, { params }: Params) {
   try {
     const { connectionId } = await params;
-    if (!ID.test(connectionId)) return notFound();
-    const limit = await checkRateLimit({ key: `capture-meta-check:${connectionId}`, limit: 60, windowSeconds: 60 });
-    if (!limit.allowed) return tooManyRequests("Too many requests", limit.resetSeconds);
+    const gate = await webhookGate("capture-meta-check", connectionId, request, { accepted: 60, refused: 60 });
+    if (gate.retryAfter) return tooManyRequests("Too many requests", gate.retryAfter);
+    if (!ID.test(connectionId)) return gate.refused(notFound());
     const challenge = await verifyMetaHook(connectionId, new URL(request.url).searchParams);
-    return challenge === null ? notFound() : new Response(challenge, { status: 200, headers: { "Content-Type": "text/plain" } });
+    if (challenge === null) return gate.refused(notFound());
+    await gate.accepted();
+    return new Response(challenge, { status: 200, headers: { "Content-Type": "text/plain" } });
   } catch (error) {
     return serverError("The address couldn't be checked", error);
   }
@@ -26,13 +28,14 @@ export async function GET(request: Request, { params }: Params) {
 export async function POST(request: Request, { params }: Params) {
   try {
     const { connectionId } = await params;
-    if (!ID.test(connectionId)) return notFound();
-    const limit = await checkRateLimit({ key: `capture-meta:${connectionId}`, limit: 1200, windowSeconds: 60 });
-    if (!limit.allowed) return tooManyRequests("Too many requests", limit.resetSeconds);
+    const gate = await webhookGate("capture-meta", connectionId, request, { accepted: 1200, refused: 1200 });
+    if (gate.retryAfter) return tooManyRequests("Too many requests", gate.retryAfter);
+    if (!ID.test(connectionId)) return gate.refused(notFound());
     const raw = await readBytesAtMost(request, 1024 * 1024);
-    if (raw === null) return NextResponse.json({ message: "Too large" }, { status: 413 });
+    if (raw === null) return gate.refused(NextResponse.json({ message: "Too large" }, { status: 413 }));
     const received = await receiveMetaHook(connectionId, raw, request.headers.get("x-hub-signature-256"));
-    if (!received) return notFound();
+    if (!received) return gate.refused(notFound());
+    await gate.accepted();
     if (received.eventIds.length) after(() => processMetaNews(received));
     return NextResponse.json({ ok: true });
   } catch (error) {

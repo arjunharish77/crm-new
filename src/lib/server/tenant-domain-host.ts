@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { queryOneAsSystem } from "@/lib/db/query";
+import { mayBeClientHostname } from "./client-hostnames";
 import { verifyAuthToken } from "./auth";
 import { checkBrandingDns } from "./tenant-branding-dns";
 import { findBrandingByHostname, findPublicBrandingByKey, findPublicFormTenant } from "./tenant-branding-read";
@@ -9,6 +10,7 @@ export async function tenantForCustomHost(request: Request) {
   const hostname = requestHostname(request);
   if (isPlatformHostname(hostname)) return null;
   if (process.env.TENANT_CUSTOM_DOMAINS_ENABLED !== "true") return null;
+  if (!(await mayBeClientHostname(hostname))) return null;
   const row = await findBrandingByHostname(hostname);
   return row && await checkBrandingDns(row, true) ? row : null;
 }

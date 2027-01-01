@@ -6,7 +6,10 @@
  *   - a country added to the bot is called, its premium-rate numbers never;
  *   - the workspace's bot minutes a day: running calls count with their longest length, two calls started together can't
  *     both take the last place, waiting calls go on the next day of the workspace's time zone, incoming calls are still
- *     answered and count, and admins are told once at 80% and once at the limit, again when the limit was changed;
+ *     answered, and admins are told once at 80% and once at the limit, again when the limit was changed;
+ *   - incoming calls (SVC-06): five an hour and fifteen a day per calling number, also two at the same moment, hidden
+ *     numbers together; the next one hears a sentence in the bot's language and no bot is started; minutes of their own,
+ *     then a person is rung, or the caller hears that nobody can take the call; one lead per unknown number;
  *   - what counts: a machine or a call cut short counts with its length, one nobody answered doesn't, and one whose
  *     hang-up never came counts at most the bot's longest call; saving the provider keys never undoes the limit.
  * Every failed check is listed. A temporary workspace, removed afterwards. Run: tsx scripts/voice-bot-limits-smoke.ts
@@ -254,28 +257,147 @@ async function main() {
         equal([held.status, held.blockedReason], ["DIALING", null], "the next day it is called");
         await clear();
 
-        // Incoming minutes count too.
+        // Incoming calls have minutes of their own.
         await q(`delete from "VoiceBotCall" where "tenantId" = $1`, [tenantId]);
         const finished = (seconds: number, at = new Date(), trigger = "INBOUND") => q(`insert into "VoiceBotCall" (id, "tenantId", "botId", trigger, status, phone, "dialedAt", "answeredAt", "endedAt", "durationSeconds", "processedAt") values ($1, $2, $3, $6, 'COMPLETED', '+919811111111', $4, $4, $4, $5, now())`, [randomUUID(), tenantId, bot.id, at.toISOString(), seconds, trigger]);
+        const talked = (seconds: number, at = new Date()) => finished(seconds, at, "ENQUIRY");
         await finished(601);
         const afterIncoming = await queue(people[0].id);
         await dispatch();
-        equal((await callRow(afterIncoming)).status, "QUEUED", "minutes of incoming calls count");
+        equal((await callRow(afterIncoming)).status, "DIALING", "minutes of incoming calls don't hold up the bots' own calls");
         await clear();
 
         // The day is the workspace's: a call at 23:59 in India is yesterday's, whatever the day is elsewhere.
         await q(`delete from "VoiceBotCall" where "tenantId" = $1`, [tenantId]);
         const midnight = new Date(`${new Date(Date.now() + 5.5 * HOUR).toISOString().slice(0, 10)}T00:00:00+05:30`).getTime();
-        await finished(3000, new Date(midnight - 60_000));
+        await talked(3000, new Date(midnight - 60_000));
         const newDay = await queue(people[1].id);
         await dispatch();
         equal((await callRow(newDay)).status, "DIALING", "a call before midnight in the workspace counts for the day before");
         await clear();
 
+        // ---- Incoming calls: how many one number may make, and their minutes (SVC-06) -------------------------------------
+        const wipe = async () => { for (const table of ["VoiceBotCall", "Notification", "VoiceProviderAlert"]) await q(`delete from "${table}" where "tenantId" = $1`, [tenantId]); };
+        const ringing = (from: string, uuid: string = randomUUID()) => send("answer", {}, { CallUUID: uuid, Direction: "inbound", From: from, To: OUR_NUMBER.slice(1) });
+        const heard = (xml: string) => xml.includes("<Stream") ? "BOT" : xml.includes("<Dial") ? "PERSON" : /<Speak[^>]*>([^<]*)<\/Speak><Hangup\/>/.exec(xml)?.[1].replaceAll("&apos;", "'") ?? xml;
+        const sessions = async () => (await q(`select count(*)::int as n from "VoiceBotSession" where "tenantId" = $1`, [tenantId]))[0].n;
+        const over = () => q(`update "VoiceBotCall" set status = 'COMPLETED', "durationSeconds" = 20, "endedAt" = now(), "processedAt" = now() where "tenantId" = $1 and status = 'IN_PROGRESS'`, [tenantId]);
+        const calls = async (from: string, times: number) => { const answers: string[] = []; for (let index = 0; index < times; index++) { answers.push(heard(await ringing(from))); await over(); } return answers; };
+        const earlier = (hours: number) => q(`update "VoiceBotCall" set "dialedAt" = "dialedAt" - make_interval(hours => $2) where "tenantId" = $1`, [tenantId, hours]);
+        const HINDI = "क्षमा करें, अभी आपके नंबर से और कॉल नहीं ली जा सकती। कृपया बाद में कॉल करें। धन्यवाद।";
+        const ENGLISH = "Sorry, we can't take more calls from your number right now. Please call again later. Thank you.";
+        const HIDDEN = "Sorry, we can't take more calls from hidden numbers right now. Please show your number, or call again later. Thank you.";
+
+        await wipe();
+        equal(await calls("919811100001", 5), Array(5).fill("BOT"), "five calls from one number in an hour are answered");
+        const before = await sessions(), sixth = randomUUID(), sixthXml = await ringing("919811100001", sixth);
+        equal([heard(sixthXml), sixthXml.includes('voice="Polly.Aditi"')], [HINDI, true], "the sixth hears a sentence in the bot's language, and the call ends");
+        equal([await sessions() - before, await callRow(sixth)], [0, undefined], "no bot was started for it");
+        await until(async () => (await q(`select status from "TelephonyCallLog" where "tenantId" = $1 and "callId" = $2`, [tenantId, sixth]))[0]?.status === "no-answer", "the refused call is in the call log");
+        await send("event", { source: "hangup" }, { CallUUID: sixth, CallStatus: "completed", Duration: "6", Direction: "inbound" });
+        equal((await q(`select status, metadata ->> 'outcomeReason' as why from "TelephonyCallLog" where "tenantId" = $1 and "callId" = $2`, [tenantId, sixth]))[0], { status: "no-answer", why: "BOT_CALLER_LIMIT" }, "as not answered, with the reason, also after its hang-up");
+        equal(heard(await ringing("09811100001")), HINDI, "the same number written another way is the same number");
+        equal(await calls("919811100002", 1), ["BOT"], "another number is answered");
+        await configure({ languages: ["en"], startLanguage: "en", openingLine: "Hello!" });
+        equal(heard(await ringing("919811100001")), ENGLISH, "an English bot's line says it in English");
+        await configure({ languages: ["hi", "en"], startLanguage: "hi", openingLine: "Hello, how can I help you?" });
+        equal(heard(await ringing("919811100001")), ENGLISH, "a bot of both languages in the one its opening line is in");
+        await wipe();
+        await finished(20, new Date(), "ENQUIRY");
+        await q(`update "VoiceBotCall" set phone = '+919811100003' where "tenantId" = $1`, [tenantId]);
+        equal(await calls("919811100003", 5), Array(5).fill("BOT"), "the bot's own calls to a number don't count against it");
+
+        // By the day of the workspace: fifteen, whatever the hours.
+        await wipe();
+        const today = (minutesAgo: number) => q(`insert into "VoiceBotCall" (id, "tenantId", "botId", trigger, status, phone, "dialedAt", "durationSeconds", "processedAt") values ($1, $2, $3, 'INBOUND', 'COMPLETED', '+919811100001', $4, 20, now())`, [randomUUID(), tenantId, bot.id, new Date(Date.now() - minutesAgo * 60_000).toISOString()]);
+        const sinceMidnight = (Date.now() - midnight) / 60_000;
+        if (sinceMidnight > 130) {
+            for (let index = 0; index < 14; index++) await today(120);
+            equal(await calls("919811100001", 2), ["BOT", ENGLISH], "fifteen a day are answered, the next isn't");
+        }
+        await wipe();
+        for (let index = 0; index < 15; index++) await today(sinceMidnight + 61);
+        equal(await calls("919811100001", 1), ["BOT"], "yesterday's calls don't count");
+        await wipe();
+        await calls("919811100001", 5);
+        await earlier(1);
+        equal(await calls("919811100001", 1), ["BOT"], "after an hour the number is answered again");
+
+        for (let round = 1; round <= 3; round++) {
+            await wipe();
+            await calls("919811100001", 4);
+            equal((await Promise.all([ringing("919811100001"), ringing("919811100001")])).map(heard).sort(), ["BOT", ENGLISH], `two calls at the same moment: one gets the fifth place (round ${round})`);
+            await over();
+        }
+
+        // Hidden numbers can't be told apart: together they have twenty an hour and sixty a day.
+        await wipe();
+        const hidden = ["anonymous", "", "Restricted", "unknown"];
+        const answers: string[] = [];
+        for (let index = 0; index < 21; index++) answers.push(...await calls(hidden[index % 4], 1));
+        equal([answers.filter((answer) => answer === "BOT").length, answers[20]], [20, HIDDEN], "hidden numbers share twenty calls an hour");
+        equal(await calls("919811100004", 1), ["BOT"], "a shown number is still answered");
+
+        // Owner then bot: nobody picks up, and the bot is asked.
+        await wipe();
+        await calls("919811100001", 5);
+        await q(`update "VoiceBotNumber" set mode = 'OWNER_THEN_BOT' where "tenantId" = $1`, [tenantId]);
+        await q(`update "IntegrationSetting" set config = config || '{"defaultAgentNumber": "+919000000002"}' where "tenantId" = $1 and type = 'TELEPHONY'`, [tenantId]);
+        const rung = randomUUID();
+        equal(heard(await ringing("919811100001", rung)), "PERSON", "the limit isn't for calls that people take");
+        equal(heard(await send("dial-status", { callId: rung, stage: "fallback" }, { CallUUID: rung, DialStatus: "no-answer", Direction: "inbound", From: "919811100001", To: OUR_NUMBER.slice(1) })), ENGLISH, "when nobody picks up, the bot isn't started either");
+        await q(`update "VoiceBotNumber" set mode = 'BOT' where "tenantId" = $1`, [tenantId]);
+
+        // Minutes of incoming calls.
+        const incomingLimit = (minutes: number | null) => q(`update "VoiceProviderSettings" set config = (config - 'botIncomingMinutesPerDay') || case when $2::int is null then '{}'::jsonb else jsonb_build_object('botIncomingMinutesPerDay', $2::int) end where "tenantId" = $1`, [tenantId, minutes]);
+        await wipe();
+        await finished(599 * 60);
+        equal(await calls("919811100005", 1), ["BOT"], "without a setting, incoming calls have 600 minutes a day");
+        await finished(60);
+        equal(await calls("919811100006", 1), ["PERSON"], "with them used up, a person is rung when the connector has one");
+        await q(`update "IntegrationSetting" set config = config - 'defaultAgentNumber' where "tenantId" = $1 and type = 'TELEPHONY'`, [tenantId]);
+        const nobody = randomUUID();
+        equal([heard(await ringing("919811100006", nobody)), await callRow(nobody)], ["Sorry, no one is available to take your call right now. We will call you back soon.", undefined], "else the caller hears that nobody can take the call");
+        await incomingLimit(10);
+        await wipe();
+        const talking = randomUUID();
+        await finished(490);
+        await ringing("919811100007", talking);
+        await send("event", { source: "hangup" }, { CallUUID: talking, CallStatus: "completed", Duration: "5", Direction: "inbound" });
+        equal(await alerts(), ["Voice bots have used 80% of today's minutes for incoming calls"], "at 80% the admin is told");
+        const last = randomUUID();
+        await ringing("919811100007", last);
+        await send("event", { source: "hangup" }, { CallUUID: last, CallStatus: "completed", Duration: "120", Direction: "inbound" });
+        equal((await alerts())[1], "Voice bots have used today's 10 minutes for incoming calls", "and at the limit");
+        const outgoing = await queue(people[2].id);
+        await dispatch();
+        equal((await callRow(outgoing)).status, "DIALING", "the bots' own calls go on");
+        await clear();
+        await incomingLimit(null);
+
+        // One lead for an unknown number, also when two of its calls end at the same moment.
+        const callerLeads = async (phone: string) => q(`select id, name from "Lead" where "tenantId" = $1 and phone = $2 and "deletedAt" is null`, [tenantId, phone]);
+        const ended = async (phone: string) => { const id = randomUUID(); await q(`insert into "VoiceBotCall" (id, "tenantId", "botId", trigger, status, phone, "dialedAt", "answeredAt", "endedAt", "durationSeconds") values ($1, $2, $3, 'INBOUND', 'COMPLETED', $4, now(), now(), now(), 20)`, [id, tenantId, bot.id, phone]); return id; };
+        const { processVoiceBotCall } = await import("../src/lib/server/voice-bot-calls");
+        for (const rule of ["no duplicate rule", "a duplicate rule by email only"]) {
+            if (rule !== "no duplicate rule") await q(`insert into "DuplicateRule" (id, "tenantId", name, entity, fields, action, enabled, "updatedAt") values ($1, $2, 'By email', 'Lead', $3, 'WARN', true, now())`, [randomUUID(), tenantId, ["email"]]);
+            await wipe();
+            const phone = rule === "no duplicate rule" ? "+919811100010" : "+919811100011";
+            const both = [await ended(phone), await ended(phone)];
+            await Promise.all(both.map((id) => processVoiceBotCall(tenantId, id)));
+            const made = await callerLeads(phone);
+            equal([made.length, (await Promise.all(both.map(callRow))).map((row) => row.leadId)], [1, [made[0]?.id, made[0]?.id]], `two calls of an unknown number at once make one lead, with both calls on it (${rule})`);
+            const third = await ended(phone);
+            await processVoiceBotCall(tenantId, third);
+            equal([(await callerLeads(phone)).length, (await callRow(third)).leadId], [1, made[0]?.id], `a later call goes on it too (${rule})`);
+        }
+        await q(`delete from "DuplicateRule" where "tenantId" = $1`, [tenantId]);
+        await configure({ openingLine: "Namaste!" });
+
         // Two calls started together for the last place.
         for (let round = 1; round <= 5; round++) {
             await q(`delete from "VoiceBotCall" where "tenantId" = $1`, [tenantId]);
-            await finished(9 * 60);
+            await talked(9 * 60);
             const pair = [await queue(people[0].id), await queue(people[1].id)];
             await Promise.all([1, 2, 3].map(() => dispatchVoiceBotCalls({ tenantId, place: async () => undefined })));
             equal((await Promise.all(pair.map(callRow))).map((row) => row.status).sort(), ["DIALING", "QUEUED"], `two calls started together: one gets the last place (round ${round})`);
@@ -287,13 +409,19 @@ async function main() {
         check(settings, "the setting has its functions");
         if (settings) {
             await q(`delete from "VoiceBotCall" where "tenantId" = $1`, [tenantId]);
-            await finished(11 * 60);
+            await talked(11 * 60);
+            await finished(3 * 60);
             const stuck = await queue(people[0].id);
             await dispatch();
-            equal((await as(() => settings.botMinutesToday(tenantId))), { perDay: 10, usedToday: 11, runningToday: 0 }, "today's minutes are told");
-            for (const wrong of [9, 10_001, "many", null, 12.5]) equal(await code(() => settings.saveBotMinutesPerDay(owner, wrong)), "VOICE_BOT_MINUTES_INVALID", `${wrong} minutes a day isn't accepted`);
-            await as(() => settings.saveBotMinutesPerDay(owner, 20));
+            equal((await as(() => settings.botMinutesToday(tenantId))), { perDay: 10, usedToday: 11, runningToday: 0, incoming: { perDay: 600, usedToday: 3, runningToday: 0 } }, "today's minutes are told, incoming ones apart");
+            for (const wrong of [9, 10_001, "many", null, 12.5]) equal(await code(() => settings.saveBotMinutesPerDay(owner, { perDay: wrong })), "VOICE_BOT_MINUTES_INVALID", `${wrong} minutes a day isn't accepted`);
+            await as(() => settings.saveBotMinutesPerDay(owner, { perDay: 20 }));
             equal((await as(() => settings.botMinutesToday(tenantId))).perDay, 20, "a new limit is kept");
+            equal(await code(() => settings.saveBotMinutesPerDay(owner, { perDay: 30, incomingPerDay: 9 })), "VOICE_BOT_MINUTES_INVALID", "the incoming minutes have the same bounds");
+            equal(await code(() => settings.saveBotMinutesPerDay(owner, {})), "VOICE_BOT_MINUTES_INVALID", "saving nothing is refused");
+            await as(() => settings.saveBotMinutesPerDay(owner, { incomingPerDay: 45 }));
+            const kept = await as(() => settings.botMinutesToday(tenantId));
+            equal([kept.perDay, kept.incoming.perDay], [20, 45], "each of the two limits is saved without the other");
             check((await q(`select config ->> 'groqKey' as key from "VoiceProviderSettings" where "tenantId" = $1`, [tenantId]))[0].key, "and the provider keys beside it stay");
             await dispatch();
             equal((await callRow(stuck)).status, "DIALING", "calls held by the old limit go on at once");
@@ -303,22 +431,22 @@ async function main() {
             await q(`delete from "VoiceBotCall" where "tenantId" = $1`, [tenantId]);
             await q(`delete from "Notification" where "tenantId" = $1`, [tenantId]);
             await q(`delete from "VoiceProviderAlert" where "tenantId" = $1`, [tenantId]);
-            const told = async () => { await settings.alertBotMinutes(tenantId); return (await alerts()).map((title) => /80%/.test(title) ? "80%" : title.replace(/\D/g, "")); };
-            await as(() => settings.saveBotMinutesPerDay(owner, 10));
-            await finished(11 * 60);
+            const told = async () => { await settings.alertBotMinutes(tenantId, "OUT"); return (await alerts()).map((title) => /80%/.test(title) ? "80%" : title.replace(/\D/g, "")); };
+            await as(() => settings.saveBotMinutesPerDay(owner, { perDay: 10 }));
+            await talked(11 * 60);
             equal(await told(), ["10"], "the limit of 10 is reached: told");
-            await as(() => settings.saveBotMinutesPerDay(owner, 50));
-            await finished(30 * 60);
+            await as(() => settings.saveBotMinutesPerDay(owner, { perDay: 50 }));
+            await talked(30 * 60);
             equal(await told(), ["10", "80%"], "raised to 50, and 80% of that is used: told again");
-            await finished(10 * 60);
+            await talked(10 * 60);
             equal(await told(), ["10", "80%", "50"], "and at the new limit");
-            await as(() => settings.saveBotMinutesPerDay(owner, 50));
-            await as(() => settings.saveBotMinutesPerDay(owner, 10));
+            await as(() => settings.saveBotMinutesPerDay(owner, { perDay: 50 }));
+            await as(() => settings.saveBotMinutesPerDay(owner, { perDay: 10 }));
             equal(await told(), ["10", "80%", "50"], "a limit they were told about today isn't told twice");
 
             // What a call counts.
             const usedToday = async () => (await as(() => settings.botMinutesToday(tenantId))).usedToday;
-            const fresh = async () => { await q(`delete from "VoiceBotCall" where "tenantId" = $1`, [tenantId]); await as(() => settings.saveBotMinutesPerDay(owner, 600)); const id = await queue(people[0].id); await dispatch(); return id; };
+            const fresh = async () => { await q(`delete from "VoiceBotCall" where "tenantId" = $1`, [tenantId]); await as(() => settings.saveBotMinutesPerDay(owner, { perDay: 600 })); const id = await queue(people[0].id); await dispatch(); return id; };
             const hangup = async (id: string, status: string, seconds: string) => {
                 await send("event", { callId: id, source: "hangup" }, { CallUUID: `uuid-${id}`, CallStatus: status, Duration: seconds });
                 await until(async () => !!(await callRow(id))?.outcome, "the work after the call");

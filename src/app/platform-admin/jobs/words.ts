@@ -74,6 +74,7 @@ const AREA_WORDS: Record<string, string> = {
     reports: "scheduled reports",
     exports: "exports",
     imports: "imports",
+    entries: "messages and calls after form entries: what waits, and limits of a day",
     leadSources: "leads and ad costs from Meta, Google and agencies",
     bookings: "booking pages: reminders and booked calls",
     adResults: "results told to Meta and Google",

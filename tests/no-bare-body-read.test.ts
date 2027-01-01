@@ -31,6 +31,8 @@ const SIGNED_OUT = [
 // The helpers those routes call. `count`: direct reads that may stay, with the reason.
 const SHARED: Record<string, { count: number; reason: string }> = {
   "src/lib/server/scim-http.ts": { count: 0, reason: "" },
+  "src/lib/server/route.ts": { count: 0, reason: "" },
+  "src/lib/server/route-once.ts": { count: 1, reason: "its own answer is read back to be kept, never a request" },
   "src/lib/server/api-keys.ts": { count: 0, reason: "" },
   "src/lib/server/marketplace-inbound.ts": { count: 0, reason: "" },
   "src/lib/server/inbound-webhooks.ts": { count: 0, reason: "" },

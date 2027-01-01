@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 import { passwordRuleForResetToken } from "@/lib/server/password-policy";
 import { badRequest, serverError } from "@/lib/server/http";
-import { checkRateLimit, clientIpFromRequest } from "@/lib/server/rate-limit";
+import { checkRateLimit, connectionFromRequest } from "@/lib/server/rate-limit";
 import { readJsonAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
 import { longerThan, MAX_CODE_LENGTH, SIGN_IN_BODY_BYTES } from "@/lib/server/sign-in-input";
 
 // WP-10: the invitation page asks whether its link still works and for the workspace's password
 // rule. Says nothing else about the account. POST so the token stays out of URLs and logs.
 export async function POST(request: Request) {
-  const ip = clientIpFromRequest(request);
+  const ip = connectionFromRequest(request);
   const throttle = await checkRateLimit({ key: `invitation-check:ip:${ip}`, limit: 30, windowSeconds: 15 * 60 });
   if (!throttle.allowed) return badRequest("Too many attempts. Please try again later.");
   const { body, tooLarge } = await readJsonAtMost(request, SIGN_IN_BODY_BYTES);

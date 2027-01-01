@@ -1,3 +1,4 @@
+import { LEFT_OUT } from "@/lib/capture/left-out";
 import { fieldPermissionMap, type FieldPermissionUser } from "@/lib/field-permission-map";
 
 // Phone numbers and email addresses inside text, for people from whom the lead's phone or email is hidden.
@@ -16,15 +17,18 @@ const NUMBER_IN_TEXT = new RegExp(
 );
 const DATE_START = /^(?:\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[-./]\d{1,2}[-./]\d{4})\b/;
 const EMAIL_IN_TEXT = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+// What came instead of an email address ("asha at example.com"): it doesn't look like one, so the whole rest of its line.
+const SENT_AS_EMAIL = new RegExp(`(?<=^${LEFT_OUT.email}).+$`, "gim");
 
 export function contactRules(user: FieldPermissionUser) {
   const hidden = fieldPermissionMap(user, "leads");
   return { phone: hidden.phone === "hidden", email: hidden.email === "hidden" };
 }
 
-export function replaceContacts(text: string, rules: { phone: boolean; email: boolean }, onHidden?: (value: string) => void) {
-  const hide = (value: string, marker: string) => { onHidden?.(value); return marker; };
+export function replaceContacts(text: string, rules: { phone: boolean; email: boolean }, onHidden?: (value: string, marker: string) => void) {
+  const hide = (value: string, marker: string) => { onHidden?.(value, marker); return marker; };
+  const sentAt = rules.email && text.includes(LEFT_OUT.email) ? new Set([...text.matchAll(SENT_AS_EMAIL)].map((match) => match.index)) : null;
   // One pass over both, so the values are met in the order they are written.
-  const pattern = new RegExp([rules.email ? EMAIL_IN_TEXT.source : null, rules.phone ? NUMBER_IN_TEXT.source : null].filter(Boolean).join("|"), "gi");
-  return text.replace(pattern, (value) => (value.includes("@") ? hide(value, HIDDEN_EMAIL) : DATE_START.test(value) ? value : hide(value, HIDDEN_NUMBER)));
+  const pattern = new RegExp([sentAt?.size ? SENT_AS_EMAIL.source : null, rules.email ? EMAIL_IN_TEXT.source : null, rules.phone ? NUMBER_IN_TEXT.source : null].filter(Boolean).join("|"), sentAt?.size ? "gim" : "gi");
+  return text.replace(pattern, (value: string, at: number) => (sentAt?.has(at) || value.includes("@") ? hide(value, HIDDEN_EMAIL) : DATE_START.test(value) ? value : hide(value, HIDDEN_NUMBER)));
 }

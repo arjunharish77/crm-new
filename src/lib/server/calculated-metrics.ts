@@ -4,6 +4,7 @@ import { createAuditLog } from "@/lib/repositories/leads-postgres";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { sharedWithTeamOfSql } from "@/lib/server/team-lists";
 import { assertMetricPermission, getMetricForTenant, getMetricValueForTenant } from "@/lib/server/metrics";
+import { UserError } from "@/lib/user-error";
 
 type TenantUser = {
   id: string;
@@ -113,7 +114,7 @@ export async function getCalculatedMetricForTenant(user: TenantUser, id: string)
 export async function createCalculatedMetricForTenant(user: TenantUser, input: CalculatedMetricInput) {
   assertMetricPermission(user, "create");
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  if (!input.name?.trim()) throw new Error("CALCULATED_METRIC_NAME_REQUIRED");
+  if (!input.name?.trim()) throw new UserError("CALCULATED_METRIC_NAME_REQUIRED", "Give the metric a name.");
   const steps = await validateSteps(user, input.steps ?? []);
   const visibility = input.visibility ?? "PRIVATE";
   const now = new Date().toISOString();
@@ -144,7 +145,7 @@ export async function updateCalculatedMetricForTenant(user: TenantUser, id: stri
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
   if (input.name !== undefined) {
-    if (!input.name.trim()) throw new Error("CALCULATED_METRIC_NAME_REQUIRED");
+    if (!input.name.trim()) throw new UserError("CALCULATED_METRIC_NAME_REQUIRED", "Give the metric a name.");
     patch.name = input.name.trim();
   }
   if (input.description !== undefined) patch.description = input.description;

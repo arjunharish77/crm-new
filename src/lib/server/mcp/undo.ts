@@ -488,7 +488,7 @@ async function putBack(user: Viewer, type: RecordType, id: string, fields: PlanF
   if (Object.keys(custom).length) values.customFields = custom;
   if ("stageId" in values) values.stageChangeNote = "AI change undone";
   // `holdPairs`: a dropdown isn't put back when the choice that depends on it wouldn't belong any more.
-  const saved = type === "LEAD" ? await updateLeadForTenant(user, id, values, { holdPairs: true }) : await updateOpportunityForTenant(user, id, values, { holdPairs: true, feeHold: false });
+  const saved = type === "LEAD" ? await updateLeadForTenant(user, id, values, { holdPairs: true, asItWas: true }) : await updateOpportunityForTenant(user, id, values, { holdPairs: true, feeHold: false });
   if (!saved) gone();
   return false;
 }

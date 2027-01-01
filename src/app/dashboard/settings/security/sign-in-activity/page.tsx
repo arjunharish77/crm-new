@@ -153,7 +153,7 @@ export default function SignInActivityPage() {
             ]} />
             {lockout && lockout.maxAttempts > 0 && lockout.minutes > 0 ? (
                 <p className="text-xs text-muted-foreground">
-                    An account is locked for {lockout.minutes} minutes after {lockout.maxAttempts} wrong passwords. {lockoutSourceNote(lockout.savedSince ? formatWorkspaceDateTime(lockout.savedSince) : null, lockout.savedForWholeRange)}
+                    After {lockout.maxAttempts} wrong passwords, an account is locked for {lockout.minutes} minutes at the place they came from. The person can still sign in from anywhere else. {lockoutSourceNote(lockout.savedSince ? formatWorkspaceDateTime(lockout.savedSince) : null, lockout.savedForWholeRange)}
                 </p>
             ) : null}
 

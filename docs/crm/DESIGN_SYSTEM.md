@@ -62,6 +62,8 @@ The owner's brief, in short (23 and 24 Dec 2026): compact, little scrolling, not
 | A file of leads from an agency | `LeadFileWindow` | `src/components/capture/lead-file-window.tsx` | Reads Excel and CSV in the browser and sends the rows in parts; used by staff and on the agency's own page. |
 | Somebody to call, in a list worked one by one | `CampaignPerson` | `src/components/telephony/campaign-person.tsx` | Name, attempt and number (hidden when it is). Used by Get next call and by campaigns that go on by themselves. |
 | A time to choose | `TimePicker` | `src/components/booking/time-picker.tsx` | A pick list of days with the number of free times, then buttons. Used on booking pages and by staff. |
+| A code that proves an email or phone, on a page for visitors | `FormCodeStep` | `src/components/forms/form-code-step.tsx` | Public forms and a portal's enquiry form. The answers stay as they were typed when somebody goes back. The step replaces the form's buttons, never opens a window. |
+| The count of a text with a limit, for the AI | `AiTextCount` | `src/components/ai/ai-text-count.tsx` | Shows only from nine tenths of the limit, and says what to do above it. |
 | A question for one person with a countdown | the offer window | `src/components/first-call/offer-window.tsx` | At the edge of the screen, never over what somebody is typing. Only first calls use it; don't add a second one. |
 | A module or permission check in a screen | `ModuleGate`, `useModuleAccess`, `useRecordAccess` | `src/components/common/module-gate.tsx`, `src/hooks/` | Hide what the person cannot use. The server decides; the screen only reflects it. |
 

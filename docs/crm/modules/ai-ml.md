@@ -27,7 +27,8 @@
 
 | Item | Status | Release |
 |---|---|---|
-| **The assistant says why it didn't answer (27 Dec 2026):** off, no provider, no credits, too slow, not reachable, out of room (raise Max tokens), empty answer. `src/lib/server/ai-assistant.ts`, `src/app/api/ai` | locally tested | not released |
+| **Limits of the AI assistant (SVC-13; owner, 1 Jan 2027):** what a person types may be 2,000 characters (a count shows from 1,800). A workspace without a monthly limit has the standard one of 25 US dollars; admins are told at 80% and when it is reached, once each a month. A workspace that has already spent more this month stops until an admin sets a limit | locally tested, 1 Jan 2027 (release B of the audit) | not deployed |
+| **The assistant says why it didn't answer (27 Dec 2026):** off, no provider, no credits, too slow, not reachable, out of room (raise Max tokens), empty answer. `src/lib/server/ai-assistant.ts`, `src/app/api/ai` | deployed 28 Dec 2026 | `sha-2a316c8` |
 | Predictive scoring models (versioned, promotion/rollback, logistic regression, background recompute), ml-service | deployed | Jul–Aug 2026 |
 | AI assistant live with Groq (six lead actions, drafts, NL reports verified 11–12 Sep) | deployed | Sep 2026 |
 | AI key encryption | deployed | 28 Oct 2026 |

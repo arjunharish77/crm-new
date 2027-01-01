@@ -5,13 +5,13 @@ import { archiveTarget, getTarget, updateTarget } from "@/lib/server/targets/sto
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(request: Request, { params }: Params) {
-  return targetAnswer(async () => getTarget(await requireTenantAdmin(request), (await params).id), "Failed to load the target");
+  return targetAnswer(request, async () => getTarget(await requireTenantAdmin(request), (await params).id), "Failed to load the target");
 }
 
 export async function PATCH(request: Request, { params }: Params) {
-  return targetAnswer(async () => updateTarget(await requireTenantAdmin(request), (await params).id, await bodyOf(request)), "Failed to save the target");
+  return targetAnswer(request, async () => updateTarget(await requireTenantAdmin(request), (await params).id, await bodyOf(request)), "Failed to save the target");
 }
 
 export async function DELETE(request: Request, { params }: Params) {
-  return targetAnswer(async () => archiveTarget(await requireTenantAdmin(request), (await params).id), "Failed to delete the target");
+  return targetAnswer(request, async () => archiveTarget(await requireTenantAdmin(request), (await params).id), "Failed to delete the target");
 }

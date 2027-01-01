@@ -48,8 +48,8 @@ export function unknownEmailForAudit(typed: string): string {
 }
 
 /**
- * A sign-in with an email no account has. What bounds the log: the route's own limits come first (20
- * tries per network address and 5 per email in 15 minutes; a refused try never gets here), and on top
+ * A sign-in with an email no account has. What bounds the log: the route's own limits come first
+ * (sign-in-locks.ts: 5 per email and 50 in all from one connection; a refused try never gets here), and on top
  * of them this writer stops at UNKNOWN_EMAIL_AUDIT_PER_HOUR lines an hour for the whole platform, so
  * many addresses together can't fill it either. Past the cap the attempt is still refused the same way;
  * only the line is left out (the server log has it, as before).

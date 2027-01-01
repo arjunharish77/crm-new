@@ -115,3 +115,19 @@ export async function healthSummary() {
     pausedQueues: QUEUE_CLASSES.filter((name) => paused[name] === true),
   };
 }
+
+const KEEP_HEALTHY_MS = 2_000;
+let healthy: { summary: Awaited<ReturnType<typeof healthSummary>>; until: number } | null = null;
+let checking: ReturnType<typeof healthSummary> | null = null;
+/**
+ * For /api/health, which anybody can call: simultaneous callers share one check, and a good answer is kept for two
+ * seconds. Anything else is not kept: Docker's health check and deploy.sh then see that it works again with their next
+ * question, as before.
+ */
+export function sharedHealthSummary() {
+  if (healthy && healthy.until > Date.now()) return Promise.resolve(healthy.summary);
+  healthy = null;
+  return (checking ??= healthSummary()
+    .then((summary) => { if (summary.ok) healthy = { summary, until: Date.now() + KEEP_HEALTHY_MS }; return summary; })
+    .finally(() => { checking = null; }));
+}

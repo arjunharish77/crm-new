@@ -15,6 +15,7 @@ import { addLeadsToLeadListForTenant } from "@/lib/repositories/lead-lists-postg
 import { createUserNotification } from "@/lib/server/notifications";
 import { scoreNbaCandidatesBatchViaMlService, type MlNbaScoreResult } from "@/lib/server/ml-service-client";
 import { personName } from "@/lib/person-name";
+import { UserError } from "@/lib/user-error";
 
 type TenantUser = {
   id: string;
@@ -945,7 +946,7 @@ async function resolveAndAuthorizeApproval(user: TenantUser, recommendationId: s
     [user.tenantId, recommendationId],
   );
   if (!existing) return null;
-  if (existing.status !== "PENDING_APPROVAL") throw new Error("NBA_RECOMMENDATION_NOT_PENDING_APPROVAL");
+  if (existing.status !== "PENDING_APPROVAL") throw new UserError("NBA_RECOMMENDATION_NOT_PENDING_APPROVAL", "This suggestion isn't waiting for approval any more. Reload the page.");
 
   // Only the resolved manager for this recommendation's owner may approve/reject it -- not
   // just any authenticated user, and deliberately not bypassed for platform admins the way

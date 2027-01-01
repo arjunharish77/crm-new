@@ -5,7 +5,7 @@ const world = vi.hoisted(() => ({ cookies: {} as Record<string, string>, refuse:
 const visitor = vi.hoisted(() => ({ pageForVisitor: vi.fn(), openLink: vi.fn(), sendCode: vi.fn(), bookByVisitor: vi.fn(), bookingForVisitor: vi.fn(), changeByVisitor: vi.fn(), calendarForVisitor: vi.fn(), timesForVisitor: vi.fn(), timesToMove: vi.fn() }));
 const pages = vi.hoisted(() => ({ savePage: vi.fn(), deletePage: vi.fn() }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: (name: string) => (world.cookies[name] ? { name, value: world.cookies[name] } : undefined) }) }));
-vi.mock("@/lib/server/rate-limit", () => ({ clientIpFromRequest: () => "192.0.2.7", checkRateLimit: async ({ key }: { key: string }) => { world.keys.push(key); return { allowed: !world.refuse || !key.includes(world.refuse), resetSeconds: 60 }; } }));
+vi.mock("@/lib/server/rate-limit", () => ({ connectionFromRequest: () => "192.0.2.7", checkRateLimit: async ({ key }: { key: string }) => { world.keys.push(key); return { allowed: !world.refuse || !key.includes(world.refuse), resetSeconds: 60 }; } }));
 vi.mock("@/lib/server/auth", () => ({ getCurrentUser: async () => world.user }));
 vi.mock("@/lib/server/module-entitlements", () => ({ assertTenantModule: async () => { if (world.lost) throw new Error(`MODULE_DISABLED:${world.lost}`); } }));
 vi.mock("@/lib/server/booking/visitor", () => visitor);

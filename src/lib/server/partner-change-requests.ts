@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 import { execute, query, queryOne } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
 import { getPartnerProfileForUser, updatePartnerProfileForTenant } from "@/lib/server/partners";
+import { UserError } from "@/lib/user-error";
 
 type TenantUser = {
   id: string;
@@ -76,7 +77,7 @@ async function claimPartnerChangeRequest(user: TenantUser, id: string, status: "
      returning ${CHANGE_REQUEST_COLUMNS}`,
     [status, user.id, now, comment, id, user.tenantId],
   );
-  if (!row) throw new Error("PARTNER_CHANGE_REQUEST_NOT_PENDING");
+  if (!row) throw new UserError("PARTNER_CHANGE_REQUEST_NOT_PENDING", "This request has already been decided. Reload the page.");
   return row;
 }
 

@@ -5,6 +5,9 @@
 // injected check (the browser's lenient one by default, the server passes the strict one), so the
 // phone metadata stays out of the client bundle.
 import { matchesLogicRule, type LogicRule } from "@/lib/forms/visibility";
+import { cleanLine, visibleLength } from "@/lib/clean-text";
+import { emailAddress } from "@/lib/email-address";
+import { MOST_NAME } from "@/lib/lead-limits";
 import { lenientPhoneCheck, PHONE_ERROR, type CountryCode, type PhoneAnswerCheck } from "@/lib/phone-formats";
 
 const DEFAULT_PHONE_COUNTRY: CountryCode = "IN";
@@ -200,7 +203,6 @@ function safePattern(field: FormFieldLike): RegExp | null {
 
 const PATTERN_KINDS: FormFieldKind[] = ["text", "textarea", "email", "url", "hidden"];
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
 
 // The lead's phone is always checked and stored the CRM's way (the shared phone validator),
@@ -404,7 +406,10 @@ function cleanAnswer(field: FormFieldLike, kind: FormFieldKind, raw: unknown, ph
   const max = ownMax !== null && ownMax > 0 ? Math.min(ownMax, kindMax) : kindMax;
   if (text.length > max) return { error: `Use ${max} characters or fewer.` };
   if (ownMin !== null && ownMin > 0 && text.length < ownMin) return { error: `Use at least ${ownMin} characters.` };
-  if (isEmailAnswer(field) && !EMAIL_PATTERN.test(text)) return { error: "Enter a valid email address, like name@example.com." };
+  const email = isEmailAnswer(field) ? emailAddress(text) : null;
+  if (isEmailAnswer(field) && !email) return { error: "Enter a valid email address, like name@example.com." };
+  // What a lead's name may hold (lib/record-input.ts): here the person can still shorten it.
+  if (field.mapping === "lead.name" && visibleLength(cleanLine(text)) > MOST_NAME) return { error: `Use ${MOST_NAME} characters or fewer.` };
   if (kind === "date" && !(DATE_PATTERN.test(text) && !Number.isNaN(Date.parse(text)))) return { error: "Enter a date." };
   if (kind === "url" && !isWebAddress(text)) return { error: "Enter a full web address, like https://example.com." };
   if (pattern && !pattern.test(text)) {

@@ -92,6 +92,33 @@ describe("record feed helpers", () => {
   });
 });
 
+describe("messages and calls above the daily number of public entries", () => {
+  it("are read only when asked for, and never under one type of activity", async () => {
+    const options = { kind: "all", cursor: null, since: null, limit: 25 };
+    expect(buildFeedQuery(admin, "LEAD", "lead-1", options).sql).not.toContain("HeldContact");
+    const { sql } = buildFeedQuery(admin, "OPPORTUNITY", "opp-1", { ...options, held: true });
+    expect(sql).toContain('h."opportunityId" = $');
+    expect(sql).toContain(`h."state" <> 'RELEASED'`);
+    route([]);
+    await getRecordFeedForUser(admin, "LEAD", "lead-1", { held: true, kind: "type-call" });
+    expect(queryMock.mock.calls.some(([text]) => String(text).includes('from "HeldContact"'))).toBe(false);
+  });
+
+  it("say that one waits, and why one never went out", async () => {
+    const line = { kind: "CALL", what: "BOT_CALL", source: "FORM", place: "Open day", payload: {}, leadSource: null, automation: null, note: null, decidedBy: null, createdAt: "2026-12-03T08:30:00.000Z", expiresAt: "2026-12-06T08:30:00.000Z", decidedAt: null };
+    route([{ kind: "held", id: "h1", at: "2026-12-03T08:30:00.000Z" }, { kind: "held", id: "h2", at: "2026-12-03T08:30:00.000Z" }, { kind: "held", id: "h3", at: "2026-12-03T08:30:00.000Z" }]);
+    const before = queryMock.getMockImplementation()!;
+    queryMock.mockImplementation(async (...args: any[]) => String(args[0]).includes('from "HeldContact" h left join') ? [
+      { ...line, id: "h1", state: "WAITING" }, { ...line, id: "h2", kind: "MESSAGE", what: "STEP", payload: { step: "send_email" }, automation: "Welcome", state: "EXPIRED", decidedAt: "2026-12-06T08:30:10.000Z" },
+      { ...line, id: "h3", state: "DROPPED", decidedBy: "u-ravi", decidedAt: "2026-12-04T08:30:10.000Z" }] : before(...args));
+    const { items } = await getRecordFeedForUser(admin, "LEAD", "lead-1", { held: true });
+    expect(items.map((item) => item.title)).toEqual(["A call waits for an admin", "A message wasn't sent", "A call wasn't made"]);
+    expect(items[1]!.excerpt).toBe("Message: nobody decided within 72 hours.");
+    expect(items[1]!.details.find((entry) => entry.label === "Started by")?.value).toBe("Automation: Welcome");
+    expect(items[2]!.addedBy.text).toContain("Ravi K");
+  });
+});
+
 describe("getRecordFeedForUser", () => {
   it("describes a call without repeating the summary in the details", async () => {
     route([{ kind: "activity", id: "act-1", at: "2026-12-03T08:30:00.000Z" }]);

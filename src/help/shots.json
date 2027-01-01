@@ -571,8 +571,8 @@
  },
  "portal-sign-in": {
   "width": 2140,
-  "height": 992,
-  "version": "5e072ba8"
+  "height": 1442,
+  "version": "43a9e5ea"
  },
  "portal-stage-words": {
   "width": 2140,
@@ -1061,7 +1061,7 @@
  "settings-ai-assistant": {
   "width": 2460,
   "height": 2000,
-  "version": "c1b4f0ad"
+  "version": "0c73d6b6"
  },
  "settings-api-key-new": {
   "width": 1256,
@@ -1197,6 +1197,11 @@
   "width": 1256,
   "height": 1148,
   "version": "6e4b93b4"
+ },
+ "settings-held-contact": {
+  "width": 2720,
+  "height": 1004,
+  "version": "167f5010"
  },
  "settings-home": {
   "width": 2560,
@@ -1370,8 +1375,8 @@
  },
  "settings-sign-ins": {
   "width": 1920,
-  "height": 1702,
-  "version": "07b0f81d"
+  "height": 1766,
+  "version": "37175414"
  },
  "settings-sms-blocked": {
   "width": 2460,

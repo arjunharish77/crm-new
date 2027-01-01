@@ -169,8 +169,8 @@ describe("inbound webhook governance", () => {
       expect(validateInboundLeadPayload({ name: "  " })).toMatch(/name is required/);
     });
 
-    it("rejects a malformed email", () => {
-      expect(validateInboundLeadPayload({ name: "A", email: "not-an-email" })).toMatch(/valid email/);
+    it("takes a lead whose email is wrong: it is saved without it, and the answer says so", () => {
+      expect(validateInboundLeadPayload({ name: "A", email: "not-an-email" })).toBeNull();
     });
 
     it("accepts a valid payload", () => {

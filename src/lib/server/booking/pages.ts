@@ -7,11 +7,9 @@ import { runInWorkspace } from "@/lib/db/tenant-context";
 import { withTransaction } from "@/lib/db/transaction";
 import { writeAuditRow } from "@/lib/server/audit-write";
 import { isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
-import { signInTemplateId } from "@/lib/server/portals/codes";
 import { publicAppOrigin } from "@/lib/server/public-app-url";
-import { smsReady } from "@/lib/server/sms/code";
 import { inTeamsSql } from "@/lib/server/team-lists";
-import { whatsAppState } from "@/lib/server/whatsapp/access";
+import { readyWays } from "@/lib/server/visitor-codes/ready";
 import { BookingError, bookingInputError, gone, isTwice } from "./errors";
 import { forgetTimes } from "./times-kept";
 
@@ -57,13 +55,7 @@ export async function openPage(slug: string): Promise<OpenPage | null> {
 }
 
 // ---- Which ways of proving who somebody is can be used ------------------------------------------------------------
-export async function readyWays(tenantId: string): Promise<{ EMAIL: true; SMS: boolean; WHATSAPP: boolean }> {
-  const [sms, whatsapp] = await Promise.all([
-    smsReady(tenantId).catch(() => false),
-    withTransaction({ id: "", tenantId }, async (tx) => (await whatsAppState(tx, tenantId)) === "ON" && !!(await signInTemplateId(tx, tenantId))).catch(() => false),
-  ]);
-  return { EMAIL: true, SMS: sms, WHATSAPP: whatsapp };
-}
+export { readyWays };
 /** What the page asks for: the chosen ways that work now, else email. */
 export async function waysOf(page: Pick<PageRow, "tenantId" | "settings">) {
   const chosen = page.settings.prove;

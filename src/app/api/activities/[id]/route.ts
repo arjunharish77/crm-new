@@ -1,8 +1,9 @@
-import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { updateActivityForTenant } from "@/lib/server/crm";
-import { badRequest, notFound, serverError, unauthorized, userMessage } from "@/lib/server/http";
+import { badRequest, notFound, userMessage } from "@/lib/server/http";
 import { assertActivityRecordAction, assertTypedAction } from "@/lib/server/template-access";
+import { activityUpdate } from "@/lib/record-input";
+import { route } from "@/lib/server/route";
 
 const ACTIVITY_REFUSALS: Record<string, string> = {
   ACTIVITY_TYPE_SYSTEM: "This activity type is logged by the CRM itself and can't be picked by hand. To record what happened on a call, use Disposition on the lead or opportunity.",
@@ -12,27 +13,20 @@ const ACTIVITY_REFUSALS: Record<string, string> = {
 };
 
 
-export async function PATCH(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const user = await requireCurrentUser(request);
-    const { id } = await params;
-    const payload = await request.json().catch(() => null);
-    if (!payload || typeof payload !== "object") return badRequest("Activity update payload is required");
+function refused(error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  if (message === "ACTIVITY_NOT_FOUND") return notFound("Activity not found");
+  if (message === "ACTIVITY_LINK_REQUIRED") return badRequest("Choose the lead or opportunity this activity is for");
+  if (message === "ACTIVITY_RECORD_NOT_ACCESSIBLE") return notFound("Lead or opportunity not found");
+  return ACTIVITY_REFUSALS[message] ? userMessage(ACTIVITY_REFUSALS[message]) : null;
+}
+
+export const PATCH = route(
+  { guard: requireCurrentUser, params: ["id"], body: activityUpdate, maxBytes: 1024 * 1024, failed: "Failed to update activity", onError: refused },
+  async ({ user, params: { id }, body: payload }) => {
     // Permission template actions: Edit for its type (and Create for a new type it moves to).
     await assertActivityRecordAction(user, "edit", id);
-    if ((payload as { typeId?: unknown }).typeId) await assertTypedAction(user, "activities", "create", [String((payload as { typeId: unknown }).typeId)]);
-
-    const activity = await updateActivityForTenant(user, id, payload);
-    return NextResponse.json(activity);
-  } catch (error) {
-    if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
-    if (error instanceof Error && error.message === "ACTIVITY_NOT_FOUND") return notFound("Activity not found");
-    if (error instanceof Error && error.message === "ACTIVITY_LINK_REQUIRED") return badRequest("Choose the lead or opportunity this activity is for");
-    if (error instanceof Error && error.message === "ACTIVITY_RECORD_NOT_ACCESSIBLE") return notFound("Lead or opportunity not found");
-    if (error instanceof Error && ACTIVITY_REFUSALS[error.message]) return userMessage(ACTIVITY_REFUSALS[error.message]);
-    return serverError("Failed to update activity", error);
-  }
-}
+    if (payload.typeId) await assertTypedAction(user, "activities", "create", [payload.typeId]);
+    return updateActivityForTenant(user, id, payload);
+  },
+);

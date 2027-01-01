@@ -6,4 +6,4 @@ import { openStaffAccess } from "@/lib/server/portals/staff-access";
 export const POST = siteRoute(async ({ request, site }) => {
   const { token, minutes, to } = await openStaffAccess(site, await jsonBody(request, 1024));
   return withStaff(reply({ to }), { token, minutes });
-}, 60);
+}, "sign-in");

@@ -6,6 +6,8 @@ import type { CaptureSettings } from "@/lib/capture/settings";
 import type { CapturedField } from "@/lib/capture/rules";
 import { FieldRuleError } from "@/lib/field-rules";
 import { PhoneValidationError } from "@/lib/phone";
+import { isTooLongForLead, TOO_LONG_FOR_LEAD } from "@/lib/record-input";
+import { UserError } from "@/lib/user-error";
 import type { CountryCode } from "@/lib/phone-formats";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { storable } from "@/lib/capture/values";
@@ -88,7 +90,8 @@ export class Refused extends Error {}
 
 /** Why something can't become a lead, in words for the log and the sender; null for a fault that may be over the next time. */
 export function refusalOf(error: unknown): string | null {
-  if (error instanceof Refused || error instanceof FieldRuleError || error instanceof PhoneValidationError) return error.message.slice(0, 500);
+  if (error instanceof Refused || error instanceof FieldRuleError || error instanceof PhoneValidationError || error instanceof UserError) return error.message.slice(0, 500);
+  if (isTooLongForLead(error)) return TOO_LONG_FOR_LEAD;
   if (error instanceof UsageLimitError) return error.explanation.slice(0, 500);
   const rule = blockedBy(error);
   if (rule !== null) return `The duplicate rule “${rule}” doesn't allow this lead.`.slice(0, 500);

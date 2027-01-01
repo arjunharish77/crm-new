@@ -23,13 +23,20 @@ Does your website already have an enquiry form? With lead capture, each answer b
 
 A person who is a lead already isn't added twice. Your [capture rules](connect/capture-rules) decide what changes on the lead.
 
-The form has to send at least a name. It can also send the email, phone, company, source and status.
+The form has to send at least a name. It can also send the email, phone, company, source and status. An email that isn't a valid address is left out: the lead comes in without it, and its timeline has what was sent.
 
 > Important: Can anybody fill in the form on your website? Then set **Email** and **Phone** to **Do not update** in the capture rules. Nobody can then put their own number on another student's lead.
 
 ## See what came in
 
 **Recent events** lists every message, also the refused ones, with the reason. Press **Retry** on a failed one after you repaired the cause.
+
+## For your website person
+
+- The same signed message twice makes one lead. The second answer is `200` with `"duplicate": true`.
+- The answer `503` means the first one is still being worked on. Wait as many seconds as `Retry-After` says, and send it again.
+- `warnings` in the answer names what was left out or shortened.
+- One message can have up to 256 KB.
 
 ## Common questions
 

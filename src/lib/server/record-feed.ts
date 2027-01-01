@@ -25,6 +25,8 @@ import { applyLinkedRecordClause } from "@/lib/server/case-access";
 import { ticketScopeSql, ticketViewer, type TicketViewer } from "@/lib/server/internal-tickets/access";
 import { AccessDeniedError } from "@/lib/server/module-access-error";
 import { hideContactsInText } from "@/lib/server/record-privacy";
+import { HOLD_HOURS } from "@/lib/entry-hold";
+import { HELD_LINE_AT, HELD_LINES_SQL, heldLines, type HeldLine } from "@/lib/server/entry-held";
 import type { ChangeEntry, FeedField, FeedItem } from "@/types/record-feed";
 
 // The Activity tab: activities, notes and tombstones of one lead or
@@ -41,11 +43,12 @@ import type { ChangeEntry, FeedField, FeedItem } from "@/types/record-feed";
 //
 // Internal tickets about the record have a line when raised and one when closed. Nothing is stored for them: they are
 // read with the ticket list's own rule, so only somebody who can open the ticket gets its lines. Only for a reader
-// that asks (`tickets`): the timeline AI apps read doesn't.
+// that asks (`tickets`): the timeline AI apps read doesn't. The same goes for a message or call above the daily number of
+// public entries (`held`): that it waits for an admin, and that it never went out.
 
 type FeedUser = { id: string; tenantId: string | null; role?: any; permissionTemplates?: any[] | null; teamId?: string | null; isTenantAdmin?: boolean | null; isPlatformAdmin?: boolean | null; recordScopeActorId?: string | null };
 export type FeedEntity = "LEAD" | "OPPORTUNITY";
-export type FeedOptions = { cursor?: string | null; kind?: string | null; since?: string | null; limit?: number; tickets?: boolean };
+export type FeedOptions = { cursor?: string | null; kind?: string | null; since?: string | null; limit?: number; tickets?: boolean; held?: boolean };
 type Cursor = { at: string; id: string };
 type TicketLine = { id: string; number: number; subject: string; raiserId: string | null; writtenById: string | null; closedBy: string | null; createdAt: Date; closedAt: Date | null };
 
@@ -91,7 +94,7 @@ export function userNotes(notes: string | null | undefined, kind: "call" | "mess
 // The activity sort key (spec §5 index: activity_sort_at DESC, id DESC; migration 0194 indexes this expression).
 export const ACTIVITY_SORT_KEY = 'coalesce("activitySortAt", "createdAt")';
 
-export function buildFeedQuery(user: FeedUser, entityType: FeedEntity, entityId: string, options: { kind: string; cursor: Cursor | null; since: string | null; limit: number; tickets?: TicketViewer | null }) {
+export function buildFeedQuery(user: FeedUser, entityType: FeedEntity, entityId: string, options: { kind: string; cursor: Cursor | null; since: string | null; limit: number; tickets?: TicketViewer | null; held?: boolean }) {
   // Notes-only pages never use the activity scope, and an unused parameter would fail to bind.
   const scope = options.kind === "notes" ? null : buildWhere(user as any, null);
   const values: unknown[] = scope ? [...scope.values] : [];
@@ -119,6 +122,7 @@ export function buildFeedQuery(user: FeedUser, entityType: FeedEntity, entityId:
     const line = (kind: string, at: string, more = "") => `select '${kind}' as kind, t.id || ':${kind}' as id, ${at} as at from "InternalTicket" t where ${about.join(" and ")}${more}${window(at, `(t.id || ':${kind}')`)}`;
     branches.push(line("ticket_raised", `t."createdAt"`), line("ticket_closed", `t."closedAt"`, ` and t.status = 'CLOSED' and t."closedAt" is not null`));
   }
+  if (options.held) branches.push(`select 'held' as kind, h.id, ${HELD_LINE_AT} as at from "HeldContact" h where h."tenantId" = ${tenant} and h."${link}" = ${record} and ${HELD_LINES_SQL}${window(HELD_LINE_AT, "h.id")}`);
   // `atText` keeps the database's microseconds: a cursor rounded to milliseconds would repeat or skip
   // rows that share a millisecond.
   const sql = `select kind, id, at, to_char(at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "atText" from (${branches.join(" union all ")}) feed order by at desc, id desc limit ${p(options.limit + 1)}`;
@@ -186,10 +190,10 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
   const cursor = decodeFeedCursor(options.cursor);
   // Under "All types" only, also for a role without activities, which gets notes there.
   const tickets = options.tickets && (options.kind || "all") === "all" ? await ticketReader(user) : null;
-  const page = buildFeedQuery(user, entityType, entityId, { kind, cursor, since, limit, tickets });
+  const page = buildFeedQuery(user, entityType, entityId, { kind, cursor, since, limit, tickets, held: !!options.held && (options.kind || "all") === "all" });
   const withPinned = !cursor && !since && (kind === "all" || kind === "notes");
   const [found, pinnedNotes] = await Promise.all([
-    query<{ kind: "activity" | "note" | "deleted" | "ticket_raised" | "ticket_closed"; id: string; at: string | Date; atText?: string }>(page.sql, page.values),
+    query<{ kind: "activity" | "note" | "deleted" | "ticket_raised" | "ticket_closed" | "held"; id: string; at: string | Date; atText?: string }>(page.sql, page.values),
     withPinned
       ? query<any>(`select ${NOTE_COLUMNS} from "Note" where "tenantId" = $1 and "entityType" = $2 and "entityId" = $3 and "isPinned" order by "createdAt" desc, id desc limit ${PINNED_LIMIT}`, [tenantId, entityType, entityId])
       : [],
@@ -201,7 +205,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
   const tombstoneIds = ids("deleted");
   const ticketIds = [...ids("ticket_raised"), ...ids("ticket_closed")].map((id) => id.split(":")[0]);
 
-  const [activities, notes, deletedRows, audits, calls, messages, customValues, types, ticketRows, captures] = await Promise.all([
+  const [activities, notes, deletedRows, audits, calls, messages, customValues, types, ticketRows, captures, held] = await Promise.all([
     query<any>(`select ${ACTIVITY_COLUMNS}, "latestEventAt", "latestEventType", "activitySortAt" from "Activity" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, activityIds]),
     query<any>(`select ${NOTE_COLUMNS} from "Note" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, noteIds]),
     query<AuditRowLike>(`select id, action, "entityType", "entityId", before, after, diff, metadata, "userId", "createdAt" from "AuditLog" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, tombstoneIds]),
@@ -221,6 +225,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
       ? query<TicketLine>(`select id, "number", subject, "raiserId", "writtenById", "closedBy", "createdAt", "closedAt" from "InternalTicket" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, ticketIds])
       : [],
     loadCapturedValues(tenantId, activityIds),
+    heldLines(tenantId, ids("held")),
   ]);
 
   const tombstones = await withReadableHistory(user as any, deletedRows);
@@ -248,6 +253,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
     ...calls.map((row) => row.agentId),
     ...ticketRows.flatMap((row) => [row.raiserId, row.closedBy]),
     ...capturedUserIds(captures.values()),
+    ...held.map((line) => line.decidedBy),
   ].filter(Boolean);
   const recordIds = activities.flatMap((row) => [row.leadId, row.opportunityId]).filter(Boolean);
   const ctx = await loadHistoryContext(user, [...audits, ...tombstones], { userIds, recordIds });
@@ -455,6 +461,23 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
     };
   };
 
+  const heldItem = (line: HeldLine): FeedItem => {
+    const isCall = line.kind === "CALL", isWaiting = line.state === "WAITING", at = iso(line.decidedAt ?? line.createdAt)!;
+    const why = line.state === "EXPIRED" ? `nobody decided within ${HOLD_HOURS} hours` : line.state === "DROPPED" ? (line.decidedBy ? "an admin dropped it" : line.note ?? "it was dropped") : line.note ?? "something went wrong";
+    const by: ChangeActor = line.decidedBy ? actorOf(null, line.decidedBy, ctx) : { text: "The CRM", href: null, kind: "SYSTEM", isPerson: false };
+    return {
+      id: line.id, kind: "held", entity: "HELD", at, icon: "Hourglass", color: null,
+      title: isWaiting ? `${isCall ? "A call" : "A message"} waits for an admin` : isCall ? "A call wasn't made" : "A message wasn't sent",
+      outcome: null, excerpt: isWaiting ? `${line.what}. The daily limit for public entries was reached.` : `${line.what}: ${why}.`, addedBy: by,
+      details: [
+        ...field(isCall ? "Call" : "Message", "TEXT", line.what), ...field("Started by", "TEXT", line.by), ...field(line.source === "FORM" ? "Form" : "Portal", "TEXT", line.from),
+        ...field("Waiting since", "DATETIME", iso(line.createdAt)), ...(isWaiting ? field("Dropped if nobody decides by", "DATETIME", iso(line.expiresAt)) : field("Reason", "TEXT", `${why[0]!.toUpperCase()}${why.slice(1)}`)),
+      ],
+      links: [], lastModified: null, history: [],
+    };
+  };
+
+  const heldById = new Map(held.map((line) => [line.id, line]));
   const ticketById = new Map(ticketRows.map((row) => [row.id, row]));
   const activityById = new Map(activities.map((row) => [row.id, row]));
   const noteById = new Map(notes.map((row) => [row.id, row]));
@@ -467,6 +490,7 @@ export async function getRecordFeedForUser(user: FeedUser, entityType: FeedEntit
       const ticket = ticketById.get(row.id.split(":")[0]);
       return ticket ? [ticketItem(ticket, row.id, row.kind === "ticket_closed")] : [];
     }
+    if (row.kind === "held" && heldById.has(row.id)) return [heldItem(heldById.get(row.id)!)];
     return [];
   });
   const last = rows[rows.length - 1];

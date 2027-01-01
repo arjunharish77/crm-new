@@ -8,7 +8,7 @@ vi.mock("@/lib/db/transaction", () => ({ withTransaction: vi.fn() }));
 import {
   aiSpendBlockedCode, aiSpendBlockedMessage, aiSpendTestBlockedMessage, aiSpendWindows, decideAiSpend, estimateAiInputTokens, failedRequestCost,
 } from "@/lib/server/ai-spend";
-import { AI_REQUEST_STATUS_WORDS, limitAlert, spendOfLimit, usd } from "@/lib/ai-spend-words";
+import { AI_REQUEST_STATUS_WORDS, limitAlert, monthlyAiLimit, spendOfLimit, usd } from "@/lib/ai-spend-words";
 
 const none = { limitUsd: null, settledUsd: 0, inFlightUsd: 0 };
 
@@ -115,6 +115,8 @@ describe("words", () => {
     expect(usd(undefined)).toBe("$0.00");
     expect(spendOfLimit(0.42, 1)).toBe("$0.42 of $1.00");
     expect(spendOfLimit(0.42, null)).toBe("$0.42 (no limit)");
+    // An empty monthly limit, or one that isn't an amount, is the one every workspace starts with (SVC-13).
+    expect([null, undefined, "", "NaN", -1, 0, "12.50"].map(monthlyAiLimit)).toEqual([25, 25, 25, 25, 25, 0, 12.5]);
     expect(limitAlert("Today's", 1.2, 1, "daily")).toBe("Today's AI spend ($1.20) has reached the daily limit of $1.00.");
     expect(limitAlert("This month's", 9.97, 10, "monthly")).toBe("This month's AI spend is $9.97 of the monthly limit of $10.00, and what is left didn't cover the newest request.");
     expect(AI_REQUEST_STATUS_WORDS.IN_PROGRESS).toBe("Running");

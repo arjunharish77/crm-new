@@ -22,11 +22,13 @@ import { credentialRef } from "@/lib/server/secret-locations";
 import { mergeSecretBag } from "@/lib/server/secret-bag-merge";
 import { getTenantTimeZone } from "@/lib/server/date-format";
 import {
-  AI_SPEND_IN_PROGRESS, AI_SPEND_IN_PROGRESS_SQL, AI_SPEND_IN_PROGRESS_STALE_MS, AiSpendBlockedError, aiSpendTestBlockedMessage, aiSpendWindows, estimateAiInputTokens,
+  AI_SPEND_IN_PROGRESS, AI_SPEND_IN_PROGRESS_SQL, AI_SPEND_IN_PROGRESS_STALE_MS, AiSpendBlockedError, aiSpendTestBlockedMessage, alertAiMonth, aiSpendWindows, estimateAiInputTokens,
   failedRequestCost, readAiSpend, reserveAiSpend, settleAiSpend, type AiFailureUsage,
 } from "@/lib/server/ai-spend";
-import { AI_CONNECTION_TEST } from "@/lib/ai-spend-words";
+import { AI_CONNECTION_TEST, AI_TEXT_MAX_CHARACTERS, monthlyAiLimit } from "@/lib/ai-spend-words";
+import { logEvent } from "@/lib/server/logger";
 import { personName } from "@/lib/person-name";
+import { UserError } from "@/lib/user-error";
 
 type Channel = "EMAIL" | "WHATSAPP" | "SMS";
 
@@ -192,7 +194,8 @@ export class AiProviderError extends Error {
   code: string;
   // What the failed request cost at the provider (ai-spend.ts): nothing, the tokens it reported, or
   // nobody can know. The spend limits count the last two.
-  constructor(code: string, message: string, readonly diagnostics?: Record<string, string | number | boolean>, readonly usage: AiFailureUsage = "NONE") {
+  // `providerText`: what the provider said, without our keys. For the server's log only, never for a person.
+  constructor(code: string, message: string, readonly diagnostics?: Record<string, string | number | boolean>, readonly usage: AiFailureUsage = "NONE", readonly providerText?: string) {
     super(message);
     this.code = code;
   }
@@ -204,6 +207,22 @@ function reportedUsage(data: any): AiFailureUsage {
   const tokensOut = Number(data?.usage?.completion_tokens);
   if (!Number.isFinite(tokensIn) && !Number.isFinite(tokensOut)) return "UNKNOWN";
   return { tokensIn: Math.max(0, tokensIn || 0), tokensOut: Math.max(0, tokensOut || 0) };
+}
+
+// A provider's error in one sentence of ours (SVC-13): its own words may name accounts, keys or addresses, and say
+// nothing to the person who asked.
+function providerErrorMessage(status: number): string {
+  if (status === 401 || status === 403) return "The AI provider didn't accept the API key. An admin can check it in Settings, AI assistant.";
+  if (status === 404) return "The AI provider doesn't know this address or model. An admin can check both in Settings, AI assistant.";
+  if (status === 429) return "The AI provider has too many requests at the moment. Try again in a minute.";
+  return "The AI provider couldn't answer. Try again in a moment. If it goes on, an admin can test the connection in Settings, AI assistant.";
+}
+
+/** What a person typed for the assistant, without the spaces around it. Checked before anything is counted or sent. */
+function typedText(text: string | undefined): string {
+  const typed = (text ?? "").trim();
+  if (typed.length > AI_TEXT_MAX_CHARACTERS) throw new AiProviderError("AI_TEXT_TOO_LONG", `This text is too long for the AI assistant. Use at most ${AI_TEXT_MAX_CHARACTERS.toLocaleString("en-IN")} characters.`);
+  return typed;
 }
 
 function maxOutputTokens(settings: any): number {
@@ -267,11 +286,11 @@ async function callChatCompletion(settings: any, messages: Array<{ role: string;
 
     if (!response.ok) {
       const body = response.text;
-      const safeBody = apiKey ? body.split(apiKey).join("[REDACTED]") : body;
+      const safeBody = Object.values(settings.secretConfig ?? {}).filter((secret): secret is string => typeof secret === "string" && secret !== "").reduce((text, secret) => text.split(secret).join("[REDACTED]"), body);
       if (response.status === 429 && /insufficient_quota|credit_balance_exhausted/.test(safeBody)) {
         throw new AiProviderError("AI_PROVIDER_QUOTA_EXHAUSTED", "The account with the AI provider has no credits left. An admin can add credits there, or choose another provider in Settings, AI assistant.");
       }
-      throw new AiProviderError("AI_PROVIDER_ERROR", `The AI provider answered with an error (${response.status}): ${safeBody.slice(0, 300)}`);
+      throw new AiProviderError("AI_PROVIDER_ERROR", providerErrorMessage(response.status), { status: response.status }, "NONE", safeBody.slice(0, 300));
     }
 
     answered = true;
@@ -382,15 +401,17 @@ type CountedRequest = { tenantId: string; userId: string; module: string; prompt
 
 async function callChatCompletionCounted(settings: any, request: CountedRequest, messages: Array<{ role: string; content: string }>, blockedMessage?: (decision: AiSpendBlockedError["decision"]) => string): Promise<ChatCompletionResult> {
   const price = (tokensIn: number, tokensOut: number) => estimateCostUsd(settings.model ?? null, tokensIn, tokensOut);
+  const monthlyLimitUsd = monthlyAiLimit(settings.monthlySpendLimitUsd);
   let reservation;
   try {
     reservation = await reserveAiSpend({
       ...request,
       expectedUsd: price(estimateAiInputTokens(messages), maxOutputTokens(settings)),
       dailyLimitUsd: settings.dailySpendLimitUsd ?? null,
-      monthlyLimitUsd: settings.monthlySpendLimitUsd ?? null,
+      monthlyLimitUsd,
     });
   } catch (error) {
+    if (error instanceof AiSpendBlockedError && error.decision.window === "MONTH" && !error.decision.busy) await alertAiMonth(request.tenantId, monthlyLimitUsd, true);
     if (error instanceof AiSpendBlockedError) throw new AiProviderError("AI_BUDGET_EXCEEDED", blockedMessage ? blockedMessage(error.decision) : error.message);
     throw error;
   }
@@ -399,9 +420,11 @@ async function callChatCompletionCounted(settings: any, request: CountedRequest,
     const result = await callChatCompletion(settings, messages);
     // Without the provider's figures the amount set aside stays counted; as nothing, a limit would never be reached.
     await settleAiSpend(reservation, { status: "SUCCESS", ...failedRequestCost(result.usage, reservation.reservedUsd, price), latencyMs: Date.now() - startedAt });
+    await alertAiMonth(request.tenantId, monthlyLimitUsd, false);
     return result;
   } catch (error) {
     const usage: AiFailureUsage = error instanceof AiProviderError ? error.usage : "UNKNOWN";
+    if (error instanceof AiProviderError && error.providerText !== undefined) logEvent("warn", "AI_PROVIDER_ERROR", { tenantId: request.tenantId, usageLogId: reservation.id, ...error.diagnostics, answer: error.providerText });
     await settleAiSpend(reservation, { status: "FAILED", ...failedRequestCost(usage, reservation.reservedUsd, price), latencyMs: Date.now() - startedAt, errorMessage: aiFailureLogMessage(error) });
     throw error;
   }
@@ -487,7 +510,7 @@ export async function getAiUsageDashboard(user: TenantUser) {
   const spendToday = spend.day.settledUsd + spend.day.inFlightUsd;
   const spendThisMonth = spend.month.settledUsd + spend.month.inFlightUsd;
   const dailyLimit = settings.dailySpendLimitUsd != null ? Number(settings.dailySpendLimitUsd) : null;
-  const monthlyLimit = settings.monthlySpendLimitUsd != null ? Number(settings.monthlySpendLimitUsd) : null;
+  const monthlyLimit = monthlyAiLimit(settings.monthlySpendLimitUsd);
   const latestRefusal = String(refused?.latest ?? "");
 
   return {
@@ -505,9 +528,9 @@ export async function getAiUsageDashboard(user: TenantUser) {
       monthStartedAt: windows.monthStart.toISOString(),
       costIsEstimate: priceForModel(settings.model ?? null).estimated,
       dailySpendLimitUsd: settings.dailySpendLimitUsd,
-      monthlySpendLimitUsd: settings.monthlySpendLimitUsd,
+      monthlySpendLimitUsd: monthlyLimit,
       dailyAlert: dailyLimit != null && (spendToday >= dailyLimit || latestRefusal.startsWith("AI_BUDGET_DAY")),
-      monthlyAlert: monthlyLimit != null && (spendThisMonth >= monthlyLimit || latestRefusal.startsWith("AI_BUDGET_MONTH")),
+      monthlyAlert: spendThisMonth >= monthlyLimit || latestRefusal.startsWith("AI_BUDGET_MONTH"),
     },
   };
 }
@@ -536,7 +559,7 @@ async function getActivePromptTemplate(tenantId: string, key: string) {
 export async function createAiPromptTemplateVersion(user: TenantUser, input: Record<string, unknown>) {
   const tenantId = await requireAiEnabled(user);
   const key = String(input.key ?? "").trim();
-  if (!key) throw new Error("AI_PROMPT_TEMPLATE_KEY_REQUIRED");
+  if (!key) throw new UserError("AI_PROMPT_TEMPLATE_KEY_REQUIRED", "Give the prompt a key.");
 
   const existing = await queryOne<{ version: number }>(
     `select max(version) as version from "AiPromptTemplate" where "tenantId" = $1 and key = $2`,
@@ -888,6 +911,7 @@ export async function draftCommunicationVariants(
   user: TenantUser,
   input: { entityType: string; entityId: string; channel: Channel; instructions?: string; variantCount?: number },
 ) {
+  const instructions = typedText(input.instructions);
   const variantCount = Math.min(Math.max(Number(input.variantCount) || 1, 1), 3);
   const variants: string[] = [];
 
@@ -902,7 +926,7 @@ export async function draftCommunicationVariants(
     const rendered = renderTemplate(template.template, {
       entityType: input.entityType,
       channel: input.channel,
-      instructions: input.instructions || "(none)",
+      instructions: instructions || "(none)",
       context: JSON.stringify(context, null, 2),
     });
     try {
@@ -1005,7 +1029,8 @@ Supported operators: equals, not_equals, contains, greater_than, less_than, gte,
 Grouping, counts, totals, averages, other aggregations, OR conditions and multiple sort keys are NOT supported here. If the request requires any unsupported operation, respond ONLY with {"unsupported":true}. Never approximate a count with an ID column or label ordinary rows as totals.
 Example: {"root":"lead","fields":[{"object":"lead","field":"name"},{"object":"lead","field":"score"}],"filters":[{"object":"lead","field":"score","operator":"gte","value":10}],"orderBy":{"object":"lead","field":"score","direction":"desc"},"limit":5}`;
 
-export async function generateNlReportDefinition(user: TenantUser, prompt: string) {
+export async function generateNlReportDefinition(user: TenantUser, question: string) {
+  const prompt = typedText(question);
   const tenantId = await requireAiEnabled(user);
   const settings = await getRawAiProviderSettings(tenantId);
   await enforceAiRequestPolicy(user, settings, "NL_REPORT", "REPORTS");

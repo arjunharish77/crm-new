@@ -24,7 +24,7 @@ import { StandardDialog } from "@/components/common/standard-dialog";
 import { ListPager, usePagedList } from "@/components/common/list-pager";
 import { differs, UnsavedGuard } from "../../components/unsaved-guard";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
-import { AI_REQUEST_STATUS_WORDS, limitAlert, spendOfLimit, usd } from "@/lib/ai-spend-words";
+import { AI_MONTHLY_LIMIT_USD, AI_REQUEST_STATUS_WORDS, limitAlert, spendOfLimit, usd } from "@/lib/ai-spend-words";
 
 type AiSettings = {
     enabled: boolean;
@@ -187,7 +187,7 @@ export default function AiAssistantSettingsPage() {
                     <p className="text-xs text-muted-foreground">The assistant calls <code className="break-all">POST {"{endpoint}"}/chat/completions</code>. Both provider modes work the same way; only the address differs.</p>
                 </div>
             </Section>
-            <Section title="Limits" layout="split" description="Leave a spend limit empty for no limit. A request is refused when what is left of a limit doesn't cover its expected cost. Days and months follow the workspace's time zone.">
+            <Section title="Limits" layout="split" description={<>An empty monthly limit is the standard one of {usd(AI_MONTHLY_LIMIT_USD)}; an empty daily one is no limit. A request is refused when what is left doesn&apos;t cover its expected cost. Days and months follow the workspace&apos;s time zone. Voice bots have their own limits.</>}>
                 <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-3">
                     <div className="w-32 space-y-1.5">
                         <Label htmlFor="ai-field-5">Max tokens</Label>
@@ -211,7 +211,7 @@ export default function AiAssistantSettingsPage() {
                         <Label htmlFor="ai-field-8">Monthly spend (USD)</Label>
                         <Input id="ai-field-8"
                             type="number"
-                            placeholder="No limit"
+                            placeholder={`${AI_MONTHLY_LIMIT_USD} (standard)`}
                             value={settings.monthlySpendLimitUsd ?? ""}
                             onChange={(e) => setSettings({ ...settings, monthlySpendLimitUsd: e.target.value ? Number(e.target.value) : null })}
                         />
@@ -341,7 +341,7 @@ export default function AiAssistantSettingsPage() {
                         {(usage.byModule ?? []).map((row: any) => (
                             <div key={row.module} className="flex justify-between border-b py-1 last:border-0">
                                 <span>{aiModuleLabel(row.module)}</span>
-                                <span className="text-muted-foreground">{row.requests} requests · ${Number(row.cost).toFixed(2)}</span>
+                                <span className="text-muted-foreground">{row.requests} {Number(row.requests) === 1 ? "request" : "requests"} · ${Number(row.cost).toFixed(2)}</span>
                             </div>
                         ))}
                     </div>

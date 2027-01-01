@@ -27,12 +27,14 @@ vi.mock("@/lib/server/rate-limit", () => ({
     const count = mocks.counters.get(key) ?? 0;
     return { allowed: count < limit, remaining: Math.max(0, limit - count), resetSeconds: 600 };
   }),
-  clientIpFromRequest: vi.fn(() => "203.0.113.5"),
+  giveBackRateLimit: vi.fn(async (key: string) => { mocks.counters.set(key, Math.max(0, (mocks.counters.get(key) ?? 0) - 1)); }),
+  clientIpFromRequest: vi.fn(() => "203.0.113.5"), connectionFromRequest: vi.fn(() => "203.0.113.5"),
 }));
 vi.mock("@/lib/server/security-policy", () => ({
   DEFAULT_SECURITY_POLICY: { maxLoginAttempts: 5, lockoutDurationMinutes: 30 },
   getEffectiveSecurityPolicyForAuthUser: vi.fn(async () => ({ maxLoginAttempts: 3, lockoutDurationMinutes: 30, passwordExpiryDays: 0 })),
 }));
+vi.mock("@/lib/server/sign-in-notices", () => ({ tellAboutSignIn: vi.fn() }));
 vi.mock("@/lib/server/workspace-networks", () => ({ isNetworkAllowedForWorkspace: vi.fn(async () => true) }));
 vi.mock("@/lib/server/password-policy", () => ({ passwordRuleForForms: vi.fn(() => ({ rules: [] })), isPasswordExpired: vi.fn(() => false) }));
 vi.mock("@/lib/server/mfa", () => ({ isTrustedDevice: vi.fn(async () => false), resolveMfaRequirement: vi.fn(async () => ({ required: false })), isPastMfaGracePeriod: vi.fn(() => false) }));
@@ -45,7 +47,6 @@ vi.mock("bcryptjs", () => ({
 }));
 
 import { POST as signIn } from "@/app/api/auth/login/route";
-import { emailKeyPart } from "@/lib/server/sign-in-input";
 import { UNKNOWN_EMAIL_AUDIT_PER_HOUR, reachedLockout, recordUnknownEmailSignIn, unknownEmailForAudit } from "@/lib/server/sign-in-audit";
 
 const KNOWN = { id: "user-1", email: "asha@example.invalid", name: "Asha", password: "hashed:right", tenantId: "tenant-a", roleId: null, status: "ACTIVE", mfaEnabled: false };
@@ -109,9 +110,8 @@ describe("a failed sign-in with an email nobody has", () => {
   it("locks like an account under the usual policy: five wrong tries, then the lockout's own answer, and nothing more recorded", async () => {
     for (let i = 0; i < 5; i++) expect((await attempt("nobody@example.invalid", "whatever")).status).toBe(401);
     const recorded = mocks.platformAudit.mock.calls.length;
-    mocks.counters.delete(`login:email:${emailKeyPart("nobody@example.invalid")}`); // the route's own 15 minutes are over; the lockout's 30 aren't
     const sixth = await attempt("nobody@example.invalid", "whatever");
-    expect([sixth.status, (await sixth.json()).message]).toEqual([429, expect.stringMatching(/^Too many failed login attempts\. Try again in \d+ minute\(s\)\.$/)]);
+    expect([sixth.status, (await sixth.json()).message]).toEqual([429, expect.stringMatching(/^Too many wrong passwords\. Wait \d+ minutes, /)]);
     expect(mocks.platformAudit).toHaveBeenCalledTimes(recorded);
     // Another address nobody has is not held to it.
     expect((await attempt("someone-else@example.invalid", "whatever")).status).toBe(401);

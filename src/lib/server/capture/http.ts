@@ -1,14 +1,15 @@
-import { NextResponse } from "next/server";
+import type { NextResponse } from "next/server";
 import { requireTenantAdmin } from "@/lib/server/auth";
 import { SourceError } from "@/lib/server/capture/sources";
 import { conflict, forbidden, notFound, serverError, tooManyRequests, unauthorized, userMessage } from "@/lib/server/http";
 import { checkRateLimit } from "@/lib/server/rate-limit";
-import { readAtMost } from "@/lib/server/read-at-most";
+import { Answered, route } from "@/lib/server/route";
 
 // What the routes of the lead sources have in common. Settings: tenant admins. The agency's page: see agencyRoute.
 
 export type CaptureAdmin = Awaited<ReturnType<typeof requireTenantAdmin>> & { tenantId: string };
 
+export const FAILED = "The lead sources couldn't be loaded or saved";
 export function captureFailed(error: unknown): NextResponse {
   if (error instanceof SourceError) return userMessage(error.message);
   const message = error instanceof Error ? error.message : "";
@@ -16,25 +17,21 @@ export function captureFailed(error: unknown): NextResponse {
   if (message === "FORBIDDEN") return forbidden();
   if (["SOURCE_NOT_FOUND", "CONNECTION_NOT_FOUND", "CONTACT_NOT_FOUND", "UPLOAD_NOT_FOUND", "SPEND_NOT_FOUND"].includes(message)) return notFound("This isn't there any more. Reload the page.");
   if (message === "SOURCE_STALE") return conflict("Somebody else changed this source. Reload the page, then make your change again.");
-  return serverError("The lead sources couldn't be loaded or saved", error);
+  return serverError(FAILED, error);
 }
 
 /** A request of a tenant admin. `slow`: it asks Meta or Google, so not too often. */
-export async function adminRoute(request: Request, run: (user: CaptureAdmin, body: any) => Promise<unknown>, options: { slow?: boolean; maxBytes?: number } = {}): Promise<NextResponse> {
-  try {
+export function adminRoute(request: Request, run: (user: CaptureAdmin, body: any) => Promise<unknown>, options: { slow?: boolean; maxBytes?: number } = {}): Promise<Response> {
+  const guard = async () => {
     const user = await requireTenantAdmin(request);
-    if (!user.tenantId) return forbidden("Select a workspace first");
-    if (options.slow) {
+    if (options.slow && user.tenantId) {
       const limit = await checkRateLimit({ key: `capture-ask:${user.tenantId}`, limit: 60, windowSeconds: 300 });
-      if (!limit.allowed) return tooManyRequests("Wait a few minutes, then try again.", limit.resetSeconds);
+      if (!limit.allowed) throw new Answered(tooManyRequests("Wait a few minutes, then try again.", limit.resetSeconds));
     }
-    let body: unknown = null;
-    if (request.method !== "GET" && request.method !== "DELETE") {
-      const text = await readAtMost(request, options.maxBytes ?? 512 * 1024);
-      if (text === null) return userMessage("This is too large to save.", 413);
-      try { body = text ? JSON.parse(text) : null; } catch { return userMessage("This can't be read."); }
-    }
-    const answer = await run(user as CaptureAdmin, body);
-    return answer instanceof NextResponse ? answer : NextResponse.json(answer ?? { ok: true });
-  } catch (error) { return captureFailed(error); }
+    return user as CaptureAdmin;
+  };
+  return route({
+    guard, workspace: "Select a workspace first", body: request.method === "DELETE" ? undefined : "json", maxBytes: options.maxBytes ?? 512 * 1024,
+    words: { tooLarge: "This is too large to save." }, failed: FAILED, onError: captureFailed,
+  }, ({ user, body }) => run(user, body))(request);
 }

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { acceptInvitationWithToken, PasswordPolicyError } from "@/lib/server/password-policy";
 import { badRequest, serverError, unauthorized } from "@/lib/server/http";
-import { checkRateLimit, clientIpFromRequest } from "@/lib/server/rate-limit";
+import { checkRateLimit, connectionFromRequest } from "@/lib/server/rate-limit";
 import { readJsonAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
 import { longerThan, MAX_CODE_LENGTH, MAX_PASSWORD_LENGTH, PASSWORD_TOO_LONG_MESSAGE, SIGN_IN_BODY_BYTES } from "@/lib/server/sign-in-input";
 
@@ -11,7 +11,7 @@ import { longerThan, MAX_CODE_LENGTH, MAX_PASSWORD_LENGTH, PASSWORD_TOO_LONG_MES
 // body (the link keeps it in the URL fragment), so it never appears in a URL or an access log.
 // No automatic sign-in afterwards: the user signs in normally, two-factor included.
 export async function POST(request: Request) {
-  const ip = clientIpFromRequest(request);
+  const ip = connectionFromRequest(request);
   const throttle = await checkRateLimit({ key: `invitation-accept:ip:${ip}`, limit: 10, windowSeconds: 15 * 60 });
   if (!throttle.allowed) return badRequest("Too many attempts. Please try again later.");
 

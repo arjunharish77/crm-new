@@ -25,13 +25,13 @@ describe("public missing-link responses", () => {
     it("returns 404 for a missing survey", async () => {
         mocks.survey.mockResolvedValue(null);
         const { GET } = await import("@/app/api/public/case-surveys/[id]/route");
-        const result = await GET(new Request("http://localhost/api/public/case-surveys/missing"), { params: Promise.resolve({ id: "missing" }) });
+        const result = await GET(new Request("http://localhost/api/public/case-surveys/3f0c1f3e-6a34-4c53-9d3b-0a4b6a8f1c11"), { params: Promise.resolve({ id: "3f0c1f3e-6a34-4c53-9d3b-0a4b6a8f1c11" }) });
         expect(result.status).toBe(404);
     });
     it("preserves an existing response so the page can show its receipt", async () => {
-        mocks.survey.mockResolvedValue({ id: "survey", respondedAt: "2026-09-12T00:00:00Z", score: 4 });
+        mocks.survey.mockResolvedValue({ id: "3f0c1f3e-6a34-4c53-9d3b-0a4b6a8f1c11", respondedAt: "2026-09-12T00:00:00Z", score: 4 });
         const { GET } = await import("@/app/api/public/case-surveys/[id]/route");
-        const result = await GET(new Request("http://localhost/api/public/case-surveys/survey"), { params: Promise.resolve({ id: "survey" }) });
+        const result = await GET(new Request("http://localhost/api/public/case-surveys/3f0c1f3e-6a34-4c53-9d3b-0a4b6a8f1c11"), { params: Promise.resolve({ id: "3f0c1f3e-6a34-4c53-9d3b-0a4b6a8f1c11" }) });
         expect(result.status).toBe(200);
         expect(await result.json()).toMatchObject({ score: 4 });
     });

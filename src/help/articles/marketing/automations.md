@@ -57,6 +57,10 @@ It holds the steps of a [journey](marketing/journeys). Change it from there.
 
 It starts from an activity or a task on an opportunity. Before, this trigger never started anything. It works now, but only after an admin publishes the automation again, so that no messages go out by surprise. Read its steps first, and then press **Publish**.
 
+### Why does a step say "Waiting for an admin"?
+
+More messages or calls were started by form entries without a code than your workspace allows in a day. An admin releases or drops them in [Held messages and calls](settings/held-contact).
+
 ### What happens when I archive one?
 
 It stops. You can restore it for 30 days, and then it is deleted. Only the person who made it or an admin can archive it.

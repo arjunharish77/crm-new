@@ -17,6 +17,7 @@ A rule says who calls a lead that just came in. One open first call per lead (`F
 - **Kept** 400 days after the end.
 
 Screens: Call center › New leads, the offer window (`providers/first-call-gate.tsx`, in every tab), a line on the lead and opportunity page, Settings › Calling › First calls. Report: First calls (`reports/more/first-calls.ts`), for managers.
+- After a form entry or portal enquiry that nobody proved with a code, a first call counts against the workspace's 200 calls a day, and its messages against the 500 messages. Above that they wait for an admin ([automations](automations.md#done)). Locally tested, 1 Jan 2027 (release B of the audit), not deployed.
 
 ## Alerts on a phone or computer
 
@@ -29,6 +30,7 @@ One page per team or person (`/book/<address>`), phone calls and online meetings
 - **Limits** (`booking/limits.ts`): codes by SMS and WhatsApp 60 an hour and 300 a day per workspace, only to numbers of its own country; email 2,000 and 5,000. Strangers: 5 bookings a day per connection, 30 an hour and 200 a day per page, 3 coming per person.
 - The answer is the same for a blocked address and for somebody who is a lead already.
 - A booked phone call becomes a first call at its time, without a rule: three minutes for the person who was booked, then their team.
+- Codes of booking pages go through the shared engine for visitors' codes since 1 Jan 2027 (release B of the audit; locally tested, not deployed): 15 wrong codes a day per address and page, and the same limits for codes by SMS and WhatsApp ([security-secrets](security-secrets.md#done)).
 
 ## Calls that go on by themselves in campaigns
 
@@ -36,7 +38,7 @@ One page per team or person (`/book/<address>`), phone calls and online meetings
 
 ## Results for Meta and Google
 
-Tab Results of a lead source (`capture/results*.ts`). Statuses, stages and "won" are read from `RecordHistory`; the unique key lets a result go out once. Meta: Conversions API. Google: Data Manager API v1, because uploads of click conversions are closed for new users since 15 Jun 2026. The refresh token needs the Data Manager right, so **existing Google connections need a new token**. The ad's own number goes alone where there is one, else scrambled email and phone. Everybody marked do not contact, withdrawn or erased is left out.
+Tab Results of a lead source (`capture/results*.ts`). Statuses, stages and "won" are read from `RecordHistory`; the unique key lets a result go out once. Meta: Conversions API. Google: Data Manager API v1, because uploads of click conversions are closed for new users since 15 Jun 2026. The refresh token needs the Data Manager right, so **existing Google connections need a new token**. The ad's own number (its click id, kept by portals and lead sources for this purpose only; owner, 1 Jan 2027: "Keep it for ad results") goes alone where there is one, else scrambled email and phone. Everybody marked do not contact, withdrawn or erased is left out.
 
 ## Data
 
@@ -55,7 +57,7 @@ Tab Results of a lead source (`capture/results*.ts`). Statuses, stages and "won"
 
 ## Limits
 
-- Since release A of January 2027 (not released): a lead an AI app added starts its first call only after a person confirms it, unless the workspace allows it ([mcp.md](mcp.md)); with the day's bot minutes used up, or a number the bot may not call, a first call goes straight to people.
+- Since release A of January 2027 (deployed 1 Jan 2027, `sha-a0400668`): a lead an AI app added starts its first call only after a person confirms it, unless the workspace allows it ([mcp.md](mcp.md)); with the day's bot minutes used up, or a number the bot may not call, a first call goes straight to people.
 - Accepting changes the owner before the agent picks up the phone.
 - A server restart exactly between accepting and dialling leaves the call as "On the call" until it ends without a result after 60 minutes.
 - Calendars of Google and Microsoft aren't read. No visits.

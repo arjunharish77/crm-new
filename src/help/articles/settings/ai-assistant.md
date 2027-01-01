@@ -17,7 +17,7 @@ You need an account with an AI service, or a server of your own.
 2. Turn on **Turn on the AI assistant**.
 3. Choose a **Provider mode**: an outside service, or your own server.
 4. Fill in **Model name**, **API key** and **Endpoint URL**. You find them on the website of your AI service, in the part for developers.
-5. Under **Limits**, type a **Daily spend (USD)** and a **Monthly spend (USD)**.
+5. Under **Limits**, type a **Daily spend (USD)** and a **Monthly spend (USD)**. An empty month means the standard limit of 25 dollars. An empty day means no limit for the day.
 6. Under **Where it can be used**, choose **Leads**, **Opportunities** and **Reports**.
 7. Press **Save settings**, and then **Test connection**.
 
@@ -29,13 +29,13 @@ With **Require a second admin's approval** on, a message that the AI drafted wai
 
 ## See what it costs
 
-Open **Usage and cost**. It shows the requests, the failures and the estimated cost.
+Open **Usage and cost**. It shows the requests, the failures and the estimated cost, and how much of your limits is used. Admins get a notification at 80% of the month's limit, and when it is reached.
 
 ## Common questions
 
 ### What happens when the limit is reached?
 
-The assistant refuses new requests until the next day or month. The rest of the CRM works as before.
+The assistant refuses new requests until the next day or month, or until you raise the limit. The rest of the CRM works as before. Voice bots have [limits of their own](calls/voice-bots).
 
 ### The assistant gives no answer. What now?
 
@@ -44,6 +44,10 @@ Read the message, it says why:
 - "Ran out of room": raise **Max tokens** in these settings, or choose another model.
 - "No credits left": add credits on the website of your AI service.
 - "Took too long" or "can't be reached": try again later. If it stays, press **Test connection**.
+
+### How long can my instructions be?
+
+Up to 2,000 characters, for a draft and for a report you describe. Near the end you see how many you have typed.
 
 ### Does student data go to the AI service?
 

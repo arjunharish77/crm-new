@@ -41,7 +41,7 @@ import {
   type PlatformEmailRequest,
   type PlatformIntentProducer,
 } from "@/lib/server/platform-email-dispatch";
-import { platformReplyTo, renderPlatformTemplate, type MfaChange } from "@/lib/server/platform-email-templates";
+import { platformReplyTo, renderPlatformTemplate, type MfaChange, type SignInAlert } from "@/lib/server/platform-email-templates";
 import { isSystemEmailConfigured, sendSystemEmail } from "@/lib/server/system-email";
 
 const CANCEL_KEY = /^[A-Za-z0-9._:-]{8,200}$/;
@@ -255,6 +255,22 @@ export async function notifyMfaChangeThroughIntent(userId: string, change: MfaCh
     return chosen.enqueue(tx, {
       purpose: "SYSTEM_SECURITY_NOTICE", subjectUserId: row.id, subjectTenantId: row.tenantId,
       recipient: row.email.trim().toLowerCase(), rendered, expiresAt, idempotencyKey,
+    });
+  }, producer);
+}
+
+/** The notice about wrong passwords or codes at sign-in on the intent path (sign-in-notices.ts decides how often). */
+export async function sendSignInAlertThroughIntent(userId: string, alert: SignInAlert, producer: PlatformIntentProducer = commPlatformIntentProducer) {
+  return enqueuePlatformEmailInOwnTransaction(async (tx, chosen) => {
+    const row = (await tx.query<{ id: string; tenantId: string | null; email: string | null; name: string | null }>(
+      `select id, "tenantId", email, name from "User" where id = $1 and "deletedAt" is null and status = 'ACTIVE' and password is not null`, [userId],
+    )).rows[0];
+    if (!row?.email) return null;
+    const bucket = Math.floor(Date.now() / 60_000);
+    return chosen.enqueue(tx, {
+      purpose: "SYSTEM_SECURITY_NOTICE", subjectUserId: row.id, subjectTenantId: row.tenantId,
+      recipient: row.email.trim().toLowerCase(), rendered: renderPlatformTemplate("system.sign_in_alert", { name: row.name, alert }),
+      expiresAt: new Date(bucket * 60_000 + MFA_NOTICE_TTL_MS), idempotencyKey: `sign-in:${row.id}:${alert.kind}:${bucket}`,
     });
   }, producer);
 }

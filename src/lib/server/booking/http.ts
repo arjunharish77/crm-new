@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/server/auth";
-import { forbidden, tooManyRequests, unauthorized } from "@/lib/server/http";
+import { forbidden, tooManyRequests } from "@/lib/server/http";
 import { assertTenantModule } from "@/lib/server/module-entitlements";
-import { checkRateLimit, clientIpFromRequest } from "@/lib/server/rate-limit";
+import { checkRateLimit, connectionFromRequest } from "@/lib/server/rate-limit";
 import { readAtMost } from "@/lib/server/read-at-most";
+import { route } from "@/lib/server/route";
 import { BookingError, publicFailed, staffFailed } from "./errors";
-import { connectionOf } from "./limits";
 import { isBookingAdmin, type BookingUser } from "./pages";
 
 // What the routes of booking have in common.
@@ -19,22 +19,22 @@ async function bodyOf(request: Request, maxBytes: number): Promise<unknown> {
 }
 
 /** A request of somebody of the workspace. `admin`: only for those who may change the Calling settings. */
-export async function staffRoute(request: Request, run: (user: BookingUser, body: unknown) => Promise<unknown>, options: { admin?: boolean } = {}): Promise<NextResponse> {
-  try {
+export function staffRoute(request: Request, run: (user: BookingUser, body: unknown) => Promise<unknown>, options: { admin?: boolean } = {}): Promise<Response> {
+  const guard = async () => {
     const user = (await getCurrentUser(request)) as unknown as BookingUser | null;
-    if (!user) return unauthorized();
-    if (!user.tenantId) return forbidden("Open a workspace first.");
+    if (!user) throw new Error("UNAUTHORIZED");
+    if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
     await assertTenantModule(user, "TELEPHONY");
-    if (options.admin && !isBookingAdmin(user)) return forbidden();
-    const answer = await run(user, await bodyOf(request, 64 * 1024));
-    return NextResponse.json(answer ?? { ok: true }, { headers: { "Cache-Control": "no-store" } });
-  } catch (error) { return staffFailed(error); }
+    if (options.admin && !isBookingAdmin(user)) throw new Error("FORBIDDEN");
+    return user;
+  };
+  return route({ guard, body: request.method === "DELETE" ? undefined : "json", maxBytes: 64 * 1024, words: { tooLarge: "This is too large." }, failed: "The bookings couldn't be loaded or saved", onError: staffFailed }, ({ user, body }) => run(user, body))(request);
 }
 
 /** A request from anybody. `slow`: it writes or sends something, so not too often from one connection. `times`: it looks through calendars. */
 export async function publicRoute(request: Request, run: (body: unknown, ip: string) => Promise<unknown>, options: { slow?: string; times?: boolean } = {}): Promise<NextResponse> {
   try {
-    const ip = connectionOf(clientIpFromRequest(request)), isWrite = request.method !== "GET";
+    const ip = connectionFromRequest(request), isWrite = request.method !== "GET";
     // The cross-site check of the CRM leaves public routes out. This one is only ever used by our own page.
     if (isWrite && request.headers.get("sec-fetch-site") === "cross-site") return forbidden();
     const limits = [{ key: `booking:${isWrite ? "write" : "read"}:${ip}`, limit: isWrite ? 60 : 180, windowSeconds: 60 }, ...(options.slow ? [{ key: `booking:${options.slow}:${ip}`, limit: 30, windowSeconds: 600 }] : []), ...(options.times ? [{ key: `booking:times:${ip}`, limit: 40, windowSeconds: 60 }] : [])];

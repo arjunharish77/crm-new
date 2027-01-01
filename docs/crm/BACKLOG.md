@@ -4,9 +4,11 @@ Every pending item found in the old docs, ledgers, handoffs and owner memory as 
 
 When an item is done: change it here (strike it or remove it), update the module doc's Done table, and add a [LEDGER](../LEDGER.md) entry. Status words follow [WORKING_RULES.md §10](../WORKING_RULES.md#10-status-vocabulary-use-exactly).
 
-Priority key: **P0** dated reminders and live-production follow-ups · **P1** in progress or ready to finish (owner actions, uncommitted work) · **P2** before more customers / launch line (phase B rest, phase C, Communications hardening) · **P3** after launch / later phases (D, E, F, G, P4–P6, ML, voice bot) · **P4** housekeeping and old parked minors (mostly unverified).
+Priority key (rewritten 1 Jan 2027; an outside client has been live since 15–16 Dec 2026): **P0** dated reminders and live-production follow-ups · **P1** owed because a client is live, and work in progress or ready to finish · **P2** before more customers (phase B rest, phase C, Communications hardening) · **P3** later phases (D, E, F, G, P4–P6, ML, voice bot) · **P4** housekeeping and old parked minors (mostly unverified). Older notes that say "before launch" or "launch line" mean P1 or P2 now.
 
-"Local" or "locally tested" on an item of 25 or 26 Dec 2026 means: deployed 27 Dec 2026 (`sha-9b80988`). Built up to 24 Dec 2026 means deployed in `b0b244f`.
+Who does it: lines under "Owner actions" and lines that start with "Owner" are the owner's; everything else is engineering, after the owner's yes. Size: S under half a day, M up to three days, L more; given where it is known.
+
+"Local" or "locally tested" beside a date means, today: up to 24 Dec 2026 deployed 25 Dec (`b0b244f`); 25 or 26 Dec deployed 27 Dec (`sha-9b80988`); 27 Dec deployed 28 Dec (`sha-2a316c8`), a few of them already 27 Dec (`sha-fa03a99`); 28 Dec deployed 28 Dec or 30 Dec; 29 to 31 Dec deployed 30 Dec (`sha-3a1b4fa`) or 31 Dec (`sha-6778466e`). 1 Jan 2027: release A is deployed (`sha-a0400668`), release B and the documents pass are not.
 
 ---
 
@@ -16,7 +18,6 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 |---|---|---|---|
 | ~~before 29 Dec 2026 23:39 IST~~ | ~~Unnati Vidya SES check~~ **done 26 Dec 2026, healthy; the owner keeps SES**, and the way back to the old route closes on 29 Dec by itself. Later: raise volume step by step, and tighten DMARC (`p=none`) after some weeks of clean reports, once every sender of the domain passes | [communications-email](modules/communications-email.md) | LEDGER 26 Dec |
 | ~~release~~ | ~~Releases with migrations 0211 to 0214~~ deployed 27 Dec 2026, 00:10 IST (`sha-9b80988`) and 04:07 IST (`sha-fa03a99`); production accepted by the owner 30 Dec 2026 | [CRM](CRM.md) | LEDGER 27 Dec |
-| Sundays from 04:30 IST, until that release | Remove the database copy the restore test leaves (about 700 MB each): `sudo docker volume ls -qf dangling=true`, look at what it lists, then remove by name | [OPERATIONS §3](../ops/OPERATIONS.md#3-backups-and-restore-tests) | LEDGER 25 Dec |
 | on/after 30 Dec 2026 | SMTP rollback path (P1 Q7: kept 14 days after the 16 Dec SES cutover). The SES check is healthy (26 Dec 2026), and the removal is prepared (deployed 30 Dec 2026, `sha-3a1b4fa`). **Waits for the owner's yes, from 30 Dec:** the server steps in [OPERATIONS.md](../ops/OPERATIONS.md) section 5. Later and separate: taking the SMTP branch out of the code (needs a migration) | [communications-email](modules/communications-email.md) | P1 ledger Q7; owner 22 Dec |
 | **on/after 15 Jan 2027** | **Retire legacyV1 (G5 step 6):** remove legacyV1 from the keyring, `CRM_SECRET_KEY_RETIRED_IDS=legacyv1` for 31 days, `secrets-keycheck.ts retire legacyv1`; then drop the separate "master key" password-manager entry | [security-secrets](modules/security-secrets.md) | P1 ledger 15 Dec; SECRET_KEYS.md |
 | **early March 2027** (reminder 3 Mar) | **Rotate the Communications AWS keys:** `comm-send`, `comm-events` due 13 Mar 2027; provisioner, tenant sender due 15 Mar 2027 | [communications-email](modules/communications-email.md) | P1 ledger, G-8 |
@@ -28,16 +29,31 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 | now | **Voice bot fixes deployed 22 Dec (`f99273c`, decision 36):** add the Sarvam key, set the bot to Sarvam, phone + browser test calls. "Invalid URL" closed (27 Oct, before `7e80237`) | [voice-bot](modules/voice-bot.md) | LEDGER 22 Dec |
 | when convenient | **Reseed the Demo Tenant** (0206 deleted its 800 seeded manual call/email activities, unlinked 200 tasks) | [platform-admin](modules/platform-admin.md) | P2 ledger 16 Dec |
 
-## 2. P1 — In progress and ready to finish
+## 2. P1 — Owed because a client is live, and work in progress
+
+### Owed because a client is live (moved up from P2 on 1 Jan 2027)
+
+| What | Who | Size | Where |
+|---|---|---|---|
+| Legal papers: facts sheet, terms, privacy, data-processing agreement (B4-1, B4-2; D6/D7) | owner and the lawyer; engineering drafts the facts | M | release H; [security-secrets](modules/security-secrets.md) |
+| Notice and consent on forms, age gate, call-recording notice, deletion that reaches everything, unsubscribe-all with phone (rest of B4; MH-9) — before **13 May 2027** | engineering | L | release H |
+| Breach runbook: who is told what, by when (B3-5) | engineering writes, owner decides | S | release L; [MONITORING](../runbooks/MONITORING.md) |
+| Timed rebuild on a rented server (the restore time of 4 h was never measured) | owner rents, engineering prepares | S | agreed 1 Jan 2027, after release A is live |
+| Second person who can act in an emergency (OPS-02) | owner | S | open question |
+| Virus scanner for uploaded files: none are scanned today; portals take no files until it is there | owner runs the AWS steps | S | [OPERATIONS §4](../ops/OPERATIONS.md#4-aws) |
+| Backups above 5 GiB need an upload in parts, or the nightly backup fails | engineering | S | release L |
+| A save waits for its automations, and a trigger can be lost (was BE-17; now BE-101, High) | engineering | M | release E |
+| Each save rewrites all stored report copies of the workspace (was BE-41; now BE-113) | engineering | S | release D |
+| Workspace settings are read from the database at every use (was BE-44; now BE-104) | engineering | S | release D |
 
 ### Full audit, January 2027 (owner, 1 Jan 2027): release A built, the rest planned
-322 findings, none Critical, 21 High. Summary, method and the full fix order: [AUDIT_2027-01.md](AUDIT_2027-01.md). Every non-security finding with its fix: [AUDIT_2027-01_FINDINGS.md](AUDIT_2027-01_FINDINGS.md). Security, privacy-law and public-claims details are kept off this repository (owner's decision, 1 Jan 2027). Status: release A **built, locally tested and reviewed, not committed**; every other line below **planned** (waits for the owner's word).
+322 findings, none Critical, 21 High. Summary, method and the full fix order: [AUDIT_2027-01.md](AUDIT_2027-01.md). Every non-security finding with its fix: [AUDIT_2027-01_FINDINGS.md](AUDIT_2027-01_FINDINGS.md). Security, privacy-law and public-claims details are kept off this repository (owner's decision, 1 Jan 2027). Status: release A **deployed** 1 Jan 2027 (`sha-a0400668`); the documents pass and release B **locally tested**, not committed; every other line below **planned** (waits for the owner's word).
 
-- **Group A is planned as one release (owner, 1 Jan 2027: "yes, plan group A", then seven answers). Approved and built on 1 Jan 2027: locally tested, reviewed, not committed.** Decisions: (1) the website's code may be changed for WEB-01 and WEB-02 only; (2) the old website-visit tracker is removed (decision D11 carried out); (3) a workspace's audit log is kept 400 days by default and never under 365 once a retention rule exists (one migration, 0236); (4) voice bots dial only the workspace's own country by default, an admin can add countries per bot, premium-rate numbers are always refused, and a daily limit of bot minutes per workspace is added; (5) through an AI app, a change of a lead's phone or email needs a person's confirm, and a new workspace setting, off by default, decides whether AI-made changes may set off messages and calls; (6) the emergency runbooks are corrected now and rehearsed on a rented server after the release is live; (7) one release. The build plan with its details is in the private audit folder.
+- **Group A is planned as one release (owner, 1 Jan 2027: "yes, plan group A", then seven answers). Approved, built and deployed on 1 Jan 2027 (`sha-a0400668`).** Decisions: (1) the website's code may be changed for WEB-01 and WEB-02 only; (2) the old website-visit tracker is removed (decision D11 carried out); (3) a workspace's audit log is kept 400 days by default and never under 365 once a retention rule exists (one migration, 0236); (4) voice bots dial only the workspace's own country by default, an admin can add countries per bot, premium-rate numbers are always refused, and a daily limit of bot minutes per workspace is added; (5) through an AI app, a change of a lead's phone or email needs a person's confirm, and a new workspace setting, off by default, decides whether AI-made changes may set off messages and calls; (6) the emergency runbooks are corrected now and rehearsed on a rented server after the release is live; (7) one release. The build plan with its details is in the private audit folder.
 - **Every one of the 322 findings is assigned to a release (owner, 1 Jan 2027: "extend the plan to cover everything").** The table, the ids per release and what each release needs are in [AUDIT_2027-01.md §5](AUDIT_2027-01.md#5-roadmap-every-finding-assigned-to-a-release). Recommended order; after A all **planned**, none approved to build:
-  - **A** First fixes (25 findings, 11 High): **built, locally tested, reviewed; not committed.** Migration 0236 needs its own approval for production. After it is live: the rebuild rehearsal on a rented server (owner, 1 Jan 2027).
-  - **Docs** Documents pass (14): no code and no deploy; can go with A.
-  - **B** Abuse and limits, with one route frame (22, 1 High).
+  - **A** First fixes (25 findings, 11 High): **deployed 1 Jan 2027 (`sha-a0400668`).** Still to come: the four read-only checks for calls without a lead and swapped dates, making the repository private, and the rebuild rehearsal on a rented server (owner, 1 Jan 2027).
+  - **Docs** Documents pass (14): **done 1 Jan 2027, not committed.**
+  - **B** Abuse and limits, with one route frame (22, 1 High): approved and **built on 1 Jan 2027, locally tested, not committed**; migrations 0237 and 0238 need their own approval for production. What it is: [automations](modules/automations.md#done), [integrations-api](modules/integrations-api.md#done), [security-secrets](modules/security-secrets.md#done); steps: [OPERATIONS §2.2](../ops/OPERATIONS.md#22-steps-for-one-release).
   - **C** Correct results: merge, payouts, points, repeat presses (22, 1 High).
   - **D** Fewer calls per page (25, 1 High).
   - **E** Automations and reliability (19, 1 High).
@@ -52,6 +68,12 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
   - **N** Website (27): needs the owner's yes for website code.
   - **O** Enterprise features and row-level security, phase F (9): each a project of its own.
   - **Owner** two decisions, no build (2 High).
+- **Found while building release B (1 Jan 2027); each waits for its release:**
+  - B or later: public downloads, previews and logos have only the general ceiling for people without a sign-in; a portal's enquiry form takes 10 entries per 10 minutes from one connection, which is tight for a college; the new sentences about codes on portals aren't translated; the list of a form's entries doesn't show whether the address was proven; a page of another website that sends straight to a form's address can't ask for a code.
+  - E: counters share the Redis of the job queues.
+  - F: in the form builder a setting shown in red doesn't stop **Publish**, only the server refuses; going back from a public form's code step and sending again within 30 seconds says to wait; the sentence about too many wrong passwords names "Forgot password?" also where that link is hidden; after an error the focus doesn't go to the field at sign-in and in the lead form; a left-out email shows on the timeline only after the line is opened, and a shortened name says "Saved" there.
+  - O: `owner-answers-smoke` stops at its campaign check with row security on, in the released version too (not in production yet).
+  - M: CI runs some 220 database checks one after another; two or three jobs side by side would halve it.
 - **Found while building release A (1 Jan 2027), not in the audit; each waits for its release:**
   - G: the report "Why opportunities are won or lost" shows a typed reason without hiding a phone or email in it; the reassign path accepts a deactivated person as the new owner.
   - C: a merge doesn't move call campaign members to the kept lead; a number only the merged-away lead had is unknown after the merge (follow the merge link?); other date columns typed through the API (for example a task's due date) aren't read by the shared date reader yet; the bulk update's message for an unreadable date is vague; the older import window has no "How dates will be read".
@@ -63,11 +85,11 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
   - J: take the two-factor code for leaving a support visit on a page of its own.
   - Before Meta lead ads are connected: look at a real date-of-birth answer; Meta probably sends month first.
   - I: an index for the day's bot minutes (`"VoiceBotCall" ("tenantId", "dialedAt")`); finding the owner of an incoming call reads every lead of the workspace (`callerLeadOwner` in `telephony-agents.ts`).
-- **Documents found stale by the audit, not corrected yet (DOC-04 to DOC-09, DOC-14):** the LEDGER's release table stops at 27 Dec; 74 status cells in 17 module docs still say "not released" for work that is live; about 12 open lines of this backlog are done in code; the priority key above is still written for "before launch" although an outside client is live. The table of about 55 stale lines is in the audit's part file 14 (private folder).
+- **Documents pass (DOC-04 to DOC-11, DOC-14 to DOC-17, DOC-21, ENT-20): done 1 Jan 2027, not committed.** Release table, status cells, this backlog, emergency steps out of the archive into the runbooks, old release steps into [PAST_RELEASES](../ops/PAST_RELEASES.md), API reference, three help pages. Entry in the [LEDGER](../LEDGER.md).
 - **Owner decisions open (to be asked one at a time):** listed in AUDIT_2027-01.md §8.
 
 ### Help centre (owner, 27 Dec 2026)
-- Built on the laptop with the second design, the help panel, What's new and the Super Admin switch (migration 0215): committed 27 Dec 2026 (`964fea9`), CI green; 0215 approved for production; the deploy waits for the owner's word — [help-centre](modules/help-centre.md).
+- ~~Second design, help panel, What's new, Super Admin switch (migration 0215)~~ deployed 28 Dec 2026 (`sha-2a316c8`) — [help-centre](modules/help-centre.md).
 - **Later (owner agreed to put these off):** "Was this helpful?" under each page, a list of searches that found nothing, Hindi and other languages, short videos.
 
 ### Current work: UI, usability and reports (owner, 23 Dec 2026)
@@ -80,15 +102,15 @@ Priority key: **P0** dated reminders and live-production follow-ups · **P1** in
 - **UI and report items: all built that need no owner decision, new table or new content (23 Dec 2026; deployed 25 Dec 2026 in `b0b244f`).** What is left:
   - **UI and usability:** ~~a check with Safari, Firefox, tablet width and 200% zoom~~ (27 Dec 2026, on the laptop with the engines of Safari and Firefox: 110 screens each); a screen reader (rest of UI-24), fewer requests on record pages — [ui-design-system](modules/ui-design-system.md#pending).
   - **Reports:** ~~the student's name, phone and email as columns of an opportunity in the report builder~~ (deployed 28 Dec 2026, `sha-2a316c8` — [reports-analytics](modules/reports-analytics.md)); ~~targets of any kind~~ (built 27 Dec 2026, locally tested; migration 0216 approved for production by the owner, 27 Dec 2026); quotas and forecasting (rest of MH-19); the unused `ReportDefinition` table (H5) — [reports-analytics](modules/reports-analytics.md#pending).
-  - **One to-do list:** built 25 Dec 2026, committed, waits for the release — [core-records](modules/core-records.md#done).
-  - **Recycle bin:** deployed 27 Dec 2026 (`sha-9b80988`, migration 0211) — [core-records](modules/core-records.md#done).
-  - **Saved filters on every device:** built 25 Dec 2026, committed, waits for the release — [core-records](modules/core-records.md#done).
+  - ~~**One to-do list**~~: deployed 27 Dec 2026 (`sha-9b80988`) — [core-records](modules/core-records.md#done).
+  - ~~**Recycle bin**~~: deployed 27 Dec 2026 (`sha-9b80988`, migration 0211) — [core-records](modules/core-records.md#done).
+  - ~~**Saved filters on every device**~~: deployed 27 Dec 2026 (`sha-9b80988`) — [core-records](modules/core-records.md#done).
   - **Housekeeping:** unused `src/components/common/notes-panel.tsx`; ~~four outdated browser check scripts~~ (all brought up to date, 25 Dec 2026).
 - **Owner questions open (asked one at a time):** what to do with `ReportDefinition` (H5); a minors indicator and an own word for "Company" (rest of UI-23; guardian and course fields were declined on 25 Dec 2026).
 
 ### Found while writing the help centre (27 Dec 2026)
 
-Every screen was read and compared with the code to write its [help page](modules/help-centre.md). **The owner asked for all of it to be fixed ("also fix all the issues found"), in the same release: fixed on 27 Dec 2026, committed (`964fea9`), not deployed.** What changed, per part: [LEDGER](../LEDGER.md), entry "help centre, second design, and the fixes".
+Every screen was read and compared with the code to write its [help page](modules/help-centre.md). **The owner asked for all of it to be fixed ("also fix all the issues found"), in the same release: fixed on 27 Dec 2026, deployed 28 Dec 2026 (`sha-2a316c8`).** What changed, per part: [LEDGER](../LEDGER.md), entry "help centre, second design, and the fixes".
 
 What is left:
 - **A privacy deletion doesn't reach everything (owner to decide):** older export files, copies kept in the merge log, applications, cases, call logs and saved incoming webhooks stay. The help page names applications, cases and call records. (Its "don't contact" part is done: owner 27 Dec 2026, "A", it is kept.) Since 30 Dec 2026 also known: the lists of past campaigns keep the address.
@@ -134,7 +156,7 @@ What is left:
 
 ### WhatsApp settings, template types, reports, and the owner's answers (built 25–26 Dec 2026; deployed 27 Dec 2026)
 What was built: [LEDGER](../LEDGER.md), entry of 26 Dec 2026. One migration, **0212**, applied on production 27 Dec 2026. What it leaves:
-- ~~**Release steps:** look at the size of the audit log before the deploy, run the waiting repair once after it~~ done 27 Dec 2026 — [OPERATIONS §2.2](../ops/OPERATIONS.md#22-steps-for-one-release).
+- ~~**Release steps:** look at the size of the audit log before the deploy, run the waiting repair once after it~~ done 27 Dec 2026 — [PAST_RELEASES](../ops/PAST_RELEASES.md).
 - **To prove on Meta's test number before customers get it:** every template type, a template with a sample file, a bulk campaign with a Pause and a Resume — [setup guide, section 7](WHATSAPP_SETUP.md#7-to-prove-on-metas-test-number-before-customers-get-it).
 - ~~A tick in a form's settings, "Also create the opportunity"~~ (built 26 Dec 2026, locally tested) — [core-records](modules/core-records.md).
 - **Put off by the owner (25 and 26 Dec 2026):**
@@ -182,7 +204,7 @@ What was built: [LEDGER](../LEDGER.md), entry of 26 Dec 2026. One migration, **0
 - Optional: rotate the comm-send key after the 15 Dec laptop prompt incident (coordinator: not needed); delete unused `my-first-configuration-set` — [communications-email](modules/communications-email.md).
 - Website: publish the 30 facts updates and the six fee corrections in the CMS (**owner, 26 Dec 2026: later;** the six old, too low fees were still on the live site that day); live tool check (ZeptoMail, Groq, CRM); start the website CRM worker — [UNNATIVIDYA](../unnatividya/UNNATIVIDYA.md).
 
-## 3. P2 — Before more customers (launch line, phase B rest, phase C)
+## 3. P2 — Before more customers (phase B rest, phase C)
 
 ### Communications hardening — [communications-email](modules/communications-email.md)
 - **Independent review done 22 Dec** (see LEDGER): 3 important findings — SES events lost to the DLQ after a ~10-min Postgres/SNS outage (+ no redrive runbook); one workspace's SES configuration error pauses all workspaces (and platform mail) until restart; transient CRM/S3 failures burn the attempt budget → FAILED without a send — and 3 minor (stuck SENDING workspace rows keep credits reserved; bulk endpoint doesn't de-duplicate; no final payload size check). **All six fixed and deployed 22 Dec (`f99273c`)** — [communications-email](modules/communications-email.md).
@@ -197,15 +219,13 @@ What was built: [LEDGER](../LEDGER.md), entry of 26 Dec 2026. One migration, **0
 ### Phase B rest (operate safely) — [security-secrets](modules/security-secrets.md), [OPERATIONS](../ops/OPERATIONS.md)
 - **B2-2 deployed and applied 22 Dec (`f99273c`; swap 4 GB on):** log rotation + memory limits on every service, PostgreSQL tuning (no swap, OOM-protected), Redis 512 MB noeviction, Node heap for web/worker. B2-1 baseline taken 22 Dec (16 GB, 4 CPU, no swap, disk 41%; website 660 MB → limit 1536m; voice bot 887 MB → 2g); images pinned (PostgreSQL 16.14, Redis 7.4.9, Caddy 2.11.4). Nothing owed (phase B plan).
 - **B3-0/1/2 deployed and live 22 Dec (`f99273c`; Better Stack monitors + 3 heartbeats, `.env.ops`, 5-minute cron and log rotation installed; missed-heartbeat and test alerts proven by email and push):** `ops-check.sh` 5-minute host check + Better Stack heartbeat (D3/D4), `ops-metrics.ts --check`, restart of web/worker after 3 unhealthy checks. B3-3 Sentry masking is deployed 30 Dec 2026, `sha-3a1b4fa`; **the owner still sets the two alert rules in Sentry** ([MONITORING.md](../runbooks/MONITORING.md) section 5). **Still to build:** B3-4 access logs + 180-day shipping, B3-5 breach runbook (phase B plan; audit #29).
-- B4 legal and privacy: facts sheet, legal pages (terms, privacy, DPA; D6/D7), privacy settings, form notice + consent with evidence (D8), age gate (D9 = C), call-recording notice (D10), erasure finder + engine (ADM-15/LEGAL-6/BE-25), ~~retire the website-visit tracker~~ (D11; removed 1 Jan 2027, locally tested), unsubscribe-all incl. PHONE; MH-9 DPDP pack (phase B plan; audit §3.4, §7.1).
-- Timed rebuild rehearsal (skipped by owner; RTO unmeasured) — optional (phase-b ledger).
-- Uploaded files are not malware-scanned (raise at every release review); app-files lifecycle rules; `SECRET_REJECT_PLAINTEXT` (optional) (P0 group 5).
+- App-files lifecycle rules; `SECRET_REJECT_PLAINTEXT` (optional) (P0 group 5).
 - ml-service `scoring-models/` not in backups — fix before model scoring is switched on — [ai-ml](modules/ai-ml.md) (phase-b ledger).
-- Backups > 5 GiB need multipart upload; WAL archiving at about 10 customers (phase-b ledger).
+- WAL archiving (restore to a point in time) at about 10 customers (phase-b ledger; release L of the audit).
 
 ### Phase C (sell to the first segment) — from the product readiness audit §8
 - ~~MH-1 WhatsApp two-way~~ (deployed 25 Dec 2026, completed 26 Dec; journeys send it through their automation's WhatsApp steps) and ~~MH-2 SMS with DLT~~ (30 Dec 2026, local, see Portals) — [communications-email](modules/communications-email.md) (WhatsApp = Communications P4/P5).
-- ~~Meta, Google and agency leads, with one set of capture rules for every push~~ (31 Dec 2026, locally tested; migration 0230 approved for production 31 Dec 2026) — [LEAD_SOURCES_PLAN](LEAD_SOURCES_PLAN.md). Open:
+- ~~Meta, Google and agency leads, with one set of capture rules for every push~~ (deployed 31 Dec 2026, `sha-6778466e`) — [LEAD_SOURCES_PLAN](LEAD_SOURCES_PLAN.md). Open:
   - Owner: a Meta app with a page and a lead form to try it for real; a Google Ads manager account with an approved developer token (only for reading costs); an example of what each agency's system sends.
   - Not tried against the real services: how long Meta keeps leads, tokens of a system user, an app in live mode.
   - Later: the button "Connect with Facebook", once Meta has approved the CRM's own app.
@@ -220,7 +240,7 @@ What was built: [LEDGER](../LEDGER.md), entry of 26 Dec 2026. One migration, **0
 - Scale items that hurt even one larger customer: ~~BE-6 campaign throughput on the legacy path~~ (27 Dec 2026, local), ~~BE-7 "all time" reports~~ (locally tested, 23 Dec 2026), ~~BE-8 O(n²) fuzzy duplicate scan~~, ~~BE-14 journey enrolment~~ (27 Dec 2026, local) — [marketing](modules/marketing.md), [reports-analytics](modules/reports-analytics.md), [core-records](modules/core-records.md).
 - Connector framework + Channels phases 1–3 (round-2 wave 5) — [marketing](modules/marketing.md), [integrations-api](modules/integrations-api.md).
 
-## 4. P3 — After launch and later phases
+## 4. P3 — Later phases
 
 ### Phase D — everyday usability — [ui-design-system](modules/ui-design-system.md), [core-records](modules/core-records.md)
 - UI packages UI-04 to UI-24: built except UI-17 (with the ML fix), UI-23 (owner decision), the last checks of UI-24 and single open points. Exact state per package: [ui-design-system](modules/ui-design-system.md#pending).
@@ -230,9 +250,9 @@ What was built: [LEDGER](../LEDGER.md), entry of 26 Dec 2026. One migration, **0
 - ~~Email normalisation (BE-27)~~ (25 Dec 2026, local; erasure left to B4); ~~undo for bulk delete~~ (BE-31; the recycle bin, 25 Dec 2026, local); last record-creation paths outside `createLeadForTenant` (phase A §7).
 
 ### Phase E — admissions suite — [applications-catalog](modules/applications-catalog.md)
-- **Portals: built 30 Dec 2026, locally tested, reviewed** (covers MH-4, MH-5 and G5 below) — [portals](modules/portals.md). Migrations 0220 to 0222 are approved for production and the 14 kept questions are answered (30 Dec 2026, [PORTALS_PLAN](PORTALS_PLAN.md)). Owner: commit, deploy with the Caddyfile change; then the virus scanner in AWS ([OPERATIONS §4](../ops/OPERATIONS.md)), a trial with a real client domain, a Razorpay test account (the first gateway to try), one SMS account with DLT, a trial build with Claude from a design. Offer letters (MH-14) stay parked.
+- **Portals: deployed 31 Dec 2026 (`sha-6778466e`)** (covers MH-4, MH-5 and G5 below) — [portals](modules/portals.md). Plan: [PORTALS_PLAN](PORTALS_PLAN.md). Owner: the virus scanner in AWS ([OPERATIONS §4](../ops/OPERATIONS.md)), a trial with a real client domain, a Razorpay test account (the first gateway to try), one SMS account with DLT, a trial build with Claude from a design. Offer letters (MH-14) stay parked.
 - ~~Portals: news and reminders by SMS or WhatsApp for people who signed in by phone only~~ (30 Dec 2026, local, in the second build).
-- **Portals, second build, approved by the owner on 30 Dec 2026, in one release with the first** — [PORTALS_2_PLAN](PORTALS_2_PLAN.md): journeys in parallel, application fields, automations, drop-off report, staff tools, news by SMS and WhatsApp, online interviews, applications in the report builder. Status 30 Dec 2026: locally tested, reviewed, help pages done; migrations 0223 to 0229 are approved for production (30 Dec 2026). The five kept questions are answered and built (decisions 23 to 27).
+- ~~**Portals, second build**~~: deployed 31 Dec 2026, in one release with the first — [PORTALS_2_PLAN](PORTALS_2_PLAN.md): journeys in parallel, application fields, automations, drop-off report, staff tools, news by SMS and WhatsApp, online interviews, applications in the report builder.
 - Portals, small leftovers of the reviews of 30 Dec 2026: the API and AI apps can create an application straight in a stage that asks for fields (only the window asks); a privacy export has no own fields of applications; drawing a PDF could move to a worker thread; deleting a lead looks through the whole Application table, because its index starts with the workspace and the foreign key doesn't use it (about 2 ms per lead with 20,000 applications; matters only when thousands of leads are removed for good at once).
 - **Portals, suggested to the owner on 30 Dec 2026** (what isn't in the second build above stays open: access for a parent, campus visits and exam slots, offer letters, more packs):
   - *For students:* campus visits and exam slots; access for a parent; offer letters (parked).
@@ -243,7 +263,7 @@ What was built: [LEDGER](../LEDGER.md), entry of 26 Dec 2026. One migration, **0
 ### Phase F — scale and foundations — [security-secrets](modules/security-secrets.md), [CRM](CRM.md)
 - RLS enforcement only after a full staging test (prerequisites: F2 normalised email column, `processDueAutomationJobs` tenant context, ~~scheduled reports~~ (25 Dec 2026, local; also task, case, recommendation, stored report copy, webhook, app and journey jobs), MfaBackupCode bypass) (audit; P2/P3 handoffs).
 - §4.1 scale items as customers grow: ~~BE-15 marketplace sync window~~ (25 Dec 2026, local), ~~BE-16 stuck sweeps~~ (25 Dec 2026, local; the few left need hundreds of workspaces: see [automations](modules/automations.md#pending)), ~~BE-19 overlapping ticks~~ (27 Dec 2026, local), BE-20 indexes, BE-22 one worker container, BE-23 pool/idle timeouts, ~~BE-28 NBA refresh stuck~~ (25 Dec 2026, local), BE-32 automation rate, BE-37 hot message counter, FE-5/FE-6, ~~PA-6 platform overview counts~~ (counted in the database; business figures such as renewals still open), ML-6 recompute, VB-3/VB-5 voice-bot capacity (audit §4.1).
-- Code quality: shared route wrapper, zod validation (305 of 315 JSON routes unvalidated), 531 swallowed errors (27 Dec 2026, locally tested: a failed audit entry, automation, webhook, app event, notification or search for an owner now writes a `background_step_failed` log line and one grouped warning, `src/lib/server/background-step.ts`; the rest are clean-ups and optional reads), unused code (22 tables, 23 exports, 19 files, 6 packages), duplicated normalisers/HTTP delivery/claim mechanisms/audit writers, cron routes duplicating worker jobs (BE-3) (audit §5).
+- Code quality: ~~shared route wrapper~~ (1 Jan 2027, release B, locally tested: `route()`; 9 older wrappers stay for a reason, old routes move over when they are touched), zod validation (83 of 467 handlers that read a body check it against a schema, 1 Jan 2027), 737 swallowed errors (1 Jan 2027; releases B, E and M of the audit) (27 Dec 2026, locally tested: a failed audit entry, automation, webhook, app event, notification or search for an owner now writes a `background_step_failed` log line and one grouped warning, `src/lib/server/background-step.ts`; the rest are clean-ups and optional reads), unused code (22 tables, 23 exports, 19 files, 6 packages), duplicated normalisers/HTTP delivery/claim mechanisms/audit writers, cron routes duplicating worker jobs (BE-3) (audit §5).
 - Off-boarding a workspace (BE-26/PA-2); WP15 measured scale (500 users / 2M leads / 250-user tenant) (Sep audit plan).
 
 ### Phase G — general SMB and delighters
@@ -277,7 +297,7 @@ The 301 unticked items of the old checklist were checked against the code on 22 
 - ~~The email speed test in CI fails by chance~~ (its arrivals are the same in every run now; in `5f881b7`).
 - ~~Imports that failed, were rejected or were cancelled before the next release may still hold their rows (names, phones, emails)~~: cleared 14 days after they ended (owner: yes; deployed 28 Dec 2026, `sha-2a316c8`) — [data-import-export](modules/data-import-export.md).
 - ~~Call outcomes list and linked records of tasks don't check what the person may see~~ (fixed locally 26 Dec 2026, P2 in [mcp](modules/mcp.md)).
-- **Found while building it, in today's CRM** (the MCP tools have their own checks for these). Struck through: closed on 27 Dec 2026, locally tested, not released:
+- **Found while building it, in today's CRM** (the MCP tools have their own checks for these). Struck through: closed on 27 Dec 2026, deployed 28 Dec 2026 (`sha-2a316c8`):
   - *Access:* ~~creating an activity skips the workspace check of the linked record for people with "All records" (`assertActivityLinksAllowed`); a role with leads or tasks set to "none" still sees lead names and phones in the call log report, and tasks in Task productivity; `/api/telephony/call-recordings` and `getCallLogForUser` don't check the role's level for leads and opportunities; some report routes don't check the catalogue's module (cases, campaign ROI, journeys, attribution, suggested actions)~~ — [access-permissions](modules/access-permissions.md), [reports-analytics](modules/reports-analytics.md).
   - *Hidden fields:* ~~the email history shows a hidden field's value that was merged into an email~~ (27 Dec 2026, locally tested; a hidden lead **name** in the text of an email is still open); hidden columns can still be filtered in the CRM's own lists (meant for shared views); ~~chat search with 1 to 3 digits, or part of an email address, matches hidden names~~ (27 Dec 2026, locally tested); ~~call transcripts are sent to the browser though not shown~~ — [access-permissions](modules/access-permissions.md).
   - *Names of linked leads:* ~~the activity list, the task list and the global search's tasks name a linked lead or opportunity also when the person can't open it~~; `stageHistory` and the reports by stage or lead status don't follow those fields' hiding. ~~A task names the tasks it waits for and its parent task also when they can't be opened; the Applications page names an applicant whose lead can't be opened~~ (27 Dec 2026, locally tested).
@@ -336,7 +356,7 @@ The 301 unticked items of the old checklist were checked against the code on 22 
 - Phase A messaging/phone minors M-1 … M-17 (M-14 gone; **M-1, M-4, M-8, M-9, M-12, M-16 checked 27 Dec 2026: fixed or left on purpose**, see the module docs): SMS/WA campaign stopped by unparseable phones, scores in AI context and reports while scoring off, raw-phone scoring on create, 500 vs 403 on self-learning routes, ~~AI spend gaps~~ (26 Dec 2026, local), UTC exclusion windows, dedupe merge non-E.164, `{{phone}}` throw on review-flagged leads, unindexed inbound phone lookups, tenant-wide popup context, disposition ids from the request, plain-text connector webhook token, dead code, export downloads without access re-check, demo seed using real mobile ranges; I-7/I-8 not done by design; security M5 utm cap — [telephony](modules/telephony.md), [marketing](modules/marketing.md), [ai-ml](modules/ai-ml.md), [security-secrets](modules/security-secrets.md) (final-review/messaging-phone.md; FIX-B).
 - Phase A UI minor M8 create-opportunity-dialog re-fetch; telephony parked M4, M7, M14, M15, M16 — [telephony](modules/telephony.md), [ui-design-system](modules/ui-design-system.md).
 - Final-gate carry: `form-submit-side-effects-smoke` stale admin fixture (phase-a HANDOFF §2). (`voice-bot-knowledge-smoke` passed on 22 Dec.)
-- Background jobs rebuild the user without the MFA gate (phase-a HANDOFF §6) — [access-permissions](modules/access-permissions.md).
+- ~~Background jobs rebuild the user without the MFA gate (phase-a HANDOFF §6)~~ (they apply it, `acting-user.ts`; read 1 Jan 2027) — [access-permissions](modules/access-permissions.md).
 - ~~Privacy erase deletes files before rows; failed export leaves an unreferenced file~~ (checked 27 Dec 2026: rows go first, and a failed export removes its file) — [data-import-export](modules/data-import-export.md).
 - Custom diallers store only `httpStatus` (owner not decided) — [telephony](modules/telephony.md).
 - Piece 4 wizard limits (~~30 s preview~~ (20,000 rows take a second since 26 Dec 2026, local), newest-50 status, header actions crowded; no dup-rule preview: owner, 26 Dec 2026, leave) — [data-import-export](modules/data-import-export.md).

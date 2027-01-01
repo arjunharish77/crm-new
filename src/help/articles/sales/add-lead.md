@@ -33,6 +33,10 @@ Some workspaces don't allow duplicates. Then the box says so, and the lead can't
 
 ## Common questions
 
+### It says the email isn't valid
+
+Look for a space, a missing "@" or a missing ending such as ".com". Correct it, or leave the email empty. A name can have up to 200 characters.
+
 ### The box says there is a matching lead I can't open
 
 The person is already in the CRM, but the lead belongs to somebody you can't see. Ask your manager before you add a second one.

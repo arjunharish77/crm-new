@@ -1,9 +1,10 @@
-import { redactForLog } from "@/lib/log-redaction";
 import { NextResponse } from "next/server";
 import { createActivityForTenant, listActivitiesForTenant } from "@/lib/server/crm";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, notFound, serverError, unauthorized, userMessage } from "@/lib/server/http";
-import { assertActivityRecordAction, assertTypedAction } from "@/lib/server/template-access";
+import { assertTypedAction } from "@/lib/server/template-access";
+import { activityCreate } from "@/lib/record-input";
+import { route } from "@/lib/server/route";
 
 const ACTIVITY_REFUSALS: Record<string, string> = {
   ACTIVITY_TYPE_SYSTEM: "This activity type is logged by the CRM itself and can't be picked by hand. To record what happened on a call, use Disposition on the lead or opportunity.",
@@ -44,28 +45,18 @@ export async function GET(request: Request) {
   }
 }
 
-export async function POST(request: Request) {
-  try {
-    const user = await requireCurrentUser(request);
-    const payload = await request.json().catch(() => null);
+function refused(error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  if (message === "ACTIVITY_LINK_REQUIRED") return badRequest("Choose the lead or opportunity this activity is for");
+  if (message === "ACTIVITY_RECORD_NOT_ACCESSIBLE") return notFound("Lead or opportunity not found");
+  return ACTIVITY_REFUSALS[message] ? userMessage(ACTIVITY_REFUSALS[message]) : null;
+}
 
-    if (!payload?.typeId) {
-      return badRequest("Activity type is required");
-    }
+export const POST = route(
+  { guard: requireCurrentUser, body: activityCreate, maxBytes: 1024 * 1024, failed: "Failed to create activity", onError: refused },
+  async ({ user, body: payload }) => {
     // Permission template actions: Create for this activity type.
     await assertTypedAction(user, "activities", "create", [payload.typeId]);
-
-    const activity = await createActivityForTenant(user, payload);
-    return NextResponse.json(activity);
-  } catch (error) {
-    if (error instanceof Error && error.message === "UNAUTHORIZED") {
-      return unauthorized();
-    }
-
-    if (error instanceof Error && error.message === "ACTIVITY_LINK_REQUIRED") return badRequest("Choose the lead or opportunity this activity is for");
-    if (error instanceof Error && error.message === "ACTIVITY_RECORD_NOT_ACCESSIBLE") return notFound("Lead or opportunity not found");
-    if (error instanceof Error && ACTIVITY_REFUSALS[error.message]) return userMessage(ACTIVITY_REFUSALS[error.message]);
-    console.error("Activity create failed", redactForLog(error));
-    return serverError("Failed to create activity", error);
-  }
-}
+    return createActivityForTenant(user, payload);
+  },
+);

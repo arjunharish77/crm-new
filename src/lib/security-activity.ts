@@ -73,6 +73,7 @@ export const SIGN_IN_REASONS: Record<string, SignInReason> = {
     expired_changed: { view: "changes", action: "PASSWORD_CHANGED_AFTER_EXPIRY", label: "Changed an expired password" },
     reset_link_made: { view: "changes", action: "PASSWORD_RESET_TOKEN_ISSUED", label: "An admin made a password reset link" },
     temporary_password: { view: "changes", action: "USER_TEMPORARY_PASSWORD_SET", label: "An admin set a temporary password" },
+    unlocked: { view: "changes", action: "ACCOUNT_UNLOCKED", label: "An admin unlocked the account" },
     two_factor_on: { view: "changes", action: "MFA_ENROLLED", label: "Turned on two-factor sign-in" },
     two_factor_off: { view: "changes", action: "MFA_DISABLED", label: "Turned off two-factor sign-in" },
     two_factor_reset: { view: "changes", action: "MFA_ADMIN_RESET", label: "An admin reset two-factor sign-in" },

@@ -63,7 +63,7 @@ describe("approvePartnerChangeRequest / rejectPartnerChangeRequest", () => {
 
   it("throws PARTNER_CHANGE_REQUEST_NOT_PENDING on a double-decision (atomic claim)", async () => {
     dbMocks.queryOne.mockResolvedValueOnce(null); // update matched 0 rows -- already decided
-    await expect(approvePartnerChangeRequest(adminUser, "request-1")).rejects.toThrow("PARTNER_CHANGE_REQUEST_NOT_PENDING");
+    await expect(approvePartnerChangeRequest(adminUser, "request-1")).rejects.toMatchObject({ code: "PARTNER_CHANGE_REQUEST_NOT_PENDING" });
     expect(partnersMocks.updatePartnerProfileForTenant).not.toHaveBeenCalled();
   });
 

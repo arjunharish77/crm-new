@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { serverError } from "@/lib/server/http";
+import { serverError, tooManyRequests } from "@/lib/server/http";
+import { webhookGate } from "@/lib/server/rate-limit-keys";
 import { readAtMost } from "@/lib/server/read-at-most";
 import { receiveCallUpdateForSetting } from "@/lib/server/telephony-call-updates";
 
@@ -14,10 +15,13 @@ type RouteContext = { params: Promise<{ settingId: string; token: string }> };
 async function handle(request: Request, context: RouteContext) {
   const { settingId, token } = await context.params;
   try {
+    // What it accepts is counted for the setting, where the token is checked; here only what is refused, per connection.
+    const gate = await webhookGate("telephony-call-update", settingId, request, { accepted: null, refused: 600 });
+    if (gate.retryAfter) return tooManyRequests("Too many requests", gate.retryAfter);
     const method = request.method.toUpperCase();
     // Read with the limit: a body that is too large is dropped while it arrives, whether or not its length was stated.
     const rawBody = method === "GET" ? "" : await readAtMost(request, MAX_BODY_BYTES);
-    if (rawBody === null) return NextResponse.json({ message: "Request body too large" }, { status: 413 });
+    if (rawBody === null) return gate.refused(NextResponse.json({ message: "Request body too large" }, { status: 413 }));
 
     const result = await receiveCallUpdateForSetting({
       settingId, token, method,
@@ -25,10 +29,12 @@ async function handle(request: Request, context: RouteContext) {
       rawBody,
       query: new URL(request.url).searchParams,
     });
+    // A wrong body or too many of them: the token was right.
+    if (result.ok || result.reason === "BAD_BODY" || result.reason === "RATE_LIMITED") await gate.accepted();
     if (result.ok) return NextResponse.json({ ok: true, callLogId: result.callLogId });
     if (result.reason === "BAD_BODY") return NextResponse.json({ message: "Send JSON, a form, or query parameters" }, { status: 400 });
     if (result.reason === "RATE_LIMITED") return NextResponse.json({ message: "Too many requests" }, { status: 429 });
-    return NextResponse.json({ message: "Not found" }, { status: 404 });
+    return gate.refused(NextResponse.json({ message: "Not found" }, { status: 404 }));
   } catch (error) {
     return serverError(`Failed to record call update (setting ${settingId})`, error);
   }

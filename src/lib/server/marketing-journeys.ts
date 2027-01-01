@@ -18,6 +18,7 @@ import { toServerQuery } from "@/components/views/smart-view-server-query";
 import { countOpportunityAudienceForTenant, listOpportunityAudienceIdsForTenant } from "@/lib/repositories/opportunities-postgres";
 import { getActingUserById } from "@/lib/server/acting-user";
 import { aiOriginsAround, type AiOrigin } from "@/lib/server/ai-origin";
+import { entryOriginsAround, type EntryOrigin } from "@/lib/server/entry-origin";
 import { hideContactsInValue, isFieldHidden } from "@/lib/server/record-privacy";
 import { assertAudienceOpen, sameAudience } from "@/lib/server/campaign-audience-access";
 import { isSuppressed, isOptedOut } from "@/lib/server/communications";
@@ -390,7 +391,7 @@ async function journeyAudienceBatch(user: TenantUser, audience: JourneyAudience,
 // cancelled, so no further journey messages go out. Without this, an exited record kept
 // receiving the journey's queued messages. `journeyIds` null means every journey.
 export async function cancelPendingJourneyStepsForRecord(tenantId: string, journeyIds: string[] | null, recordType: string, recordId: string) {
-  return execute(
+  const stopped = await execute(
     `update "AutomationQueue" q set status = 'CANCELLED', "updatedAt" = now()
      from "MarketingJourney" j
      where q."tenantId" = $1 and j."tenantId" = $1 and q.status in ('PENDING', 'HELD')
@@ -398,6 +399,12 @@ export async function cancelPendingJourneyStepsForRecord(tenantId: string, journ
        and ($4::text[] is null or j.id = any($4::text[]))`,
     [tenantId, recordType, recordId, journeyIds],
   );
+  // One that waited for an admin (entry-held.ts) has nothing left to release.
+  if (stopped) await execute(
+    `update "HeldContact" h set "state" = 'DROPPED', "decidedAt" = now(), "note" = 'The person left the journey' from "AutomationQueue" q
+      where h."tenantId" = $1 and h."state" = 'WAITING' and h."decidedAt" is null and q."tenantId" = $1 and q.id = h."queueId" and q.status = 'CANCELLED' and q."entityType" = $2 and q."entityId" = $3`,
+    [tenantId, recordType, recordId]);
+  return stopped;
 }
 
 // Collision handling (item 10): a record actively enrolled in journey A cannot also be
@@ -436,9 +443,10 @@ async function resolveJourneyEnrollmentCollision(
 
 // The journey's steps for these records, and its line in their history.
 // `broughtIn`: for those the background round took in, the AI app whose change of the last day brought them: they get
-// nothing before a person confirms it (ai-origin.ts).
-async function startJourneySteps(user: TenantUser, journey: { id: string; automationId: string; targetModule: JourneyModule }, recordIds: string[], broughtIn?: ReadonlyMap<string, AiOrigin>) {
-  await enrollRecordsInAutomation(user, journey.automationId, journey.targetModule, recordIds, ...(broughtIn?.size ? [broughtIn] as const : []));
+// nothing before a person confirms it (ai-origin.ts). `enteredBy`: the entry without a code that did (entry-origin.ts).
+async function startJourneySteps(user: TenantUser, journey: { id: string; automationId: string; targetModule: JourneyModule }, recordIds: string[], broughtIn?: ReadonlyMap<string, AiOrigin>, enteredBy?: ReadonlyMap<string, EntryOrigin>) {
+  const origins: [ReadonlyMap<string, AiOrigin>?, ReadonlyMap<string, EntryOrigin>?] = broughtIn?.size || enteredBy?.size ? [broughtIn, enteredBy] : [];
+  await enrollRecordsInAutomation(user, journey.automationId, journey.targetModule, recordIds, ...origins);
   for (const recordId of recordIds) {
     await recordAttributionTouch(user, { recordType: journey.targetModule, recordId, channel: "JOURNEY_ENROLLMENT", journeyId: journey.id, touchType: "TOUCH" });
   }
@@ -587,6 +595,7 @@ export async function enrollAudienceIntoJourney(user: TenantUser, journeyId: str
     for (let from = 0; from < fresh.length && !stopped; from += ENROLL_BATCH) {
       const chunk = fresh.slice(from, from + ENROLL_BATCH);
       const broughtIn = options.byItself ? await aiOriginsAround(user.tenantId, journey.targetModule, chunk) : undefined;
+      const enteredBy = options.byItself ? await entryOriginsAround(user.tenantId, journey.targetModule, chunk) : undefined;
       const elsewhere = await recordsInOtherJourneys(user, journeyId, journey.targetModule, chunk);
       // The INSERT's own ON CONFLICT DO NOTHING is the real, atomic dedup gate -- the bulk
       // check above only saves work. Two concurrent callers (the continuous-enrollment worker
@@ -612,7 +621,7 @@ export async function enrollAudienceIntoJourney(user: TenantUser, journeyId: str
         }
         if (newIds.length) {
           try {
-            await startJourneySteps(user, journey, newIds, broughtIn);
+            await startJourneySteps(user, journey, newIds, broughtIn, enteredBy);
           } catch (error) {
             // The steps couldn't start: whoever got none leaves again, so the next run takes them.
             await execute(

@@ -84,7 +84,7 @@ async function main() {
     await assert.rejects(() => deleteOpportunityForTenant(admin, paid), (error: any) => error?.code === "23503", "a single delete of it fails with the foreign-key code (409 from the route)");
     checks++;
 
-    await assert.rejects(() => deleteOpportunitiesForTenant(admin, Array.from({ length: 1001 }, () => randomUUID())), (error: any) => error?.message === "BULK_LIMIT_EXCEEDED", "more than 1,000 at once is refused");
+    await assert.rejects(() => deleteOpportunitiesForTenant(admin, Array.from({ length: 1001 }, () => randomUUID())), (error: any) => error?.code === "BULK_LIMIT_EXCEEDED", "more than 1,000 at once is refused");
     checks++;
 
     const lines = async (type: string) => (await q(`select "entityId", "userId", before, flagged from "AuditLog" where "tenantId" = $1 and action = 'DELETE' and "entityType" = $2`, [tenantId, type])).rows;

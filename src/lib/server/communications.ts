@@ -49,6 +49,7 @@ import {
 } from "@/lib/communication-routing/email-routing";
 import { hideContactsInText, hideContactsInValue, visibleAddress } from "@/lib/server/record-privacy";
 import { heldMessageColumn, mergedFieldsPayload, mergedTokenFields, mergeFieldLists, readablePayload, TEXT_LEFT_OUT } from "@/lib/server/merged-fields";
+import { UserError } from "@/lib/user-error";
 
 type TenantUser = {
   id: string;
@@ -187,7 +188,7 @@ function normalizeChannel(channel: unknown): Channel {
 
 function normalizeAddress(channel: Channel, address: string) {
   const value = String(address ?? "").trim();
-  if (!value) throw new Error("RECIPIENT_REQUIRED");
+  if (!value) throw new UserError("RECIPIENT_REQUIRED", "Enter who this goes to.");
   return channel === "EMAIL" ? value.toLowerCase() : value.replace(/\s+/g, "");
 }
 
@@ -284,7 +285,7 @@ export async function upsertCommunicationProviderForTenant(user: TenantUser, inp
   if (!smsConnector && isSmsConnector(input.providerType)) throw new MessagingSettingError("This provider is for SMS only.");
   const providerType = smsConnector ?? (input.providerType === "SMTP" ? "SMTP" : "GENERIC_HTTP");
   const name = String(input.name ?? "").trim();
-  if (!name) throw new Error("PROVIDER_NAME_REQUIRED");
+  if (!name) throw new UserError("PROVIDER_NAME_REQUIRED", "Give the provider a name.");
   // Refuse an SMTP host/port the worker must never connect to when it is saved, not only when sending.
   const smtpHost = String(input.config?.host ?? "").trim();
   if (providerType === "SMTP" && smtpHost) await assertSafeSmtpDestination(smtpHost, Number(input.config?.port ?? 587));
@@ -418,7 +419,7 @@ export async function upsertSenderIdentityForTenant(user: TenantUser, input: Sen
   const channel = normalizeChannel(input.channel);
   const name = String(input.name ?? "").trim();
   const address = normalizeAddress(channel, input.address);
-  if (!name) throw new Error("SENDER_IDENTITY_NAME_REQUIRED");
+  if (!name) throw new UserError("SENDER_IDENTITY_NAME_REQUIRED", "Give the sender a name.");
   const now = new Date().toISOString();
   const row = await withTransaction({ id: user.id, tenantId }, async (tx) => {
     // A failed save must also roll back its default reset. Lock only this tenant/channel so
@@ -498,7 +499,7 @@ export async function upsertCommunicationConsentForTenant(user: TenantUser, inpu
   const channel = normalizeChannel(input.channel);
   const entityType = String(input.entityType ?? "").trim().toUpperCase();
   const entityId = String(input.entityId ?? "").trim();
-  if (!entityType || !entityId) throw new Error("CONSENT_ENTITY_REQUIRED");
+  if (!entityType || !entityId) throw new UserError("CONSENT_ENTITY_REQUIRED", "Choose whose consent this is.");
   const status = input.status === "OPTED_OUT" ? "OPTED_OUT" : "OPTED_IN";
   const now = new Date().toISOString();
   const row = await queryOne<any>(
@@ -607,7 +608,7 @@ export async function upsertCommunicationTemplateForTenant(user: TenantUser, inp
   const tenantId = requireTenantId(user);
   const channel = normalizeChannel(input.channel);
   const name = String(input.name ?? "").trim();
-  if (!name || !input.body?.trim()) throw new Error("TEMPLATE_NAME_BODY_REQUIRED");
+  if (!name || !input.body?.trim()) throw new UserError("TEMPLATE_NAME_BODY_REQUIRED", "Give the template a name and some text.");
   const locale = String(input.locale ?? "en").trim() || "en";
   const tokens = input.tokens?.length ? input.tokens : extractTokens(`${input.subject ?? ""}\n${input.body}`);
   const declaredTokens = input.declaredTokens?.length ? input.declaredTokens : tokens;
@@ -773,7 +774,7 @@ export async function listMarketingSnippetsForTenant(user: TenantUser) {
 export async function upsertMarketingSnippetForTenant(user: TenantUser, input: { id?: string; key: string; body: string }) {
   const tenantId = requireTenantId(user);
   const key = String(input.key ?? "").trim();
-  if (!key || !input.body?.trim()) throw new Error("SNIPPET_KEY_BODY_REQUIRED");
+  if (!key || !input.body?.trim()) throw new UserError("SNIPPET_KEY_BODY_REQUIRED", "Give the snippet a key and some text.");
   const now = new Date().toISOString();
   const row = await queryOne<any>(
     `insert into "MarketingSnippet" (id, "tenantId", key, body, "createdBy", "updatedBy", "createdAt", "updatedAt")
@@ -1177,7 +1178,7 @@ async function legacyMessageContent(tenantId: string, channel: Channel, input: O
   if (input.templateId) {
     const template = await getTemplate(tenantId, input.templateId, client);
     if (!template) throw new Error("COMMUNICATION_TEMPLATE_NOT_FOUND");
-    if (template.channel !== channel) throw new Error("TEMPLATE_CHANNEL_MISMATCH");
+    if (template.channel !== channel) throw new UserError("TEMPLATE_CHANNEL_MISMATCH", "This template is for another channel. Choose one made for this channel.");
     // P2 WP-J / P3 WP-3B: this legacy path renders only the plain `body` with legacy tokens. A template
     // of the new model (blocks / rich text / custom HTML, or one that declares variables bound to record
     // fields) would go out with defaults instead of record values, so it is refused with a stable
@@ -1395,7 +1396,7 @@ export async function listCommunicationEventsForTenant(user: TenantUser, input: 
   const tenantId = requireTenantId(user);
   const entityType = String(input.entityType ?? "").trim().toUpperCase();
   const entityId = String(input.entityId ?? "").trim();
-  if (!entityType || !entityId) throw new Error("COMMUNICATION_EVENT_ENTITY_REQUIRED");
+  if (!entityType || !entityId) throw new UserError("COMMUNICATION_EVENT_ENTITY_REQUIRED", "Choose the record whose messages you want to see.");
   const rows = await query<any>(
     `select e.id, e."tenantId", e."outboxId", e.channel, e."eventType", e."providerMessageId", e."providerPayload",
             e."entityType", e."entityId", e."occurredAt", e."createdAt",

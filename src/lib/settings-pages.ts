@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import { Mail, MessageCircle, MessageSquareText } from "lucide-react"; // Messaging & AI: Email, WhatsApp, SMS
 import { PanelLeft, Trash2 } from "lucide-react"; // Record details (22 Dec 2026)
 import { FileDown, LogIn } from "lucide-react"; // Sign-in activity, Export activity (25 Dec 2026)
+import { Hourglass } from "lucide-react"; // Held messages & calls (1 Jan 2027)
 import { UserSearch } from "lucide-react"; // Access check (25 Dec 2026)
 import { BotMessageSquare } from "lucide-react"; // AI apps and agents (26 Dec 2026)
 import { Target } from "lucide-react"; // Targets (27 Dec 2026)
@@ -75,6 +76,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     { group: "security", title: "Export rules", href: `${base}/security/export-rules`, icon: FileLock, description: "Fields that make an export wait for an admin's approval.", keywords: ["sensitive fields", "exports", "approval"] },
     { group: "security", title: "API keys", href: `${base}/security/api-keys`, icon: KeyRound, description: "Keys for the developer API.", keywords: ["token", "developer"], gate: { feature: "apiAccessEnabled" } },
     { group: "security", title: "Sign-in networks", href: `${base}/security/networks`, icon: Network, description: "Only allow sign-in from your organisation's networks.", keywords: ["ip", "ip address", "allowlist", "whitelist", "ip restrictions", "cidr", "vpn", "office network"] },
+    { group: "security", title: "Held messages & calls", href: `${base}/security/held-contact`, icon: Hourglass, description: "What public forms and portals set off above your daily limits.", keywords: ["public entries", "daily limit", "spam", "bots", "flood", "release", "on hold", "waiting", "verification code countries"] },
 
     { group: "data", title: "Objects & fields", href: `${base}/data/fields`, icon: Table2, description: "Custom fields on leads, opportunities and activities, and fields per type.", keywords: ["custom fields", "fields", "validation rules", "dependent dropdown", "dependent picklist"] },
     { group: "data", title: "Record details", href: `${base}/data/record-details`, icon: PanelLeft, description: "Which fields the Lead Details and Opportunity Details boxes show on record pages.", keywords: ["key facts", "lead details", "opportunity details", "summary", "layout"] },

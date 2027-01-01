@@ -24,7 +24,7 @@ When no ready-made report answers your question, build a list of your own. For e
 
 After the first **Save draft**, the CRM saves your changes to the draft while you work. Others keep seeing the published version until you publish again.
 
-> Tip: You can press **Describe it instead**, write what you need in your own words, and press **Build it**. Check the columns and filters afterwards.
+> Tip: You can press **Describe it instead**, write what you need in your own words (up to 2,000 characters), and press **Build it**. Check the columns and filters afterwards.
 
 A report on opportunities can also show the student: add **Lead's name**, **Phone** and **Email** from the opportunity's own columns. Everybody who may open the opportunity sees them, unless the field is hidden from them.
 

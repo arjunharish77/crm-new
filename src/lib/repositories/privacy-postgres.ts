@@ -12,6 +12,7 @@ import { forgetMessages } from "@/lib/server/forget-messages";
 import { clearLeadAnswersSql } from "@/lib/server/internal-tickets/lead-answers";
 import { erasePortalPerson, portalDataAbout } from "@/lib/server/portals/erase";
 import { bookingsAbout, eraseBookingCodes } from "@/lib/server/booking/erase";
+import { eraseVisitorCodes } from "@/lib/server/visitor-codes/erase";
 import { forgetDeletedRecordsOfLead } from "@/lib/server/recycle-bin";
 import { writePrivateFile, deletePrivateFile } from "@/lib/storage/file-storage";
 import { assertAccountActiveForDownload } from "@/lib/server/file-download-guards";
@@ -269,6 +270,9 @@ async function everythingAbout(tenantId: string, lead: Record<string, any>) {
   const portals = await portalDataAbout(tenantId, leadId), bookings = await bookingsAbout(tenantId, leadId);
   const firstCalls = await query(`select start, "createdAt", calls, "reachedAt", "endedAt", "endReason", "endNote", "botNotes"->>'summary' as "voiceBotSummary" from "FirstCall" where "tenantId" = $1 and "leadId" = $2 order by "createdAt"`, [tenantId, leadId]);
 
+  // Messages and calls above the daily number of public entries: what waited, and what became of it.
+  const heldContact = await query(`select "kind", "what", "source", "state", "createdAt", "decidedAt", "note" from "HeldContact" where "tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[])) order by "createdAt"`, [tenantId, leadId, opportunityIds]);
+
   return {
     lead,
     opportunities,
@@ -287,6 +291,7 @@ async function everythingAbout(tenantId: string, lead: Record<string, any>) {
     ...(portals ? { portals } : {}),
     ...(bookings.length ? { bookings } : {}),
     ...(firstCalls.length ? { firstCalls } : {}),
+    ...(heldContact.length ? { heldContact } : {}),
     // Deleted, but still kept for a restore, with the tasks and notes that went along.
     ...(deleted.items.length ? { recycleBin: deleted.items } : {}),
   };
@@ -385,6 +390,12 @@ export async function runPrivacyDeleteForLead(user: TenantUser, leadId: string) 
     deletedCounts.formSubmissions = await execute(`delete from "FormSubmission" where "tenantId" = $1 and ("leadId" = $2 or (id = any($3::text[]) and "leadId" is null))`, [tenantId, leadId, deleted.formSubmissionIds]);
     deletedCounts.captures = await eraseCaptures(`"tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[]) or ("leadId" is null and "personKeys" && $4::text[]))`, [tenantId, leadId, opportunityIds, personKeys(lead)]);
     deletedCounts.internalTicketAnswers = await execute(clearLeadAnswersSql(`t."leadId" = $2 or t."opportunityId" = any($3::text[])`), [tenantId, leadId, opportunityIds]);
+    // Steps of automations that wait, for their time or for an admin, with the copy of the lead in them: nothing goes out
+    // any more. Of a case only the ones after a public entry: what else its automations do goes on.
+    const waitingSteps = await execute(`delete from "AutomationQueue" where "tenantId" = $1 and status in ('PENDING', 'HELD') and ("entityId" = $2 or "entityId" = any($3::text[]) or record->>'leadId' = $2 or (record ? '__entryHold' and record->>'relatedLeadId' = $2))`, [tenantId, leadId, opportunityIds]);
+    const heldContact = await execute(`delete from "HeldContact" where "tenantId" = $1 and ("leadId" = $2 or "opportunityId" = any($3::text[]))`, [tenantId, leadId, opportunityIds]);
+    if (waitingSteps) deletedCounts.waitingAutomationSteps = waitingSteps;
+    if (heldContact) deletedCounts.heldContact = heldContact;
     deletedCounts.leadListMemberships = await execute(`delete from "LeadListMember" where "tenantId" = $1 and "leadId" = $2`, [tenantId, leadId]);
     deletedCounts.recordScores =
       (await execute(`delete from "RecordScore" where "tenantId" = $1 and "recordType" = 'LEAD' and "recordId" = $2`, [tenantId, leadId])) +
@@ -416,6 +427,8 @@ export async function runPrivacyDeleteForLead(user: TenantUser, leadId: string) 
     // The bookings themselves go with the lead.
     const bookingCodes = await eraseBookingCodes(tenantId, leadId);
     if (bookingCodes) deletedCounts.bookingCodes = bookingCodes;
+    const visitorCodes = await eraseVisitorCodes(tenantId, leadId);
+    if (visitorCodes) deletedCounts.visitorCodes = visitorCodes;
     const portals = await erasePortalPerson(user, tenantId, leadId);
     if (portals.accounts) deletedCounts.portalAccounts = portals.accounts;
     if (portals.submissions) deletedCounts.portalSubmissions = portals.submissions;

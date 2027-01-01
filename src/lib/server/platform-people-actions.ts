@@ -5,6 +5,7 @@ import { requireSavedPlatformAdmin } from "@/lib/server/platform-actor";
 import { withPlatformAdminTransaction, writePlatformAuditRow, writePlatformTenantCopy } from "@/lib/server/platform-audit";
 import type { PlatformIntentProducer } from "@/lib/server/platform-email-dispatch";
 import { revokeAllSessionsForUser } from "@/lib/server/sessions";
+import { endSignInLocks } from "@/lib/server/sign-in-locks";
 import { resendInvitation } from "@/lib/server/user-onboarding";
 
 // Super Admin › People: the two things that let somebody in again without entering their workspace
@@ -13,7 +14,8 @@ import { resendInvitation } from "@/lib/server/user-onboarding";
 // transaction as the change, and never show a link, a code or a password to the Super Admin.
 //
 // Never for a platform admin (yourself included) or an account without a workspace: turning off a
-// platform account's second step needs that person's own code.
+// platform account's second step needs that person's own code. Only "Unlock" is for anybody (owner's answer 6,
+// January 2027): it gives nobody access, it ends a wait after wrong passwords or codes.
 
 export type PeopleActionCode = "PERSON_NOT_FOUND" | "PERSON_IS_PLATFORM_ADMIN" | "WORKSPACE_SUSPENDED" | "TWO_FACTOR_NOT_ON" | "REASON_REQUIRED";
 export class PeopleActionError extends Error {
@@ -24,7 +26,7 @@ export class PeopleActionError extends Error {
 }
 
 export const peopleActionSchema = z.object({
-  action: z.enum(["RESEND_INVITATION", "RESET_TWO_FACTOR"]),
+  action: z.enum(["RESEND_INVITATION", "RESET_TWO_FACTOR", "UNLOCK"]),
   reason: z.string().trim().min(5).max(500),
 }).strict();
 
@@ -77,7 +79,7 @@ export async function resendInvitationAsPlatformAdmin(admin: Admin, userId: stri
 /** The person signs in with their password alone and sets two-factor up again. They are signed out everywhere and told by email. */
 export async function resetTwoFactorAsPlatformAdmin(admin: Admin, userId: string, rawReason: string, context: Context = {}) {
   const reason = reasonOf(rawReason);
-  const { tenantId } = await personFor(userId);
+  const account = await personFor(userId), { tenantId } = account;
   await withPlatformAdminTransaction(admin, { tenantId }, async (tx) => {
     const person = await personFor(userId, tx, true);
     if (person.tenantId !== tenantId) throw new PeopleActionError("PERSON_NOT_FOUND");
@@ -95,5 +97,26 @@ export async function resetTwoFactorAsPlatformAdmin(admin: Admin, userId: string
       action: "MFA_ADMIN_RESET", entityType: "USER", entityId: userId, diff: { resetBy: admin.id, reason }, extraMetadata: { platformAuditId },
     });
   });
+  await endSignInLocks(account.id);
   sendMfaResetNotice(userId);
+}
+
+/** Ends every sign-in lock and wait of this person, at every place. */
+export async function unlockAsPlatformAdmin(admin: Admin, userId: string, rawReason: string, context: Context = {}) {
+  const reason = reasonOf(rawReason);
+  await requireSavedPlatformAdmin(admin);
+  const person = await queryOneAsSystem<{ id: string; tenantId: string | null }>(`select id, "tenantId" from "User" where id = $1 and "deletedAt" is null`, [userId]);
+  if (!person) throw new PeopleActionError("PERSON_NOT_FOUND");
+  const { tenantId } = person;
+  // Written down first: an unlock that couldn't be doesn't happen.
+  await withPlatformAdminTransaction(admin, { tenantId }, async (tx) => {
+    const platformAuditId = await writePlatformAuditRow(tx, {
+      actor: { kind: "PLATFORM_ADMIN", userId: admin.id }, action: "USER_UNLOCKED_BY_PLATFORM",
+      target: { type: "USER", id: userId, tenantId }, reason, channel: "HTTP", ...context,
+    });
+    if (tenantId) await writePlatformTenantCopy(tx, admin.id, tenantId, {
+      action: "ACCOUNT_UNLOCKED", entityType: "USER", entityId: userId, diff: { unlockedBy: admin.id, reason }, extraMetadata: { platformAuditId },
+    });
+  });
+  await endSignInLocks(person.id);
 }

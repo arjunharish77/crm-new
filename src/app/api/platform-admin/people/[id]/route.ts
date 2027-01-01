@@ -3,11 +3,11 @@ import { requirePlatformAdmin } from "@/lib/server/auth";
 import { clientIpFromHeaders } from "@/lib/server/client-ip";
 import { badRequest, conflict, forbidden, notFound, serverError, tooManyRequests, unauthorized } from "@/lib/server/http";
 import { requireSavedPlatformAdmin } from "@/lib/server/platform-actor";
-import { PeopleActionError, peopleActionSchema, resendInvitationAsPlatformAdmin, resetTwoFactorAsPlatformAdmin } from "@/lib/server/platform-people-actions";
+import { PeopleActionError, peopleActionSchema, resendInvitationAsPlatformAdmin, resetTwoFactorAsPlatformAdmin, unlockAsPlatformAdmin } from "@/lib/server/platform-people-actions";
 import { checkRateLimit } from "@/lib/server/rate-limit";
 import { OnboardingError } from "@/lib/server/user-onboarding";
 
-// Super Admin › People: POST { action: "RESEND_INVITATION" | "RESET_TWO_FACTOR", reason }. The answer
+// Super Admin › People: POST { action: "RESEND_INVITATION" | "RESET_TWO_FACTOR" | "UNLOCK", reason }. The answer
 // never contains a link, a code or a password.
 function known(error: unknown) {
   if (error instanceof PeopleActionError) {
@@ -43,6 +43,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const context = { requestId: request.headers.get("x-request-id"), sourceIp: clientIpFromHeaders(request.headers) };
     if (parsed.data.action === "RESET_TWO_FACTOR") {
       await resetTwoFactorAsPlatformAdmin(admin, id, parsed.data.reason, context);
+      return NextResponse.json({ ok: true });
+    }
+    if (parsed.data.action === "UNLOCK") {
+      await unlockAsPlatformAdmin(admin, id, parsed.data.reason, context);
       return NextResponse.json({ ok: true });
     }
     const invitation = await resendInvitationAsPlatformAdmin(admin, id, parsed.data.reason, context);

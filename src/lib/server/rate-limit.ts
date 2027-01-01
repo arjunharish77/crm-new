@@ -1,6 +1,6 @@
 import Redis from "ioredis";
 import { alertAbuseThresholdCrossed, type RateLimitSubject } from "@/lib/server/abuse-alerts";
-import { clientIpFromHeaders } from "@/lib/server/client-ip";
+import { clientIpFromHeaders, connectionOf } from "@/lib/server/client-ip";
 import { activityCounters, summariseActivity } from "@/lib/server/request-activity";
 
 let client: Redis | null | undefined;
@@ -54,22 +54,41 @@ export interface RateLimitResult {
 // entirely, so sign-in, two-factor and reset attempts became unlimited during an outage. They now
 // fall back to a per-process fixed-window counter: looser than the shared one (each server process
 // counts on its own) but never "unlimited" and never "locked out".
-const memoryWindows = new Map<string, { count: number; resetAt: number }>();
+const memoryWindows = new Map<string, { count: number; limit: number; resetAt: number }>();
+
+// The map never holds more than this (ATK-04). When it is full of counters that still run, the tenth that is furthest
+// from its limit makes room. Refusing new keys instead would lock everyone out, and letting them through uncounted
+// would end the limits: this way a flood of ever new keys (one request each) pushes out its own counters, while one
+// that is being tried again and again, like the sign-in of one account, stays. A dropped counter starts at 0 again.
+const MOST_MEMORY_WINDOWS = 10_000;
+
+function makeRoomInMemory(now: number) {
+  for (const [key, entry] of memoryWindows) if (entry.resetAt <= now) memoryWindows.delete(key);
+  if (memoryWindows.size < MOST_MEMORY_WINDOWS) return;
+  const used = ({ count, limit }: { count: number; limit: number }) => count / Math.max(1, limit);
+  const leastUsed = [...memoryWindows].sort(([, a], [, b]) => used(a) - used(b));
+  for (const [key] of leastUsed.slice(0, MOST_MEMORY_WINDOWS / 10)) memoryWindows.delete(key);
+}
 
 function memoryFallback(key: string, limit: number, windowSeconds: number, increment: boolean): RateLimitResult {
   const now = Date.now();
-  if (memoryWindows.size > 10_000) {
-    for (const [entryKey, entry] of memoryWindows) if (entry.resetAt <= now) memoryWindows.delete(entryKey);
-  }
   let entry = memoryWindows.get(key);
   if (!entry || entry.resetAt <= now) {
-    entry = { count: 0, resetAt: now + windowSeconds * 1000 };
-    if (increment) memoryWindows.set(key, entry);
+    entry = { count: 0, limit, resetAt: now + windowSeconds * 1000 };
+    if (increment) {
+      if (!memoryWindows.has(key) && memoryWindows.size >= MOST_MEMORY_WINDOWS) makeRoomInMemory(now);
+      memoryWindows.set(key, entry);
+    }
   }
   if (increment) entry.count += 1;
   const resetSeconds = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
   const allowed = increment ? entry.count <= limit : entry.count < limit;
   return { allowed, remaining: Math.max(0, limit - entry.count), resetSeconds };
+}
+
+/** Test hook: how many in-process fallback counters there are. */
+export function rateLimitMemorySizeForTests() {
+  return memoryWindows.size;
 }
 
 /** Test hook: clears the in-process fallback counters. */
@@ -149,9 +168,72 @@ export async function clearRateLimit(key: string): Promise<void> {
   await getClient()?.del(redisKey).catch(() => undefined);
 }
 
+/**
+ * Takes one try back out of a count that is meant to hold wrong ones only: the try was counted before it was checked
+ * (so that many at once can't all slip through), and it was right, or was never checked. A count that comes to nothing
+ * is removed, so the next wrong try starts a window of its own.
+ */
+export async function giveBackRateLimit(key: string): Promise<void> {
+  const redisKey = `ratelimit:${key}`;
+  const inMemory = memoryWindows.get(redisKey);
+  if (inMemory && (inMemory.count -= 1) <= 0) memoryWindows.delete(redisKey);
+  // One step in Redis, and never below zero or on a count that has run out meanwhile.
+  await getClient()?.eval(
+    `local n = tonumber(redis.call("get", KEYS[1]) or "0") if n <= 1 then return redis.call("del", KEYS[1]) end return redis.call("decr", KEYS[1])`,
+    1, redisKey,
+  ).catch(() => undefined);
+}
+
+// What entry-flood.ts keeps: how many there were in the last minutes, and a mark that ends by itself. Nothing is refused
+// here. Without Redis, or when it can't be reached, they answer null: nobody knows, and the caller goes on without.
+
+/** Counts one and says how many there were in the last `minutes`, counted by the minute. Each key is gone a minute later. */
+export async function countInLastMinutes(key: string, minutes: number): Promise<number | null> {
+  const redis = getClient();
+  if (!redis) return null;
+  const now = Math.floor(Date.now() / 60_000), at = (minute: number) => `minute-count:${key}:${minute}`;
+  try {
+    const done = await redis.multi().incr(at(now)).expire(at(now), (minutes + 1) * 60).mget(...Array.from({ length: minutes }, (_, back) => at(now - back))).exec();
+    const counts = done?.[2]?.[1];
+    return Array.isArray(counts) ? counts.reduce<number>((sum, count) => sum + Number(count ?? 0), 0) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Sets a mark for this long, from now on. True when it wasn't there. */
+export async function setMark(key: string, seconds: number): Promise<boolean | null> {
+  try {
+    const redis = getClient();
+    if (!redis) return null;
+    if (await redis.set(`mark:${key}`, "1", "EX", seconds, "NX")) return true;
+    await redis.expire(`mark:${key}`, seconds);
+    return false;
+  } catch {
+    return null;
+  }
+}
+
+export async function hasMark(key: string): Promise<boolean | null> {
+  try {
+    const redis = getClient();
+    return redis ? (await redis.exists(`mark:${key}`)) > 0 : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Client IP behind Caddy (see client-ip.ts); "unknown" when there is none. */
 export function clientIpFromRequest(request: Request): string {
   return clientIpFromHeaders(request.headers) ?? "unknown";
+}
+
+/**
+ * What a limit per address counts by (AUTH-20, audit of January 2027): the address, and for IPv6 the whole /64 of a
+ * home or office, which would otherwise give one person more addresses than any limit can hold.
+ */
+export function connectionFromRequest(request: Request): string {
+  return connectionOf(clientIpFromRequest(request));
 }
 
 // Thrown by the various *RateLimit* helpers below so a single choke point (serverError, see

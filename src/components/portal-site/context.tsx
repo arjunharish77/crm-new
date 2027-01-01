@@ -59,7 +59,7 @@ export function usePortalSite(): PortalSite {
   return site;
 }
 
-export class PortalCallError extends Error { constructor(message: string, public status: number, public code: string | null, public fields: Record<string, string> = {}) { super(message); } }
+export class PortalCallError extends Error { constructor(message: string, public status: number, public code: string | null, public fields: Record<string, string> = {}, /** The whole answer, for a caller that knows more of it. */ public answer: unknown = null) { super(message); } }
 /** A call to the portal's own API. Only on the portal's host: the preview and the builder never send anything. */
 export async function portalCall<T>(path: string, options: { method?: string; body?: unknown; form?: FormData; signal?: AbortSignal } = {}): Promise<T> {
   let response: Response;
@@ -70,6 +70,6 @@ export async function portalCall<T>(path: string, options: { method?: string; bo
     });
   } catch (error) { if ((error as Error).name === "AbortError") throw error; throw new PortalCallError("We can't reach the page's server. Check your connection and try again.", 0, null); }
   const answer = await response.json().catch(() => null);
-  if (!response.ok) throw new PortalCallError(answer?.message || "Something went wrong. Try again.", response.status, answer?.code ?? null, answer?.fields ?? {});
+  if (!response.ok) throw new PortalCallError(answer?.message || "Something went wrong. Try again.", response.status, answer?.code ?? null, answer?.fields ?? {}, answer);
   return answer as T;
 }

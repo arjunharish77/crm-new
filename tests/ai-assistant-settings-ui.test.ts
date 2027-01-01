@@ -8,6 +8,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: 
 
 import { AiAssistantLoadState, aiModuleLabel, aiSettingsGate } from "@/app/dashboard/settings/messaging/ai-assistant/load-state";
 import { AI_RECORD_WORKFLOWS } from "@/lib/ai-workflows";
+import { AiTextCount } from "@/components/ai/ai-text-count";
 
 // UI audit 2026-12-16 (AI-01, bug): the AI assistant settings page returned its load-error state from
 // inside saveSettings, so a failed load left the page on "Loading…" for ever. AI-02/AI-03: the allowed
@@ -74,6 +75,17 @@ describe("AI assistant settings: modules and labels (AI-02 to AI-05)", () => {
     expect(PAGE).toContain("It counts towards the spend limits and shows in Usage and cost.");
     // Only saved settings are tested, so the limits and the price are the ones the workspace really has.
     expect(run).toContain("if (hasUnsavedSettings ||");
+  });
+
+  it("an empty monthly limit says what it means, and typed texts show a count only near their limit (SVC-13)", () => {
+    expect(PAGE).toContain("placeholder={`${AI_MONTHLY_LIMIT_USD} (standard)`}");
+    expect(PAGE).toContain("An empty monthly limit is the standard one of {usd(AI_MONTHLY_LIMIT_USD)}");
+    const count = (length: number) => renderToStaticMarkup(createElement(AiTextCount, { id: "x", text: "a".repeat(length) }));
+    expect([count(0), count(1799)]).toEqual(["", ""]);
+    expect(count(1800)).toContain("1,800 of 2,000 characters");
+    expect(count(2000)).not.toContain("text-destructive");
+    expect(count(2001)).toContain("text-destructive");
+    expect(count(2001)).toContain("2,001 of 2,000 characters. Shorten it to go on.");
   });
 
   it("no duplicate ids, no clickable badges, labelled prompt-template inputs, sentence-case tabs", () => {

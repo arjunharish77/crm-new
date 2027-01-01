@@ -2,18 +2,22 @@ import { formatPhonePayload } from "@/lib/phone";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { createHash } from "crypto";
 import { z } from "zod";
+import { MOST_NAME, MOST_TITLE, MOST_WORDS } from "@/lib/record-input";
 import { filterVisibleLeadIds, stripPhoneParts } from "@/lib/repositories/leads-postgres";
 import { leadBody, opportunityBody } from "@/lib/server/capture/answer";
 import { runCapture } from "@/lib/server/capture/capture";
 import type { ApiFlagIntake } from "@/lib/server/contact-flag-intake";
 const optionalText = z.string().trim().max(500).nullable().optional();
+// INT-14: a wrong email or a text that is too long doesn't refuse the lead. What can't be kept goes on its timeline and
+// into `warnings` of the answer (lib/record-input.ts, tidySentLead).
+const sentText = (what:string) => z.string().trim().max(2000).describe(what), SHORTENED = (most:number) => `Longer than ${most} characters is shortened, with a warning in the answer.`;
 // Custom field values by field key (keys that aren't a custom field of the record are ignored).
 const customFieldValues = z.record(z.string().max(100), z.union([z.string().max(10000), z.number().finite(), z.boolean(), z.array(z.string().max(500)).max(100), z.null()])).optional();
 // P3 WP-3M: the four do-not-contact flags, optional JSON booleans (null = leave unchanged / false on create).
 const contactFlag = (key:string) => z.boolean({error:`${key} must be true or false (omit it, or send null, to leave it unchanged)`}).nullable().optional();
 // `status`: the key or the label of one of the workspace's own statuses; any other is refused (LEAD_STATUS_UNKNOWN).
-export const apiLeadCreate = z.object({name:z.string().trim().min(1).max(250),email:z.union([z.email(),z.literal("")]).nullable().optional(),phone:optionalText,company:optionalText,source:optionalText,status:z.string().trim().min(1).max(100).optional(),customFields:customFieldValues,doNotEmail:contactFlag("doNotEmail"),doNotCall:contactFlag("doNotCall"),doNotSms:contactFlag("doNotSms"),doNotWhatsapp:contactFlag("doNotWhatsapp")}).strict();
-export const apiOpportunityCreate = z.object({title:z.string().trim().min(1).max(250),leadId:z.string().min(1).max(100),opportunityTypeId:z.string().min(1).max(100),stageId:z.string().min(1).max(100).optional(),amount:z.number().finite().min(0).nullable().optional(),expectedCloseDate:z.iso.date().nullable().optional(),priority:z.enum(["LOW","MEDIUM","HIGH","URGENT"]).optional(),customFields:customFieldValues}).strict();
+export const apiLeadCreate = z.object({name:z.string().trim().min(1).max(2000).describe(SHORTENED(MOST_NAME)),email:sentText("One email address. What isn't a valid one is left out, with a warning in the answer.").nullable().optional(),phone:optionalText,company:sentText(SHORTENED(MOST_WORDS)).nullable().optional(),source:sentText(SHORTENED(MOST_WORDS)).nullable().optional(),status:z.string().trim().min(1).max(100).optional(),customFields:customFieldValues,doNotEmail:contactFlag("doNotEmail"),doNotCall:contactFlag("doNotCall"),doNotSms:contactFlag("doNotSms"),doNotWhatsapp:contactFlag("doNotWhatsapp")}).strict();
+export const apiOpportunityCreate = z.object({title:z.string().trim().min(1).max(MOST_TITLE),leadId:z.string().min(1).max(100),opportunityTypeId:z.string().min(1).max(100),stageId:z.string().min(1).max(100).optional(),amount:z.number().finite().min(0).nullable().optional(),expectedCloseDate:z.iso.date().nullable().optional(),priority:z.enum(["LOW","MEDIUM","HIGH","URGENT"]).optional(),customFields:customFieldValues}).strict();
 export const combinedCreate = z.object({lead:apiLeadCreate,opportunity:apiOpportunityCreate.omit({leadId:true})}).strict();
 export function validIdempotencyKey(key:string|null) { return key === null || (key.length >= 1 && key.length <= 200 && /^[\x21-\x7e]+$/.test(key)); }
 /** A canonical body makes JSON property ordering irrelevant to retry identity. */

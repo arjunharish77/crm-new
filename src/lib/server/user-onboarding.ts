@@ -4,6 +4,7 @@ import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
 import { createTenantScopedUser } from "@/lib/server/admin";
 import { createAuditLog } from "@/lib/server/crm";
 import { checkRateLimit } from "@/lib/server/rate-limit";
+import { emailKeyPart } from "@/lib/server/sign-in-input";
 import { platformAppBaseUrl, renderPlatformTemplate } from "@/lib/server/platform-email-templates";
 import { type PlatformEmailHandoff, type PlatformEmailOutcome, type PlatformIntentProducer } from "@/lib/server/platform-email-dispatch";
 // WP-12A: same resolver, but it registers the WP-5 producer first when PLATFORM_INVITATION_EMAIL=intent.
@@ -122,7 +123,7 @@ function pickUserInput(input: NewUserInput): NewUserInput {
 async function assertInvitationRate(admin: OnboardingAdmin, email: string) {
   const [byAdmin, byTarget] = await Promise.all([
     checkRateLimit({ key: `invitation:admin:${admin.id}`, limit: 30, windowSeconds: 60 * 60 }),
-    checkRateLimit({ key: `invitation:target:${tenantOf(admin)}:${email.trim().toLowerCase()}`, limit: 5, windowSeconds: 60 * 60 }),
+    checkRateLimit({ key: `invitation:target:${tenantOf(admin)}:${emailKeyPart(email)}`, limit: 5, windowSeconds: 60 * 60 }),
   ]);
   if (!byAdmin.allowed || !byTarget.allowed) throw new OnboardingError("INVITATION_RATE_LIMITED");
 }

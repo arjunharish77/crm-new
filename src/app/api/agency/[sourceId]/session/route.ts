@@ -4,7 +4,7 @@ import { z } from "zod";
 import { AGENCY_COOKIE, signIn, signOut, visitor } from "@/lib/server/capture/agency-page";
 import { captureFailed } from "@/lib/server/capture/http";
 import { tooManyRequests, userMessage } from "@/lib/server/http";
-import { checkRateLimit, clientIpFromRequest } from "@/lib/server/rate-limit";
+import { checkRateLimit, connectionFromRequest } from "@/lib/server/rate-limit";
 import { readAtMost } from "@/lib/server/read-at-most";
 
 type Params = { params: Promise<{ sourceId: string }> };
@@ -14,7 +14,7 @@ const cookie = (sourceId: string, maxAge: number) => ({ httpOnly: true, sameSite
 /** Changes the emailed link into a sign-in. The person presses a button for it, so that a mail scanner that opens links doesn't use it up. */
 export async function POST(request: Request, { params }: Params) {
   try {
-    const { sourceId } = await params, limit = await checkRateLimit({ key: `agency-in:${clientIpFromRequest(request)}`, limit: 60, windowSeconds: 3600 });
+    const { sourceId } = await params, limit = await checkRateLimit({ key: `agency-in:${connectionFromRequest(request)}`, limit: 60, windowSeconds: 3600 });
     if (!limit.allowed) return tooManyRequests("Too many tries. Wait an hour.", limit.resetSeconds);
     const text = await readAtMost(request, 4096);
     let body: unknown = null;

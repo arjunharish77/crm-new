@@ -6,19 +6,25 @@ import { signMfaPendingToken, signPasswordChangeToken } from "@/lib/server/auth"
 import { issueSessionForUser } from "@/lib/server/login-flow";
 import { createAuditLog } from "@/lib/server/crm";
 import { recordPlatformAuditBestEffort } from "@/lib/server/platform-audit";
-import { badRequest, serverError, tooManyRequests, unauthorized, userMessage } from "@/lib/server/http";
+import { badRequest, serverError, tooManyRequests, userMessage } from "@/lib/server/http";
 import { isNetworkAllowedForWorkspace } from "@/lib/server/workspace-networks";
 import { NETWORK_NOT_ALLOWED_MESSAGE } from "@/lib/sign-in-network-message";
 import { beginRequestContext } from "@/lib/db/tenant-context";
-import { checkRateLimit, peekRateLimit, clientIpFromRequest } from "@/lib/server/rate-limit";
+import { checkRateLimit, clientIpFromRequest, connectionFromRequest } from "@/lib/server/rate-limit";
 import { DEFAULT_SECURITY_POLICY, getEffectiveSecurityPolicyForAuthUser } from "@/lib/server/security-policy";
 import { resolveMfaRequirement, isPastMfaGracePeriod, isTrustedDevice } from "@/lib/server/mfa";
 import { isPasswordExpired, passwordRuleForForms } from "@/lib/server/password-policy";
-import { reachedLockout, recordAccountLocked, recordUnknownEmailSignIn } from "@/lib/server/sign-in-audit";
+import { recordAccountLocked, recordUnknownEmailSignIn } from "@/lib/server/sign-in-audit";
+import { countPasswordTry, waitInWords } from "@/lib/server/sign-in-locks";
+import { tellAboutSignIn } from "@/lib/server/sign-in-notices";
 import { readJsonAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
-import { emailKeyPart, longerThan, MAX_EMAIL_LENGTH, MAX_PASSWORD_LENGTH, SIGN_IN_BODY_BYTES } from "@/lib/server/sign-in-input";
+import { longerThan, MAX_EMAIL_LENGTH, MAX_PASSWORD_LENGTH, SIGN_IN_BODY_BYTES } from "@/lib/server/sign-in-input";
 
 const TRUSTED_DEVICE_COOKIE = "mfa_trusted_device";
+// The same for a wrong password and for an email nobody has.
+const WRONG_SIGN_IN = "The email or password is wrong. Check both and try again, or choose a new password with \"Forgot password?\".";
+/** A refusal with our own words: the browser shows "Your session has expired" for any other 401. */
+const refused = (message: string) => userMessage(message, 401);
 
 function shouldExposeAuthDebug() {
   return process.env.NODE_ENV !== "production" || process.env.AUTH_DEBUG === "true";
@@ -50,17 +56,18 @@ async function logLoginFailure(user: { id: string; tenantId: string | null }, st
   ).catch(() => undefined);
 }
 
-// One more failed password for this account. The failure that reaches the workspace's limit locks the
-// account, and that moment gets its own audit line (it used to be worked out from the failures).
-async function countFailureTowardsLockout(user: { id: string; tenantId: string | null }, lockoutKey: string, policy: { maxLoginAttempts: number; lockoutDurationMinutes: number }, ip: string) {
-  const counted = await checkRateLimit({ key: lockoutKey, limit: policy.maxLoginAttempts, windowSeconds: policy.lockoutDurationMinutes * 60 });
-  if (reachedLockout(counted, policy.maxLoginAttempts)) await recordAccountLocked(user, policy, ip);
+// A wrong password that starts a lock gets its own audit line (it used to be worked out from the failures), and the
+// person is told by email.
+async function recordLock(user: { id: string; tenantId: string | null }, policy: { maxLoginAttempts: number; lockoutDurationMinutes: number }, ip: string) {
+  await recordAccountLocked(user, policy, ip);
+  tellAboutSignIn(user.id, { kind: "LOCKED", minutes: Math.max(1, policy.lockoutDurationMinutes) });
 }
 
 function authDebugResponse(details: Record<string, unknown>) {
   return NextResponse.json(
     {
-      message: "Invalid credentials",
+      code: "USER_MESSAGE",
+      message: WRONG_SIGN_IN,
       debug: details,
     },
     { status: 401 }
@@ -101,10 +108,12 @@ export async function POST(request: Request) {
 async function signIn(request: Request) {
   // AUTH-01 (audit of January 2027): the limit per network address is counted before the body is read,
   // the body is read up to 16 KB, and an over-long email or password is refused before anything is
-  // looked up or compared. The keys below hold a hash of the email, never what was typed.
+  // looked up or compared. A key holds a hash of the email, never what was typed.
   const ip = clientIpFromRequest(request);
-  const ipLimit = await checkRateLimit({ key: `login:ip:${ip}`, limit: 20, windowSeconds: 15 * 60 });
-  if (!ipLimit.allowed) return tooManyRequests("Too many login attempts. Please try again later.", ipLimit.resetSeconds);
+  // Every attempt counts here, also the right ones, so the number is high: a whole office signs in from one address
+  // (AUTH-05). Wrong passwords have limits of their own, see sign-in-locks.ts.
+  const ipLimit = await checkRateLimit({ key: `login:ip:${connectionFromRequest(request)}`, limit: 300, windowSeconds: 15 * 60 });
+  if (!ipLimit.allowed) return tooManyRequests(`Too many sign-ins from this network. Wait ${waitInWords(ipLimit.resetSeconds)} and try again.`, ipLimit.resetSeconds);
 
   const { body, tooLarge } = await readJsonAtMost(request, SIGN_IN_BODY_BYTES);
   if (tooLarge) return tooLargeResponse();
@@ -118,43 +127,14 @@ async function signIn(request: Request) {
     return badRequest("The email or password is too long.");
   }
 
-  const emailKey = emailKeyPart(email);
-  const emailLimit = await checkRateLimit({ key: `login:email:${emailKey}`, limit: 5, windowSeconds: 15 * 60 });
-  if (!emailLimit.allowed) {
-    return tooManyRequests("Too many login attempts. Please try again later.", emailLimit.resetSeconds);
-  }
-
   const user = await getLoginUserByEmail(email);
 
-  // Policy-driven account lockout (gap checklist: "failed-login lockout" -- this is real login
-  // throttling's missing sibling. The existing checkRateLimit calls above are a coarse,
-  // fixed IP/email ceiling that protects against pure brute-force scanning regardless of
-  // whether the email is real; this is the tenant-configurable lockout named in the
-  // SecurityPolicy table -- maxLoginAttempts/lockoutDurationMinutes, previously a completely
-  // dead column pair with zero backing code anywhere. peekRateLimit here (read-only, doesn't
-  // count as an attempt) so a locked-out caller is rejected before the password is ever
-  // touched, and the counter below only increments on an ACTUAL failed check.
-  const lockoutPolicy = user ? await getEffectiveSecurityPolicyForAuthUser(user) : null;
-  const lockoutKey = user ? `login-lockout:user:${user.id}` : null;
-  if (user && lockoutKey && lockoutPolicy) {
-    const lockoutPeek = await peekRateLimit({ key: lockoutKey, limit: lockoutPolicy.maxLoginAttempts, windowSeconds: lockoutPolicy.lockoutDurationMinutes * 60 });
-    if (!lockoutPeek.allowed) {
-      return tooManyRequests(
-        `Too many failed login attempts. Try again in ${Math.ceil(lockoutPeek.resetSeconds / 60)} minute(s).`,
-        lockoutPeek.resetSeconds,
-      );
-    }
-  }
-
-  // An email nobody has locks as an account under the usual policy does: the same count, the same minutes and
-  // the same answer. Otherwise a sixth try after the 15 minutes above told a real account (429, still locked)
-  // from an address without one (401). A workspace with its own attempts or minutes can still differ.
-  const unknownKey = user ? null : `login-lockout:unknown:${emailKey}`;
-  if (unknownKey) {
-    const { maxLoginAttempts, lockoutDurationMinutes } = DEFAULT_SECURITY_POLICY;
-    const peek = await peekRateLimit({ key: unknownKey, limit: maxLoginAttempts, windowSeconds: lockoutDurationMinutes * 60 });
-    if (!peek.allowed) return tooManyRequests(`Too many failed login attempts. Try again in ${Math.ceil(peek.resetSeconds / 60)} minute(s).`, peek.resetSeconds);
-  }
+  // Counted before the password is compared, and given back when it is right (sign-in-locks.ts). An email nobody has
+  // is counted as an account under the usual policy is, with the same answers; otherwise the sixth try told a real
+  // account from an address without one. A workspace with its own attempts or minutes can still differ.
+  const lockoutPolicy = user ? await getEffectiveSecurityPolicyForAuthUser(user) : DEFAULT_SECURITY_POLICY;
+  const passwordTry = await countPasswordTry({ userId: user?.id ?? null, email, request, policy: lockoutPolicy });
+  if (!passwordTry.allowed) return tooManyRequests(passwordTry.message, passwordTry.waitSeconds);
 
   if (!user) {
     await comparePasswordAgainstDummy(password);
@@ -166,7 +146,7 @@ async function signIn(request: Request) {
     }));
     // Platform audit only (no workspace owns this email). The answer below is the same with or without it.
     await recordUnknownEmailSignIn(email, ip);
-    await checkRateLimit({ key: unknownKey!, limit: DEFAULT_SECURITY_POLICY.maxLoginAttempts, windowSeconds: DEFAULT_SECURITY_POLICY.lockoutDurationMinutes * 60 });
+    await passwordTry.wrong();
 
     if (shouldExposeAuthDebug()) {
       return authDebugResponse({
@@ -177,7 +157,7 @@ async function signIn(request: Request) {
       });
     }
 
-    return unauthorized("Invalid credentials");
+    return refused(WRONG_SIGN_IN);
   }
 
   if (!user.password) {
@@ -188,7 +168,7 @@ async function signIn(request: Request) {
       email: user.email,
     }));
     await logLoginFailure(user, "missing_password", ip);
-    await countFailureTowardsLockout(user, lockoutKey!, lockoutPolicy!, ip);
+    if ((await passwordTry.wrong()).locked) await recordLock(user, lockoutPolicy, ip);
 
     if (shouldExposeAuthDebug()) {
       return authDebugResponse({
@@ -198,10 +178,12 @@ async function signIn(request: Request) {
       });
     }
 
-    return unauthorized("Invalid credentials");
+    return refused(WRONG_SIGN_IN);
   }
 
   const isPasswordValid = await bcrypt.compare(password, user.password);
+  // Before anything else can go wrong: what follows is never a wrong password.
+  if (isPasswordValid) await passwordTry.right();
   if (!isPasswordValid) {
     console.error("AUTH_LOGIN_FAILED", redactForLog({
       stage: "password_compare",
@@ -209,7 +191,7 @@ async function signIn(request: Request) {
       email: user.email,
     }));
     await logLoginFailure(user, "password_compare", ip);
-    await countFailureTowardsLockout(user, lockoutKey!, lockoutPolicy!, ip);
+    if ((await passwordTry.wrong()).locked) await recordLock(user, lockoutPolicy, ip);
 
     if (shouldExposeAuthDebug()) {
       return authDebugResponse({
@@ -219,7 +201,7 @@ async function signIn(request: Request) {
       });
     }
 
-    return unauthorized("Invalid credentials");
+    return refused(WRONG_SIGN_IN);
   }
 
   const platformAdmin = await getActivePlatformAdminByUserId(user.id);
@@ -229,7 +211,7 @@ async function signIn(request: Request) {
   // "suspended" tenant's users could log in and use the app exactly as before. Platform admins
   // are exempt so they can still investigate/unsuspend a tenant they just locked out.
   if (!platformAdmin && (await isTenantSuspended(user.tenantId))) {
-    return unauthorized("This workspace has been suspended. Contact your administrator.");
+    return refused("This workspace has been suspended. Contact your administrator.");
   }
 
   // Real, previously-live bug found while building SCIM deprovisioning: the admin Users page's
@@ -241,7 +223,7 @@ async function signIn(request: Request) {
   // investigate/reactivate reason.
   if (!platformAdmin && user.status && user.status !== "ACTIVE") {
     await logLoginFailure(user, "user_deactivated", ip);
-    return unauthorized("This account has been deactivated. Contact your administrator.");
+    return refused("This account has been deactivated. Contact your administrator.");
   }
 
   // The workspace only allows approved networks. Checked after the password, so the rule isn't
@@ -272,14 +254,14 @@ async function signIn(request: Request) {
   // blocked outright until they enroll or an admin resets/adjusts the requirement.
   const mfaRequirement = user.mfaEnabled ? null : await resolveMfaRequirement(user.id, user.tenantId, user.createdAt);
   if (mfaRequirement?.required && isPastMfaGracePeriod(mfaRequirement)) {
-    return unauthorized("Multi-factor authentication is required for your account and the enrollment grace period has expired. Contact your administrator.");
+    return refused("Your workspace asks for two-factor sign-in, and the time to set it up is over. Ask an admin of your workspace.");
   }
 
   // Password expiry (gap checklist: "password and authentication policy controls") -- checked
   // only once every other login gate has passed (MFA included, when enabled), so an expired
   // password can't be used to bypass a second factor: this just replaces the normal session
   // with a one-time password-change token, it doesn't grant access on its own.
-  if (lockoutPolicy && isPasswordExpired(user.passwordChangedAt, lockoutPolicy)) {
+  if (isPasswordExpired(user.passwordChangedAt, lockoutPolicy)) {
     const passwordChangeToken = await signPasswordChangeToken(user.id);
     return NextResponse.json({ passwordExpired: true, passwordChangeToken, passwordRule: passwordRuleForForms(lockoutPolicy) });
   }

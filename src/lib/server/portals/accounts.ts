@@ -5,7 +5,7 @@ import { withTransaction } from "@/lib/db/transaction";
 import type { SiteAccount } from "@/lib/portals/site-types";
 import { translated } from "@/lib/portals/text";
 import { smsReady } from "@/lib/server/sms/code";
-import { askForCode, takeCode, type CodeChannel, type CodeRow } from "./codes";
+import { askForCode, knownBrowser, takeCode, type CodeChannel, type CodeRow } from "./codes";
 import { PortalError, portalInputError } from "./errors";
 import { invited, markInvitationUsed, provenInvitation } from "./invitations";
 import { noteOnLead, phoneFor, standIn } from "./people";
@@ -38,17 +38,17 @@ async function contactOf(site: SiteContext, raw: { email?: unknown; phone?: unkn
 export const provenBy = (site: Pick<SiteContext, "tenantId" | "portalId" | "isTest">, code: Pick<CodeRow, "channel" | "destination">, client?: Queryable) =>
   queryOne<AccountRow>(`select ${ACCOUNT_COLS} from "PortalAccount" a where a."tenantId" = $1 and a."portalId" = $2 and a."isTest" = $3 and a.status <> 'ERASED' and ${code.channel === "EMAIL" ? `a.email = $4 and a."emailVerifiedAt" is not null` : `a.phone = $4 and a."phoneVerifiedAt" is not null`} limit 1`, [site.tenantId, site.portalId, site.isTest, code.destination], client);
 
-export async function askSignInCode(site: SiteContext, raw: { email?: unknown; phone?: unknown; invite?: unknown }, ip: string) {
+export async function askSignInCode(site: SiteContext, raw: { email?: unknown; phone?: unknown; invite?: unknown }, ip: string, browser: string | null = null) {
   if (raw.invite) {
     const found = await invited(site, raw.invite);
     if (!found) throw new PortalError("This link has ended. Enter your address instead.", 410, { code: "INVITE_ENDED" });
-    const { challenge } = await askForCode(site, { channel: found.channel, destination: found.destination, purpose: "SIGN_IN", context: { invitationId: found.id }, ip });
+    const { challenge } = await askForCode(site, { channel: found.channel, destination: found.destination, purpose: "SIGN_IN", context: { invitationId: found.id }, ip, browser });
     await count(site, "CODE_SENT", found.channel);
     return { challenge, channel: found.channel };
   }
   if (raw.phone && !raw.email && site.settings.signIn.mode !== "EITHER") throw new PortalError("Sign in with your email address here.", 400, { fields: { email: "Enter your email address" } });
   const { channel, destination } = await contactOf(site, raw);
-  const { challenge } = await askForCode(site, { channel, destination, purpose: "SIGN_IN", ip });
+  const { challenge } = await askForCode(site, { channel, destination, purpose: "SIGN_IN", ip, browser });
   await count(site, "CODE_SENT", channel);
   return { challenge, channel };
 }
@@ -63,9 +63,14 @@ export async function openSession(site: SiteContext, accountId: string, about: {
   return { token, days };
 }
 
-/** The right code: signed in when the address is known, or on to the last step of signing up. */
-export async function checkSignInCode(site: SiteContext, challenge: string | null, typed: unknown, about: { ip: string; userAgent: string | null }): Promise<{ signedIn: SignedIn } | { next: "SIGN_UP"; known?: { name: string; phone: string } }> {
-  const code = await takeCode(site, challenge, typed, ["SIGN_IN"]), known = await provenBy(site, code);
+/**
+ * The right code: signed in when the address is known, or on to the last step of signing up. `mark`: for the cookie of a
+ * browser that has proven this address, whatever comes of it.
+ */
+export async function checkSignInCode(site: SiteContext, challenge: string | null, typed: unknown, about: { ip: string; userAgent: string | null; browser?: string | null; onRight?: (mark: string) => void }): Promise<{ signedIn: SignedIn } | { next: "SIGN_UP"; known?: { name: string; phone: string } }> {
+  const code = await takeCode(site, challenge, typed, ["SIGN_IN"], about);
+  about.onRight?.(knownBrowser(site, code.destination));
+  const known = await provenBy(site, code);
   if (known) {
     if (known.status !== "ACTIVE") throw new PortalError("This account is closed. Contact us if you think that is wrong.", 403, { code: "BLOCKED" });
     const session = await openSession(site, known.id, about);
@@ -204,8 +209,8 @@ export async function askContactCode(site: SiteContext, account: AccountRow, raw
   const { challenge } = await askForCode(site, { channel, destination, purpose: "ADD_CONTACT", accountId: account.id, ip });
   return { challenge, channel };
 }
-export async function checkContactCode(site: SiteContext, account: AccountRow, challenge: string | null, typed: unknown, session: string | null): Promise<SiteAccount> {
-  const code = await takeCode(site, challenge, typed, ["ADD_CONTACT"]);
+export async function checkContactCode(site: SiteContext, account: AccountRow, challenge: string | null, typed: unknown, session: string | null, ip: string): Promise<SiteAccount> {
+  const code = await takeCode(site, challenge, typed, ["ADD_CONTACT"], { ip });
   if (code.accountId !== account.id) throw new PortalError("This code has ended. Ask for a new one.", 400, { code: "CODE_ENDED" });
   const other = await provenBy(site, code);
   if (other && other.id !== account.id) throw new PortalError("There is another account with this address. Sign in with it instead.", 409);

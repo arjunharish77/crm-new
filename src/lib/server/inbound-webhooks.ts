@@ -10,6 +10,7 @@ import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context"
 import { readStoredSecret, resealStoredSecretOrNull, sealSecret, type SecretContext } from "@/lib/server/secret-encryption";
 import { credentialRef } from "@/lib/server/secret-locations";
 import { recordSecretReveal } from "@/lib/server/secret-access";
+import { UserError } from "@/lib/user-error";
 
 // G5: the signing secrets are sealed for their workspace (AAD); ref names the IntegrationSetting row.
 function inboundSecretContext(tenantId: string, settingId?: string | null): SecretContext {
@@ -182,6 +183,19 @@ export type InboundWebhookAuthResult =
 // timestamp without the secret. The old server-wide shared secret (WEBHOOK_SIGNING_SECRET) is
 // no longer accepted: it let anyone holding it write into any workspace (round-2 plan S1).
 // A turned-off webhook rejects everything (S14).
+type InboundHeaders = { signature?: string | null; timestamp?: string | null };
+const isFresh = (timestamp: string) => Math.abs(Date.now() / 1000 - Number(timestamp)) <= REPLAY_WINDOW_SECONDS;
+
+/**
+ * What can be known before a large body is read (ATK-10): the signature looks like one, its time is right, and the
+ * workspace takes signed requests. Only such a request may send files; it still has to prove itself afterwards.
+ */
+export async function inboundWebhookMayBeReal(tenantId: string, { signature, timestamp }: InboundHeaders): Promise<boolean> {
+  if (!signature || !/^[0-9a-f]{64}$/i.test(signature) || !timestamp || !isFresh(timestamp)) return false;
+  const setting = await getInboundWebhookCredential(tenantId);
+  return !!setting?.isActive && !!setting.config.currentSecret;
+}
+
 async function resolveInboundWebhookRequest(
   tenantId: string,
   rawBody: string,
@@ -235,9 +249,7 @@ export async function runVerifiedInboundWebhookRequest<T>(
 export function validateInboundLeadPayload(body: any): string | null {
   if (!body || typeof body !== "object") return "Request body must be a JSON object";
   if (!body.name || typeof body.name !== "string" || !body.name.trim()) return "name is required and must be a non-empty string";
-  if (body.email !== undefined && body.email !== null && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(body.email))) {
-    return "email must be a valid email address";
-  }
+  // A wrong email isn't refused: it is left out, and the answer says so (lib/record-input.ts, tidySentLead).
   if (body.phone !== undefined && body.phone !== null && typeof body.phone !== "string") return "phone must be a string";
   // P3 WP-3M: the do-not-contact flags are optional JSON booleans (null / omitted = false for a new lead).
   const flags = parseApiFlagFields(body);
@@ -260,32 +272,62 @@ async function recordInboundWebhookEvent(input: {
   );
 }
 
-async function findDuplicateInboundEvent(tenantId: string, idempotencyKey: string) {
-  return queryOne<{ id: string; status: string; "leadId": string | null }>(
-    `select id, status, "leadId" from "InboundWebhookEvent" where "tenantId" = $1 and "idempotencyKey" = $2 limit 1`,
+// An idempotency key belongs to whoever writes its event first (ATK-10): one insert on the unique index of migration
+// 0042, so two requests at the same moment can't both make a lead. Until the work is done the event reads FAILED with
+// this sentence, which is also what is true when the process dies meanwhile. One that failed or was rejected can be
+// sent again with the same key and takes its event over; so can one that hasn't been heard of for two minutes.
+const UNFINISHED_EVENT = "Not finished. It is being processed, or was interrupted.";
+const UNFINISHED_EVENT_SECONDS = 120;
+
+async function claimInboundEvent(tenantId: string, idempotencyKey: string, payload: unknown): Promise<{ eventId: string } | { leadId: string | null }> {
+  const mine = await queryOne<{ id: string }>(
+    `insert into "InboundWebhookEvent" as e (id, "tenantId", "idempotencyKey", status, payload, "errorMessage", "createdAt")
+     values ($1, $2, $3, 'FAILED', $4, $5, now())
+     on conflict ("tenantId", "idempotencyKey") where "idempotencyKey" is not null do update
+       set status = 'FAILED', payload = excluded.payload, "leadId" = null, "errorMessage" = excluded."errorMessage", "createdAt" = now()
+       where e.status in ('FAILED', 'REJECTED') and (e."errorMessage" is distinct from $5 or e."createdAt" < now() - make_interval(secs => $6))
+     returning e.id`,
+    [randomUUID(), tenantId, idempotencyKey, jsonbParam(payload), UNFINISHED_EVENT, UNFINISHED_EVENT_SECONDS],
+  );
+  if (mine) return { eventId: mine.id };
+  const earlier = await queryOne<{ status: string; "leadId": string | null }>(
+    `select status, "leadId" from "InboundWebhookEvent" where "tenantId" = $1 and "idempotencyKey" = $2 limit 1`,
     [tenantId, idempotencyKey],
+  );
+  if (!earlier || earlier.status === "FAILED") throw new UserError("INBOUND_WEBHOOK_IN_PROGRESS", "This request is still being processed. Send it again in a few seconds.", 503);
+  return { leadId: earlier.leadId ?? null };
+}
+
+// What became of a request: on the event its key has claimed, else on a new one.
+async function finishInboundEvent(eventId: string | null, input: { tenantId: string; status: "ACCEPTED" | "REJECTED" | "FAILED"; payload: unknown; leadId?: string | null; errorMessage?: string | null }) {
+  if (!eventId) return recordInboundWebhookEvent(input);
+  return execute(
+    `update "InboundWebhookEvent" set status = $3, "leadId" = $4, "errorMessage" = $5 where "tenantId" = $1 and id = $2`,
+    [input.tenantId, eventId, input.status, input.leadId ?? null, input.errorMessage ?? null],
   );
 }
 
 // The whole capture flow, called by the unauthenticated inbound route after it's already
-// read the raw body: schema validation -> idempotency-key dedupe -> create -> event log.
+// read the raw body: idempotency-key dedupe -> schema validation -> create -> event log.
 // Centralized here (not left inline in the route) so the "test payload" console below can
 // exercise the exact same path a real external caller hits.
 type InboundLeadResult = { duplicate: true; leadId: string | null } | { duplicate: false; leadId: string; lead: Record<string, any>; refused?: true };
 export async function captureInboundLead(tenantId: string, body: any, idempotencyKey?: string | null): Promise<InboundLeadResult> {
   await assertModuleEnabled(tenantId, "DATA_PLATFORM");
-  const validationError = validateInboundLeadPayload(body);
-  if (validationError) {
-    await recordInboundWebhookEvent({ tenantId, idempotencyKey, status: "REJECTED", payload: body, errorMessage: validationError });
-    throw new Error(`VALIDATION:${validationError}`);
+  let eventId: string | null = null;
+  if (idempotencyKey) {
+    const claim = await claimInboundEvent(tenantId, idempotencyKey, body);
+    if (!("eventId" in claim)) {
+      await recordInboundWebhookEvent({ tenantId, idempotencyKey: `${idempotencyKey}:dup:${randomUUID()}`, status: "DUPLICATE", payload: body });
+      return { duplicate: true, leadId: claim.leadId };
+    }
+    eventId = claim.eventId;
   }
 
-  if (idempotencyKey) {
-    const duplicate = await findDuplicateInboundEvent(tenantId, idempotencyKey);
-    if (duplicate) {
-      await recordInboundWebhookEvent({ tenantId, idempotencyKey: `${idempotencyKey}:dup:${randomUUID()}`, status: "DUPLICATE", payload: body });
-      return { duplicate: true, leadId: duplicate.leadId ?? null };
-    }
+  const validationError = validateInboundLeadPayload(body);
+  if (validationError) {
+    await finishInboundEvent(eventId, { tenantId, status: "REJECTED", payload: body, errorMessage: validationError });
+    throw new Error(`VALIDATION:${validationError}`);
   }
 
   const owner = await queryOne<{ id: string; tenantId: string }>(
@@ -293,7 +335,7 @@ export async function captureInboundLead(tenantId: string, body: any, idempotenc
     [tenantId],
   );
   if (!owner?.id) {
-    await recordInboundWebhookEvent({ tenantId, idempotencyKey, status: "FAILED", payload: body, errorMessage: "No active tenant user found" });
+    await finishInboundEvent(eventId, { tenantId, status: "FAILED", payload: body, errorMessage: "No active tenant user found" });
     throw new Error("NO_TENANT_USER");
   }
 
@@ -312,11 +354,11 @@ export async function captureInboundLead(tenantId: string, body: any, idempotenc
       },
     });
     const refused = captureStatus(answer) === 409, lead = captureAnswer(answer);
-    await recordInboundWebhookEvent({ tenantId, idempotencyKey, status: "ACCEPTED", payload: body, leadId: lead.id });
+    await finishInboundEvent(eventId, { tenantId, status: "ACCEPTED", payload: body, leadId: lead.id });
     return { duplicate: false, leadId: lead.id as string, lead, ...(refused ? { refused } : {}) };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Lead creation failed";
-    await recordInboundWebhookEvent({ tenantId, idempotencyKey, status: "FAILED", payload: body, errorMessage: message });
+    await finishInboundEvent(eventId, { tenantId, status: "FAILED", payload: body, errorMessage: message });
     throw error;
   }
 }
@@ -337,14 +379,15 @@ export async function listInboundWebhookEventsForTenant(user: TenantUser, limit 
 export async function retryInboundWebhookEvent(user: TenantUser, eventId: string) {
   if (!user.tenantId) throw new Error("TENANT_REQUIRED");
   await assertTenantModule(user, "DATA_PLATFORM");
-  const event = await queryOne<{ id: string; payload: any; status: string }>(
-    `select id, payload, status from "InboundWebhookEvent" where id = $1 and "tenantId" = $2 limit 1`,
+  const event = await queryOne<{ id: string; payload: any; status: string; idempotencyKey: string | null }>(
+    `select id, payload, status, "idempotencyKey" from "InboundWebhookEvent" where id = $1 and "tenantId" = $2 limit 1`,
     [eventId, user.tenantId],
   );
   if (!event) throw new Error("INBOUND_WEBHOOK_EVENT_NOT_FOUND");
   if (event.status !== "FAILED") throw new Error("INBOUND_WEBHOOK_EVENT_NOT_RETRYABLE");
   await createAuditLog(user, "UPDATE", "INBOUND_WEBHOOK_EVENT", eventId, null, null, { action: "retry" });
-  return captureInboundLead(user.tenantId, event.payload, `retry:${eventId}:${randomUUID()}`);
+  // With its own key, so that the sender's own next try finds it done and doesn't make the lead again.
+  return captureInboundLead(user.tenantId, event.payload, event.idempotencyKey ?? `retry:${eventId}:${randomUUID()}`);
 }
 
 // Test payload console: computes the exact timestamp + HMAC signature an external caller

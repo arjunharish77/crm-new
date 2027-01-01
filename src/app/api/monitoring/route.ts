@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { checkRateLimit, clientIpFromRequest } from "@/lib/server/rate-limit";
+import { checkRateLimit, connectionFromRequest } from "@/lib/server/rate-limit";
 import { readBytesAtMost } from "@/lib/server/read-at-most";
 
 // Round-2 plan O5: the browser sends its error reports here and the server forwards them to
@@ -13,7 +13,7 @@ const MAX_BYTES = 1_000_000;
 export async function POST(request: Request) {
   const dsn = process.env.SENTRY_DSN_WEB;
   if (!dsn) return new NextResponse(null, { status: 204 });
-  const limit = await checkRateLimit({ key: `monitoring:${clientIpFromRequest(request)}`, limit: 120, windowSeconds: 60 });
+  const limit = await checkRateLimit({ key: `monitoring:${connectionFromRequest(request)}`, limit: 120, windowSeconds: 60 });
   if (!limit.allowed) return new NextResponse(null, { status: 429 });
 
   const body = await readBytesAtMost(request, MAX_BYTES);

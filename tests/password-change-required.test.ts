@@ -32,7 +32,8 @@ vi.mock("@/lib/server/rate-limit", () => ({
   RateLimitExceededError: class extends Error {},
   checkRateLimit: vi.fn(async () => ({ allowed: true, remaining: 10, resetSeconds: 60 })),
   peekRateLimit: vi.fn(async () => ({ allowed: true, remaining: 10, resetSeconds: 60 })),
-  clientIpFromRequest: vi.fn(() => "203.0.113.5"),
+  giveBackRateLimit: vi.fn(),
+  clientIpFromRequest: vi.fn(() => "203.0.113.5"), connectionFromRequest: vi.fn(() => "203.0.113.5"),
 }));
 vi.mock("@/lib/server/sessions", () => ({
   validateSession: fixtures.validate,

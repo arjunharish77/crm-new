@@ -54,9 +54,9 @@ describe("report annotations (gap checklist Module 17, item 21)", () => {
 
   it("rejects a blank label", async () => {
     const { createAnnotationForTenant } = await import("@/lib/server/report-annotations");
-    await expect(createAnnotationForTenant(TENANT_USER, { label: "   ", category: "OTHER", occurredAt: "2026-08-01" })).rejects.toThrow(
-      "ANNOTATION_LABEL_REQUIRED",
-    );
+    await expect(createAnnotationForTenant(TENANT_USER, { label: "   ", category: "OTHER", occurredAt: "2026-08-01" })).rejects.toMatchObject({
+      code: "ANNOTATION_LABEL_REQUIRED",
+    });
   });
 
   it("deletes an annotation scoped to the tenant", async () => {

@@ -69,7 +69,8 @@ for (const file of walk(path.join(ROOT, "src/lib"), (f) => /\.(ts|tsx)$/.test(f)
 function hasDirectCheck(text, moduleKey, flag) {
   if (new RegExp(`(assertModuleEnabled|assertTenantModule|isModuleEnabledForTenant)\\([^)]*(?:["']${moduleKey}["']|\\b${moduleKey}_MODULE_KEY\\b)`).test(text)) return true;
   if (flag && new RegExp(`(assertFeatureEnabled|isFeatureEnabledForTenant)\\([^)]*["']${flag}["']`).test(text)) return true;
-  return false;
+  // The frame of lib/server/route.ts checks the module that its options name.
+  return new RegExp(`\\bmodule: ["']${moduleKey}["']`).test(text);
 }
 
 function definitions(name, fromFile) {
@@ -115,13 +116,13 @@ for (const [moduleKey, [flag, prefixes]] of Object.entries(MODULES)) {
     const source = read(file);
     const imported = new Set([...source.matchAll(/import \{([^}]+)\} from ["']@\/lib\/[^"']+["']/g)].flatMap((m) => m[1].split(",").map((s) => s.trim().split(/\s+as\s+/)[0]).filter(Boolean)));
     // Per HTTP handler: a route whose PATCH is checked but whose GET is not is a real gap.
-    const handlers = [...source.matchAll(/^export (?:async )?function (GET|POST|PUT|PATCH|DELETE)\b/gm)];
+    const handlers = [...source.matchAll(/^export (?:(?:async )?function|const) (GET|POST|PUT|PATCH|DELETE)\b/gm)];
     const fileLevel = source.slice(0, handlers[0]?.index ?? source.length);
     handlers.forEach((match, index) => {
       const body = source.slice(match.index, index + 1 < handlers.length ? handlers[index + 1].index : source.length);
       // Local helpers defined in the route file itself (above the handlers) count as part of it.
-      const localHelpers = [...fileLevel.matchAll(/^(?:async )?function (\w+)[\s\S]*?^}/gm)].filter((m) => body.includes(`${m[1]}(`)).map((m) => m[0]).join("\n");
-      const calls = new Set([...body.matchAll(/\b([a-zA-Z]\w{3,})\s*\(/g)].map((m) => m[1]).filter((n) => imported.has(n)));
+      const localHelpers = [...fileLevel.matchAll(/^(?:async )?function (\w+)[\s\S]*?^}/gm)].filter((m) => body.includes(`${m[1]}(`) || body.includes(`= ${m[1]};`)).map((m) => m[0]).join("\n");
+      const calls = new Set([...(body + localHelpers).matchAll(/\b([a-zA-Z]\w{3,})\s*\(/g)].map((m) => m[1]).filter((n) => imported.has(n)));
       const ok = hasDirectCheck(body + localHelpers, moduleKey, flag) || [...calls].some((name) => reachesCheck(name, null, moduleKey, flag, 0, new Set()));
       if (!ok) unchecked.push(`${rel} ${match[1]}`);
       if (verbose) console.log(`${ok ? "ok  " : "MISS"} ${moduleKey.padEnd(22)} ${rel} ${match[1]}`);

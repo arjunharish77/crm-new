@@ -100,7 +100,10 @@ async function main() {
     await until(async () => (await offers(first)).length === 1, "the first person is asked at once");
     const [offer] = await offers(first);
     check(offer.kind === "TURN" && offer.expiresAt && (await call(first)).status === "OFFERING", "with a countdown");
-    const told = await q(`select * from "Notification" where id::text = $1`, [offer.id]);
+    // Written just after the offer, not together with it.
+    const notice = () => q(`select * from "Notification" where id::text = $1`, [offer.id]);
+    await until(async () => (await notice()).length === 1, "the person is told");
+    const told = await notice();
     check(told.length === 1 && told[0].userId === offer.userId && told[0].data.type === "FIRST_CALL" && !/Asha/.test(told[0].title + told[0].message), "they are told in the CRM, without a name");
     await due(first);
     same((await offers(first, "MISSED")).map((one) => one.userId), [offer.userId], "a countdown that ran out is a missed offer");
@@ -375,9 +378,9 @@ async function main() {
     await dispatchVoiceBotCalls({ tenantId, place: async () => undefined });
     same((await call(changed)).status, "OFFERING", "refused just before dialling: people do, at once");
     await clear();
-    // The day's bot minutes are used up.
+    // The day's minutes of outgoing bot calls are used up.
     const ranOut = await botLead("queued while there were minutes left");
-    await q(`insert into "VoiceBotCall" (id, "tenantId", "botId", trigger, status, phone, "dialedAt", "answeredAt", "endedAt", "durationSeconds", "processedAt") values ('used-' || $1, $1, $2, 'INBOUND', 'COMPLETED', '+919811111111', now(), now(), now(), 36000, now())`, [tenantId, botId]);
+    await q(`insert into "VoiceBotCall" (id, "tenantId", "botId", trigger, status, phone, "dialedAt", "answeredAt", "endedAt", "durationSeconds", "processedAt") values ('used-' || $1, $1, $2, 'MANUAL', 'COMPLETED', '+919811111111', now(), now(), now(), 36000, now())`, [tenantId, botId]);
     await dispatchVoiceBotCalls({ tenantId, place: async () => undefined });
     same([(await call(ranOut)).status, (await q(`select status, "blockedReason" from "VoiceBotCall" where "leadId" = $1`, [ranOut])).map((row) => [row.status, row.blockedReason])], ["OFFERING", [["BLOCKED", "MINUTES_USED"]]], "the minutes ran out while the bot's call waited: people do, at once, and the bot doesn't call tomorrow");
     await clear();

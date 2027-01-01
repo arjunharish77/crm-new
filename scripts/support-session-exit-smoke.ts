@@ -29,7 +29,7 @@ import { getPool } from "../src/lib/db/pool";
 import { runWithTenantContext } from "../src/lib/db/tenant-context";
 import { getUserFromToken, signAuthToken } from "../src/lib/server/auth";
 import { createTrustedDevice } from "../src/lib/server/mfa";
-import { peekRateLimit } from "../src/lib/server/rate-limit";
+import { clearRateLimit, peekRateLimit } from "../src/lib/server/rate-limit";
 import { sealSecret } from "../src/lib/server/secret-encryption";
 import { credentialRef } from "../src/lib/server/secret-locations";
 import { getEffectiveSecurityPolicyForAuthUser } from "../src/lib/server/security-policy";
@@ -186,8 +186,11 @@ async function main() {
     check((await auditRows("IMPERSONATION_ENDED", wayOut.claims.sid))[0]?.metadata?.ended === "WITHOUT_CODE", "that end is in the platform audit log");
     check(!(await ended(own.sid)).ended && (await whoIs(own.token))?.isPlatformAdmin === true, "the admin's own session is neither ended nor handed out");
 
-    // Right codes are no tries at guessing: the count over all visits holds the one wrong code since the last right one.
-    if (process.env.REDIS_URL && process.env.ENFORCE_TENANT_RLS !== "true") check((await peekRateLimit({ key: `support-exit-code:admin:${adminId}`, limit: 10, windowSeconds: 900 })).remaining === 9, "a right code clears the count of tries over all visits");
+    // Right codes are no tries at guessing: the count over all visits holds only the wrong ones (a wrong one, the visited
+    // person's, one used before, and the backup code used before), which are all in the last 15 minutes here.
+    const tries = { key: `session-check:code:${adminId}`, limit: 5, windowSeconds: 900 };
+    if (process.env.REDIS_URL && process.env.ENFORCE_TENANT_RLS !== "true") check((await peekRateLimit(tries)).remaining === 1, "only wrong codes count over all visits");
+    await clearRateLimit(tries.key);
 
     // ---- 3. The admin's own session ended during the visit.
     const revoked = await signIn();

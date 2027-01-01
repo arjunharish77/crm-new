@@ -3,13 +3,13 @@ import { withTransaction } from "@/lib/db/transaction";
 import { runInWorkspace } from "@/lib/db/tenant-context";
 import { HELD_CONTACT, REQUEST_HOURS, type RequestContact, type RequestView } from "@/lib/mcp/request-view";
 import { canUseModule } from "@/lib/module-access";
-import { WAIT_FOR_ENGAGEMENT_NODE } from "@/lib/automation-engagement";
-import { AI_HOLD, buildSendStepMessage, CONTACT_STEPS, DECLINED_BOT_CALL } from "@/lib/repositories/automations-postgres";
+import { sendStepTemplateId, WAIT_FOR_ENGAGEMENT_NODE } from "@/lib/automation-engagement";
+import { AI_HOLD, buildSendStepMessage, CONTACT_STEPS, DECLINED_BOT_CALL, ENTRY_HOLD } from "@/lib/repositories/automations-postgres";
 import { contactWaitsFor } from "@/lib/server/ai-origin";
 import { getActingUserById } from "@/lib/server/acting-user";
 import { askPerson, stepKey, tellOfContact, type HeldItem, type HeldPayload } from "@/lib/server/ai-contact-hold";
-import { messageRecordOf, usesCurrentValues, withCurrentValues } from "@/lib/server/automation-current-values";
-import { heldMessageSql, TEXT_LEFT_OUT } from "@/lib/server/merged-fields";
+import { isPortalRecord, messageRecordOf, usesCurrentValues, withCurrentValues } from "@/lib/server/automation-current-values";
+import { heldMessageSql, mergedTokenFields, TEXT_LEFT_OUT } from "@/lib/server/merged-fields";
 import { systemTemplateSources } from "@/lib/server/whatsapp/blanks";
 import { campaignValuesFor } from "@/lib/server/whatsapp/shown-message";
 import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
@@ -25,16 +25,17 @@ import { renderTemplate, type TemplateComponent } from "@/lib/whatsapp/templates
 // "Contact after an AI change" (SVC-10): what the person sees, and what Confirm, Reject and the end of the day do with
 // it. Keeping it in the first place is in ai-contact-hold.ts. Confirm only lets the waiting work go on: who is called
 // or written to, when, and whether that is allowed at all is decided where it always is, at that moment.
+// Messages and calls above the day's number of unproven entries (entry-held.ts) wait, go on and end with the same helpers.
 
 type Viewer = { id: string; tenantId: string; [key: string]: unknown };
-type Row = Record<string, any>;
+export type Row = Record<string, any>;
 type Edge = { source: string; target: string };
 type StepItem = Extract<HeldItem, { kind: "STEP" }>;
 
 const HIDDEN = "Hidden from you", TAKEN_OUT = "This step was taken out of the automation. Nothing will be sent.";
 const words: Record<string, string> = { EMAIL: "Email", SMS: "SMS", WHATSAPP: "WhatsApp message" };
 
-const heldRows = (tenantId: string, items: HeldItem[], client?: Queryable, lock = false) => {
+export const heldRows = (tenantId: string, items: HeldItem[], client?: Queryable, lock = false) => {
   const ids = items.flatMap((item) => (item.kind === "STEP" ? [item.queueId] : []));
   return ids.length ? query<Row>(
     `select q.id, q."automationId", q."entityType", q."entityId", q.record, q."waitingNodeId", a.name, a.workflow, (a."isActive" and a."deletedAt" is null) as on
@@ -46,7 +47,7 @@ const nodesOf = (workflow: any): Array<{ id: string; data?: Row }> => (Array.isA
 const nodeOf = (row: Row) => nodesOf(row.workflow).find((node) => node.id === row.waitingNodeId)?.data ?? {};
 
 /** Published again since without this step, or with something else in its place. */
-const isGone = (row: Row, item: StepItem) => nodeOf(row).type !== item.step;
+export const isGone = (row: Row, item: Pick<StepItem, "step">) => nodeOf(row).type !== item.step;
 
 type Later = { key: string; name: string };
 // What is beyond these isn't named, so it is asked for again when its time comes.
@@ -93,7 +94,7 @@ async function laterSteps(tenantId: string, run: string, items: StepItem[], rows
  * Whether this person may not read a message that isn't written yet: the rule for sent ones and for approvals (owner,
  * 27 Dec 2026). Without `merged` the fields are the template's.
  */
-async function mayNotRead(viewer: Viewer, about: { entityType: string; entityId: string }, templateId: string | null, merged: string[] | null): Promise<boolean> {
+export async function mayNotRead(viewer: Viewer, about: { entityType: string; entityId: string }, templateId: string | null, merged: string[] | null): Promise<boolean> {
   const held = heldMessageSql(viewer as never, "asked");
   if (!held) return false;
   const row = await queryOne<{ held: boolean }>(
@@ -103,8 +104,8 @@ async function mayNotRead(viewer: Viewer, about: { entityType: string; entityId:
 }
 
 /** `leftOut`: it shows a field that is hidden from this person, so they don't read it and can't confirm it. */
-async function contactOfStep(viewer: Viewer, row: Row, phone: string | null, then: string[]): Promise<RequestContact & { leftOut?: boolean }> {
-  const { tenantId } = viewer, data = nodeOf(row), type = String(data.type ?? ""), { [AI_HOLD]: _origin, ...record } = (row.record ?? {}) as Row;
+export async function contactOfStep(viewer: Viewer, row: Row, phone: string | null, then: string[]): Promise<RequestContact & { leftOut?: boolean }> {
+  const { tenantId } = viewer, data = nodeOf(row), type = String(data.type ?? ""), { [AI_HOLD]: _origin, [ENTRY_HOLD]: _entry, ...record } = (row.record ?? {}) as Row;
   const to = (address: unknown) => { const text = String(address ?? "").trim(); return text ? visibleAddress(viewer as never, text) ?? HIDDEN : "No number or address"; };
   const text = (value: unknown) => hideContactsInText(viewer as never, String(value ?? "").trim()) || null;
   const base = { by: `Automation: ${row.name || "without a name"}`, then };
@@ -143,8 +144,25 @@ async function contactOfStep(viewer: Viewer, row: Row, phone: string | null, the
   return { ...base, what: "A new stage, which the portal tells the applicant", to: to(phone) };
 }
 
+/**
+ * Whether this step's message can show a field that is hidden from this person, for any record like `row`'s (the same
+ * kind, and type of opportunity). Asked once for many. True wherever contactOfStep says `leftOut`, and also for a field
+ * that a single record happens not to have: then the message waits for somebody else.
+ */
+export async function stepHidesFrom(viewer: Viewer, row: Row): Promise<boolean> {
+  const data = nodeOf(row);
+  if (data.type === WHATSAPP_STEP) return !!(await contactOfStep(viewer, row, null, [])).leftOut;
+  if (data.type !== "send_email") return false;
+  const record = (row.record ?? {}) as Row, { entityType } = row, about = messageRecordOf(entityType, row.entityId, record), templateId = sendStepTemplateId(data) || null;
+  const fields = mergedTokenFields([...(templateId ? [] : [data.subject, data.message ?? data.body]), data.fallbackSubject, data.fallbackMessage]);
+  // The owner may be the opportunity's.
+  const hasOpportunity = entityType === "OPPORTUNITY" || (entityType !== "APPLICATION" && usesCurrentValues(entityType, row.workflow, record) && (!!record.opportunityId || isPortalRecord(record)));
+  if (hasOpportunity && fields.some((field) => field.startsWith("owner."))) fields.push("opportunity.ownerId");
+  return (await mayNotRead(viewer, about, null, fields)) || (!!templateId && (await mayNotRead(viewer, about, templateId, null)));
+}
+
 /** The voice bot that calls new enquiries from this source, as voice-bot-calls.ts picks it. */
-async function enquiryBot(tenantId: string, source: unknown): Promise<{ id: string; name: string } | null> {
+export async function enquiryBot(tenantId: string, source: unknown): Promise<{ id: string; name: string } | null> {
   const key = typeof source === "string" ? source.trim().toLowerCase() : "";
   if (!key || key === "voice bot (inbound)") return null;
   const { voiceBotsOnFor } = await import("@/lib/server/voice-bot-calls");
@@ -300,7 +318,7 @@ export async function closeUnreadContact(): Promise<number> {
 // ---- What the decision does --------------------------------------------------------------------------------
 
 /** Says in the history of the run what came of the step that waited. The run is over when nothing else of it waits. */
-async function settleStep(tx: Queryable, tenantId: string, row: Row, step: { status: "COMPLETED" | "DECLINED"; result: string }) {
+export async function settleStep(tx: Queryable, tenantId: string, row: Row, step: { status: "COMPLETED" | "DECLINED"; result: string }) {
   const runs = await query<{ id: string; log: { steps?: Row[] } }>(
     `select id, "executionLog" as log from "AutomationExecution" where "tenantId" = $1 and "automationId" = $2 and "entityType" = $3 and "entityId" = $4 and "executionLog" -> 'steps' @> $5::jsonb for update`,
     [tenantId, row.automationId, row.entityType, row.entityId, JSON.stringify([{ heldStep: row.id }])], tx);
@@ -313,11 +331,11 @@ async function settleStep(tx: Queryable, tenantId: string, row: Row, step: { sta
 }
 
 /** The held step isn't done. A run that waited for its result goes on as if there was none. */
-async function dropStep(tx: Queryable, tenantId: string, row: Row, item: StepItem, why: string, result: string) {
+export async function dropStep(tx: Queryable, tenantId: string, row: Row, item: Pick<StepItem, "step" | "waits">, why: string, result: string, code = `AI_CONTACT_${why}`) {
   if (row.on && item.waits?.length) {
     await execute(`update "AutomationQueue" set status = 'PENDING', "runAt" = now(), "resumeNodeIds" = $3::jsonb, record = record || $4::jsonb, "updatedAt" = now() where "tenantId" = $1 and id = $2`,
       [tenantId, row.id, jsonbParam(item.waits), JSON.stringify(item.step === "call_with_voice_bot" ? { voiceBotCall: { ...DECLINED_BOT_CALL, botId: nodeOf(row).botId ?? null } } : {})], tx);
-  } else await execute(`update "AutomationQueue" set status = 'CANCELLED', "lastError" = $3, "updatedAt" = now() where "tenantId" = $1 and id = $2`, [tenantId, row.id, `AI_CONTACT_${why}`], tx);
+  } else await execute(`update "AutomationQueue" set status = 'CANCELLED', "lastError" = $3, "updatedAt" = now() where "tenantId" = $1 and id = $2`, [tenantId, row.id, code], tx);
   await settleStep(tx, tenantId, row, { status: "DECLINED", result });
 }
 

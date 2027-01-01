@@ -6,4 +6,4 @@ import { signInWithLink } from "@/lib/server/portals/staff-access";
 export const POST = siteRoute(async ({ request, site, ip, userAgent }) => {
   const result = await signInWithLink(site, await jsonBody(request, 4096), { ip, userAgent });
   return "signedIn" in result ? withSession(reply({ account: result.signedIn.account }), result.signedIn) : reply(result);
-}, 60);
+}, "sign-in");

@@ -216,8 +216,9 @@ export function plivoDialXml(tenantId: string, options: PlivoDialOptions) {
   return `${XML_HEAD}<Response>${recording}<Dial${caller} timeout="${options.timeoutSeconds}" action="${escapeXml(action)}" method="POST" callbackUrl="${escapeXml(callback)}" callbackMethod="POST">${numbers}</Dial></Response>`;
 }
 
-export function plivoSpeakXml(message: string) {
-  return `${XML_HEAD}<Response><Speak>${escapeXml(message)}</Speak><Hangup/></Response>`;
+/** Hindi, in its own script, needs a voice that reads it: Plivo's one for it. */
+export function plivoSpeakXml(message: string, language: "en" | "hi" = "en") {
+  return `${XML_HEAD}<Response><Speak${language === "hi" ? ' voice="Polly.Aditi"' : ""}>${escapeXml(message)}</Speak><Hangup/></Response>`;
 }
 
 export function plivoHangupXml() {

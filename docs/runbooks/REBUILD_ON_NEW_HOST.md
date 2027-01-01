@@ -115,7 +115,7 @@ sudo $DC pull postgres redis caddy
 
 Set `CRM_VERSION=<CRM_VERSION>` in `deploy/vps/.env` (or keep it on every compose command) so web and worker use that image. Updated 22 Dec 2026: the earlier GHCR pull steps no longer apply (owner builds images on the VPS).
 
-**Voice-bot and ml-service are still built on the server** (OPS-2; phase F publishes them). Build ml-service (`sudo $DC build ml-service`). Leave the voice bot stopped: it is off at launch.
+**Voice-bot and ml-service are still built on the server** (publishing images: release L of the audit). Build ml-service (`sudo $DC build ml-service`). Leave the voice bot stopped: it is off at launch.
 
 ## 5. Database
 

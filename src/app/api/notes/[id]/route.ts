@@ -1,35 +1,14 @@
 import { NextResponse } from "next/server";
 import { deleteNoteForTenant, updateNoteForTenant } from "@/lib/server/crm";
-import { badRequest, serverError, unauthorized } from "@/lib/server/http";
+import { notFound, serverError, unauthorized } from "@/lib/server/http";
 import { requireCurrentUser } from "@/lib/server/auth";
+import { noteUpdate } from "@/lib/record-input";
+import { route } from "@/lib/server/route";
 
-export async function PATCH(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const user = await requireCurrentUser(request);
-    const body = await request.json().catch(() => null);
-    const { id } = await params;
-
-    if (!body?.content?.trim()) {
-      return badRequest("content is required");
-    }
-
-    const note = await updateNoteForTenant(user, id, body.content.trim(), body.mentions);
-    return NextResponse.json(note);
-  } catch (error) {
-    if (error instanceof Error && error.message === "UNAUTHORIZED") {
-      return unauthorized();
-    }
-
-    if (error instanceof Error && error.message === "NOTE_NOT_FOUND") {
-      return NextResponse.json({ message: "Note not found" }, { status: 404 });
-    }
-
-    return serverError("Failed to update note", error);
-  }
-}
+export const PATCH = route(
+  { guard: requireCurrentUser, params: ["id"], body: noteUpdate, maxBytes: 1024 * 1024, failed: "Failed to update note", onError: (error) => (error instanceof Error && error.message === "NOTE_NOT_FOUND" ? notFound("Note not found") : null) },
+  ({ user, params, body }) => updateNoteForTenant(user, params.id, body.content, body.mentions ?? undefined),
+);
 
 export async function DELETE(
   request: Request,

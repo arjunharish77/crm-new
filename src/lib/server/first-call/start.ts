@@ -7,6 +7,8 @@ import { loadCustomFieldValues } from "@/lib/repositories/custom-field-values-po
 import { backgroundStep } from "@/lib/server/background-step";
 import { contactWaitsFor } from "@/lib/server/ai-origin";
 import { askPerson } from "@/lib/server/ai-contact-hold";
+import { currentEntryOrigin } from "@/lib/server/entry-origin";
+import { holdContact, takeEntry, tellAdmins } from "@/lib/server/entry-hold";
 import { isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { activeStandIn } from "@/lib/server/stand-in";
 import { advanceCall, endCall, giveTo } from "./engine";
@@ -90,6 +92,21 @@ export async function startFirstCall(tenantId: string | null | undefined, input:
         if (typeof asked === "object") later.push(asked.tell);
         isHeld = true;
         return null;
+      }
+      // After an entry without a code it counts against the day's number, and above that it waits for an admin (ATK-03).
+      const entry = currentEntryOrigin();
+      if (entry) {
+        const held = await queryOne<{ id: string }>(`select id from "HeldContact" where "tenantId" = $1 and "leadId" = $2 and "what" = 'FIRST_CALL' and "kind" = 'CALL' and "state" = 'WAITING' for update`, [tenantId, leadId], tx);
+        // A lead and its opportunity come in together here as well: one call for both.
+        if (held && target.opportunityId) await tx.query(`update "HeldContact" set "payload" = "payload" || $3::jsonb where "tenantId" = $1 and id = $2 and "payload" ->> 'opportunityId' is null`, [tenantId, held.id, JSON.stringify({ opportunityId: target.opportunityId })]);
+        if (held || !(await takeEntry(tenantId, "CALL", { here: tx }))) {
+          if (!held) {
+            await holdContact(tx, { tenantId, origin: entry, kind: "CALL", what: "FIRST_CALL", leadId, payload: { start, opportunityId: target.opportunityId } });
+            later.push(() => tellAdmins(tenantId, "CALL"));
+          }
+          isHeld = true;
+          return null;
+        }
       }
       const owner = await queryOne<{ ownerId: string | null }>(`select "ownerId" from "${rule.module === "OPPORTUNITY" ? "Opportunity" : "Lead"}" where "tenantId" = $1 and id = $2`, [tenantId, rule.module === "OPPORTUNITY" ? target.opportunityId : leadId], tx);
       return open(tx, { tenantId, rule, ...target, ownerId: owner?.ownerId ?? null, start });

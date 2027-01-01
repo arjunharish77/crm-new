@@ -8,11 +8,13 @@ import { Section } from "@/components/common/section";
 import { TableSkeleton } from "@/components/common/skeletons";
 import { SettingsSections } from "@/components/layout/settings-sections";
 import { ChoiceList } from "@/components/targets/choice-list";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
+import { PROOF_WAYS, PROOF_WORDS, type ProofWay } from "@/lib/booking/settings";
 import { packOf } from "@/lib/portals/packs";
 import { portalSettingsSchema, type PortalSettings } from "@/lib/portals/settings";
 import { ChoiceControl, NumberControl, SwitchControl, TextControl } from "../builder/controls";
@@ -74,6 +76,7 @@ export function SettingsTab({ answer, onChanged }: { answer: PortalAnswer; onCha
                         <NumberControl label="Stay signed in for" unit="days" min={1} max={60} whole optional={false} value={settings.signIn.days} onChange={(days) => days && set("signIn", { days })} disabled={off} />
                     </>)}
                     {part("Who may sign in", "Off: only people whose email or phone is already with a lead.", <SwitchControl label="Everybody" value={settings.signIn.openToAll} onChange={(openToAll) => set("signIn", { openToAll })} disabled={off} />)}
+                    {part("Enquiries", "Anybody can send an enquiry form without signing in. A code proves that the email or phone they typed is theirs.", <EnquiryCode settings={settings} ready={ready} off={off} onChange={(enquiry) => setSettings((now) => ({ ...now, enquiry }))} />)}
                 </> },
                 { id: "privacy", label: "Privacy", content: <>
                     {part("Agreeing", "People tick this before they sign in for the first time. The words they agreed to are kept with their answer.", <>{text("What they agree to", settings.privacy.consentText, (consentText) => set("privacy", { consentText }), { long: true, max: 2000, needed: "This can't be empty" })}{text("News and offers", settings.privacy.marketingText ?? "", (marketingText) => set("privacy", { marketingText: marketingText.trim() ? marketingText : null }), { long: true, max: 2000, help: "A second box they may leave empty. Without words here it isn't shown." })}</>)}
@@ -135,9 +138,25 @@ export function SettingsTab({ answer, onChanged }: { answer: PortalAnswer; onCha
         </div>
     );
 }
-const SAID: Record<string, string> = { name: "Name", shownFields: "Fields of the CRM they see", "lead.ownerId": "Owner of a new lead", "pack.opportunityTypeId": "Opportunity type", "pack.stageId": "Stage it starts in", "pack.programIds": "Programmes", "signIn.smsTemplateId": "SMS template", "signIn.whatsappTemplateId": "WhatsApp template", "questions.categoryId": "Kind of case", "interviews.stageIds": "Stages in which people can book", "interviews.bookedStageId": "Stage once a time is booked", "interviews.reminderHours": "Reminders, hours before", "interviews.text": "What to have ready", "privacy.consentText": "What they agree to" };
+const SAID: Record<string, string> = { name: "Name", shownFields: "Fields of the CRM they see", "lead.ownerId": "Owner of a new lead", "pack.opportunityTypeId": "Opportunity type", "pack.stageId": "Stage it starts in", "pack.programIds": "Programmes", "enquiry.code": "Ask for a code first", "signIn.smsTemplateId": "SMS template", "signIn.whatsappTemplateId": "WhatsApp template", "questions.categoryId": "Kind of case", "interviews.stageIds": "Stages in which people can book", "interviews.bookedStageId": "Stage once a time is booked", "interviews.reminderHours": "Reminders, hours before", "interviews.text": "What to have ready", "privacy.consentText": "What they agree to" };
 
 const chosenStages = (stages: StageName[], ids: string[]) => stages.filter((stage) => stage.ids.some((id) => ids.includes(id)));
+/** Nothing chosen and Off stays out of the settings (lib/portals/settings.ts says why). */
+function EnquiryCode({ settings, ready, off, onChange }: { settings: PortalSettings; ready: PortalOptions["ready"]; off: boolean; onChange: (enquiry: PortalSettings["enquiry"]) => void }) {
+    const { code, ways } = settings.enquiry ?? { code: "OFF" as const, ways: [] as ProofWay[] }, isReady = { EMAIL: ready.email, SMS: ready.sms, WHATSAPP: ready.whatsapp };
+    const change = (next: { code: "OFF" | "ALWAYS"; ways: ProofWay[] }) => onChange(next.code === "OFF" && !next.ways.length ? undefined : next), shown: ProofWay[] = ways.length ? ways : ["EMAIL"];
+    return (
+        <>
+            <ChoiceControl label="Ask for a code first" value={code} onChange={(next) => next && change({ code: next as "OFF" | "ALWAYS", ways })} choices={[{ value: "OFF", label: "Off" }, { value: "ALWAYS", label: "Always" }]} help="Off: the form only asks while far more enquiries come in than usual." disabled={off} />
+            {code === "ALWAYS" || ready.sms || ready.whatsapp ? (
+                <div role="group" aria-label="Send the code by" className="space-y-1">
+                    <Label className="text-xs">Send the code by</Label>
+                    {PROOF_WAYS.map((way) => <div key={way} className="flex min-h-8 items-center gap-2 max-md:min-h-10"><Checkbox id={`enquiry-code-${way}`} checked={shown.includes(way)} disabled={off || (!isReady[way] && !shown.includes(way))} onCheckedChange={(on) => change({ code, ways: PROOF_WAYS.filter((entry) => (entry === way ? on === true : shown.includes(entry))) })} /><Label htmlFor={`enquiry-code-${way}`} className="font-normal">{PROOF_WORDS[way]}{isReady[way] ? "" : " (not set up)"}</Label></div>)}
+                </div>
+            ) : null}
+        </>
+    );
+}
 /** The setting holds one stage; the other programmes use theirs of the same name. */
 function StageChoice({ label, stages, value, onChange, disabled }: { label: string; stages: StageName[]; value: string | null; onChange: (id: string | null) => void; disabled: boolean }) {
     const chosen = value ? stages.find((stage) => stage.ids.includes(value)) : undefined;

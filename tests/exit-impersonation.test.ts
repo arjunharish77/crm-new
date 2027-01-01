@@ -48,12 +48,12 @@ const limits = vi.hoisted(() => {
   const answer = (count: number, limit: number, windowSeconds: number, peek: boolean) => ({ allowed: peek ? count < limit : count <= limit, remaining: Math.max(0, limit - count), resetSeconds: windowSeconds });
   return {
     counts,
-    clearRateLimit: vi.fn(async (key: string) => { counts.delete(key); }),
+    giveBackRateLimit: vi.fn(async (key: string) => { counts.set(key, Math.max(0, (counts.get(key) ?? 0) - 1)); }),
     checkRateLimit: vi.fn(async ({ key, limit, windowSeconds }: { key: string; limit: number; windowSeconds: number }) => { counts.set(key, (counts.get(key) ?? 0) + 1); return answer(counts.get(key)!, limit, windowSeconds, false); }),
     peekRateLimit: vi.fn(async ({ key, limit, windowSeconds }: { key: string; limit: number; windowSeconds: number }) => answer(counts.get(key) ?? 0, limit, windowSeconds, true)),
   };
 });
-vi.mock("@/lib/server/rate-limit", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/server/rate-limit")>()), checkRateLimit: limits.checkRateLimit, peekRateLimit: limits.peekRateLimit, clearRateLimit: limits.clearRateLimit }));
+vi.mock("@/lib/server/rate-limit", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/server/rate-limit")>()), checkRateLimit: limits.checkRateLimit, peekRateLimit: limits.peekRateLimit, giveBackRateLimit: limits.giveBackRateLimit }));
 const accountEvents = vi.hoisted(() => ({ recordAccountSecurityEvent: vi.fn(async (..._args: any[]): Promise<any> => undefined) }));
 vi.mock("@/lib/server/password-policy", () => accountEvents);
 
@@ -192,8 +192,8 @@ describe("POST /api/platform-admin/exit-impersonation", () => {
     await expectStillVisiting(await post({ code: "000000" }), "That code isn't right. Check it and try again.");
     // The wrong try is written down by the check itself (mfa.ts: the platform audit log), with the address.
     expect(mfaMocks.verifyMfaLoginCode).toHaveBeenCalledWith({ id: "admin-1", tenantId: null }, "000000", { sourceIp: "203.0.113.9", metadata: { supportSessionId: "support-session-1" } });
-    // Counted for this visit and for this admin.
-    expect([...limits.counts.entries()]).toEqual([["support-exit-code:session:support-session-1", 1], ["support-exit-code:admin:admin-1", 1]]);
+    // Counted for this visit, and with the admin's own wrong codes elsewhere in a session (AUTH-04).
+    expect([...limits.counts.entries()]).toEqual([["support-exit-code:session:support-session-1", 1], ["session-check:code:admin-1", 1]]);
     // A right code afterwards still works.
     expect((await (await post({ code: CODE })).json()).user).toMatchObject({ id: "admin-1" });
   });
@@ -231,7 +231,7 @@ describe("POST /api/platform-admin/exit-impersonation", () => {
   });
 
   it("does not even check a code once the admin's wrong tries are used up in other visits", async () => {
-    limits.counts.set("support-exit-code:admin:admin-1", 10);
+    limits.counts.set("session-check:code:admin-1", 5);
     await expectSignIn(await post({ code: CODE }), "Too many wrong codes. The visit has ended. Sign in again.");
     expect(mfaMocks.verifyMfaLoginCode).not.toHaveBeenCalled();
   });
@@ -242,6 +242,14 @@ describe("POST /api/platform-admin/exit-impersonation", () => {
       authMocks.requireCurrentUser.mockResolvedValue({ ...visitor, sessionId: `support-session-${n}` });
       expect((await (await post({ code: CODE })).json()).user, `visit ${n}`).toMatchObject({ id: "admin-1" });
     }
+    expect(limits.counts.get("session-check:code:admin-1")).toBe(0);
+  });
+
+  it("writes down that the admin's tries are used up", async () => {
+    for (let wrong = 1; wrong <= 5; wrong++) await post({ code: `00000${wrong}` });
+    expect(accountEvents.recordAccountSecurityEvent.mock.calls.filter(([, action]) => action === "CHECKS_STOPPED")).toEqual([
+      [{ id: "admin-1", tenantId: null }, "CHECKS_STOPPED", { outcome: "DENIED", sourceIp: "203.0.113.9", metadata: { supportSessionId: "support-session-1", check: "CODE", minutes: 15 } }],
+    ]);
   });
 
   it("counts a code that is far too long as a wrong try without checking it", async () => {

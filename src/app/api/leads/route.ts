@@ -1,10 +1,11 @@
-import { redactForLog } from "@/lib/log-redaction";
 import { NextResponse } from "next/server";
 import { createLeadForTenant, listLeadsForTenant } from "@/lib/server/crm";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, conflict, serverError, unauthorized } from "@/lib/server/http";
 import { flagAccessForUser, prepareApiFlagIntake } from "@/lib/server/contact-flag-intake";
 import { assertLeadAction } from "@/lib/server/template-access";
+import { leadCreate } from "@/lib/record-input";
+import { route } from "@/lib/server/route";
 
 export async function GET(request: Request) {
   try {
@@ -38,37 +39,29 @@ export async function GET(request: Request) {
   }
 }
 
-export async function POST(request: Request) {
-  try {
-    const user = await requireCurrentUser(request);
-    assertLeadAction(user, "create");
-    const payload = await request.json().catch(() => null);
+async function mayCreate(request: Request) {
+  const user = await requireCurrentUser(request);
+  assertLeadAction(user, "create");
+  return user;
+}
 
-    if (!payload?.name) {
-      return badRequest("Lead name is required");
-    }
-
+export const POST = route(
+  {
+    guard: mayCreate, body: leadCreate, maxBytes: 1024 * 1024, failed: "Failed to create lead",
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "";
+      if (message === "LEAD_STATUS_UNKNOWN") return badRequest("Unknown lead status. Use one of the workspace's lead statuses (key or label).");
+      if (message === "IDEMPOTENCY_KEY_CONFLICT") return conflict("This Idempotency-Key was already used with a different request body");
+    },
+  },
+  async ({ request, user, body: payload }) => {
     // P3 WP-3M: optional do-not-contact flags (JSON booleans), under the user's field permissions.
     const flags = prepareApiFlagIntake(payload, flagAccessForUser(user), { source: "USER", actor: { kind: "USER", userId: user.id }, sourceRef: "api:leads" });
     if (!flags.ok) return badRequest(flags.message);
 
-    const idempotencyKey = request.headers.get("idempotency-key");
     // Created by a signed-in user in the CRM: they own it (owner decision, 16 Dec 2026).
-    const lead = await createLeadForTenant(user, payload, idempotencyKey, { creatorOwns: true, ...(flags.intake ? { contactFlags: flags.intake } : {}) });
+    const lead = await createLeadForTenant(user, payload, request.headers.get("idempotency-key"), { creatorOwns: true, ...(flags.intake ? { contactFlags: flags.intake } : {}) });
     const contactFlagResults = flags.results();
-    return NextResponse.json(contactFlagResults ? { ...lead, contactFlagResults } : lead);
-  } catch (error) {
-    if (error instanceof Error && error.message === "LEAD_STATUS_UNKNOWN") {
-      return badRequest("Unknown lead status. Use one of the workspace's lead statuses (key or label).");
-    }
-    if (error instanceof Error && error.message === "UNAUTHORIZED") {
-      return unauthorized();
-    }
-    if (error instanceof Error && error.message === "IDEMPOTENCY_KEY_CONFLICT") {
-      return conflict("This Idempotency-Key was already used with a different request body");
-    }
-
-    console.error("Lead create failed", redactForLog(error));
-    return serverError("Failed to create lead", error);
-  }
-}
+    return contactFlagResults ? { ...lead, contactFlagResults } : lead;
+  },
+);

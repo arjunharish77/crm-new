@@ -7,6 +7,7 @@ import { upsertFileObjectForTenant } from "@/lib/repositories/files-postgres";
 import { base64DecodedLength, checkAttachment } from "@/lib/storage/attachment-policy";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { systemActor } from "@/lib/server/system-actor";
+import { UserError } from "@/lib/user-error";
 
 type TenantUser = {
   id: string;
@@ -31,7 +32,7 @@ export async function listCaseInboundAddressesForTenant(user: TenantUser) {
 
 export async function createCaseInboundAddressForTenant(user: TenantUser, input: Record<string, unknown>) {
   const tenantId = await assertServiceDeskEnabled(user);
-  if (!input.address || !String(input.address).trim()) throw new Error("CASE_INBOUND_ADDRESS_REQUIRED");
+  if (!input.address || !String(input.address).trim()) throw new UserError("CASE_INBOUND_ADDRESS_REQUIRED", "Enter the email address that cases come in on.");
   const now = new Date().toISOString();
   return queryOne<any>(
     `insert into "CaseInboundAddress" (id, "tenantId", channel, address, "defaultQueueId", "defaultCaseTypeId", "autoAckMacroId", "isActive", "createdAt", "updatedAt")

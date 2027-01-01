@@ -1,5 +1,6 @@
 import { fieldPermissionMap, isFieldHidden, type FieldPermissionModule, type FieldPermissionUser } from "@/lib/field-permission-map";
 import { contactRules, HIDDEN_EMAIL, HIDDEN_NUMBER, replaceContacts } from "@/lib/server/contact-text";
+import { LEFT_OUT } from "@/lib/capture/left-out";
 import { maskFieldsForUser, NAMED_FIELDS } from "@/lib/server/field-permissions";
 
 // Hidden fields wherever a record's details appear outside its own page: linked names in lists and
@@ -75,12 +76,26 @@ export function maskLinkedActivity<T extends Record<string, any> | null | undefi
 export { HIDDEN_EMAIL, HIDDEN_NUMBER };
 /** The linked lead's name inside a task or a notification. */
 export const HIDDEN_NAME = "[name hidden]";
+const SENT_TEXTS = [{ field: "name", start: LEFT_OUT.name, marker: HIDDEN_NAME }, { field: "company", start: LEFT_OUT.company, marker: "[company hidden]" }, { field: "source", start: LEFT_OUT.source, marker: "[source hidden]" }];
 
 /** Text someone or something wrote (notes, messages, call summaries, provider errors), without the numbers and addresses this person may not see. */
 export function hideContactsInText<T extends string | null | undefined>(user: User, text: T): T {
-  const rules = contactRules(user);
-  if (!text || (!rules.phone && !rules.email)) return text;
-  return replaceContacts(text, rules) as T;
+  const rules = contactRules(user), shown = text && hideSentTexts(user, text);
+  if (!shown || (!rules.phone && !rules.email)) return shown as T;
+  return replaceContacts(shown, rules) as T;
+}
+
+/** A name, company or source that came too long is on the lead's timeline in full: not for people from whom that field is hidden. */
+function hideSentTexts(user: User, text: string): string {
+  if (!SENT_TEXTS.some(({ start }) => text.includes(start))) return text;
+  const hidden = SENT_TEXTS.filter(({ field }) => isFieldHidden(user, "leads", field));
+  return text.split("\n").map((line) => { const sent = hidden.find(({ start }) => line.startsWith(start)); return sent ? sent.start + sent.marker : line; }).join("\n");
+}
+/** And back again, when somebody who doesn't see it saves the text it is in. */
+function restoreSentTexts(user: User, stored: string, edited: string): string {
+  if (hideSentTexts(user, stored) === stored) return edited;
+  const lines = stored.split("\n").filter((line) => hideSentTexts(user, line) !== line);
+  return edited.split("\n").map((line) => lines.find((old) => hideSentTexts(user, old) === line) ?? line).join("\n");
 }
 
 /** The same for text about one lead (a task's title), without that lead's own name where names are hidden. */
@@ -117,6 +132,7 @@ export function hideContactsInValue<T>(user: User, value: T, leadName?: string |
  */
 export function restoreContactsInText(user: User, stored: string | null | undefined, edited: string): string {
   const rules = contactRules(user);
+  if (stored) edited = restoreSentTexts(user, stored, edited);
   if (!stored || (!rules.phone && !rules.email) || !(edited.includes(HIDDEN_NUMBER) || edited.includes(HIDDEN_EMAIL))) return edited;
   const restored = withStoredContacts(stored, edited, rules);
   // What they sent, with any number or address they typed themselves hidden as well.
@@ -125,14 +141,15 @@ export function restoreContactsInText(user: User, stored: string | null | undefi
 
 function withStoredContacts(stored: string, edited: string, rules: { phone: boolean; email: boolean }): string {
   const lines = stored.split("\n").map((line) => {
-    const values: string[] = [];
-    return { line, shown: replaceContacts(line, rules, (value) => values.push(value)), values };
+    const values: Array<{ value: string; marker: string }> = [];
+    return { line, shown: replaceContacts(line, rules, (value, marker) => values.push({ value, marker })), values };
   }).filter((item) => item.values.length);
   const result = edited.split("\n").map((line) => {
     const index = lines.findIndex((item) => item.shown === line);
     return index < 0 ? { line, done: false } : { line: lines.splice(index, 1)[0].line, done: true };
   });
-  const left = { number: lines.flatMap((item) => item.values.filter((value) => !value.includes("@"))), email: lines.flatMap((item) => item.values.filter((value) => value.includes("@"))) };
+  const of = (marker: string) => lines.flatMap((item) => item.values.filter((found) => found.marker === marker).map((found) => found.value));
+  const left = { number: of(HIDDEN_NUMBER), email: of(HIDDEN_EMAIL) };
   return result.map(({ line, done }) => (done ? line : line
     .replaceAll(HIDDEN_NUMBER, () => left.number.shift() ?? HIDDEN_NUMBER)
     .replaceAll(HIDDEN_EMAIL, () => left.email.shift() ?? HIDDEN_EMAIL))).join("\n");

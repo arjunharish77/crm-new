@@ -18,6 +18,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ enti
       kind: url.searchParams.get("kind") ?? "all",
       since: url.searchParams.get("since"),
       tickets: true,
+      held: true,
     });
     return NextResponse.json(page);
   } catch (error) {

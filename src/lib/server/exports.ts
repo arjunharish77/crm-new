@@ -49,6 +49,7 @@ import { linkedRecordScope } from "@/lib/server/linked-record-scope";
 import { andWhere } from "@/lib/server/report-scope";
 import { builderExportColumns } from "@/lib/server/report-hidden-filters";
 import { applyOpportunitySearch, opportunityListWhere } from "@/lib/repositories/opportunities-postgres";
+import { UserError } from "@/lib/user-error";
 
 // The columns of each file and the field each one shows, so a field a role or template hides is empty in
 // the file as it is on screen. Score, audit and SLA columns were never individually configurable.
@@ -1193,7 +1194,7 @@ export async function createExportSensitiveFieldRuleForTenant(user: TenantUser, 
   const moduleName = String(input.moduleName || "").toUpperCase();
   const fieldKey = String(input.fieldKey || "").trim();
   if (!EXPORT_MODULES.has(moduleName as ExportModuleName)) throw new Error("INVALID_EXPORT_MODULE");
-  if (!fieldKey) throw new Error("FIELD_KEY_REQUIRED");
+  if (!fieldKey) throw new UserError("FIELD_KEY_REQUIRED", "Choose a field.");
   try {
     const rule = await queryOne<any>(
       `insert into "ExportSensitiveFieldRule" (id, "tenantId", "moduleName", "fieldKey", "createdBy", "createdAt")
@@ -1228,7 +1229,7 @@ export async function createExportTemplateForTenant(
   if (!user.tenantId) throw new Error("TENANT_REQUIRED");
   const name = String(input.name || "").trim();
   const moduleName = String(input.moduleName || "").toUpperCase();
-  if (!name) throw new Error("EXPORT_TEMPLATE_NAME_REQUIRED");
+  if (!name) throw new UserError("EXPORT_TEMPLATE_NAME_REQUIRED", "Give the export template a name.");
   if (!EXPORT_MODULES.has(moduleName as ExportModuleName)) throw new Error("INVALID_EXPORT_MODULE");
   try {
     const template = await queryOne<any>(

@@ -38,6 +38,7 @@ import { personName } from "@/lib/person-name";
 import { nextTaskStateSql } from "@/lib/next-task";
 import { canUseModule } from "@/lib/module-access";
 import { FieldRuleError } from "@/lib/field-rules";
+import { checkLeadValues } from "@/lib/record-input";
 
 type TenantUser = {
   apiKeyId?: string;
@@ -93,6 +94,8 @@ export type LeadWriteOptions = {
   // Creation only: who owns the new lead, decided by the caller (a source that gives its leads to one person or
   // team). Assignment rules don't run then.
   ownerId?: string | null;
+  // Updates only: an undo puts back what was there, also a wrong email of before the check (lib/record-input.ts).
+  asItWas?: boolean;
 };
 
 export const LEAD_COLUMNS = '"duplicateWarnings", "phoneReviewReason", "phoneCountryCode", "phoneNational", id, name, email, phone, company, source, status, score, tags, "createdBy", "createdAt", "updatedAt", "ownerId", "doNotEmail", "doNotCall", "doNotSms", "doNotWhatsapp"';
@@ -586,7 +589,9 @@ export async function queueEnquiryCall(tenantId: string, lead: { id: string; sou
   const { holdEnquiryCall } = await import("@/lib/server/mcp/held-contact");
   if (await holdEnquiryCall(tenantId, lead)) return;
   const { queueEnquiryVoiceBotCall } = await import("@/lib/server/voice-bot-calls");
-  await queueEnquiryVoiceBotCall(tenantId, lead).catch((error) => console.warn("Voice bot enquiry call not queued", redactForLog(error instanceof Error ? error.message : error)));
+  // After an entry without a code it counts against the day's number, and above that it waits for an admin (ATK-03).
+  const { countedEnquiryCall } = await import("@/lib/server/entry-held");
+  await countedEnquiryCall(tenantId, lead, () => queueEnquiryVoiceBotCall(tenantId, lead)).catch((error) => console.warn("Voice bot enquiry call not queued", redactForLog(error instanceof Error ? error.message : error)));
 }
 
 // What follows the creation of any lead, once it is committed (forms, the app, the API and
@@ -622,6 +627,8 @@ export async function createLeadForTenant(user: TenantUser, payload: Record<stri
     }
   }
 
+  // INT-14: here, where every new lead passes. After the key above, which goes by what was sent.
+  payload = checkLeadValues({ ...payload, name: payload.name ?? null });
   const objectId = await getObjectId(user, unit?.tx);
   const phone = await tenantPhoneColumns(user.tenantId, payload.phone, unit?.tx);
   const now = new Date().toISOString();
@@ -794,6 +801,12 @@ export async function updateLeadForTenant(user: TenantUser, id: string, payload:
   // from the payload before it can influence the update -- silently, the same way a disabled
   // form field would never be submitted in the first place.
   const { sanitized } = sanitizeWritePayload(user, "leads", payload);
+  // A number in the name or company that this person sees as "[number hidden]" stays when they save the form.
+  for (const field of ["name", "company"] as const) {
+    if (typeof sanitized[field] === "string") sanitized[field] = restoreContactsInText(user, existing[field], sanitized[field] as string);
+  }
+  // INT-14: what changes is checked; what the lead already holds may be sent back as it is.
+  if (!options.asItWas) Object.assign(sanitized, checkLeadValues(sanitized, existing));
 
   // A new owner is checked before anything is written; the owner the lead already has may stay.
   if (sanitized.ownerId && sanitized.ownerId !== existing.ownerId) await assertOwnerOfWorkspace(user.tenantId, sanitized.ownerId, unit?.tx);
@@ -809,10 +822,6 @@ export async function updateLeadForTenant(user: TenantUser, id: string, payload:
   // Only the fields this request sends are written, so a concurrent edit to another field is
   // never overwritten with a stale value. If two people change the same field, the later save wins.
   const patch: Array<[string, unknown]> = [];
-  // A number in the name or company that this person sees as "[number hidden]" stays when they save the form.
-  for (const field of ["name", "company"] as const) {
-    if (typeof sanitized[field] === "string") sanitized[field] = restoreContactsInText(user, existing[field], sanitized[field] as string);
-  }
   if (sanitized.name !== undefined) patch.push(["name", sanitized.name]);
   if (sanitized.email !== undefined) patch.push(["email", sanitized.email || null]);
   if (phoneChange) {

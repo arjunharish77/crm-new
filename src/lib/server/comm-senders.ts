@@ -2,6 +2,7 @@ import { randomUUID, timingSafeEqual } from "crypto";
 import { withTransaction, type TransactionClient } from "@/lib/db/transaction";
 import { appBaseUrlString } from "@/lib/app-url";
 import { writeAuditRow } from "@/lib/server/audit-write";
+import { connectionOf } from "@/lib/server/client-ip";
 import { checkRateLimit } from "@/lib/server/rate-limit";
 import { CommGateError, assertCommunicationAction, loadTenantCommunicationGateSnapshot } from "@/lib/server/comm-gates";
 import { featureStateFromSnapshot, isCommunicationFeatureOn } from "@/lib/communication-gates/registry";
@@ -1008,7 +1009,7 @@ export async function requestReplyToConfirmation(user: SenderUser, input: Record
 
 /** Public: the mailbox owner confirms with the link's token (POST only; a GET never confirms). */
 export async function confirmReplyTo(input: { token?: unknown }, options: { sourceIp?: string | null; now?: Date } = {}) {
-  const limit = await checkRateLimit({ key: `comm-reply-to-confirm:${options.sourceIp || "unknown"}`, limit: 20, windowSeconds: 600 });
+  const limit = await checkRateLimit({ key: `comm-reply-to-confirm:${connectionOf(options.sourceIp || "unknown")}`, limit: 20, windowSeconds: 600 });
   if (!limit.allowed) throw new SenderServiceError("RATE_LIMITED", limit.resetSeconds);
   const now = options.now ?? new Date();
   const check = verifyReplyToToken(input?.token, { now });

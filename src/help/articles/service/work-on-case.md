@@ -75,6 +75,10 @@ A comment that isn't an internal note counts as the first answer, also when it i
 
 Press **Pause** next to **Deadlines**. Press **Resume** when the student has answered.
 
+### What is Customer rating?
+
+When a case is solved, the student can get a short survey: one to five stars, and a comment of up to 2,000 characters. You read the answer here. The link works for 30 days and takes one answer. After that it says that the survey is closed.
+
 ### Where do I see earlier questions from this student?
 
 Open the **History** tab on the right. It shows earlier cases and messages, and every change to this case.

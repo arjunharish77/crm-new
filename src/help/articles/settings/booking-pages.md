@@ -25,7 +25,7 @@ With a booking page, students choose when to talk to you. A page of a team offer
 
 - **What they can book**: phone calls, online meetings, or both, and how long each is.
 - **Times**: how soon and how far ahead, a break between two, and the most for a person a day.
-- **Proof**: how the code is sent. Choose email as well when students abroad book, because codes by SMS and WhatsApp go only to numbers of your own country.
+- **Proof**: how the code is sent. Choose email as well when students abroad book, because codes by SMS and WhatsApp go only to numbers of your own country, until an admin [adds others](settings/held-contact).
 - **Also make an opportunity**: only for a student you don't know yet.
 - **After booking**: the reminder, and until when the student may move or cancel it.
 

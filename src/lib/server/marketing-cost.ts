@@ -3,6 +3,7 @@ import { assertTenantModule } from "@/lib/server/module-entitlements";
 import { query, queryOne, execute } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { UserError } from "@/lib/user-error";
 
 type TenantUser = { id: string; tenantId: string | null };
 
@@ -42,7 +43,7 @@ export async function createCostEntryForTenant(user: TenantUser, input: CostEntr
   await assertTenantModule(user, "MARKETING");
   const tenantId = requireTenantId(user);
   const amount = Number(input.amount);
-  if (!Number.isFinite(amount)) throw new Error("COST_ENTRY_AMOUNT_REQUIRED");
+  if (!Number.isFinite(amount)) throw new UserError("COST_ENTRY_AMOUNT_REQUIRED", "Enter the amount as a number.");
   const row = await queryOne<any>(
     `insert into "MarketingCostEntry"
       (id, "tenantId", "scopeType", "scopeId", channel, "costType", amount, currency, "periodStart", "periodEnd", notes, "createdBy", "createdAt")

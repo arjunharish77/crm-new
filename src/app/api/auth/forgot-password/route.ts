@@ -1,7 +1,7 @@
 import { redactForLog } from "@/lib/log-redaction";
 import { NextResponse } from "next/server";
 import { badRequest } from "@/lib/server/http";
-import { checkRateLimit, clientIpFromRequest } from "@/lib/server/rate-limit";
+import { checkRateLimit, connectionFromRequest } from "@/lib/server/rate-limit";
 import { requestPasswordResetByEmail } from "@/lib/server/password-policy";
 // WP-12A (G-3): with PLATFORM_AUTH_EMAIL_ROUTE=intent an SES-routed reset needs no SMTP account.
 import { passwordResetAvailable, passwordResetMayRun } from "@/lib/server/comm-platform-producer";
@@ -16,8 +16,9 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const ip = clientIpFromRequest(request);
-  const byIp = await checkRateLimit({ key: `forgot-password:ip:${ip}`, limit: 5, windowSeconds: 15 * 60 });
+  const ip = connectionFromRequest(request);
+  // A whole office asks from one address (AUTH-05); each email address still gets three links an hour at most.
+  const byIp = await checkRateLimit({ key: `forgot-password:ip:${ip}`, limit: 20, windowSeconds: 15 * 60 });
   if (!byIp.allowed) return NextResponse.json({ message: "Too many requests. Try again in a few minutes." }, { status: 429 });
   const { body, tooLarge } = await readJsonAtMost(request, SIGN_IN_BODY_BYTES);
   if (tooLarge) return tooLargeResponse();

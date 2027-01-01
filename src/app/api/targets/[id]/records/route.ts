@@ -7,7 +7,7 @@ import { periodStart } from "@/lib/targets";
 
 /** The records behind one person's or team's number. */
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  return targetAnswer(async () => {
+  return targetAnswer(request, async () => {
     const user = await requireInternalUser(request);
     const asked = new URL(request.url).searchParams;
     const [type, start, person, team] = [periodOf(asked.get("period")), dayOf(asked.get("start")), asked.get("person"), asked.get("team")];

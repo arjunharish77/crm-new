@@ -6,6 +6,8 @@ import { smsFields } from "@/lib/sms/template-settings";
 import { makeBookingLink } from "@/lib/server/booking/links";
 import { queueCommunicationForTenant } from "@/lib/server/communications";
 import { errorDetail, logEvent } from "@/lib/server/logger";
+import { giveBackEntry, holdContact, takeEntry, tellAdmins } from "@/lib/server/entry-hold";
+import { entryOriginOfCall } from "@/lib/server/entry-origin";
 import { canSend, isCode, SMS_SQL, WHATSAPP_SQL, wordFields, type SmsRow, type WhatsAppRow } from "@/lib/server/portals/news";
 import { activeStandIn } from "@/lib/server/stand-in";
 import { whatsAppState } from "@/lib/server/whatsapp/access";
@@ -72,8 +74,11 @@ async function sendWhatsApp(tx: Queryable, call: CallRow, choice: NonNullable<Fi
   return "until" in result ? { sent: false, reason: "TOO_LATE" } : result.sent ? { sent: true } : { sent: false, reason: result.reason };
 }
 
-/** Sends it on the channels the rule chose, once per first call. Never throws: a message doesn't hold up the calls. */
-export async function sendFirstCallMessage(call: CallRow, kind: MessageKind, more: { when?: Date } = {}): Promise<Partial<Record<"sms" | "whatsapp", Outcome>>> {
+/**
+ * Sends it on the channels the rule chose, once per first call. Never throws: a message doesn't hold up the calls.
+ * `released`: an admin released this one, above the day's number of unproven entries; it isn't counted again.
+ */
+export async function sendFirstCallMessage(call: CallRow, kind: MessageKind, more: { when?: Date; released?: "sms" | "whatsapp" } = {}): Promise<Partial<Record<"sms" | "whatsapp", Outcome>>> {
   const { tenantId } = call, choice = choiceOf(call, kind), done: Partial<Record<"sms" | "whatsapp", Outcome>> = {};
   if (!choice.sms && !choice.whatsapp) return done;
   const failed = (channel: string, reason: string) => logEvent("warn", "first_call_message_not_sent", { tenantId, firstCallId: call.id, kind, channel, reason });
@@ -82,11 +87,23 @@ export async function sendFirstCallMessage(call: CallRow, kind: MessageKind, mor
       const filled = await valuesFor(call, choice, more.when), key = `${call.id}.${kind}`;
       if (!filled?.phone) return failed("all", "NO_PHONE");
       const { values, phone } = filled;
+      // For a lead that came in through an entry without a code, each message counts against the day's number (ATK-03).
+      const entry = !more.released && (call.start === "NEW" || call.start === "REPEAT") ? await entryOriginOfCall(call) : null;
       for (const channel of ["sms", "whatsapp"] as const) {
-        if (!choice[channel]) continue;
+        if (!choice[channel] || (more.released && more.released !== channel)) continue;
+        const taken = entry ? await takeEntry(tenantId, "MESSAGE") : null;
+        if (entry && !taken) {
+          await withTransaction({ id: "", tenantId }, (tx) => holdContact(tx, { tenantId, origin: entry, kind: "MESSAGE", what: "FIRST_CALL", leadId: call.leadId, payload: { firstCallId: call.id, message: kind, channel } }));
+          await tellAdmins(tenantId, "MESSAGE");
+          done[channel] = { sent: false, reason: "WAITS_FOR_ADMIN" };
+          continue;
+        }
         done[channel] = await withTransaction({ id: "", tenantId }, (tx) => (channel === "sms" ? sendSms(tx, call, choice.sms!, values, phone, key) : sendWhatsApp(tx, call, choice.whatsapp!, values, key)))
           .catch((error) => ({ sent: false, reason: error instanceof Error ? error.message.slice(0, 120) : "ERROR" }));
-        if (!done[channel]!.sent) failed(channel, done[channel]!.reason ?? "");
+        if (!done[channel]!.sent) {
+          failed(channel, done[channel]!.reason ?? "");
+          if (taken) await giveBackEntry(taken);
+        }
       }
     });
   } catch (error) {

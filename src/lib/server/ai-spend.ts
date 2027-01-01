@@ -19,6 +19,7 @@ import { execute, queryOne, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
 import { getTenantTimeZone, zonedWallClockParts, zonedWallClockToUTC } from "@/lib/server/date-format";
 import { logEvent } from "@/lib/server/logger";
+import { usd } from "@/lib/ai-spend-words";
 
 export const AI_SPEND_IN_PROGRESS = "AI_REQUEST_IN_PROGRESS";
 /** SQL condition for "this row is a reservation that hasn't been settled". */
@@ -217,4 +218,38 @@ export async function settleAiSpend(reservation: AiSpendReservation, outcome: Ai
   ).catch((error) => {
     logEvent("error", "AI_SPEND_SETTLE_FAILED", { tenantId: reservation.tenantId, usageLogId: reservation.id, error: error instanceof Error ? error.message.slice(0, 200) : String(error).slice(0, 200) });
   });
+}
+
+const ALERT_PERCENT = 80;
+
+/**
+ * Tells the workspace's admins about the month's limit, each once a month and again when the limit was changed: at 80%,
+ * and when it is used up or has refused a request (`refused`). Kept in "VoiceProviderAlert", like the alerts of the
+ * voice bots' limits. Never stops the request it follows.
+ */
+export async function alertAiMonth(tenantId: string, limitUsd: number, refused: boolean, now: Date = new Date()): Promise<void> {
+  try {
+    const timeZone = await getTenantTimeZone(tenantId);
+    const { month } = await readAiSpend(tenantId, aiSpendWindows(now, timeZone));
+    const level = refused || month.settledUsd >= limitUsd ? 100 : month.settledUsd >= (limitUsd * ALERT_PERCENT) / 100 ? ALERT_PERCENT : null;
+    if (!level) return;
+    const local = zonedWallClockParts(now, timeZone);
+    const first = await queryOne<{ id: string }>(
+      `insert into "VoiceProviderAlert" (id, "tenantId", provider, month, level) values ($1, $2, 'ai-assistant', $3, $4)
+       on conflict ("tenantId", provider, month, level) do nothing returning id`,
+      [randomUUID(), tenantId, `${local.year}-${String(local.month).padStart(2, "0")}:${limitUsd}`, level],
+    );
+    if (!first) return;
+    const [{ tenantAdminIds }, { createUserNotification }] = await Promise.all([import("@/lib/server/voice-providers"), import("@/lib/server/notifications")]);
+    const where = "Settings › Messaging & AI › AI assistant";
+    const title = level === 100 ? `The AI assistant has reached this month's limit of ${usd(limitUsd)}` : `The AI assistant has used ${ALERT_PERCENT}% of this month's limit`;
+    const message = level === 100
+      ? `Summaries, drafts and AI reports stop until the 1st, or until you raise the monthly limit in ${where}. Voice bots have their own limits and go on.`
+      : `${usd(month.settledUsd)} of ${usd(limitUsd)} is used. At the limit, summaries, drafts and AI reports stop until the 1st. You can change the limit in ${where}.`;
+    for (const userId of await tenantAdminIds(tenantId)) {
+      await createUserNotification({ tenantId, userId, title, message, data: { type: "AI_SPEND", level } }).catch(() => undefined);
+    }
+  } catch (error) {
+    logEvent("warn", "AI_SPEND_ALERT_FAILED", { tenantId, error: error instanceof Error ? error.message.slice(0, 200) : "unknown" });
+  }
 }

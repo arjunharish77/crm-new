@@ -28,6 +28,14 @@ export const HOUSEKEEPING_RULES: ReadonlyArray<{ table: string; where: string; l
   // What Meta and Google were told, as long as the history it was found in ("RecordHistory"): then nothing is found twice.
   { table: "FirstCall", label: "ended first calls", where: `"endedAt" < now() - interval '400 days'` },
   { table: "AdResult", label: "results told to the ads", where: `"createdAt" < now() - interval '400 days'` },
+  // Codes of forms and portal enquiries: over, or used and no longer good for an entry ("BookingCode" goes in booking/sweep.ts).
+  { table: "VisitorCode", label: "codes of visitors", where: `"expiresAt" < now() - interval '1 hour'` },
+  // What an admin decided about messages and calls above the daily number, or nobody did (ATK-03): the lead shows it half a year.
+  { table: "HeldContact", label: "decided messages and calls of public entries", where: `"state" <> 'WAITING' and "decidedAt" < now() - interval '180 days'` },
+  // Their waiting steps, when the lead was deleted in the meantime: past the time in which somebody could have released them.
+  { table: "AutomationQueue", label: "steps that waited for a deleted lead", where: `status = 'HELD' and record->'__entryHold'->>'held' = 'true' and "createdAt" < now() - interval '7 days' and not exists (select 1 from "HeldContact" h where h."tenantId" = "AutomationQueue"."tenantId" and h."state" = 'WAITING' and (h."queueId" = "AutomationQueue".id or h."payload" -> 'with' @> jsonb_build_array(jsonb_build_object('queueId', "AutomationQueue".id))))` },
+  // How far visitors got in a form: no name or address in it (ATK-05). The drop-off report can look back half a year.
+  { table: "FormProgressEvent", label: "steps of form visits", where: `"createdAt" < now() - interval '180 days'` },
   // Voice bot test calls (wave C) are for checking a bot while building it; a month is plenty.
   { table: "VoiceBotSession", label: "voice bot test calls", where: `kind = 'TEST' and "createdAt" < now() - interval '30 days'` },
 ];
@@ -47,6 +55,9 @@ export const ENDED_IMPORT_ROWS = `update "ImportJob" set rows = null
    where id in (select id from "ImportJob" where status in ('FAILED', 'REJECTED', 'CANCELLED') and rows is not null and "updatedAt" < now() - interval '14 days' order by "updatedAt" limit $1)
      and status in ('FAILED', 'REJECTED', 'CANCELLED')`;
 
+// How many messages and calls public entries set off on a day (no id column: one row per workspace, day and kind).
+export const OLD_ENTRY_COUNTS = `delete from "PublicEntryCount" where ctid in (select ctid from "PublicEntryCount" where "day" < current_date - 90 limit $1)`;
+
 export async function runHousekeeping(limit = 5000) {
   const removed: Record<string, number> = {};
   for (const statement of VOICE_BOT_SESSION_CLOSING) await executeAsSystem(statement, []);
@@ -58,5 +69,6 @@ export async function runHousekeeping(limit = 5000) {
     removed[`${rule.table}: ${rule.label}`] = count;
   }
   removed["ImportJob: rows of ended imports"] = await executeAsSystem(ENDED_IMPORT_ROWS, [limit]);
+  removed["PublicEntryCount: old days"] = await executeAsSystem(OLD_ENTRY_COUNTS, [limit]);
   return removed;
 }

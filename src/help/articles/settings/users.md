@@ -4,7 +4,7 @@ summary: Invite people, change their role or team, and turn off an account.
 for: Admins
 order: 100
 screens: /dashboard/settings/access/users
-keywords: invite, add user, employee, deactivate, remove user, reset password, left the company, hand over, leave, resend invitation
+keywords: invite, add user, employee, deactivate, remove user, unlock, locked account, reset password, left the company, hand over, leave, resend invitation
 related: settings/roles, settings/teams, settings/access-check, settings/record-access
 ---
 Everybody who works in the CRM needs an account. Here you add new people, change what they can do, and turn off the account of a person who leaves.
@@ -31,9 +31,19 @@ The three dots in the row have more:
 
 ![The menu of a user](settings-user-menu)
 
+- **Unlock** shows only while somebody is locked. See below.
 - **Generate password reset link** gives you a link. Send it to the person yourself. It works once.
 - **Reset two-factor sign-in** helps when the person lost their phone.
 - **View active sessions** shows where they are signed in. You can end a session with **Revoke**.
+
+## When a person is locked out
+
+After too many wrong passwords or codes, the list says **Locked until** and a time beside the name.
+
+1. Ask the person if it was them.
+2. Press the three dots, then **Unlock**. They can try again at once.
+
+If it wasn't them, give them a new password too.
 
 ## When a person leaves
 

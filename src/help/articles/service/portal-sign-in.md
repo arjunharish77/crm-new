@@ -45,6 +45,14 @@ Ask them to check the address and the spam folder, and to ask for a new code. On
 
 If nothing helps, an admin can give the person [a link to sign in](service/portal-help-person).
 
+### Somebody typed the wrong code too often
+
+After 5 wrong tries a code ends. They ask for a new one. After 15 wrong codes in a day, nobody can sign in with that email or number until the next day. If it can't wait, an admin can give them [a link to sign in](service/portal-help-person).
+
+### Codes to a number in another country don't go out
+
+Codes by SMS and WhatsApp go only to numbers of your own country, until an admin [adds others](settings/held-contact). Codes by email go everywhere.
+
 ### Can I sign somebody out who shouldn't get in any more?
 
 Yes. Open what they sent and press **Block**. They are signed out at once. What they sent stays.

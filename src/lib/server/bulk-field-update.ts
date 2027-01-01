@@ -40,6 +40,7 @@ import { isFieldHidden } from "@/lib/server/record-privacy";
 import { customFieldsForRules, missingStageFields, needsFirst } from "@/lib/server/stage-rules";
 import { matchStageReason, readStageRules, type StageRules } from "@/lib/stage-rules";
 import { templateAllows } from "@/lib/template-actions";
+import { UserError } from "@/lib/user-error";
 
 // The signed-in person, as the routes pass it on (the same object the record updates take).
 type BulkUser = {
@@ -536,7 +537,7 @@ async function stageInUse(tenantId: string, stageId: unknown): Promise<boolean> 
 async function writeOne(user: BulkUser, ref: FieldRef, id: string, value: unknown, note: string | null, quiet: boolean, undo = false): Promise<{ reason: BulkRefusal; detail?: string } | null> {
   try {
     const payload: Record<string, unknown> = ref.definition ? { customFields: { [ref.name]: value } } : { [ref.name]: value, ...(note ? { stageChangeNote: note } : {}) };
-    const options = { holdPairs: true, ...(quiet ? { quiet: true } : {}), ...(ref.input !== "STAGE" ? {} : undo ? { feeHold: false } : { stageRules: true }) };
+    const options = { holdPairs: true, ...(quiet ? { quiet: true } : {}), ...(undo ? { asItWas: true } : {}), ...(ref.input !== "STAGE" ? {} : undo ? { feeHold: false } : { stageRules: true }) };
     const saved = ref.module === "LEAD" ? await updateLeadForTenant(user as never, id, payload, options) : await updateOpportunityForTenant(user as never, id, payload, options);
     return saved ? null : { reason: "GONE" };
   } catch (error) {
@@ -545,6 +546,7 @@ async function writeOne(user: BulkUser, ref: FieldRef, id: string, value: unknow
     if (message.startsWith("FEATURE_DISABLED")) throw error;
     if (error instanceof FieldRuleError) return { reason: error.leftBehind.length ? "CHILD_LEFT_BEHIND" : ref.input === "STAGE" ? "STAGE_FIELDS" : "FIELD_RULE", detail: error.message };
     if (error instanceof AccessDeniedError) return { reason: "NOT_YOURS" };
+    if (error instanceof UserError) return { reason: "FIELD_RULE", detail: message };
     if (message === "LEAD_STATUS_UNKNOWN") return { reason: "STATUS_GONE" };
     if (message.startsWith("DUPLICATE_RULE_BLOCK")) return { reason: "DUPLICATE" };
     logEvent("warn", "BULK_FIELD_UPDATE_RECORD_FAILED", { module: ref.module, field: ref.key, recordId: id, error: errorDetail(error) });

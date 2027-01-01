@@ -8,13 +8,13 @@ Status: **deployed** 28 Dec 2026 (`sha-2a316c8`), including the pages about targ
 
 Whenever a screen, a button, a word on the screen or a way of working changes, the same piece of work also:
 
-1. lists the help pages it touches: `npx tsx scripts/help/affected.ts` (compares with the last commit; `--since <commit>` for another start);
+1. lists the help pages it touches: `npx tsx scripts/help/affected.ts` (compares with the last commit; `--since <commit>` for another start). Since 1 Jan 2027 it also lists pages behind which only server code changed: read those when how something works is different;
 2. corrects their text;
 3. retakes their pictures (see Pictures);
 4. adds a line to [What's new](../../../src/help/articles/start/whats-new.md), under "Latest update", when people using the CRM will notice it (at the next release that heading gets the month, and a new "Latest update" starts);
 5. runs `npx vitest run tests/help` (missing pages, broken links, forbidden words).
 
-A new screen needs a page. The test `tests/help-coverage.test.ts` fails when a dashboard page has none.
+A new screen needs a page. The test `tests/help-coverage.test.ts` fails when a dashboard page has none, or when a screen outside the dashboard has neither a page nor a reason in its list (since 1 Jan 2027).
 
 ## How it works
 
@@ -106,6 +106,7 @@ Pictures come from a made-up workspace, "Demo Institute", in the throwaway datab
 - 27 Dec 2026, second design, locally tested: cards, frames and numbers on every page; "On this page"; links to a step; print or save as PDF; the help panel beside the screen; What's new; the Super Admin switch, tried off and on in a browser (sign-in page, header, account menu, search engines). 159 pages and 209 pictures, all taken again from the final code. The demo workspace no longer has records from later the same day.
 - 31 Dec 2026, locally tested: seven pages for lead sources and capture rules (section Connect), nine pictures (`scripts/help/shots/sources.cjs`, made-up sources in `scripts/help/demo-sources.ts`), corrections in ten older pages.
 - 31 Dec 2026, locally tested: six pages for first contact (new leads, bookings, my booking page, first calls, booking pages, ad results), pictures in `scripts/help/shots/first-calls.cjs`, made-up data in `scripts/help/demo-first-calls.ts`, additions to ten older pages.
+- 1 Jan 2027, locally tested: one new page (held messages and calls), additions to some 20 older pages for release B of the audit, four pictures; made-up data in `scripts/help/demo-held-contact.ts`.
 
 ## Pending
 

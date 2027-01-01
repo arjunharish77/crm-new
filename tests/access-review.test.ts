@@ -291,7 +291,7 @@ describe("access check: stays in step with the server", () => {
     for (const [module, routes] of Object.entries(RECORD_ACTION_ROUTES)) {
       for (const [action, route] of Object.entries(routes)) {
         const source = read(route.file);
-        expect(source, `${route.file} has ${route.method}`).toMatch(new RegExp(`export async function ${route.method}\\b`));
+        expect(source, `${route.file} has ${route.method}`).toMatch(new RegExp(`export (async function|const) ${route.method}\\b`));
         if (route.asserts) expect(source, `${module} ${action}`).toContain(route.asserts);
         const requirement = moduleRequirementForRequest(route.method, route.path);
         expect(requirement?.module.key, `${module} ${action}`).toBe(expected[module]);
@@ -300,7 +300,7 @@ describe("access check: stays in step with the server", () => {
     }
     // Activities can't be deleted through the CRM: the page shows a dash, not a made-up answer.
     expect(RECORD_ACTION_ROUTES.activities.delete).toBeUndefined();
-    expect(read("src/app/api/activities/[id]/route.ts")).not.toMatch(/export async function DELETE\b/);
+    expect(read("src/app/api/activities/[id]/route.ts")).not.toMatch(/export (async function|const) DELETE\b/);
   });
 
   it("calls a right admin-only only while its route asks for an admin", () => {

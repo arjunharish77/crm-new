@@ -6,8 +6,9 @@ import { clientIpFromHeaders } from "@/lib/server/client-ip";
 import { verifyMfaLoginCode } from "@/lib/server/mfa";
 import { recordAccountSecurityEvent } from "@/lib/server/password-policy";
 import { isPlatformAdminMfaPending } from "@/lib/server/platform-admin-mfa";
-import { checkRateLimit, clearRateLimit } from "@/lib/server/rate-limit";
+import { checkRateLimit } from "@/lib/server/rate-limit";
 import { readJsonAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
+import { countSessionCheck, TooManyWrongTriesError } from "@/lib/server/session-checks";
 import { ownSessionToReturnTo, revokeSession } from "@/lib/server/sessions";
 import { longerThan, MAX_CODE_LENGTH, SIGN_IN_BODY_BYTES } from "@/lib/server/sign-in-input";
 import { withPlatformAdminTransaction, writePlatformAuditRow } from "@/lib/server/platform-audit";
@@ -18,15 +19,10 @@ const WRONG_CODE = "That code isn't right. Check it and try again.";
 const TOO_MANY_WRONG_CODES = "Too many wrong codes. The visit has ended. Sign in again.";
 const COOKIE = { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/" } as const;
 
-// Five codes in one visit, then it ends (a support session lasts four hours at most). A second count per
-// admin, so that starting visit after visit doesn't give five more tries each time. Counted before the code
-// is checked, a right one too: counting only after a wrong answer let many sent at the same moment all through.
-// A right code clears the admin's count, so that leaving many visits in a row is never taken for guessing.
-const adminCodeCount = (adminId: string) => `support-exit-code:admin:${adminId}`;
-const codeLimits = (supportSessionId: string | null, adminId: string) => [
-  { key: `support-exit-code:session:${supportSessionId ?? "none"}`, limit: 5, windowSeconds: 4 * 60 * 60 },
-  { key: adminCodeCount(adminId), limit: 10, windowSeconds: 15 * 60 },
-];
+// Five wrong codes in one visit, then it ends (a support session lasts four hours at most). Starting visit after visit
+// doesn't give five more tries each time: a wrong one also counts with the admin's other wrong codes in a session
+// (session-checks.ts). Both are counted before the code is checked; a right one is given back there.
+const visitCount = (supportSessionId: string | null) => ({ key: `support-exit-code:session:${supportSessionId ?? "none"}`, limit: 5, windowSeconds: 4 * 60 * 60 });
 
 // Leaving a support ("sign in as") session (audit Jan 2027, AUTH-03).
 //
@@ -110,28 +106,32 @@ export async function POST(request: Request) {
     if (!admin || !own) return toSignIn("OWN_SESSION_ENDED", OWN_SESSION_ENDED);
     if (!code) return NextResponse.json({ codeNeeded: true });
 
-    const tries = await Promise.all(codeLimits(user.sessionId, admin.id).map((limit) => checkRateLimit(limit)));
-    if (tries.some((count) => !count.allowed)) return toSignIn("TOO_MANY_WRONG_CODES", TOO_MANY_WRONG_CODES);
-
     // The admin's own account, never the visited person's, and outside the visited workspace: the check
     // runs as it does at sign-in, where nobody is signed in yet. It takes a code once (mfa.ts claims its
     // time step, or marks the backup code used) and writes each try to the platform audit log.
     const account = { id: admin.id, tenantId: admin.tenantId as string | null };
     const event = { sourceIp, metadata: { supportSessionId: user.sessionId } };
+    const ofVisit = await checkRateLimit(visitCount(user.sessionId));
+    const ofAdmin = await countSessionCheck(account, "CODE", event).catch((error) => { if (error instanceof TooManyWrongTriesError) return null; throw error; });
+    if (!ofVisit.allowed || !ofAdmin) {
+      await ofAdmin?.right();
+      return toSignIn("TOO_MANY_WRONG_CODES", TOO_MANY_WRONG_CODES);
+    }
     let valid = false;
     if (longerThan(code, MAX_CODE_LENGTH)) await recordAccountSecurityEvent(account, "MFA_VERIFICATION_FAILED", { ...event, outcome: "DENIED" });
     else {
       valid = (await runWithTenantContext(
         { tenantId: account.tenantId, userId: admin.id, roleId: null, requestId: getTenantContext()?.requestId ?? null },
         () => verifyMfaLoginCode(account, code, event),
-      )).valid;
+      ).catch(async (error) => { await ofAdmin.right(); throw error; })).valid;
     }
     if (!valid) {
-      if (tries.some((count) => count.remaining <= 0)) return toSignIn("TOO_MANY_WRONG_CODES", TOO_MANY_WRONG_CODES);
+      const lastOfAdmin = await ofAdmin.wrong();
+      if (lastOfAdmin || ofVisit.remaining <= 0) return toSignIn("TOO_MANY_WRONG_CODES", TOO_MANY_WRONG_CODES);
       return NextResponse.json({ codeNeeded: true, message: WRONG_CODE });
     }
 
-    await clearRateLimit(adminCodeCount(admin.id));
+    await ofAdmin.right();
     await endSupportSession({ backToOwnSession: true });
 
     // The same session row as before the visit: a token for it that ends when that session does.

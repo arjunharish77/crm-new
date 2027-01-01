@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PROOF_WAYS } from "@/lib/booking/settings";
 import { interviewSettingsSchema } from "./interviews";
 import { phoneNewsSchema } from "./news";
 
@@ -37,6 +38,11 @@ export const portalSettingsSchema = z.strictObject({
     /** Admissions: the required papers of the checklist have to be there before it goes in. Off: they can follow. */
     papersFirst: z.boolean().default(false),
   }).prefault({}),
+  /**
+   * Enquiries: whether the visitor proves the email or phone they typed with a code first. Off, or left out: only while a
+   * flood comes in. Stored only when somebody chose it: an older version of the CRM can't read settings with it.
+   */
+  enquiry: z.strictObject({ code: z.enum(["OFF", "ALWAYS"]).default("OFF"), ways: z.array(z.enum(PROOF_WAYS)).max(3).default([]) }).optional(),
   partners: z.strictObject({ mode: z.enum(["OFF", "LINK", "FILL_CONFIRM", "SUBMIT"]).default("OFF") }).prefault({}),
   /** Filling in for somebody: AFTER_CONFIRM: the person gets a message and sends it in themselves. BY_STAFF: staff send it in. */
   staff: z.strictObject({ sendIn: z.enum(["AFTER_CONFIRM", "BY_STAFF"]).default("AFTER_CONFIRM") }).prefault({}),

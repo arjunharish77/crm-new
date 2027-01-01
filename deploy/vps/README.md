@@ -73,7 +73,7 @@ After restoring the base CRM schema/data, apply checked-in SQL migrations throug
 deploy/vps/scripts/migrate-postgres.sh
 ```
 
-This runs `node scripts/db-migrate-local.js` inside the `web` image with the VPS `.env`. The script name is historical; it uses `DIRECT_DATABASE_URL` or `DATABASE_URL` and is safe for VPS Postgres.
+This runs `node scripts/db-migrate-local.js` in the `migrate` service (the CRM image, with the owner login of `.env.db-admin`). The script name is historical. In normal deploys `deploy.sh` does this.
 
 ## Worker
 
@@ -103,14 +103,12 @@ are up, create its database/role and apply all of its migrations (tracked in a
 deploy/vps/scripts/setup-unnatividya-db.sh
 ```
 
-Then create the first CMS admin (idempotent -- safe to re-run, skips if the email already exists):
-
-```bash
-docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env run --rm unnatividya-web node scripts/create-admin.js --email you@example.com --password 'a-real-password'
-```
+Then create the first CMS admin on the set-up page, `https://<UNNATIVIDYA_DOMAIN>/admin/setup`, with the token
+`UNNATIVIDYA_CMS_SETUP_TOKEN` from `.env`; empty the token afterwards. (`scripts/create-admin.js` does the same
+but takes the password on the command line, where the shell keeps it.)
 
 Log in at `https://<UNNATIVIDYA_DOMAIN>/admin/login`. Two-factor (email OTP via ZeptoMail) is
-enabled by default for every admin this script creates.
+enabled by default.
 
 ## Backup
 
@@ -141,19 +139,20 @@ lines nothing changes. Create, rotate, verify and restore them with `keyring-ini
 ## Communications Service (deployed 15 Dec 2026)
 
 `communications-sender`, `communications-events`, `communications-provisioner` and `comm-redis` are in
-the Compose profile `comm`: `up -d` and `deploy.sh` never start them. Production runs
-`unnatify-comm:sha-f0458a2` (built on this server); state and switches are in
+the Compose profile `comm`: `up -d` and `deploy.sh` never start them. The image is built on this server;
+which version runs stands in the [LEDGER](../../docs/LEDGER.md#production-release-history); state is in
 [docs/crm/modules/communications-email.md](../../docs/crm/modules/communications-email.md). One image (Dockerfile target `communications`, user uid
-10010) runs both roles (`COMM_ROLE`). Settings: `deploy/vps/.env.communications` (from
+10010) runs all three roles (`COMM_ROLE`: sender, events, provisioner). Settings: `deploy/vps/.env.communications` (from
 `communications.env.example`). Secrets: files in `/opt/unnatify-secrets/comm` switched on by the
 `COMM_*_HOST_FILE` lines in `.env` (see the `secrets:` block in `docker-compose.yml` for owners,
 modes and which container gets which file). With `COMM_SERVICE_ENABLED=false` they only answer `/livez` and `/readyz`. Bring up / check / prove
-credentials:
+credentials (from the repo root):
 
 ```bash
-docker compose -f docker-compose.yml --profile comm up -d --no-deps --wait comm-redis communications-events communications-sender
-docker compose -f docker-compose.yml --profile comm exec communications-sender node -e "fetch('http://127.0.0.1:8080/readyz').then(r=>r.text()).then(console.log)"
-docker compose -f docker-compose.yml --profile comm exec communications-sender node_modules/.bin/tsx --tsconfig apps/communications/tsconfig.json apps/communications/src/ops/credential-check.ts
+DC="docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env"
+sudo $DC --profile comm up -d --no-deps --wait comm-redis communications-events communications-sender
+sudo $DC --profile comm exec communications-sender node -e "fetch('http://127.0.0.1:8080/readyz').then(r=>r.text()).then(console.log)"
+sudo $DC --profile comm exec communications-sender node_modules/.bin/tsx --tsconfig apps/communications/tsconfig.json apps/communications/src/ops/credential-check.ts
 ```
 
 Rotate one role's file by moving a new file over the old path, then recreate only that container

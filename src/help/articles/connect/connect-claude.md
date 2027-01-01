@@ -3,7 +3,7 @@ title: Connect Claude or ChatGPT
 summary: Add the CRM to your own AI app, step by step, ask your first question, and disconnect again.
 for: Everyone whose admin turned it on
 order: 70
-screens: /dashboard/account/ai-apps
+screens: /dashboard/account/ai-apps, /oauth/authorize
 module: AI apps
 keywords: connect claude, connect chatgpt, connector, custom mcp, ai app, address, allow, disconnect
 related: connect/what-ai-can-do, my-work/ai-requests, connect/ai-apps

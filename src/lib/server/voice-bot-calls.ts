@@ -1,20 +1,23 @@
 import { canUseModule } from "@/lib/module-access";
 import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
 import { randomUUID, createHmac, timingSafeEqual } from "crypto";
-import { execute, executeAsSystem, query, queryAsSystem, queryOne, queryOneAsSystem } from "@/lib/db/query";
+import { execute, executeAsSystem, query, queryAsSystem, queryOne, queryOneAsSystem, type Queryable } from "@/lib/db/query";
 import { runInWorkspace } from "@/lib/db/tenant-context";
 import type { VoiceBotConfig } from "@/lib/voice-bot-config";
+import { callStartLanguage } from "@/lib/voice-bot-language";
+import { duplicateFieldSql } from "@/lib/lead-identity";
 import { getTenantTimeZone, parseInWorkspaceZone, zonedWallClockParts, zonedWallClockToUTC } from "@/lib/server/date-format";
 import {
     escapeXml, getActivePlivoConfig, normalizePhone, plivoAgentPhoneForUser, plivoCallbackUrl, plivoCountryCode, plivoCredentials, plivoDialXml,
-    plivoHangupXml, plivoRingTimeout, publicPlivoBaseUrl, syncPlivoEvent, type PlivoConfig,
+    plivoHangupXml, plivoRingTimeout, plivoSpeakXml, publicPlivoBaseUrl, syncPlivoEvent, type PlivoConfig,
 } from "@/lib/server/plivo";
 import { loadAgentLimits } from "@/lib/server/agent-limits";
+import { liveLead } from "@/lib/server/live-lead";
 import { inTeamsSql } from "@/lib/server/team-lists";
 import { checkTelephonyComplianceForCall, recordTelephonyCallEvent } from "@/lib/server/telephony-webhook";
 import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { botDialRefusal, isSpecialNumber } from "@/lib/server/voice-bot-dial-rule";
-import { alertBotMinutes, botDay, botMinutesLeft, takeBotMinutes } from "@/lib/server/voice-bot-minutes";
+import { alertBotMinutes, botDay, botMinutesLeft, takeBotMinutes, takeIncomingCall } from "@/lib/server/voice-bot-minutes";
 import { createCallSession, issueCallStreamUrl } from "@/lib/server/voice-bot-sessions";
 import { loadVoiceBotForSession } from "@/lib/server/voice-bots";
 import { callClaude, callGroqJson, claudeCapReached, providerKey } from "@/lib/server/voice-providers";
@@ -362,7 +365,7 @@ async function checkBeforeDialling(call: CallRow, timeZone: string, holidays: Se
     const minutes = await takeBotMinutes(call.tenantId, call.id, timeZone);
     if (minutes === "FREE") return { action: "place" };
     if (minutes === "HELD") return { action: "wait", until: new Date(now.getTime() + 2 * 60_000) };
-    await alertBotMinutes(call.tenantId).catch(() => undefined);
+    await alertBotMinutes(call.tenantId, "OUT").catch(() => undefined);
     // A new lead somebody should call now (a first call rule) isn't kept for the next day: people take over.
     if (await queryOneAsSystem(`select 1 from "FirstCall" where "tenantId" = $1 and "voiceBotCallId" = $2 and status = 'BOT'`, [call.tenantId, call.firstAttemptId ?? call.id])) return { action: "block", reason: "MINUTES_USED" };
     const nextDay = nextCallingTime(config.calling, holidays, timeZone, botDay(timeZone, now).next);
@@ -500,7 +503,7 @@ export async function handleBotHangup(tenantId: string, config: PlivoConfig, for
     const logStatus = status === "COMPLETED" ? "completed" : status === "BUSY" ? "busy" : status === "FAILED" ? "failed" : status === "MACHINE" ? "voicemail" : "no-answer";
     await syncPlivoEvent(tenantId, form, "hangup", call.id, { config, status: logStatus, metadata: { hangupCause: form.get("HangupCauseName"), hangupSource: form.get("HangupSource") } }).catch(() => undefined);
     if (answered && Number.isFinite(duration)) await executeAsSystem(`update "TelephonyCallLog" set duration = $3 where "tenantId" = $1 and "callId" = $2`, [tenantId, call.id, duration]);
-    if (pickedUp) await alertBotMinutes(tenantId).catch(() => undefined);
+    if (pickedUp) await alertBotMinutes(tenantId, call.trigger === "INBOUND" ? "IN" : "OUT").catch(() => undefined);
     if (!answered && call.sessionId) await executeAsSystem(`update "VoiceBotSession" set status = 'EXPIRED', "updatedAt" = now() where id = $1 and status = 'PENDING'`, [call.sessionId]);
     // Unanswered calls are processed now; answered ones once the bot service's report is in.
     const session = call.sessionId ? await queryOneAsSystem<{ status: string }>(`select status from "VoiceBotSession" where id = $1`, [call.sessionId]) : null;
@@ -777,7 +780,8 @@ async function applyMappings(actor: TenantUser, bot: { id: string; name: string;
     const leadCustom: Record<string, unknown> = {};
     const opportunityPatch: Record<string, unknown> = {};
     const opportunityCustom: Record<string, unknown> = {};
-    const { getLeadForTenant, updateLeadForTenant } = await import("@/lib/repositories/leads-postgres");
+    const { getLeadForTenant } = await import("@/lib/repositories/leads-postgres");
+    const { updateLeadAsSent } = await import("@/lib/server/capture/sent-update");
     const { getOpportunityForTenant, updateOpportunityForTenant } = await import("@/lib/repositories/opportunities-postgres");
     const lead: any = call.leadId ? await getLeadForTenant(actor as any, call.leadId).catch(() => null) : null;
     const opportunity: any = call.opportunityId ? await getOpportunityForTenant(actor as any, call.opportunityId).catch(() => null) : null;
@@ -803,7 +807,12 @@ async function applyMappings(actor: TenantUser, bot: { id: string; name: string;
     const actingAs = { ...actor, changeSource: source };
     try {
         if (lead && (Object.keys(leadPatch).length || Object.keys(leadCustom).length)) {
-            await updateLeadForTenant(actingAs as any, lead.id, { ...leadPatch, ...(Object.keys(leadCustom).length ? { customFields: leadCustom } : {}) });
+            // What was heard may not be an address: the rest is saved, and the lead's timeline keeps it.
+            const { left } = await updateLeadAsSent(actingAs as any, "VOICE_BOT", lead.id, lead, { ...leadPatch, ...(Object.keys(leadCustom).length ? { customFields: leadCustom } : {}) });
+            if (left.some((item) => item.field === "email")) {
+                for (const item of applied.filter((item) => item.target === "lead.email")) skipped.push({ field: item.field, target: item.target, reason: "Not a valid email address" });
+                applied.splice(0, applied.length, ...applied.filter((item) => item.target !== "lead.email"));
+            }
         }
         if (opportunity && (Object.keys(opportunityPatch).length || Object.keys(opportunityCustom).length)) {
             await updateOpportunityForTenant(actingAs as any, opportunity.id, { ...opportunityPatch, ...(Object.keys(opportunityCustom).length ? { customFields: opportunityCustom } : {}) });
@@ -818,6 +827,19 @@ function transcriptText(transcript: Array<{ role: string; text: string; at?: num
     return transcript.map((line) => `${line.role === "caller" ? "Caller" : "Bot"}: ${line.text}`).join("\n");
 }
 
+// A number has one lead from its calls (SVC-06), whatever the workspace's duplicate rules look at and however many leads
+// share the number: the oldest one, as the capture step takes it. One call of a number at a time.
+class KnownCaller extends Error { constructor(readonly leadId: string) { super("KNOWN_CALLER"); } }
+async function findCaller(tx: Queryable, tenantId: string, phone: string) {
+    if (!phone.startsWith("+")) return;
+    await tx.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`voice-bot-caller:${tenantId}:${phone}`]);
+    const lead = await queryOne<{ id: string }>(
+        `select t.id from "Lead" t where t."tenantId" = $1 and ${liveLead("t")} and t."phoneReviewReason" is null and ${duplicateFieldSql("phone")} = $2 order by t."createdAt" asc limit 1`,
+        [tenantId, digitsOf(phone)], tx,
+    );
+    if (lead) throw new KnownCaller(lead.id);
+}
+
 async function createInboundLead(tenantId: string, bot: { id: string; name: string }, call: CallRow, callerName: string | null) {
     const actor = await loadActor(tenantId, []);
     if (!actor) return { leadId: null, error: "No active admin to create the lead as" };
@@ -827,8 +849,9 @@ async function createInboundLead(tenantId: string, bot: { id: string; name: stri
             actor: { ...actor, tenantId, changeSource: { kind: "VOICE_BOT", label: bot.name, botId: bot.id, callId: call.id } } as any, origin: { way: "VOICE_BOT", lenient: true },
             lead: { values: { name: callerName, phone: call.phone, source: "Voice bot (inbound)" }, standInName: call.phone },
             once: { source: LEAD_CREATE_IDEMPOTENCY_SOURCE, key: `voice-bot-inbound:${call.id}`, hash: hashIdempotentRequestBody({ call: call.id }) },
+            guard: (tx) => findCaller(tx, tenantId, call.phone),
             answer: (outcome) => ({ id: outcome.lead!.leadId }),
-        });
+        }).catch((error) => { if (error instanceof KnownCaller) return { answer: { id: error.leadId } }; throw error; });
         await executeAsSystem(`update "VoiceBotCall" set "leadId" = $2, "updatedAt" = now() where id = $1`, [call.id, lead.id]);
         if (call.callLogId) await executeAsSystem(`update "TelephonyCallLog" set "leadId" = coalesce("leadId", $2) where id = $1`, [call.callLogId, lead.id]);
         return { leadId: lead.id as string, error: null };
@@ -1062,21 +1085,37 @@ export async function inboundBotForNumber(tenantId: string, config: PlivoConfig,
 
 // The bot answers an incoming call (Bot mode, after hours, or after nobody picked up). The bot
 // call's ID is Plivo's own call UUID, so the call's later callbacks find it. Null when the bot
-// can't take it (two calls already running, or the bot isn't ready): people's routing then
-// carries on as before.
+// can't take it (two calls already running, the day's minutes of incoming calls used up, or the bot isn't ready):
+// people's routing then carries on as before. A number that called too often (BOT_CALLS_PER_CALLER) hears so, and the
+// call ends: no session, so nothing that costs money, was started.
+const TOO_MANY_CALLS = {
+    shown: { en: "Sorry, we can't take more calls from your number right now. Please call again later. Thank you.", hi: "क्षमा करें, अभी आपके नंबर से और कॉल नहीं ली जा सकती। कृपया बाद में कॉल करें। धन्यवाद।" },
+    hidden: { en: "Sorry, we can't take more calls from hidden numbers right now. Please show your number, or call again later. Thank you.", hi: "क्षमा करें, अभी छिपे हुए नंबरों से और कॉल नहीं ली जा सकती। कृपया अपना नंबर दिखाकर या बाद में कॉल करें। धन्यवाद।" },
+};
 export async function startInboundBotCall(tenantId: string, config: PlivoConfig, form: URLSearchParams, botId: string, route: { leadId: string | null; agentId: string | null }) {
     const callUuid = String(form.get("CallUUID") ?? "");
     if (!/^[0-9a-f-]{36}$/.test(callUuid)) return null;
-    const active = Number((await queryOneAsSystem<{ count: number }>(`select count(*)::int as count from "VoiceBotCall" where "tenantId" = $1 and status = any($2)`, [tenantId, ACTIVE]))?.count ?? 0);
-    if (active >= MAX_ACTIVE_CALLS_PER_WORKSPACE) return null;
     const countryCode = plivoCountryCode(config);
-    const caller = normalizePhone(form.get("From"), countryCode) ?? String(form.get("From") ?? "");
+    const shown = normalizePhone(form.get("From"), countryCode);
+    // A hidden number is kept as the phone system says it ("anonymous"), never with the + of a real one.
+    const caller = shown ?? String(form.get("From") ?? "").replace(/^[+\s]+/, "").slice(0, 40);
     const ours = normalizePhone(form.get("To"), countryCode);
-    const inserted = await queryOneAsSystem<{ id: string }>(
-        `insert into "VoiceBotCall" (id, "tenantId", "botId", "firstAttemptId", attempt, trigger, priority, status, phone, "fromNumber", "leadId", "plivoCallUuid", "dialedAt", "answeredAt")
-         values ($1, $2, $3, $1, 1, 'INBOUND', 0, 'IN_PROGRESS', $4, $5, $6, $1, now(), now()) on conflict (id) do nothing returning id`,
-        [callUuid, tenantId, botId, caller, ours, route.leadId],
-    );
+    let inserted: { id: string } | null = null;
+    const answer = await takeIncomingCall(tenantId, shown, async (tx) => {
+        const active = Number((await queryOne<{ count: number }>(`select count(*)::int as count from "VoiceBotCall" where "tenantId" = $1 and status = any($2)`, [tenantId, ACTIVE], tx))?.count ?? 0);
+        if (active >= MAX_ACTIVE_CALLS_PER_WORKSPACE) return;
+        inserted = await queryOne<{ id: string }>(
+            `insert into "VoiceBotCall" (id, "tenantId", "botId", "firstAttemptId", attempt, trigger, priority, status, phone, "fromNumber", "leadId", "plivoCallUuid", "dialedAt", "answeredAt")
+             values ($1, $2, $3, $1, 1, 'INBOUND', 0, 'IN_PROGRESS', $4, $5, $6, $1, now(), now()) on conflict (id) do nothing returning id`,
+            [callUuid, tenantId, botId, caller, ours, route.leadId], tx,
+        );
+    });
+    if (answer === "CALLER") {
+        const { openingLine, languages, startLanguage } = (await queryOneAsSystem<{ config: VoiceBotConfig }>(`select config from "VoiceBot" where id = $1`, [botId]))!.config;
+        await syncPlivoEvent(tenantId, form, "answer", callUuid, { config, route: { leadId: route.leadId, agentId: route.agentId, target: null, targets: [], teamId: null }, status: "no-answer", metadata: { outcomeReason: "BOT_CALLER_LIMIT" } }).catch(() => undefined);
+        const language = callStartLanguage(openingLine, languages, startLanguage);
+        return plivoSpeakXml(TOO_MANY_CALLS[shown ? "shown" : "hidden"][language], language);
+    }
     if (!inserted) return null;
     const owner = route.leadId ? (await queryOneAsSystem<{ ownerId: string | null }>(`select "ownerId" from "Lead" where id = $1`, [route.leadId]))?.ownerId ?? null : null;
     const actor = await loadActor(tenantId, [owner, route.agentId]);

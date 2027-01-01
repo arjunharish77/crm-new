@@ -1,6 +1,7 @@
-import { checkRateLimit, clientIpFromRequest } from "@/lib/server/rate-limit";
+import { checkRateLimit, clientIpFromRequest, connectionFromRequest } from "@/lib/server/rate-limit";
 import { sha256Hex } from "@comm/contracts/recipient-hash";
 import type { TrackingRequestMeta } from "@/lib/server/comm-tracking";
+import { decodeClickToken, decodeOpenToken } from "@/lib/server/comm-tracking-token";
 
 // Communications P3 WP-3L: shared pieces of the public tracking routes (/t/c/<token>, /t/o/<token>).
 // Responses never echo the token, the destination of a refused link, or any id. Every answer is
@@ -25,11 +26,10 @@ export function trackingMeta(request: Request): TrackingRequestMeta {
   };
 }
 
-/** Generous per-IP and per-token limits (mail scanners share addresses). The token is keyed by a hash prefix. */
+/** Generous per-IP and per-token limits (mail scanners share addresses). The token is keyed by a hash prefix; one we never made has no counter of its own (ATK-04). */
 export async function trackingLimit(request: Request, token: string, kind: "click" | "open") {
-  const ip = clientIpFromRequest(request);
-  const byIp = await checkRateLimit({ key: `comm-track:${kind}:ip:${ip}`, limit: kind === "click" ? 600 : 1200, windowSeconds: 60 });
-  if (!byIp.allowed) return byIp;
+  const byIp = await checkRateLimit({ key: `comm-track:${kind}:ip:${connectionFromRequest(request)}`, limit: kind === "click" ? 600 : 1200, windowSeconds: 60 });
+  if (!byIp.allowed || (kind === "click" ? decodeClickToken(token) : decodeOpenToken(token)).status === "invalid") return byIp;
   return checkRateLimit({ key: `comm-track:${kind}:tok:${sha256Hex(token).slice(0, 32)}`, limit: 60, windowSeconds: 60 });
 }
 

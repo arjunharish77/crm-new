@@ -1,34 +1,13 @@
-import { NextResponse } from "next/server";
+import { caseMacroInput, deleteCaseMacroForTenant, updateCaseMacroForTenant } from "@/lib/repositories/case-macros-postgres";
 import { requireTenantAdmin } from "@/lib/server/auth";
-import { forbidden, serverError, unauthorized } from "@/lib/server/http";
-import { deleteCaseMacroForTenant, updateCaseMacroForTenant } from "@/lib/repositories/case-macros-postgres";
+import { route } from "@/lib/server/route";
 
-export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  try {
-    const user = await requireTenantAdmin(request);
-    if (!user.tenantId) return forbidden("Tenant context required");
-    const { id } = await params;
-    const body = await request.json().catch(() => ({}));
-    return NextResponse.json(await updateCaseMacroForTenant(user, id, body ?? {}));
-  } catch (error) {
-    if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
-    if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
-    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Service desk is not enabled for this workspace");
-    return serverError("Failed to update case macro", error);
-  }
-}
+export const PATCH = route(
+  { guard: requireTenantAdmin, workspace: "Tenant context required", params: ["id"], body: caseMacroInput.partial(), labels: { bodyTemplate: "Text" }, failed: "Failed to update case macro" },
+  ({ user, params, body }) => updateCaseMacroForTenant(user, params.id, body),
+);
 
-export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  try {
-    const user = await requireTenantAdmin(request);
-    if (!user.tenantId) return forbidden("Tenant context required");
-    const { id } = await params;
-    await deleteCaseMacroForTenant(user, id);
-    return NextResponse.json({ success: true });
-  } catch (error) {
-    if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
-    if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
-    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Service desk is not enabled for this workspace");
-    return serverError("Failed to delete case macro", error);
-  }
-}
+export const DELETE = route({ guard: requireTenantAdmin, workspace: "Tenant context required", params: ["id"], failed: "Failed to delete case macro" }, async ({ user, params }) => {
+  await deleteCaseMacroForTenant(user, params.id);
+  return { success: true };
+});

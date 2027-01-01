@@ -3,6 +3,7 @@ import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { execute, query, queryOne } from "@/lib/db/query";
 import { createAuditLog } from "@/lib/server/crm";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { UserError } from "@/lib/user-error";
 
 type TenantUser = { id: string; tenantId: string | null; isPlatformAdmin?: boolean };
 
@@ -41,8 +42,8 @@ export async function createAnnotationForTenant(user: TenantUser, input: Annotat
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   const tenantId = requireTenantId(user);
   const label = String(input.label ?? "").trim();
-  if (!label) throw new Error("ANNOTATION_LABEL_REQUIRED");
-  if (!input.occurredAt) throw new Error("ANNOTATION_DATE_REQUIRED");
+  if (!label) throw new UserError("ANNOTATION_LABEL_REQUIRED", "Write what happened on this day.");
+  if (!input.occurredAt) throw new UserError("ANNOTATION_DATE_REQUIRED", "Choose a date.");
   const row = await queryOne<any>(
     `insert into "ReportAnnotation" (id, "tenantId", label, description, category, "occurredAt", "createdBy", "createdAt")
      values ($1, $2, $3, $4, $5, $6, $7, $8)

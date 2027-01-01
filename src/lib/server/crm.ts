@@ -9,6 +9,7 @@ import { csvQuotedCell } from "@/lib/csv-safe";
 import { sealSecret, type SecretContext } from "@/lib/server/secret-encryption";
 import { credentialRef } from "@/lib/server/secret-locations";
 import { recordCredentialChange } from "@/lib/server/secret-access";
+import { UserError } from "@/lib/user-error";
 
 // G5: webhook signing secrets are sealed for their workspace (AAD).
 function webhookSecretContext(tenantId: string | null, subscriptionId: string): SecretContext {
@@ -64,6 +65,8 @@ import { searchableNotesSql } from "@/lib/server/closed-numbers";
 import { heldNotesSql, withReadableHistory, withReadableNotes } from "@/lib/server/merged-fields";
 import { escapeLike } from "@/lib/query-filters";
 import { mayBeHiddenNumber, searchableName, searchableText, searchClause } from "@/lib/server/list-filters";
+import { activityUpdate, checkOpportunityValues, MOST_NAME, MOST_WORDS, opportunityUpdate, tidySentLead } from "@/lib/record-input";
+import { checkInput } from "@/lib/server/check-input";
 
 export type TenantUser = {
   id: string;
@@ -1478,7 +1481,7 @@ export async function submitPublicForm(identifier: string, payload: Record<strin
   return pgForms.submitPublicForm(identifier, payload, meta);
 }
 
-export async function recordFormProgressEvent(identifier: string, input: { sessionId: string; tabId: string; tabIndex: number }) {
+export async function recordFormProgressEvent(identifier: string, input: { sessionId: string; tabId: string }) {
   return pgForms.recordFormProgressEvent(identifier, input);
 }
 
@@ -1807,8 +1810,19 @@ function mapImportRow(row: Record<string, unknown>, mappings: ImportMapping[] | 
 // duplicate lookup as for the record (27 Dec 2026). The record's own dates are read here, for the preview
 // and the run alike: an update wrote an opportunity's 05/01/2027 as 1 May (1 Jan 2027).
 const IMPORT_TIMES: Record<string, string[]> = { ACTIVITY: ["dueAt", "completedAt"], OPPORTUNITY: ["expectedCloseDate"] };
-const importRowPayload = (tenantId: string | null | undefined, importModule: string, row: Record<string, unknown>, mappings: ImportMapping[] | undefined) =>
-  withWorkspaceTimes(tenantId, mapImportRow(row, mappings), IMPORT_TIMES[importModule] ?? []);
+// A lead's wrong email is left out and a text that is too long is shortened, as for every lead nobody types
+// (lib/record-input.ts); `notes` gets a sentence for each, for the preview and the report. An email that isn't
+// one is then no email at all: an update leaves the lead's own. An opportunity or activity with a value that can't be
+// saved fails its row, with the sentence its window would give.
+async function importRowPayload(tenantId: string | null | undefined, importModule: string, row: Record<string, unknown>, mappings: ImportMapping[] | undefined, notes: string[] = []): Promise<Record<string, unknown>> {
+  const payload = await withWorkspaceTimes(tenantId, mapImportRow(row, mappings), IMPORT_TIMES[importModule] ?? []);
+  if (importModule === "OPPORTUNITY") { checkOpportunityValues(payload, {}); return checkInput(opportunityUpdate, payload); }
+  if (importModule !== "LEAD") return checkInput(activityUpdate, payload);
+  const { values, left } = tidySentLead(payload);
+  for (const [field, value] of Object.entries(values)) { if (value === null) delete payload[field]; else payload[field] = value; }
+  for (const { field } of left) notes.push(field === "email" ? "The email isn't a valid address, so this row is imported without it." : `The ${field} is longer than ${field === "name" ? MOST_NAME : MOST_WORDS} characters, so it is shortened.`);
+  return payload;
+}
 
 // The duplicate lookup itself is in lib/server/import-duplicates.ts: the preview and the run ask for
 // a batch of rows at a time (findDuplicatesForImport); the single lookup is kept for a row whose
@@ -2044,12 +2058,12 @@ export async function previewImportForTenant(user: TenantUser, input: ImportInpu
     const batchRows: Array<{ index: number; payload: Record<string, unknown> }> = [];
     for (let index = start; index < Math.min(rows.length, start + IMPORT_PREVIEW_BATCH); index++) {
       try {
-        const payload = await importRowPayload(user.tenantId, importModule, rows[index], input.mappings);
+        const leftOut: string[] = [], payload = await importRowPayload(user.tenantId, importModule, rows[index], input.mappings, leftOut);
         // P3 WP-3M: an unaccepted flag value fails the row; a flag the importer can't edit is skipped.
         const { cells, ignoredNote } = importRowFlagCells(importModule, payload, flagAccess);
         const skippedNotes = flagNoteTexts(planFlagIntake(cells, flagAccess, null).notes.filter(note => note.outcome === "NOT_EDITABLE"));
         flagCellsSkipped += skippedNotes.length;
-        for (const message of [...skippedNotes, ...(ignoredNote ? [ignoredNote] : [])]) rowWarnings.push({ row: index + 1, message });
+        for (const message of [...skippedNotes, ...(ignoredNote ? [ignoredNote] : []), ...leftOut]) rowWarnings.push({ row: index + 1, message });
         if (importModule === "LEAD" && payload.phone !== undefined) {
           const read = phoneForImport(payload.phone, defaultPhoneCountry);
           payload.phone = read.phone;
@@ -2078,6 +2092,7 @@ export async function previewImportForTenant(user: TenantUser, input: ImportInpu
         // The right to import: an update is checked against the matched record's type; a record an
         // earlier row creates has that row's type.
         if (!skips) await assertImportRowAllowed(user, importModule, earlier && updates && importModule === "OPPORTUNITY" ? { ...item.payload, opportunityTypeId: earlier.typeId } : item.payload, updates && found.id ? found.id : null);
+        if (importModule === "LEAD" && !skips && !updates && !item.payload.name) { fail(item.index + 1, "Lead name is required."); continue; }
         // The first new row with its key: a later row with the same key is a duplicate of the record it creates.
         const createsAs = !duplicateId && found.sameAs && duplicateMode !== "CREATE" && !createdEarlier.has(found.sameAs) ? `new-row-${item.index + 1}` : null;
         // A skipped row writes nothing, so its values are not looked at.
@@ -2342,9 +2357,9 @@ async function processClaimedImportJob(importJobId: string, claimed: any, attemp
     }
     reached = index + 1;
     try {
-      const payload = await importRowPayload(user.tenantId, importModule, row, mappings);
+      const leftOut: string[] = [], payload = await importRowPayload(user.tenantId, importModule, row, mappings, leftOut);
       const { cells, ignoredNote } = importRowFlagCells(importModule, payload, flagAccess);
-      const extraNotes = ignoredNote ? [ignoredNote] : [];
+      const extraNotes = [...(ignoredNote ? [ignoredNote] : []), ...leftOut];
       const intake: FlagIntake = { cells, access: flagAccess, context: flagContext };
       if (importModule === "LEAD" && payload.phone !== undefined) {
         const read = phoneForImport(payload.phone, defaultPhoneCountry);
@@ -2455,7 +2470,7 @@ export async function createImportTemplateForTenant(
 ) {
   if (!user.tenantId) throw new Error("TENANT_REQUIRED");
   const name = String(input.name ?? "").trim();
-  if (!name) throw new Error("IMPORT_TEMPLATE_NAME_REQUIRED");
+  if (!name) throw new UserError("IMPORT_TEMPLATE_NAME_REQUIRED", "Give the import template a name.");
   const importModule = normalizeImportModule(input.module);
   const now = new Date().toISOString();
   try {
@@ -2504,7 +2519,7 @@ export async function createWebhookForTenant(user: TenantUser, input: WebhookInp
   if (input.phoneFormat !== undefined && !isPhoneFormat(input.phoneFormat)) throw new PhoneValidationError("Select a valid phone output format.");
   const name = String(input.name ?? "").trim();
   const url = String(input.url ?? "").trim();
-  if (!name || !url) throw new Error("WEBHOOK_NAME_URL_REQUIRED");
+  if (!name || !url) throw new UserError("WEBHOOK_NAME_URL_REQUIRED", "Give the webhook a name and an address.");
   // F07 fix (WP06): rejected at save time with a clear error, in addition to the delivery-time
   // recheck in webhook-outbox.ts (a hostname's DNS record can change between the two).
   await assertSafeOutboundUrl(url);

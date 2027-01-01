@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { submitPublicForm } from "@/lib/server/crm";
 import { clientIpFromRequest } from "@/lib/server/rate-limit";
-import { badRequest, serverError, tooManyRequests } from "@/lib/server/http";
+import { publicFormError } from "@/lib/server/form-route-errors";
+import { badRequest } from "@/lib/server/http";
 import { withPublicFormContext } from "@/lib/server/public-form-context";
 import { readJsonAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
 
@@ -21,18 +22,6 @@ export async function POST(
     if (!result) return badRequest("Form not found");
     return NextResponse.json(result);
   } catch (error) {
-    if (error instanceof Error && error.message === "FORM_NOT_FOUND") {
-      return badRequest("Form not found");
-    }
-    if (error instanceof Error && error.message === "FORM_INACTIVE") {
-      return badRequest("This form is currently inactive");
-    }
-    if (error instanceof Error && error.message === "RATE_LIMITED") {
-      return tooManyRequests("This form is receiving too many submissions right now. Please try again later.");
-    }
-    if (error instanceof Error && error.message.startsWith("FEATURE_DISABLED")) {
-      return badRequest("This form is not currently accepting submissions");
-    }
-    return serverError("Failed to submit form", error);
+    return publicFormError(error, "Failed to submit form");
   }
 }

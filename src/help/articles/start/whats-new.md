@@ -12,6 +12,25 @@ You may not see everything here. Some parts are only for admins, and some depend
 
 ### For everyone
 
+- **Locked out after wrong passwords?** You don't have to wait any more. Choose a new password with **Forgot password?**, or ask an admin to unlock you. You also get an email, so you know when somebody else tries. See [Sign in to the CRM](start/sign-in).
+- **Wrong email addresses are noticed.** When you type one, the CRM says so beside the field. When one comes in from outside, the lead is added without it, and its timeline says what was sent. See [The lead page](sales/lead-page).
+
+### For admins
+
+- **Calls that bots answer have a limit of their own.** They no longer use up the minutes of the calls that bots make. See [What voice bots do](calls/voice-bots).
+- **One number can't keep a bot busy.** It reaches a bot for at most 5 calls an hour and 15 a day. See [What voice bots do](calls/voice-bots).
+- **Ask visitors for a code.** A form or the enquiry form of a portal can send a code first, so the email or phone number is really theirs. A form does this by itself when far more entries come in than usual, and you get a notification. See [Build and publish a form](marketing/build-form).
+- **Held messages and calls.** When false entries flood a form, they can't use up your messages and calls. What is above the daily limit waits, and an admin releases or drops it. Every lead is still saved. See [Held messages and calls](settings/held-contact).
+- **Unlock a colleague.** The list of users shows who is locked and until when. See [Add people and change their accounts](settings/users).
+- **A monthly limit for the AI assistant.** When you never set one, it is 25 dollars. Look at it if your team uses the assistant a lot. See [Set up the AI assistant](settings/ai-assistant).
+- **Import: rows with a wrong email** are marked in the preview and come in without it. See [Import leads from a file](sales/import-leads).
+- **The API tells you what it left out.** A wrong email no longer stops a lead; the answer has `warnings`. See [API reference for developers](connect/api-reference).
+- **A case survey is open for 30 days.** After that its link says that it is closed. See [Work on a case](service/work-on-case).
+
+## 1 January 2027
+
+### For everyone
+
 - **After you merge two leads, calls and WhatsApp messages find the lead that stays.** Before, a call from that number looked like a stranger.
 - **Dates are read the way you write them.** `05/01/2027` is 5 January, in a file, on a form and everywhere else. See [Import leads from a file](sales/import-leads).
 - **Alerts come back by themselves** after the CRM was updated. You don't need to load the page again.

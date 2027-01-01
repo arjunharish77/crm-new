@@ -224,6 +224,11 @@ const operationalEntries = makeRegistry({
     description: "Enforces data-retention policies across all tenants.",
   },
   // MCP (26 Dec 2026).
+  // Audit of January 2027, ATK-03.
+  "entries.held": {
+    name: "entries.held", queueClass: "operational", isRecurring: true, repeatMs: 15_000, isTenantScoped: false,
+    description: "Messages and calls above a workspace's daily number of public entries without a code: sends on or drops what an admin decided about many at once, and drops what nobody decided on within 72 hours (lib/server/entry-held.ts).",
+  },
   "mcp.upkeep": {
     name: "mcp.upkeep",
     queueClass: "operational",
@@ -271,7 +276,7 @@ const operationalEntries = makeRegistry({
     isRecurring: true,
     repeatMs: 6 * 60 * 60 * 1000,
     isTenantScoped: false,
-    description: "Removes ended sessions, used reset links, old idempotency keys, old failed-job records, old webhook and app deliveries and month-old voice bot test calls and record history older than 400 days, clears the rows of imports that failed, were rejected or were cancelled 14 days ago, and closes voice bot conversations that were never reported (round-2 plan B14; rules in housekeeping.ts).",
+    description: "Removes ended sessions, used reset links, old idempotency keys, old failed-job records, old webhook and app deliveries and month-old voice bot test calls, ended codes of visitors, held messages and calls half a year after the decision, steps of form visits older than 180 days and record history older than 400 days, clears the rows of imports that failed, were rejected or were cancelled 14 days ago, and closes voice bot conversations that were never reported (round-2 plan B14; rules in housekeeping.ts).",
   },
   "firstCalls.advance": {
     name: "firstCalls.advance", queueClass: "realtime", isRecurring: true, repeatMs: 5_000, isTenantScoped: false,

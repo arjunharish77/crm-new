@@ -22,6 +22,8 @@ vi.mock("@/lib/server/telephony-webhook", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/server/telephony-webhook")>()),
   verifyTelephonyWebhookRequest: vi.fn(async () => ({ ok: true })),
 }));
+// Checked on a database (scripts/webhook-abuse-smoke.ts).
+vi.mock("@/lib/server/signed-once", () => ({ answerSignedOnce: async (_signed: unknown, work: () => Promise<{ answer: Response }>) => (await work()).answer }));
 
 beforeEach(() => {
   db.writes = [];

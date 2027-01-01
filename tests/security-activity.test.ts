@@ -16,7 +16,7 @@ import {
 import { recordDirectDownload } from "@/lib/server/download-audit";
 import { exportCountSql, exportDownloadsSql, exportListSql, exportSummarySql, getExportSummary, listExportActivity } from "@/lib/server/export-activity";
 import {
-  LOCKOUT_SCAN_LIMIT, getSignInSummary, listSignInActivity, lockedNowCandidatesSql, lockoutFailuresSql, lockoutsSavedSinceSql, savedLockoutsSql, signInCountSql, signInDaysSql, signInListSql, signInTopSql, signedInCountSql,
+  LOCKOUT_SCAN_LIMIT, getSignInSummary, listSignInActivity, lockoutFailuresSql, lockoutsSavedSinceSql, savedLockoutsSql, signInCountSql, signInDaysSql, signInListSql, signInTopSql, signedInCountSql,
 } from "@/lib/server/sign-in-activity";
 
 import { readFileSync } from "node:fs";
@@ -203,9 +203,6 @@ describe("the sign-in queries", () => {
     }
     expect(savedLockoutsSql("tenant-a", RANGE).values).toEqual(["tenant-a", RANGE.from, RANGE.before]);
     expect(savedLockoutsSql("tenant-a", RANGE).text).toContain(`limit ${LOCKOUT_SCAN_LIMIT + 1}`);
-    const candidates = lockedNowCandidatesSql("tenant-a", 30.9);
-    expect(candidates.values).toEqual(["tenant-a", 30]);
-    expect(count(candidates.text, '"tenantId" = $1')).toBe(2);
   });
 });
 
@@ -239,14 +236,16 @@ describe("reading sign-in activity", () => {
     mocks.query.mockImplementation(async (text: string) => {
       if (text.includes("generate_series")) return [{ day: "2026-12-24", failed: 4, signedIn: 2 }];
       if (text.includes('"failedTotal"')) return [{ accountId: "u1", failed: 4, lastFailedAt: "2026-12-24T05:03:00Z", addresses: 2, name: "Asha Rao", email: "asha@example.invalid", failedTotal: 4, repeated: 1 }];
-      if (text.includes("make_interval")) return [{ accountId: "u1", name: "Asha Rao", email: "asha@example.invalid" }, { accountId: "u2", name: null, email: "ravi@example.invalid" }];
+      // The lockouts of the last half hour, each with its place and limit; only the live counts say which still hold.
+      if (text.includes("make_interval")) return ["u1", "u2"].map((userId) => ({ userId, action: "ACCOUNT_LOCKED", ip: "203.0.113.9", attempts: "3", minutes: "30" }));
+      if (text.startsWith("select id, name, email")) return [{ id: "u1", name: "Asha Rao", email: "asha@example.invalid" }];
       if (text.includes("a.diff->>'stage' = any")) return ["05:03", "05:02", "05:01", "04:00"].map((time) => ({ userId: "u1", at: `2026-12-24T${time}:00Z` }));
       // No lockout has been saved yet in this workspace: the figure is worked out, as before.
       if (text.includes('as "coversRange"')) return [{ since: null, coversRange: false }];
       if (text.includes("action = 'ACCOUNT_LOCKED'")) return [];
       return [{ count: 2 }];
     });
-    mocks.peekRateLimit.mockImplementation(async ({ key }: { key: string }) => (key.endsWith(":u1") ? { allowed: false, remaining: 0, resetSeconds: 700 } : { allowed: true, remaining: 2, resetSeconds: 1800 }));
+    mocks.peekRateLimit.mockImplementation(async ({ key, limit }: { key: string; limit: number }) => key.startsWith("sign-in-locks-ended:") ? { allowed: true, remaining: limit, resetSeconds: 1 } : (key.includes(":u1:") ? { allowed: false, remaining: 0, resetSeconds: 700 } : { allowed: true, remaining: 2, resetSeconds: 1800 }));
     const summary = await getSignInSummary(admin, RANGE);
     expect(summary.totals).toEqual({ failed: 4, repeated: 1, signedIn: 2, lockouts: 1, lockoutsCapped: false, lockedNow: 1 });
     expect(summary.lockout).toEqual({ maxAttempts: 3, minutes: 30, repeatedFrom: 3, savedSince: null, savedForWholeRange: false });
@@ -254,7 +253,7 @@ describe("reading sign-in activity", () => {
     expect(summary.top[0]).toMatchObject({ id: "u1", failed: 4, addresses: 2, lockouts: 1 });
     expect(summary.days).toEqual([{ day: "2026-12-24", failed: 4, signedIn: 2 }]);
     // The counter read is the one the sign-in route counts on, with the workspace's limit.
-    expect(mocks.peekRateLimit).toHaveBeenCalledWith({ key: "login-lockout:user:u1", limit: 3, windowSeconds: 1800 });
+    expect(mocks.peekRateLimit).toHaveBeenCalledWith({ key: "login-lockout:user:u1:0:203.0.113.9", limit: 3, windowSeconds: 1800 });
   });
 
   it("counts saved lockouts as they are, and adds the worked-out ones from before the first saved line", async () => {

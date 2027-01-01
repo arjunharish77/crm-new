@@ -9,6 +9,8 @@ import { requireCurrentUser } from "@/lib/server/auth";
 import { portalLinkOf } from "@/lib/server/portals/record-link";
 import { badRequest, serverError, unauthorized } from "@/lib/server/http";
 import { assertOpportunityRecordsAction, assertTypedAction } from "@/lib/server/template-access";
+import { opportunityUpdate } from "@/lib/record-input";
+import { route } from "@/lib/server/route";
 
 export async function GET(
   request: Request,
@@ -34,32 +36,19 @@ export async function GET(
   }
 }
 
-export async function PATCH(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const user = await requireCurrentUser(request);
-    const payload = await request.json().catch(() => null);
-    const { id } = await params;
+const notEnabled = (error: unknown) => (error instanceof Error && error.message.startsWith("FEATURE_DISABLED") ? badRequest("Opportunities is not enabled for this workspace") : null);
+
+export const PATCH = route(
+  { guard: requireCurrentUser, params: ["id"], body: opportunityUpdate, maxBytes: 1024 * 1024, failed: "Failed to update opportunity", onError: notEnabled },
+  async ({ user, params: { id }, body: payload }) => {
     // Permission template actions: Edit for its type (and Create for a new type it moves to).
     await assertOpportunityRecordsAction(user, "edit", [id]);
-    if (payload?.opportunityTypeId) await assertTypedAction(user, "opportunities", "create", [payload.opportunityTypeId]);
+    if (payload.opportunityTypeId) await assertTypedAction(user, "opportunities", "create", [payload.opportunityTypeId]);
 
-    const opportunity = await updateOpportunityForTenant(user, id, payload ?? {}, { stageRules: true });
-    if (!opportunity) return NextResponse.json(null, { status: 404 });
-    return NextResponse.json(opportunity);
-  } catch (error) {
-    if (error instanceof Error && error.message === "UNAUTHORIZED") {
-      return unauthorized();
-    }
-    if (error instanceof Error && error.message.startsWith("FEATURE_DISABLED")) {
-      return badRequest("Opportunities is not enabled for this workspace");
-    }
-
-    return serverError("Failed to update opportunity", error);
-  }
-}
+    const opportunity = await updateOpportunityForTenant(user, id, payload, { stageRules: true });
+    return opportunity ?? NextResponse.json(null, { status: 404 });
+  },
+);
 
 export async function DELETE(
   _request: Request,

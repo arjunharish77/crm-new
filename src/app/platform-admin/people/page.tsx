@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ColumnDef } from "@tanstack/react-table";
-import { MoreHorizontal, Send, ShieldOff, UserSearch } from "lucide-react";
+import { LockOpen, MoreHorizontal, Send, ShieldOff, UserSearch } from "lucide-react";
 import { toast } from "sonner";
 import { ErrorState } from "@/components/common/error-state";
 import { EmptyState } from "@/components/common/empty-state";
@@ -28,17 +28,25 @@ function Workspace({ person }: { person: PersonFound }) {
     return <Link href={`/platform-admin/tenants/${person.workspace.id}`} className="block truncate hover:underline" title={person.workspace.name}>{person.workspace.name}</Link>;
 }
 
-type PeopleAction = "RESEND_INVITATION" | "RESET_TWO_FACTOR";
+type PeopleAction = "RESEND_INVITATION" | "RESET_TWO_FACTOR" | "UNLOCK";
+
+/** The words of the window that asks for a reason. */
+const ASK: Record<PeopleAction, (person: PersonFound, who: string) => { title: string; description: string; confirmLabel: string }> = {
+    RESEND_INVITATION: (person, who) => ({ title: `Send ${who}'s invitation again?`, description: `${person.email} gets a new link that works for 72 hours. The earlier link stops working.`, confirmLabel: "Send invitation" }),
+    RESET_TWO_FACTOR: (_person, who) => ({ title: `Reset two-factor sign-in for ${who}?`, description: "Check first that it's really them asking. They're signed out everywhere, told by email, and can sign in with only their password until they set two-factor up again.", confirmLabel: "Reset two-factor" }),
+    UNLOCK: (_person, who) => ({ title: `Unlock ${who}?`, description: "They can try to sign in again straight away, at every place. They still need their own password and code.", confirmLabel: "Unlock" }),
+};
 
 function PersonMenu({ person, busy, onAction }: { person: PersonFound; busy: boolean; onAction: (person: PersonFound, action: PeopleAction) => void }) {
     const can = peopleActions(person);
-    if (!can.resendInvitation && !can.resetTwoFactor) return null;
+    if (!can.resendInvitation && !can.resetTwoFactor && !can.unlock) return null;
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={`Actions for ${person.name || person.email}`}><MoreHorizontal className="size-4" /></Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+                {can.unlock && <DropdownMenuItem onSelect={() => onAction(person, "UNLOCK")}><LockOpen className="size-4" />Unlock</DropdownMenuItem>}
                 {can.resendInvitation && <DropdownMenuItem onSelect={() => onAction(person, "RESEND_INVITATION")}><Send className="size-4" />Send invitation again</DropdownMenuItem>}
                 {can.resetTwoFactor && <DropdownMenuItem onSelect={() => onAction(person, "RESET_TWO_FACTOR")}><ShieldOff className="size-4" />Reset two-factor sign-in</DropdownMenuItem>}
             </DropdownMenuContent>
@@ -69,21 +77,18 @@ export default function PeoplePage() {
         const who = person.name || person.email;
         const invite = action === "RESEND_INVITATION";
         const reason = await askReason({
-            title: invite ? `Send ${who}'s invitation again?` : `Reset two-factor sign-in for ${who}?`,
-            description: invite
-                ? `${person.email} gets a new link that works for 72 hours. The earlier link stops working.`
-                : "Check first that it's really them asking. They're signed out everywhere, told by email, and can sign in with only their password until they set two-factor up again.",
-            label: "Reason (the workspace's admins can see it in their audit log)",
-            confirmLabel: invite ? "Send invitation" : "Reset two-factor",
+            ...ASK[action](person, who),
+            label: person.workspace ? "Reason (the workspace's admins can see it in their audit log)" : "Reason (kept in the audit log)",
             required: true,
-            destructive: !invite,
+            destructive: action === "RESET_TWO_FACTOR",
             validate: (value) => (value.length < 5 ? "At least 5 letters." : value.length > 500 ? "At most 500 letters." : null),
         });
         if (reason === null) return;
         setBusyId(person.id);
         try {
             const answer = await apiFetch<{ delivery?: string | null }>(`/platform-admin/people/${person.id}`, { method: "POST", body: JSON.stringify({ action, reason }) });
-            if (!invite) toast.success(`${who} can sign in with their password and set two-factor up again`);
+            if (action === "UNLOCK") toast.success(`${who} can try to sign in again`);
+            else if (!invite) toast.success(`${who} can sign in with their password and set two-factor up again`);
             else if (answer.delivery === "FAILED") toast.error("The new link was made, but the email couldn't be sent. Try again in a few minutes.");
             else if (answer.delivery === "NOT_SENT") toast.warning("The new link was made, but invitation emails are switched off on this server.");
             else toast.success(`Invitation sent to ${person.email}`);

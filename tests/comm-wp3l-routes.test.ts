@@ -38,6 +38,7 @@ vi.mock("@/lib/server/secret-keyring", async (importOriginal) => {
 vi.mock("@/lib/server/rate-limit", () => ({
   checkRateLimit: async () => ({ allowed: !state.limited, remaining: 1, resetSeconds: 60 }),
   clientIpFromRequest: (request: Request) => request.headers.get("x-test-ip") ?? "203.0.113.7",
+  connectionFromRequest: (request: Request) => request.headers.get("x-test-ip") ?? "203.0.113.7",
 }));
 vi.mock("@/lib/server/logger", () => ({ logEvent: () => undefined }));
 // 22 Dec 2026: each recorded open/click refreshes the email's activity (comm-timeline's own rule set,

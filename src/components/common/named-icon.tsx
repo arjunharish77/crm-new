@@ -2,7 +2,7 @@
 
 import { createElement, useEffect, useSyncExternalStore, type ComponentType } from "react";
 import {
-    Bot, Briefcase, Calendar, CheckCircle2, ClipboardCheck, Coffee, FileCheck, FileText, Globe, Mail, MessageCircle, MessageSquare,
+    Bot, Briefcase, Calendar, CheckCircle2, ClipboardCheck, Coffee, FileCheck, FileText, Globe, Hourglass, Mail, MessageCircle, MessageSquare,
     Phone, PhoneOutgoing, StickyNote, ArchiveRestore, Merge, Split, Ticket, Trash2, UserPlus, Users, Video, Workflow,
     type LucideIcon, type LucideProps,
 } from "lucide-react";
@@ -16,7 +16,7 @@ import {
 // saved name still works: the whole set is fetched once, when such a name is first shown, and the
 // fallback icon stands in for the moment that takes.
 const BUNDLED: Record<string, LucideIcon> = {
-    Bot, Briefcase, Calendar, CheckCircle2, ClipboardCheck, Coffee, FileCheck, FileText, Globe, Mail, MessageCircle, MessageSquare,
+    Bot, Briefcase, Calendar, CheckCircle2, ClipboardCheck, Coffee, FileCheck, FileText, Globe, Hourglass, Mail, MessageCircle, MessageSquare,
     Phone, PhoneOutgoing, StickyNote, ArchiveRestore, Merge, Split, Ticket, Trash2, UserPlus, Users, Video, Workflow,
 };
 

@@ -17,7 +17,7 @@ const { mocks, used } = vi.hoisted(() => {
 
 vi.mock("@/lib/server/rate-limit", () => {
   const limit = async ({ key }: { key: string }) => { mocks.keys.push(key); return { allowed: !mocks.limited.has(key), remaining: 1, resetSeconds: 600 }; };
-  return { checkRateLimit: vi.fn(limit), peekRateLimit: vi.fn(limit), clientIpFromRequest: vi.fn(() => "203.0.113.5") };
+  return { checkRateLimit: vi.fn(limit), peekRateLimit: vi.fn(limit), giveBackRateLimit: vi.fn(), clientIpFromRequest: vi.fn(() => "203.0.113.5"), connectionFromRequest: vi.fn(() => "203.0.113.5") };
 });
 vi.mock("@/lib/repositories/auth-admin-postgres", () => ({
   getLoginUserByEmail: used("getLoginUserByEmail"), getLoginUserById: used("getLoginUserById"),
@@ -144,16 +144,19 @@ describe("sign-in", () => {
     await signIn(post({ email: "  Nobody@Example.invalid ", password: "whatever" }));
     const hash = emailKeyPart("nobody@example.invalid");
     expect(hash).toMatch(/^[0-9a-f]{64}$/);
-    expect(mocks.keys).toContain(`login:email:${hash}`);
-    expect(mocks.keys).toContain(`login-lockout:unknown:${hash}`);
+    // The lock: this email at this connection.
+    expect(mocks.keys.filter((key) => key.startsWith(`login-lockout:unknown:${hash}:`) && key.endsWith(":203.0.113.5"))).toHaveLength(1);
     expect(mocks.keys.filter((key) => key.toLowerCase().includes("nobody"))).toEqual([]);
   });
 
   it("still limits each email on its own", async () => {
-    mocks.limited.add(`login:email:${emailKeyPart("asha@example.invalid")}`);
+    await signIn(post({ email: "asha@example.invalid", password: "whatever" }));
+    mocks.limited.add(mocks.keys.find((key) => key.startsWith(`login-lockout:unknown:${emailKeyPart("asha@example.invalid")}:`))!);
+    mocks.compare.mockClear();
     expect((await signIn(post({ email: "Asha@example.invalid", password: "whatever" }))).status).toBe(429);
     expect((await signIn(post({ email: "ravi@example.invalid", password: "whatever" }))).status).toBe(401);
-    expect(mocks.work).not.toHaveBeenCalledWith("getLoginUserByEmail", "asha@example.invalid");
+    // Ravi's password was compared, Asha's wasn't.
+    expect(mocks.compare).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -205,6 +208,23 @@ describe("the other sign-in and account routes", () => {
   it.each(routes)("%s refuses a body over 16 KB with 413", async (_name, route) => {
     const response = await route(post({ padding: text(SIGN_IN_BODY_BYTES) }));
     expect(response.status).toBe(413);
+    expect(mocks.work).not.toHaveBeenCalled();
+  });
+});
+
+describe("values that aren't text (CQ-04)", () => {
+  // Each used to be turned into text: {} became the password "[object Object]".
+  const sent: Array<[string, Route, Record<string, unknown>]> = [
+    ["an expired password", changeExpired, { passwordChangeToken: "step", newPassword: { a: 1 } }],
+    ["a changed password", changePassword, { currentPassword: "before", newPassword: ["Long-enough-1"] }],
+    ["a reset password", resetPassword, { token: "link", newPassword: { a: 1 } }],
+    ["a two-factor code", verifyMfa, { mfaToken: "step", code: ["123456"] }],
+    ["switching two-factor off", disableMfa, { token: { a: 1 } }],
+    ["new backup codes", regenerateCodes, { token: [123456] }],
+    ["the first code", confirmEnrollment, { token: true }],
+  ];
+  it.each(sent)("are refused before any other work: %s", async (_name, route, body) => {
+    expect((await route(post(body))).status).toBe(400);
     expect(mocks.work).not.toHaveBeenCalled();
   });
 });

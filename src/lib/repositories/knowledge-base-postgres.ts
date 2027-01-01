@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { execute, query, queryOne } from "@/lib/db/query";
 import { assertModuleEnabled } from "@/lib/server/module-entitlements";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { UserError } from "@/lib/user-error";
 
 type TenantUser = {
   id: string;
@@ -113,7 +114,7 @@ export async function getKnowledgeBaseArticleForTenant(user: TenantUser, id: str
 
 export async function createKnowledgeBaseArticleVersion(user: TenantUser, input: { slug?: string; title: string; body: string; categoryId?: string | null; visibility?: "INTERNAL" | "EXTERNAL" }) {
   const tenantId = await assertServiceDeskEnabled(user);
-  if (!input.title?.trim() || !input.body?.trim()) throw new Error("KB_ARTICLE_TITLE_AND_BODY_REQUIRED");
+  if (!input.title?.trim() || !input.body?.trim()) throw new UserError("KB_ARTICLE_TITLE_AND_BODY_REQUIRED", "Give the article a title and some text.");
   const slug = input.slug?.trim() || slugify(input.title);
 
   const existing = await queryOne<{ version: number }>('select max(version) as version from "KnowledgeBaseArticle" where "tenantId" = $1 and slug = $2', [tenantId, slug]);

@@ -12,7 +12,9 @@ vi.mock("@/lib/server/login-flow", () => ({ issueSessionForUser: mocks.issueSess
 vi.mock("@/lib/server/mfa", () => ({ verifyMfaLoginCode: mocks.verifyCode, createTrustedDevice: vi.fn() }));
 vi.mock("@/lib/server/security-policy", () => ({ getEffectiveSecurityPolicyForAuthUser: mocks.policy }));
 vi.mock("@/lib/server/workspace-networks", () => ({ isNetworkAllowedForWorkspace: mocks.networkAllowed }));
-vi.mock("@/lib/server/rate-limit", () => ({ checkRateLimit: vi.fn(async () => ({ allowed: true })), clientIpFromRequest: vi.fn(() => "203.0.113.5") }));
+vi.mock("@/lib/server/sign-in-locks", () => ({ countCodeTry: async () => ({ allowed: true, right: async () => undefined, wrong: async () => ({ tell: false }) }) }));
+vi.mock("@/lib/server/sign-in-notices", () => ({ tellAboutSignIn: vi.fn() }));
+vi.mock("@/lib/server/rate-limit", () => ({ clientIpFromRequest: vi.fn(() => "203.0.113.5") }));
 
 import { POST } from "@/app/api/auth/mfa/verify/route";
 

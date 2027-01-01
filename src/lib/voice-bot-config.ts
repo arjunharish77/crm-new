@@ -135,9 +135,14 @@ export type VoiceBotConfig = z.infer<typeof voiceBotConfigSchema>;
 
 export const DEFAULT_VOICE_BOT_CONFIG: VoiceBotConfig = voiceBotConfigSchema.parse({});
 
-// Minutes all bots of a workspace may talk in a day, calls in both directions (owner, 1 Jan 2027). Kept with the
-// workspace's voice bot settings, not with a bot: src/lib/server/voice-bot-minutes.ts.
+// Minutes all bots of a workspace may talk in a day (owner, 1 Jan 2027): so many in the calls they make, and as many
+// again in the calls they answer. Kept with the workspace's voice bot settings, not with a bot:
+// src/lib/server/voice-bot-minutes.ts.
 export const BOT_MINUTES_A_DAY = { default: 600, min: 10, max: 10_000 } as const;
+
+// Incoming calls a bot answers from one number (SVC-06, audit of January 2027). Callers who hide their number can't be
+// told apart and share the second line: four callers' worth, so one of them can't shut out the others, and no more.
+export const BOT_CALLS_PER_CALLER = { shown: { anHour: 5, aDay: 15 }, hidden: { anHour: 20, aDay: 60 } } as const;
 
 export type VoiceBotStatus = "DRAFT" | "LIVE" | "PAUSED";
 

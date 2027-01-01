@@ -8,6 +8,7 @@ import { packOf } from "@/lib/portals/packs";
 import type { SiteProgramme } from "@/lib/portals/site-types";
 import { getLeadForTenant } from "@/lib/repositories/leads-postgres";
 import { AccessDeniedError } from "@/lib/server/module-access-error";
+import { connectionOf } from "@/lib/server/client-ip";
 import { checkRateLimit } from "@/lib/server/rate-limit";
 import { assertPortals, findPortal, type PortalUser } from "./access";
 import { ACCOUNT_COLS, agreeInput, agreements, EMAIL, openSession, provenBy, waitingFor, type SignedIn } from "./accounts";
@@ -143,7 +144,7 @@ const useInput = z.object({ token: z.string().regex(ACCESS_TOKEN), agree: z.unkn
  * used up by that. The session and what is agreed to in it say that it began with a link, and whose.
  */
 export async function signInWithLink(site: SiteContext, raw: unknown, about: { ip: string; userAgent: string | null }): Promise<{ signedIn: SignedIn } | { next: "CONSENT" }> {
-  if (!(await checkRateLimit({ key: `portal-link-use:${site.portalId}:${about.ip}`, limit: 30, windowSeconds: 600 })).allowed) throw new PortalError("Too many tries. Please wait a few minutes.", 429);
+  if (!(await checkRateLimit({ key: `portal-link-use:${site.portalId}:${connectionOf(about.ip)}`, limit: 30, windowSeconds: 600 })).allowed) throw new PortalError("Too many tries. Please wait a few minutes.", 429);
   const checked = useInput.safeParse(raw);
   if (!checked.success) throw ended();
   const args = [site.tenantId, site.portalId, site.isTest, hashToken(checked.data.token)], own = `"tenantId" = $1 and "portalId" = $2 and "isTest" = $3 and "tokenHash" = $4 and ${LIVE_LINK}`;

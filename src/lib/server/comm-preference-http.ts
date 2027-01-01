@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { forbidden, serverError, unauthorized } from "@/lib/server/http";
 import { logEvent } from "@/lib/server/logger";
-import { checkRateLimit, clientIpFromRequest } from "@/lib/server/rate-limit";
+import { checkRateLimit, connectionFromRequest } from "@/lib/server/rate-limit";
 import { sha256Hex } from "@comm/contracts/recipient-hash";
+import { decodePreferenceToken } from "@/lib/server/comm-preference-token";
 import { PREFERENCE_ERROR_MESSAGES, PREFERENCE_ERROR_STATUS, PreferenceServiceError } from "@/lib/server/comm-preferences";
 
 // Communications P2 WP-H: shared helpers for the preference routes. Admin errors carry the stable
@@ -34,13 +35,13 @@ export function logPublicPreferenceFailure(msg: string, error: unknown) {
 
 /**
  * Public preference limits: per client IP (generous: mail providers post one-click from shared
- * servers) and per token (tight). The token is keyed by a hash prefix, never stored in clear.
+ * servers) and per token (tight). The token is keyed by a hash prefix, never stored in clear; one we
+ * never made has no counter of its own (ATK-04).
  */
 export async function publicPreferenceLimit(request: Request, token: string, kind: "page" | "form" | "oneclick") {
-  const ip = clientIpFromRequest(request);
   const limits = { page: [120, 30], form: [60, 10], oneclick: [600, 10] } as const;
   const [perIp, perToken] = limits[kind];
-  const byIp = await checkRateLimit({ key: `comm-pref:${kind}:ip:${ip}`, limit: perIp, windowSeconds: 60 });
-  if (!byIp.allowed) return byIp;
+  const byIp = await checkRateLimit({ key: `comm-pref:${kind}:ip:${connectionFromRequest(request)}`, limit: perIp, windowSeconds: 60 });
+  if (!byIp.allowed || decodePreferenceToken(token).status === "invalid") return byIp;
   return checkRateLimit({ key: `comm-pref:${kind}:tok:${sha256Hex(token).slice(0, 32)}`, limit: perToken, windowSeconds: 60 });
 }

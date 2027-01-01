@@ -19,9 +19,12 @@ export async function checkInboundHmac({target,runtimeRole,a,b}:{target:Client;r
   const headers=(secret:string,body:string,timestamp=String(Math.floor(Date.now()/1000)))=>({timestamp,signature:createHmac("sha256",secret).update(`${timestamp}.${body}`).digest("hex")});
   const parent=<T>(work:()=>Promise<T>)=>runWithTenantContext({tenantId:b.tenantId,userId:b.id,roleId:null,requestId:"B11-parent"},work);
   const empty=<T>(work:()=>Promise<T>)=>runWithTenantContext({tenantId:null,userId:null,roleId:null},work);
+  // A signed request is remembered (signed-once.ts); this check sends the same one again within the second.
+  const forgetRequests=()=>target.query('delete from "TelephonyWebhookNonce" where "tenantId"=any($1)',[tenants]);
   const clearEvents=async()=>{
     await target.query('delete from "InboundWebhookEvent" where "tenantId"=any($1)',[tenants]);
     await target.query('delete from "CaseInboundMessage" where "tenantId"=any($1)',[tenants]);
+    await forgetRequests();
     await target.query('delete from "TenantModuleEntitlement" where "tenantId"=any($1) and "moduleKey" in (\'DATA_PLATFORM\',\'SERVICE_DESK\')',[tenants]);
     await target.query('delete from "AuditLog" where "entityType"=\'INBOUND_WEBHOOK_SECRET\' and "entityId"=any($1)',[ids]);
   };
@@ -93,6 +96,7 @@ export async function checkInboundHmac({target,runtimeRole,a,b}:{target:Client;r
       await target.query('insert into "CaseInboundMessage" (id,"tenantId",channel,"fromAddress",body,"providerMessageId",status) values ($1,$2,\'EMAIL\',\'generated@test.invalid\',\'Generated B11\',$3,\'REJECTED\')',[randomUUID(),a.tenantId,provider]);
       const caseDuplicate=await parent(()=>casePost(request("case-messages",caseBody),params));
       assert.equal(caseDuplicate.status,200,await caseDuplicate.clone().text());assert.equal((await caseDuplicate.json()).status,"DUPLICATE");
+      await forgetRequests();
       await target.query('insert into "TenantModuleEntitlement" (id,"tenantId","moduleKey",status) values ($1,$2,\'DATA_PLATFORM\',\'SUSPENDED\')',[randomUUID(),a.tenantId]);
       assert.equal((await parent(()=>leadPost(request("leads",body),params))).status,403);
       await target.query('insert into "TenantModuleEntitlement" (id,"tenantId","moduleKey",status) values ($1,$2,\'SERVICE_DESK\',\'SUSPENDED\')',[randomUUID(),a.tenantId]);

@@ -37,7 +37,13 @@ You get one file for all these leads. It holds each lead, its opportunities, act
 
 If somebody adds or changes a lead with this email while you read, nothing is deleted. The window shows the new list, and you decide again.
 
-Applications, cases and call records stay. Remove those yourself if you must.
+**What stays.** These keep what they hold about the person. Remove it yourself if you must:
+
+- applications, cases and internal tickets
+- call records with their recordings, and talks with a voice bot
+- files of reports and exports that were made before
+- the history of merges and of changes
+- what was sent to or came from your other systems
 
 **From your portals**, the account, the answers, the questions and the uploaded files go, also the copies of those files on an application. The person is signed out and can't get in any more. Payments and receipts stay, because tax law asks for them. The name on a receipt stays too, but the email and phone number go.
 

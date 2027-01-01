@@ -4,7 +4,7 @@ summary: Protect your account with a code from your phone as well as your passwo
 for: Everyone
 order: 50
 screens: /dashboard/account/security
-keywords: two-factor, 2fa, mfa, authenticator, otp, code, backup codes, new phone
+keywords: two-factor, 2fa, mfa, authenticator, otp, code, backup codes, new phone, too many wrong codes
 related: start/account, start/sign-in
 ---
 With two-step sign-in, a password alone is not enough. You also type a 6-digit code from an app on your phone. If someone learns your password, they still can't get in.
@@ -24,6 +24,12 @@ You need an authenticator app, such as Google Authenticator or Microsoft Authent
 ### I have a new phone and no codes
 
 Use one of your backup codes to sign in. Then turn two-factor sign-in off and on again with the new phone. If you have no backup codes left, ask your admin for help.
+
+### It says "Too many wrong codes"
+
+After 5 wrong codes you wait 15 minutes. After many wrong codes in one day the wait gets longer. You get an email about it, and an admin can unlock your account.
+
+Wait until your app shows a new code, then type it. Is the clock of your phone wrong? Then its codes are wrong too, so let the phone set the time by itself.
 
 ### Do I have to type a code every day?
 

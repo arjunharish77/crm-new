@@ -1,9 +1,11 @@
 import { randomUUID } from "crypto";
+import { z } from "zod";
 import { execute, query, queryOne, jsonbParam } from "@/lib/db/query";
 import { assertModuleEnabled } from "@/lib/server/module-entitlements";
 import { addCommentToCase } from "@/lib/repositories/cases-postgres";
 import { queueCommunicationForTenant, renderTemplate } from "@/lib/server/communications";
 import { requireTenantId } from "@/lib/server/tenant-guard";
+import { UserError } from "@/lib/user-error";
 
 type TenantUser = {
   id: string;
@@ -20,6 +22,18 @@ async function assertServiceDeskEnabled(user: TenantUser) {
 const MACRO_COLUMNS =
   'id, "tenantId", name, description, channel, "bodyTemplate", "isInternalNote", "requiresApprovalForExternalReply", "restrictedToRoleIds", "isActive", "createdBy", "updatedBy", "createdAt", "updatedAt"';
 
+/** What the routes take for a macro. A change sends only what changes: `.partial()`. */
+export const caseMacroInput = z.object({
+  name: z.string().trim().min(1),
+  bodyTemplate: z.string().regex(/\S/),
+  description: z.string().nullable().optional(),
+  channel: z.string().nullable().optional(),
+  isInternalNote: z.boolean().optional(),
+  requiresApprovalForExternalReply: z.boolean().optional(),
+  restrictedToRoleIds: z.array(z.string()).nullable().optional(),
+  isActive: z.boolean().optional(),
+});
+
 export async function listCaseMacrosForTenant(user: TenantUser) {
   const tenantId = await assertServiceDeskEnabled(user);
   return query<any>(`select ${MACRO_COLUMNS} from "CaseMacro" where "tenantId" = $1 order by name asc`, [tenantId]);
@@ -32,8 +46,8 @@ export async function getCaseMacroForTenant(user: TenantUser, id: string) {
 
 export async function createCaseMacroForTenant(user: TenantUser, input: Record<string, unknown>) {
   const tenantId = await assertServiceDeskEnabled(user);
-  if (!String(input.name ?? "").trim()) throw new Error("CASE_MACRO_NAME_REQUIRED");
-  if (!String(input.bodyTemplate ?? "").trim()) throw new Error("CASE_MACRO_BODY_REQUIRED");
+  if (!String(input.name ?? "").trim()) throw new UserError("CASE_MACRO_NAME_REQUIRED", "Give the macro a name.");
+  if (!String(input.bodyTemplate ?? "").trim()) throw new UserError("CASE_MACRO_BODY_REQUIRED", "Write the macro's text.");
   const now = new Date().toISOString();
   return queryOne<any>(
     `insert into "CaseMacro" (id, "tenantId", name, description, channel, "bodyTemplate", "isInternalNote", "requiresApprovalForExternalReply", "restrictedToRoleIds", "isActive", "createdBy", "updatedBy", "createdAt", "updatedAt")

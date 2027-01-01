@@ -18,6 +18,14 @@ afterEach(() => { vi.resetAllMocks(); vi.unstubAllEnvs(); });
 const updates = () => m.write.mock.calls.filter(call => call[0].startsWith('update "TenantBranding"'));
 describe("domain activation proof", () => {
   it("marks ACTIVE only after exact DNS and an HTTPS health response for the same saved identity", async () => { await verifyWorkspaceDomain(actor); expect(updates().map(call => call[1][0])).toEqual(["DNS_VERIFIED", "ACTIVE"]); expect(m.https).toHaveBeenCalledWith("https://crm.unext.com/api/public/branding/health", {}, { timeoutMs: 20_000, maxResponseBytes: 2048 }); });
+  it("lets the CRM forget its list of known addresses before it opens the new one", async () => {
+    const shared = globalThis as { __crmClientHostnames?: unknown };
+    shared.__crmClientHostnames = { names: new Set(), until: Date.now() + 60_000, loading: null };
+    let known: unknown = "not called";
+    m.https.mockImplementation(async () => { known = shared.__crmClientHostnames; return { ok: true, truncated: false, text: "{}" }; });
+    await verifyWorkspaceDomain(actor);
+    expect(known).toBeUndefined();
+  });
   it("never calls HTTPS or activates a failed DNS check", async () => { m.dns.mockResolvedValue(false); await verifyWorkspaceDomain(actor); expect(updates().map(call => call[1][0])).toEqual(["PENDING"]); expect(m.https).not.toHaveBeenCalled(); });
   it("keeps verified DNS pending when platform infrastructure is disabled", async () => { vi.stubEnv("TENANT_CUSTOM_DOMAINS_ENABLED", "false"); await verifyWorkspaceDomain(actor); expect(updates().at(-1)?.[1].slice(0, 2)).toEqual(["DNS_VERIFIED", "PLATFORM_SETUP_REQUIRED"]); expect(m.https).not.toHaveBeenCalled(); });
   it.each([

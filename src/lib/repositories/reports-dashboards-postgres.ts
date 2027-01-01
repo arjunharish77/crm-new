@@ -8,6 +8,7 @@ import { isPartnerUser } from "@/lib/navigation-access";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { AccessDeniedError } from "@/lib/server/module-access-error";
 import { sharedWithTeamOfSql } from "@/lib/server/team-lists";
+import { UserError } from "@/lib/user-error";
 
 type TenantUser = {
   id: string;
@@ -261,8 +262,8 @@ export const savedReportListed = (user: TenantUser, report: { config?: unknown }
 export async function createCustomReportForTenant(user: TenantUser, sent: CustomReportInput) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   const input = await checkedReportInput(user, sent);
-  if (!input.name?.trim()) throw new Error("REPORT_NAME_REQUIRED");
-  if (!input.module?.trim()) throw new Error("REPORT_MODULE_REQUIRED");
+  if (!input.name?.trim()) throw new UserError("REPORT_NAME_REQUIRED", "Give the report a name.");
+  if (!input.module?.trim()) throw new UserError("REPORT_MODULE_REQUIRED", "Choose what the report is about.");
   const now = new Date().toISOString();
   const content = reportContentOf(input);
   // From the builder, a new report starts as an unpublished draft that only its owner sees;
@@ -309,8 +310,8 @@ async function recordReportVersion(user: TenantUser, reportId: string, version: 
 
 export async function updateCustomReportForTenant(user: TenantUser, reportId: string, sent: CustomReportInput) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  if (!sent.name?.trim()) throw new Error("REPORT_NAME_REQUIRED");
-  if (!sent.module?.trim()) throw new Error("REPORT_MODULE_REQUIRED");
+  if (!sent.name?.trim()) throw new UserError("REPORT_NAME_REQUIRED", "Give the report a name.");
+  if (!sent.module?.trim()) throw new UserError("REPORT_MODULE_REQUIRED", "Choose what the report is about.");
   // Only the report's owner or an admin can change it (anyone could before).
   const current = await getGovernableCustomReport(user, reportId);
   if (!current) return null;
@@ -355,7 +356,7 @@ export async function updateCustomReportForTenant(user: TenantUser, reportId: st
 /** The name, description and sharing alone; what the report shows, and its versions, stay as they are. */
 export async function updateCustomReportDetailsForTenant(user: TenantUser, reportId: string, input: { name: string; description?: string | null; isPublic?: boolean }) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  if (!input.name?.trim()) throw new Error("REPORT_NAME_REQUIRED");
+  if (!input.name?.trim()) throw new UserError("REPORT_NAME_REQUIRED", "Give the report a name.");
   if (!(await getGovernableCustomReport(user, reportId))) return null;
   return queryOne<any>(
     `update "CustomReport" set name = $1, description = $2, "isPublic" = coalesce($3, "isPublic"), "updatedAt" = $4
@@ -488,7 +489,7 @@ export async function restoreCustomReportVersion(user: TenantUser, reportId: str
 export async function cloneCustomReportForTenant(user: TenantUser, reportId: string, newName: string) {
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
   const trimmed = newName.trim();
-  if (!trimmed) throw new Error("REPORT_NAME_REQUIRED");
+  if (!trimmed) throw new UserError("REPORT_NAME_REQUIRED", "Give the report a name.");
   const tenant = tenantWhere(user, 2);
   const sourceValues = [reportId, ...tenant.values];
   const source = await queryOne<any>(

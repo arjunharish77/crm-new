@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 import { AI_RECORD_ACTIONS, AI_RECORD_WORKFLOWS, type AiRecordWorkflow } from "@/lib/ai-workflows";
 import { apiFetch } from "@/lib/api";
+import { AI_TEXT_MAX_CHARACTERS } from "@/lib/ai-spend-words";
+import { AiTextCount } from "./ai-text-count";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
@@ -73,6 +75,7 @@ export function AiAssistantPanel({ entityType, entityId, entityLabel, recipientE
     const setSending = (sending: boolean) => updateDraft({ sending });
     const setSendError = (error: string) => updateDraft({ error });
     const [instructions, setInstructions] = useState("");
+    const instructionsTooLong = instructions.trim().length > AI_TEXT_MAX_CHARACTERS;
     const [drafting, setDrafting] = useState(false);
     const [variants, setVariants] = useState<string[]>([]);
     const [actionError, setActionError] = useState<{ action: string; message: string } | null>(null);
@@ -278,9 +281,10 @@ export function AiAssistantPanel({ entityType, entityId, entityLabel, recipientE
                                                 <SelectItem value="SMS">SMS</SelectItem>
                                             </SelectContent>
                                         </Select>
-                                        <Input aria-label="Draft instructions" disabled={drafting || sending} placeholder="Instructions (optional)" value={instructions} onChange={(e) => setInstructions(e.target.value)} />
+                                        <Input aria-label="Draft instructions" aria-describedby="ai-draft-instructions-count" aria-invalid={instructionsTooLong || undefined} disabled={drafting || sending} placeholder="Instructions (optional)" value={instructions} onChange={(e) => setInstructions(e.target.value)} />
                                     </div>
-                                    <Button size="sm" variant="outline" disabled={drafting || sending} onClick={generateVariants}>
+                                    <AiTextCount id="ai-draft-instructions-count" text={instructions} />
+                                    <Button size="sm" variant="outline" disabled={drafting || sending || instructionsTooLong} onClick={generateVariants}>
                                         {drafting ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
                                         Generate variants
                                     </Button>

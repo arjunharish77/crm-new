@@ -6,6 +6,7 @@ import { assertModuleEnabled } from "@/lib/server/module-entitlements";
 import { encryptSecretAtRest, resealStoredSecretOrNull, type SecretContext } from "@/lib/server/secret-encryption";
 import { credentialRef } from "@/lib/server/secret-locations";
 import { recordSecretReveal, type SecretAuditActor } from "@/lib/server/secret-access";
+import { UserError } from "@/lib/user-error";
 
 // G5: app secrets are sealed for the installing workspace (AAD). Each one-time display of a
 // generated secret is recorded as a REVEAL (contract §3.5/§3.6).
@@ -1372,7 +1373,7 @@ export async function createAppAction(user: TenantUser, appId: string, input: { 
   await assertOwnsApp(tenantId, appId);
   const key = String(input.key ?? "").trim();
   const name = String(input.name ?? "").trim();
-  if (!key || !name) throw new Error("APP_ACTION_KEY_AND_NAME_REQUIRED");
+  if (!key || !name) throw new UserError("APP_ACTION_KEY_AND_NAME_REQUIRED", "Give the action a key and a name.");
 
   let action;
   try {
@@ -1598,7 +1599,7 @@ export async function createAppReport(
   await assertOwnsApp(tenantId, appId);
   const key = String(input.key ?? "").trim();
   const name = String(input.name ?? "").trim();
-  if (!key || !name) throw new Error("APP_REPORT_KEY_AND_NAME_REQUIRED");
+  if (!key || !name) throw new UserError("APP_REPORT_KEY_AND_NAME_REQUIRED", "Give the report a key and a name.");
   const cacheTtlMinutes = Number.isFinite(input.cacheTtlMinutes) && Number(input.cacheTtlMinutes) > 0 ? Math.floor(Number(input.cacheTtlMinutes)) : 15;
 
   let report;
@@ -1682,7 +1683,7 @@ export async function getAppReportData(user: TenantUser, appId: string, reportKe
   const install = await queryOne<{ id: string }>(`select id from "TenantAppInstall" where "tenantId" = $1 and "appId" = $2 and status = 'INSTALLED' limit 1`, [tenantId, appId]);
   if (!install) throw new Error("APP_NOT_INSTALLED");
   const grant = await queryOne<{ scope: string }>(`select scope from "TenantAppPermissionGrant" where "installId" = $1 and "moduleKey" = 'reports'`, [install.id]);
-  if (grant?.scope !== "read" && grant?.scope !== "write") throw new Error("APP_REPORT_ACCESS_NOT_GRANTED");
+  if (grant?.scope !== "read" && grant?.scope !== "write") throw new UserError("APP_REPORT_ACCESS_NOT_GRANTED", "This app doesn't have access to reports in this workspace. An admin can give it in the app's permissions.", 403);
 
   const report = await queryOne<{ webhookUrl: string | null; isActive: boolean; cacheTtlMinutes: number; columnSchema: AppReportColumn[] }>(
     `select app."webhookUrl", app."isActive", rep."cacheTtlMinutes", rep."columnSchema"

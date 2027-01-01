@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
-import { forbidden, notFound, serverError, unauthorized, userMessage } from "@/lib/server/http";
+import { forbidden, notFound, serverError, userMessage } from "@/lib/server/http";
 import { readAtMost } from "@/lib/server/read-at-most";
+import { route } from "@/lib/server/route";
 import { requireVoiceBotAccess, type VoiceBotAccess } from "@/lib/server/voice-bot-access";
 
 // Shared by the /api/voice-bots routes: the signed-in user, the module and access check, and
@@ -74,14 +75,14 @@ const MESSAGES: Record<string, string> = {
     CLAUDE_FAILED: "Claude couldn't draft the bot. Try again, or write it yourself.",
 };
 
-export async function voiceBotRoute(request: Request, need: Exclude<VoiceBotAccess, "none">, handler: (user: any) => Promise<Response>) {
-    try {
+export function voiceBotRoute(request: Request, need: Exclude<VoiceBotAccess, "none">, handler: (user: any) => Promise<Response>): Promise<Response> {
+    const guard = async () => {
         const user = await requireCurrentUser(request);
         await requireVoiceBotAccess(user as any, need);
-        return await handler(user);
-    } catch (error) {
+        return user;
+    };
+    const onError = (error: unknown) => {
         const code = error instanceof Error ? error.message : "";
-        if (code === "UNAUTHORIZED") return unauthorized();
         if (code === "FORBIDDEN") return forbidden(need === "manage" ? "Building voice bots needs the Manage level for Voice bots on your role." : "Your role doesn't allow this.");
         if (code === "VOICE_BOT_NOT_FOUND" || code === "VOICE_BOT_FIELD_NOT_FOUND") return notFound("Not found. It may have been archived.");
         if (code === "VOICE_BOT_KNOWLEDGE_NOT_FOUND" || code === "VOICE_BOT_CALL_NOT_FOUND") return notFound(MESSAGES[code]);
@@ -92,9 +93,9 @@ export async function voiceBotRoute(request: Request, need: Exclude<VoiceBotAcce
         }
         // The sentence names the number's country and the countries this bot calls.
         if (code === "VOICE_BOT_CALL_NUMBER_REFUSED" && typeof (error as any).detail === "string") return userMessage((error as any).detail, 400);
-        if (MESSAGES[code]) return userMessage(MESSAGES[code], code === "VOICE_BOT_NAME_TAKEN" ? 409 : 400);
-        return serverError("The voice bot request failed", error);
-    }
+        return MESSAGES[code] ? userMessage(MESSAGES[code], code === "VOICE_BOT_NAME_TAKEN" ? 409 : 400) : null;
+    };
+    return route({ guard, failed: "The voice bot request failed", onError }, ({ user }) => handler(user))(request);
 }
 
 export async function readJson(request: Request) {

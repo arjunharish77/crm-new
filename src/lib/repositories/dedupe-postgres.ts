@@ -369,6 +369,7 @@ const REPOINT_TARGETS: Record<EntityType, Array<{ table: string; column: string;
     { table: "BookingLink", column: "leadId" },
     // One lead waits for one first call: a second open one stays behind, and the worker ends it.
     { table: "FirstCall", column: "leadId", unless: `t."endedAt" is null and exists (select 1 from "FirstCall" k where k."tenantId" = t."tenantId" and k."leadId" = $1 and k."endedAt" is null)` },
+    { table: "HeldContact", column: "leadId" },
     { table: "FirstCallOffer", column: "leadId", unless: `not exists (select 1 from "FirstCall" k where k.id = t."firstCallId" and k."leadId" = $1)` },
     { table: "AdResult", column: "leadId", unless: `exists (select 1 from "AdResult" k where k."planId" = t."planId" and k."leadId" = $1 and k."resultKey" = t."resultKey")` },
   ],
@@ -386,6 +387,7 @@ const REPOINT_TARGETS: Record<EntityType, Array<{ table: string; column: string;
     { table: "Booking", column: "opportunityId" },
     { table: "BookingLink", column: "opportunityId" },
     { table: "FirstCall", column: "opportunityId" },
+    { table: "HeldContact", column: "opportunityId" },
     { table: "AdResult", column: "opportunityId" },
   ],
 };

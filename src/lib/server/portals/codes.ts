@@ -1,11 +1,14 @@
 import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { execute, query, queryOne, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
+import { connectionOf } from "@/lib/server/client-ip";
 import { isCommunicationEmergencyStopActive } from "@/lib/server/comm-emergency-stop";
 import { isSuppressed } from "@/lib/server/communications";
 import { checkRateLimit } from "@/lib/server/rate-limit";
 import { sendSmsCode } from "@/lib/server/sms/code";
 import { reserveMonthlyMessage } from "@/lib/server/usage-limits";
+import { codeCountryRefusal, countPaidCode } from "@/lib/server/visitor-codes/paid-codes";
+import { assertCodesOpen, codeEnded, countCodeTry, type CodeTyper } from "@/lib/server/visitor-codes/wrong-codes";
 import { whatsAppState } from "@/lib/server/whatsapp/access";
 import { loadConnection, openConnectionSecrets } from "@/lib/server/whatsapp/connections";
 import { metaSendMessage } from "@/lib/server/whatsapp/meta-client";
@@ -21,23 +24,42 @@ import { hashToken, isTester, type SiteContext } from "./site";
 export type CodeChannel = "EMAIL" | "WHATSAPP" | "SMS";
 export type CodePurpose = "SIGN_IN" | "ADD_CONTACT" | "CONFIRM";
 export type CodeRow = { id: string; purpose: CodePurpose; channel: CodeChannel; destination: string; accountId: string | null; context: Record<string, unknown> };
+/** Who asks for a code or types one. `browser`: what its cookie says it has proven before (KNOWN_COOKIE). */
+export type Visit = { ip: string; browser?: string | null };
 const TRIES = 5;
 
-function codeHash(challenge: string, code: string) {
+function codeSecret() {
   const secret = process.env.JWT_SECRET;
   if (!secret) throw new Error("PORTAL_CODE_SECRET_MISSING");
-  return createHmac("sha256", secret).update(`portal-code\n${challenge}\n${code}`).digest("hex");
+  return secret;
 }
+const codeHash = (challenge: string, code: string) => createHmac("sha256", codeSecret()).update(`portal-code\n${challenge}\n${code}`).digest("hex");
+
+type At = Pick<SiteContext, "portalId" | "isTest">;
+const KEY_LENGTH = 22;
+const knownMark = (site: At, destination: string, key: string) => key + createHmac("sha256", codeSecret()).update(`portal-known\n${site.portalId}\n${site.isTest}\n${destination}\n${key}`).digest("base64url");
+/**
+ * For the cookie of a browser in which this address was just proven: wrong codes that others type for the address don't
+ * stop this browser (visitor-codes/wrong-codes.ts). It signs nobody in, and nothing about the person can be read from it.
+ */
+export const knownBrowser = (site: At, destination: string): string => knownMark(site, destination, randomBytes(16).toString("base64url"));
+function isKnown(site: At, destination: string, mark: string | null | undefined): mark is string {
+  if (!mark) return false;
+  const given = Buffer.from(mark), right = Buffer.from(knownMark(site, destination, mark.slice(0, KEY_LENGTH)));
+  return given.length === right.length && timingSafeEqual(given, right);
+}
+const typerOf = (site: At, destination: string, visit: Visit): CodeTyper => ({ place: `portal:${site.portalId}`, destination, connection: visit.ip === "unknown" ? null : connectionOf(visit.ip), browser: isKnown(site, destination, visit.browser) ? visit.browser : null });
 
 /**
  * How often codes may be asked for. Counted for an address together with the connection it is asked from, so that a
  * stranger who asks again and again uses up their own turns and not those of the person; the higher limits for the
- * address alone keep its inbox and the cost in bounds. A refusal says the same for everybody.
+ * address alone keep its inbox in bounds. A refusal says the same for everybody. One connection may be a hall full of people who
+ * all sign in; for codes that cost money the workspace's own budget is the smaller one (countPaidCode).
  */
-async function mayAsk(site: SiteContext, destination: string, ip: string) {
-  const to = hashToken(`${site.portalId}:${destination}`), from = hashToken(ip), pair = hashToken(`${to}:${from}`);
+async function mayAsk(site: SiteContext, channel: CodeChannel, destination: string, ip: string) {
+  const to = hashToken(`${site.portalId}:${destination}`), from = hashToken(connectionOf(ip)), pair = hashToken(`${to}:${from}`);
   const limits = [
-    { key: `portal-code:ip:${site.portalId}:${from}`, limit: 20, windowSeconds: 3600 }, { key: `portal-code:pair:${pair}`, limit: 1, windowSeconds: 30 },
+    { key: `portal-code:ip:${site.portalId}:${from}`, limit: channel === "EMAIL" ? 200 : 20, windowSeconds: 3600 }, { key: `portal-code:pair:${pair}`, limit: 1, windowSeconds: 30 },
     { key: `portal-code:pair-hour:${pair}`, limit: 6, windowSeconds: 3600 }, { key: `portal-code:pair-day:${pair}`, limit: 12, windowSeconds: 86400 },
     { key: `portal-code:to-hour:${to}`, limit: 20, windowSeconds: 3600 }, { key: `portal-code:to-day:${to}`, limit: 40, windowSeconds: 86400 }, { key: `portal-code:portal:${site.portalId}`, limit: 3000, windowSeconds: 3600 },
   ];
@@ -86,12 +108,17 @@ export async function sendWhatsAppCode(tenantId: string, chosenId: string | null
  * Makes a code and sends it. The answer is the browser's half (for its cookie). It never says whether the address is
  * known here. On staging, somebody who isn't a tester gets no code and is told that staging is for testers.
  */
-export async function askForCode(site: SiteContext, input: { channel: CodeChannel; destination: string; purpose: CodePurpose; accountId?: string | null; context?: Record<string, unknown>; ip: string }): Promise<{ challenge: string }> {
-  const { channel, destination, purpose } = input;
-  await mayAsk(site, destination, input.ip);
+export async function askForCode(site: SiteContext, input: { channel: CodeChannel; destination: string; purpose: CodePurpose; accountId?: string | null; context?: Record<string, unknown> } & Visit): Promise<{ challenge: string }> {
+  const { channel, destination, purpose } = input, isPaid = channel !== "EMAIL", orEmail = purpose !== "ADD_CONTACT";
+  // To a phone abroad a code can cost many times as much, and some numbers earn money with each one.
+  const refusal = isPaid ? await codeCountryRefusal(site.tenantId, destination) : null;
+  if (refusal) throw new PortalError(orEmail ? `${refusal} Use your email address instead.` : refusal, 400, { code: "OTHER_COUNTRY" });
+  await assertCodesOpen(typerOf(site, destination, input));
+  await mayAsk(site, channel, destination, input.ip);
   if (site.isTest && !(await isTester(site, channel === "EMAIL" ? { email: destination, phone: null } : { email: null, phone: destination }))) {
     throw new PortalError("This is the test version of this page. Only people on its list of testers can sign in.", 403, { code: "TESTERS_ONLY" });
   }
+  if (isPaid) await countPaidCode(site.tenantId, orEmail);
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0"), challenge = randomBytes(32).toString("base64url"), id = randomUUID();
   await withTransaction({ id: "", tenantId: site.tenantId }, async (tx) => {
     // Codes asked for before stay as they are: the one of this browser can't be used any more, because the browser now
@@ -116,22 +143,20 @@ export async function askForCode(site: SiteContext, input: { channel: CodeChanne
 }
 
 /** The code somebody typed, checked against the browser's half. A right one works once. */
-export async function takeCode(site: Pick<SiteContext, "tenantId" | "portalId" | "isTest">, challenge: string | null, typed: unknown, purposes: CodePurpose[]): Promise<CodeRow> {
+export async function takeCode(site: Pick<SiteContext, "tenantId" | "portalId" | "isTest">, challenge: string | null, typed: unknown, purposes: CodePurpose[], visit: Visit): Promise<CodeRow> {
   const code = typeof typed === "string" ? typed.replace(/\D/g, "") : "";
-  const over = () => new PortalError("This code has ended. Ask for a new one.", 400, { code: "CODE_ENDED" });
-  if (!challenge) throw over();
+  if (!challenge) throw codeEnded();
   if (code.length !== 6) throw new PortalError("Enter the six numbers of the code.", 400, { code: "CODE_WRONG", fields: { code: "Enter the six numbers" } });
   // Each try is counted before it is compared, in one statement: many tries at once can't get past the limit.
   const row = await queryOne<CodeRow & { codeHash: string; attempts: number }>(
     `update "PortalCode" set attempts = attempts + 1 where "tenantId" = $1 and "portalId" = $2 and "isTest" = $3 and "challengeHash" = $4 and purpose = any($5::text[]) and "usedAt" is null and "expiresAt" > now() and attempts < $6
      returning id, purpose, channel, destination, "accountId", context, "codeHash", attempts`, [site.tenantId, site.portalId, site.isTest, hashToken(challenge), purposes, TRIES]);
-  if (!row) throw over();
-  const right = timingSafeEqual(Buffer.from(row.codeHash, "hex"), Buffer.from(codeHash(challenge, code), "hex"));
-  if (!right) {
-    const left = TRIES - row.attempts;
-    throw left > 0 ? new PortalError(`This isn't the right code. You can try ${left === 1 ? "once more" : `${left} more times`}.`, 400, { code: "CODE_WRONG", fields: { code: "Not the right code" } }) : over();
-  }
-  if (!(await execute(`update "PortalCode" set "usedAt" = now() where "tenantId" = $1 and id = $2 and "usedAt" is null`, [site.tenantId, row.id]))) throw over();
+  if (!row) throw codeEnded();
+  // And for the address, over all its codes.
+  const tried = await countCodeTry(typerOf(site, row.destination, visit));
+  if (!timingSafeEqual(Buffer.from(row.codeHash, "hex"), Buffer.from(codeHash(challenge, code), "hex"))) throw tried.wrong(TRIES - row.attempts);
+  await tried.right();
+  if (!(await execute(`update "PortalCode" set "usedAt" = now() where "tenantId" = $1 and id = $2 and "usedAt" is null`, [site.tenantId, row.id]))) throw codeEnded();
   const { codeHash: _hash, attempts: _attempts, ...used } = row;
   return used;
 }

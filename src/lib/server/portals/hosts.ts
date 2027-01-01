@@ -1,5 +1,6 @@
 import { queryOneAsSystem } from "@/lib/db/query";
 import { PORTALS_MODULE_KEY } from "@/lib/module-availability";
+import { forgetClientHostnames, mayBeClientHostname } from "@/lib/server/client-hostnames";
 import { isPlatformHostname, requestHostname } from "@/lib/server/tenant-branding-rules";
 
 // Which portal a web address belongs to. The address is all a visitor brings, so it is the only thing that says which
@@ -9,7 +10,7 @@ export type PortalHost = { tenantId: string; portalId: string; environment: "STA
 
 const cache = new Map<string, { host: PortalHost | null; until: number }>();
 const FOUND_MS = 20_000, NOT_FOUND_MS = 5_000, MOST = 2000;
-export const forgetPortalHosts = () => cache.clear();
+export const forgetPortalHosts = () => { cache.clear(); forgetClientHostnames(); };
 
 export const portalHostsEnabled = () => process.env.TENANT_CUSTOM_DOMAINS_ENABLED === "true";
 
@@ -17,6 +18,7 @@ export async function portalForHostname(hostname: string, fresh = false): Promis
   if (!portalHostsEnabled() || !hostname || hostname.length > 253 || isPlatformHostname(hostname)) return null;
   const known = fresh ? undefined : cache.get(hostname);
   if (known && known.until > Date.now()) return known.host;
+  if (!fresh && !(await mayBeClientHostname(hostname))) return null;
   // Off for the workspace, or the workspace is closed: its portals are gone at once.
   const host = await queryOneAsSystem<PortalHost>(
     `select d."tenantId", d."portalId", d.environment, d.hostname, d."isMain",

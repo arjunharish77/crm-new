@@ -57,6 +57,10 @@ The lead waits, and whoever becomes free first is asked. After the minutes in **
 
 No. A student who waits keeps the rule as it was when they came in.
 
+### A new enquiry wasn't called. Why?
+
+Maybe your workspace reached its limit of calls after form entries without a code. Above it, calls wait for an admin in [Held messages and calls](settings/held-contact).
+
 ### Where do I see if it works?
 
 In the report **First calls**. See [Call and activity reports](reports/report-calls).

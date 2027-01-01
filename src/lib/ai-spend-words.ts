@@ -4,6 +4,21 @@
 /** What a "Test connection" request is filed under in the usage log ("AiUsageLog".module). */
 export const AI_CONNECTION_TEST = "CONNECTION_TEST";
 
+/**
+ * What the AI assistant of a workspace may spend in a month as long as no admin has set an amount (owner, 1 Jan 2027,
+ * SVC-13). Voice bots aren't counted here: they have limits of their own.
+ */
+export const AI_MONTHLY_LIMIT_USD = 25;
+
+/** The monthly limit that counts: the amount that was set, else the standard one. 0 is an amount: nothing at all. */
+export function monthlyAiLimit(set: unknown): number {
+  const amount = set == null || set === "" ? NaN : Number(set);
+  return Number.isFinite(amount) && amount >= 0 ? amount : AI_MONTHLY_LIMIT_USD;
+}
+
+/** The longest text a person may type for the assistant: instructions for a draft, a question for a report. */
+export const AI_TEXT_MAX_CHARACTERS = 2_000;
+
 export function usd(value: unknown): string {
   const amount = Number(value);
   return `$${(Number.isFinite(amount) ? amount : 0).toFixed(2)}`;

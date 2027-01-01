@@ -34,7 +34,7 @@ npm run db:seed:local
 npm run dev
 ```
 
-Checks: `npx tsc --noEmit -p .`, `npm run lint:crm`, `npx vitest run`, `npm run env:check`, `npm run lockfile:check`; database smokes (`npx tsx scripts/<name>-smoke.ts`) only against a disposable PostgreSQL 16 database, never the normal dev database. Demo workspace: `npm run demo:seed` / `npm run demo:reset`.
+Checks: `npx tsc --noEmit -p .`, `npm run lint:crm`, `npx vitest run`, `npm run env:check`, `npm run lockfile:check`, `npm run db:lint-migrations`, `npm run typecheck:comm` (all of what CI runs: [OPERATIONS §2.1](docs/ops/OPERATIONS.md)); database smokes (`npx tsx scripts/<name>-smoke.ts`) only against a disposable PostgreSQL 16 database, never the normal dev database. Demo workspace: `npm run demo:seed` / `npm run demo:reset`.
 
 ## Production
 

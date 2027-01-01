@@ -4,7 +4,7 @@ Two-way WhatsApp chat with leads through a workspace's own WhatsApp Business acc
 
 **Status (26 Dec 2026)**
 - **Deployed in `b0b244f` (25 Dec):** accounts, templates, chat on the lead, chat button, files, voice messages, automation step. The owner completed the pilot on Meta's test number the same day. Off in every workspace until a Super Admin switches the module `COMMUNICATIONS_WHATSAPP` on; while it is off, Settings › WhatsApp still shows its tabs and says how to get it.
-- **Built since, not released:** one Activity entry per message, the inbox (W10), bulk campaigns (W11), and everything of W12 to W17: blanks with defaults and a lock, every template type, templates per number, numbers per team, the log, the reports and the connection log. **Locally tested, reviewed.** One migration, `0212_whatsapp_settings_waiting_and_reports.sql`.
+- **Built since, deployed 27 Dec 2026 (`sha-9b80988`), except where a line says otherwise:** one Activity entry per message, the inbox (W10), bulk campaigns (W11), and everything of W12 to W17: blanks with defaults and a lock, every template type, templates per number, numbers per team, the log, the reports and the connection log. One migration, `0212_whatsapp_settings_waiting_and_reports.sql`.
 - **Not tried on the real Meta:** bulk campaigns, every template type other than text, and a template with a sample file. The list is in the [setup guide, section 7](../WHATSAPP_SETUP.md#7-to-prove-on-metas-test-number-before-customers-get-it).
 
 ## What it does
@@ -84,7 +84,7 @@ New campaign › WhatsApp › Send through "Your WhatsApp account" (the default 
 ## Rules
 
 - Chat access is the lead's: `read` to see, `write` to send. The lead's owner is notified (workspace admins when there is no owner), and so is the person of ours who wrote in the chat last, when they may still open it (owner, 27 Dec 2026). Chats without a lead show to admins and users who see all leads.
-- **An opportunity opens the chat too** (owner, 27 Dec 2026: "email and whatsapp should be there for opporunity everywhere … dont consider it as a lead access"; locally tested, not released). Whoever can open a live opportunity of the lead reads the chat, and writes in it when they may change that opportunity. A role needs Leads **or** Opportunities, not both.
+- **An opportunity opens the chat too** (owner, 27 Dec 2026: "email and whatsapp should be there for opporunity everywhere … dont consider it as a lead access"; deployed 28 Dec 2026 (`sha-2a316c8`)). Whoever can open a live opportunity of the lead reads the chat, and writes in it when they may change that opportunity. A role needs Leads **or** Opportunities, not both.
   - They see the student's name, number and email (the Leads field rules still hide them), with the opportunity's title below the name; the chat links to the opportunity. The lead's owner, status, company, source and own fields stay closed, also in template previews and in messages already sent (`•••••`).
   - They can't assign or link the chat, add a lead, see chats without a lead or use New chat: they start from the opportunity. Reports and the log's file still need Leads.
   - There is one chat for each student, so they read all of it, colleagues' messages included.
@@ -119,8 +119,8 @@ Added by the release review of 24 Dec 2026 (all with tests):
 
 - Every CRM notification in the corner has an x on its top right, and notifications, the incoming-call card, the chat window and the chat button don't cover each other.
 
-- **Hidden names and numbers in the chats (27 Dec 2026, locally tested, not released):** the search doesn't find a chat by a name, a number or part of an email address that is hidden from the person searching; a customer saved under their number shows their WhatsApp name or username, else "Unknown customer", to somebody from whom numbers are hidden. In the chat list, the inbox and the log. `scripts/whatsapp-inbox-smoke.ts`, `tests/whatsapp-access.test.ts`.
-- **Blocked numbers (27 Dec 2026, locally tested, not released):** Settings › Messaging › WhatsApp lists the numbers that get no messages, with the reason; an admin can lift a block and says why (audit log). Checked again at the moment of sending.
+- **Hidden names and numbers in the chats (27 Dec 2026, deployed 28 Dec 2026 (`sha-2a316c8`)):** the search doesn't find a chat by a name, a number or part of an email address that is hidden from the person searching; a customer saved under their number shows their WhatsApp name or username, else "Unknown customer", to somebody from whom numbers are hidden. In the chat list, the inbox and the log. `scripts/whatsapp-inbox-smoke.ts`, `tests/whatsapp-access.test.ts`.
+- **Blocked numbers (27 Dec 2026, deployed 28 Dec 2026 (`sha-2a316c8`)):** Settings › Messaging › WhatsApp lists the numbers that get no messages, with the reason; an admin can lift a block and says why (audit log). Checked again at the moment of sending.
 
 ## Pending
 

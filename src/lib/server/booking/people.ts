@@ -2,6 +2,7 @@ import { queryOne, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
 import type { CreateUnitOfWork } from "@/lib/repositories/create-unit-of-work";
 import { createLeadForTenant } from "@/lib/repositories/leads-postgres";
+import { MOST_NAME } from "@/lib/lead-limits";
 import { backgroundStep } from "@/lib/server/background-step";
 import { captureOpportunity, findLead, followUpRepeat, lockPerson, recordCapture, updateKnownLead, type CaptureOrigin, type LeadCapture, type OpportunityCapture } from "@/lib/server/capture/capture";
 import { cleanLead, incomingToNew } from "@/lib/server/capture/incoming";
@@ -87,10 +88,10 @@ export async function captureVisitor(unit: CreateUnitOfWork, actor: Actor, page:
   const cleaned = await cleanLead(tenantId, { name: person.name, email: person.email, phone: person.phone, ...(found ? {} : { source: `Booking page: ${page.name}` }) }, { lenient: true }, tx);
   let lead: LeadCapture;
   if (!found) {
-    const made = await createLeadForTenant(actor as never, { ...cleaned.payload, name: cleaned.payload.name ?? person.email }, null, unit, { ownerId: hostId });
-    lead = { result: "CREATED", leadId: made.id, fields: newFields(incomingToNew(cleaned)), matchedBy: null, ownerId: hostId, lead: null };
+    const made = await createLeadForTenant(actor as never, { ...cleaned.payload, name: cleaned.payload.name ?? person.email.slice(0, MOST_NAME) }, null, unit, { ownerId: hostId });
+    lead = { result: "CREATED", leadId: made.id, fields: newFields(incomingToNew(cleaned)), matchedBy: null, ownerId: hostId, lead: null, left: cleaned.left };
   } else if (found.isProven) lead = await updateKnownLead({ actor, origin, settings, unit, lead: {}, leadId: found.id, matchedBy: found.matchedBy, cleaned });
-  else lead = { result: "UNCHANGED", leadId: found.id, fields: cleaned.incoming.map(({ key, label, value, invalid }): CapturedField => ({ key, label, value, outcome: invalid ? "INVALID" : "KEPT" })), matchedBy: found.matchedBy, ownerId: found.ownerId, lead: null };
+  else lead = { result: "UNCHANGED", leadId: found.id, fields: cleaned.incoming.map(({ key, label, value, invalid }): CapturedField => ({ key, label, value, outcome: invalid ? "INVALID" : "KEPT" })), matchedBy: found.matchedBy, ownerId: found.ownerId, lead: null, left: cleaned.left };
   const opportunity = page.settings.opportunityTypeId && (!found || found.isProven) ? await enquiry(unit, actor, page, lead.leadId, page.settings.opportunityTypeId, !found, found?.ownerId ?? hostId) : null;
   await recordCapture(tx, { actor, tenantId, origin, lead, opportunity, note: found && !found.isProven ? NOT_CONFIRMED : null });
   // Whoever works on it hears of the booking itself; here only a lead nobody has is shared out again.

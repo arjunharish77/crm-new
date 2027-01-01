@@ -684,7 +684,8 @@ describe("form writes say which form made them", () => {
     await submitPublicForm("form-1", { "lead.email": "student@example.com", "activity.notes": "Call me after 6" });
     const rows = auditRows();
     expect(rows.length).toBeGreaterThan(0);
-    for (const row of rows) expect(row[1][9]).toEqual({ source: { kind: "WEB_FORM", id: "form-1", label: "Admissions enquiry" } });
+    // `entry`: this one came without a code, so what it sets off later still counts (entry-origin.ts).
+    for (const row of rows) expect(row[1][9]).toEqual({ source: { kind: "WEB_FORM", id: "form-1", label: "Admissions enquiry" }, entry: { source: "FORM", sourceId: "form-1" } });
     const activityInsert = db.queryOne.mock.calls.find((call) => String(call[0]).includes('insert into "Activity"'))!;
     expect(String(activityInsert[0])).toContain('"createdSource"');
     expect(activityInsert[1]).toContainEqual({ kind: "WEB_FORM", id: "form-1", label: "Admissions enquiry" });

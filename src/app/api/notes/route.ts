@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { createNoteForTenant, listNotesForTenant } from "@/lib/server/crm";
-import { badRequest, serverError, unauthorized } from "@/lib/server/http";
+import { badRequest, notFound, serverError, unauthorized } from "@/lib/server/http";
 import { requireCurrentUser } from "@/lib/server/auth";
+import { noteCreate } from "@/lib/record-input";
+import { route } from "@/lib/server/route";
 
 export async function GET(request: Request) {
   try {
@@ -28,25 +30,7 @@ export async function GET(request: Request) {
   }
 }
 
-export async function POST(request: Request) {
-  try {
-    const user = await requireCurrentUser(request);
-    const body = await request.json().catch(() => null);
-
-    if (!body?.entityType || !body?.entityId || !body?.content?.trim()) {
-      return badRequest("entityType, entityId, and content are required");
-    }
-
-    const note = await createNoteForTenant(user, body.entityType, body.entityId, body.content.trim(), body.mentions);
-    return NextResponse.json(note);
-  } catch (error) {
-    if (error instanceof Error && error.message === "UNAUTHORIZED") {
-      return unauthorized();
-    }
-    if (error instanceof Error && error.message === "RECORD_NOT_FOUND") {
-      return NextResponse.json({ message: "Record not found" }, { status: 404 });
-    }
-
-    return serverError("Failed to create note", error);
-  }
-}
+export const POST = route(
+  { guard: requireCurrentUser, body: noteCreate, maxBytes: 1024 * 1024, failed: "Failed to create note", onError: (error) => (error instanceof Error && error.message === "RECORD_NOT_FOUND" ? notFound("Record not found") : null) },
+  ({ user, body }) => createNoteForTenant(user, body.entityType, body.entityId, body.content, body.mentions ?? undefined),
+);

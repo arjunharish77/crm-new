@@ -3,6 +3,24 @@
 	on_demand_tls {
 		ask http://web:3000/api/internal/tenant-domains/allow
 	}
+
+	# Slow connections (audit of January 2027, ATK-08), for every site of this file. Without this block a body
+	# had no time limit at all, the headers had 1 minute and an idle connection 5 minutes.
+	# read_body counts from the start of a request until its body is here: 5 minutes let the largest body (30 MB)
+	# through on a line of 1 Mbit/s. idle is the wait for the next request on an open connection.
+	# There is no limit on the answer ("write") on purpose: live updates stay open for hours and a large export
+	# takes its time. Call audio and test calls (/voice-bot/*) are WebSockets: Caddy takes the time limits off when
+	# a connection becomes one. A live update or a download over HTTP/1.1 (old programs, some office networks;
+	# browsers use HTTP/2) does end after read_body, because Go counts the whole connection there: live updates
+	# connect again by themselves.
+	# Port 80 only redirects to HTTPS; Caddy makes that server itself and it keeps Caddy's own limits.
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 5m
+			idle 2m
+		}
+	}
 }
 
 # Both domains are reverse-proxied to the SAME Next.js process (same-origin
@@ -55,6 +73,12 @@
 
 	# The bot service calls the CRM's internal API over the private network only.
 	respond /api/internal/* 404
+
+	# Timed jobs (audit of January 2027, ATK-15): opened by a secret in a header, and called from inside the server or
+	# not at all. The "*" also takes what may follow the address. A new route with a cron secret goes in here;
+	# tests/caddy-front.test.ts compares this line with the routes in the code.
+	@timedJobs path /api/automation-v2/process-due* /api/communications/process-due* /api/metrics/process-grain-snapshots* /api/reports/rollups/process-jobs* /api/reports/rollups/process-schedule* /api/reports/schedules/process-due* /api/reports/schedules/retry-failed* /api/tasks/process-reminders*
+	respond @timedJobs 404
 
 	# The public form-embed feature intentionally lets a form be iframed on
 	# arbitrary third-party sites (src/components/forms/EmbedCodeDialog.tsx),

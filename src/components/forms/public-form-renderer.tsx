@@ -7,7 +7,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
-import { FORM_HONEYPOT_FIELD } from "@/lib/forms/form-answers";
+import { browserUuid } from "@/lib/browser-id";
+import { FORM_HONEYPOT_FIELD, formFieldTarget } from "@/lib/forms/form-answers";
+import { codeNeededBy, FormCodeStep, type NeedsCode } from "@/components/forms/form-code-step";
 import { CheckCircle2 } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -40,6 +42,8 @@ interface FormConfig {
     showSectionNames?: boolean;
     // Dropdowns whose choices depend on another question of this form (lib/forms/dependent-choices.ts).
     dependentChoices?: FormDependentChoices;
+    /** It always asks for a code before it takes an entry. Left out: only in a flood, and then the answer says so. */
+    asksForCode?: boolean;
 }
 
 interface RendererProps {
@@ -57,11 +61,12 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
     // single toast listing field names).
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [submitError, setSubmitError] = useState<string | null>(null);
+    const [needsCode, setNeedsCode] = useState<NeedsCode | null>(null);
     const [activeTabId, setActiveTabId] = useState(config.tabs?.[0]?.id || "tab_1");
     // Stable per-page-load id, not tied to any user identity -- just enough to bucket
     // "did this same visit reach tab N" for the drop-off report without correlating to a
     // real person.
-    const [sessionId] = useState(() => (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`));
+    const [sessionId] = useState(browserUuid);
     const fields = Array.isArray(config.fields) ? config.fields : [];
     const tabs = config.tabs?.length ? config.tabs : [{ id: "tab_1", label: "Tab 1" }];
     const sections = config.sections?.length ? config.sections : [{ id: "section_1", tabId: tabs[0].id, label: "Section 1" }];
@@ -115,8 +120,7 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
     // tab mid-abandon), which a normal fetch call is not guaranteed to.
     useEffect(() => {
         if (submitted) return;
-        const tabIndex = Math.max(0, tabs.findIndex((tab) => tab.id === activeTabId));
-        const payload = JSON.stringify({ sessionId, tabId: activeTabId, tabIndex });
+        const payload = JSON.stringify({ sessionId, tabId: activeTabId });
         const url = `/api/public/forms/${slug}/progress`;
         if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
             navigator.sendBeacon(url, new Blob([payload], { type: "application/json" }));
@@ -155,56 +159,79 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
         }
 
         setSubmitting(true);
+        // Only answers to the questions shown, cleaned as the server cleans them.
+        const payload: Record<string, any> = { ...checked.answers };
+
+        // Capture UTM Parameters
+        const utms = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
+        utms.forEach(utm => {
+            const val = searchParams.get(utm);
+            if (val) payload[utm] = val;
+        });
+
+        if (honeypot) payload[FORM_HONEYPOT_FIELD] = honeypot;
+
+        // Add metadata
+        payload._metadata = {
+            url: window.location.href,
+            referrer: document.referrer,
+            touch: navigator.maxTouchPoints > 1,
+            timestamp: new Date().toISOString()
+        };
         try {
-            // Only answers to the questions shown, cleaned as the server cleans them.
-            const payload: Record<string, any> = { ...checked.answers };
-
-            // Capture UTM Parameters
-            const utms = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
-            utms.forEach(utm => {
-                const val = searchParams.get(utm);
-                if (val) payload[utm] = val;
-            });
-
-            if (honeypot) payload[FORM_HONEYPOT_FIELD] = honeypot;
-
-            // Add metadata
-            payload._metadata = {
-                url: window.location.href,
-                referrer: document.referrer,
-                touch: navigator.maxTouchPoints > 1,
-                timestamp: new Date().toISOString()
-            };
-
-            const result = await apiFetch<{ warnings?: string[] }>(`/public/forms/${slug}/submit`, {
-                method: 'POST',
-                body: JSON.stringify(payload)
-            });
-
-            if (Array.isArray(result?.warnings)) {
-                result.warnings.forEach((warning) => toast.warning(warning));
+            try {
+                await sendEntry(payload);
+            } catch (error) {
+                const need = await codeNeededBy(error, slug, payload);
+                if (!need) throw error;
+                setNeedsCode(need);
+                setSubmitting(false);
             }
-
-            storageRemove(draftKey);
-            setSubmitted(true);
-            const redirectTo = safeFormRedirectUrl(config.redirectUrl);
-            if (redirectTo) {
-                setTimeout(() => {
-                    window.location.assign(redirectTo);
-                }, 2000);
-            }
-        } catch (error: any) {
-            // A refusal from the server's check is shown by each question, like the page's own.
-            const fieldErrors = error?.body?.fieldErrors;
-            if (fieldErrors && typeof fieldErrors === "object") {
-                setErrors(fieldErrors);
-                const first = visibleFields.find((field) => fieldErrors[field.id]);
-                if (first) focusField(first);
-            }
-            setSubmitError(error?.message || "Your answers couldn't be sent. Try again.");
-            setSubmitting(false);
+        } catch (error) {
+            showRefusal(error);
         }
     };
+
+    async function sendEntry(payload: Record<string, unknown>) {
+        const result = await apiFetch<{ warnings?: string[] }>(`/public/forms/${slug}/submit`, {
+            method: 'POST',
+            body: JSON.stringify(payload)
+        });
+
+        if (Array.isArray(result?.warnings)) {
+            result.warnings.forEach((warning) => toast.warning(warning));
+        }
+
+        storageRemove(draftKey);
+        setSubmitted(true);
+        const redirectTo = safeFormRedirectUrl(config.redirectUrl);
+        if (redirectTo) {
+            setTimeout(() => {
+                window.location.assign(redirectTo);
+            }, 2000);
+        }
+    }
+
+    function showRefusal(error: any) {
+        // A refusal from the server's check is shown by each question, like the page's own.
+        const fieldErrors = error?.body?.fieldErrors;
+        if (fieldErrors && typeof fieldErrors === "object") {
+            setErrors(fieldErrors);
+            const first = visibleFields.find((field) => fieldErrors[field.id]);
+            if (first) focusField(first);
+        }
+        setSubmitError(error?.message || "Your answers couldn't be sent. Try again.");
+        setSubmitting(false);
+    }
+
+    /** From the code back to the form, which still has everything in it. */
+    function leaveCode(error?: unknown) {
+        const way = needsCode?.sent?.way ?? needsCode?.ways[0]?.way;
+        setNeedsCode(null);
+        if (error) { showRefusal(error); return; }
+        const own = visibleFields.find((field) => { const target = formFieldTarget(field); return target?.module === "lead" && target.key.toLowerCase() === (way === "EMAIL" ? "email" : "phone"); });
+        if (own) focusField(own);
+    }
 
     // Show the field's tab, then move focus to it.
     function focusField(field: FormField) {
@@ -251,7 +278,9 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
     return (
         <>
             {config.customCss && <style dangerouslySetInnerHTML={{ __html: safeFormCss(config.customCss) }} />}
-            <form onSubmit={handleSubmit} noValidate className={`space-y-4 form-theme-${config.theme || 'default'}`}>
+            {needsCode ? <FormCodeStep slug={slug} need={needsCode} theme={config.theme || "default"} onNeed={setNeedsCode} onSend={sendEntry} onBack={leaveCode} /> : null}
+            {/* Hidden and not taken away while the code is asked for, so that everything typed is still there. */}
+            <form onSubmit={handleSubmit} noValidate style={needsCode ? { display: "none" } : undefined} className={`space-y-4 form-theme-${config.theme || 'default'}`}>
                 {/* Spam trap: hidden from people and screen readers; form-filling bots fill it in. */}
                 <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", top: "auto", width: 1, height: 1, overflow: "hidden" }}>
                     <label htmlFor={FORM_HONEYPOT_FIELD}>Leave this field empty</label>
@@ -395,7 +424,7 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                                     ))}
                                 </div>
                             ) : kind === 'phone' ? (
-                                <PhoneInput id={field.id} {...fieldA11y(field)} value={formData[field.id] || ''} onChange={value => handleChange(field.id, value)} defaultCountry={phoneCountry(config.defaultPhoneCountry)} />
+                                <PhoneInput id={field.id} aria-label={field.label} {...fieldA11y(field)} value={formData[field.id] || ''} onChange={value => handleChange(field.id, value)} defaultCountry={phoneCountry(config.defaultPhoneCountry)} />
                             ) : kind === 'file' ? (
                                 <div className="rounded-md bg-status-warning px-3 py-2 text-sm text-status-warning-foreground">
                                     File upload fields are not supported in this hosted form yet.
@@ -431,6 +460,7 @@ export function PublicFormRenderer({ slug, config }: RendererProps) {
                     );
                 })}
 
+                {config.asksForCode && activeTabIndex === visibleTabs.length - 1 ? <p className="text-xs text-muted-foreground">We check your email address or phone number with a code before we take your answers.</p> : null}
                 <div className="flex flex-wrap gap-2">
                     {activeTabIndex > 0 && (
                         <Button type="button" variant="outline" className="w-full h-auto min-h-10 whitespace-normal py-3 text-base font-semibold" onClick={() => setActiveTabId(visibleTabs[activeTabIndex - 1].id)}>

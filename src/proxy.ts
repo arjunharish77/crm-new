@@ -1,4 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { mayBeClientHostname } from "@/lib/server/client-hostnames";
+import { overSignedOutCeiling } from "@/lib/server/signed-out-ceiling";
 import { isPlatformHostname, requestHostname } from "@/lib/server/tenant-branding-rules";
 
 // Writes from another web page (CSRF). A signed-in person is known by the session cookie, which the
@@ -109,8 +111,12 @@ const CRM_PATHS = ["/api", "/dashboard", "/platform-admin", "/register", "/f", "
 const CRM_PAGES = new Set(["/", "/login", "/forgot-password", "/reset-password"]);
 const isCrmPath = (pathname: string) => CRM_PAGES.has(pathname) || CRM_PATHS.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 
-export function proxy(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const hostname = requestHostname(request), isOurs = isPlatformHostname(hostname);
+  // First, so that a flood costs no look-up. A made-up name in Host gets the usual ceiling, not a client's higher one.
+  const clientSite = !isOurs && process.env.TENANT_CUSTOM_DOMAINS_ENABLED === "true" && await mayBeClientHostname(hostname);
+  const refused = await overSignedOutCeiling(request, clientSite);
+  if (refused) { refused.headers.set("x-request-id", requestIdFor(request)); return refused; }
   if (process.env.TENANT_CUSTOM_DOMAINS_ENABLED !== "true" && isOurs) return isCrmPath(request.nextUrl.pathname) ? platformProxy(request) : NextResponse.next();
   return import("@/lib/server/tenant-domain-host").then(async ({ guardTenantHostname }) => {
     try {

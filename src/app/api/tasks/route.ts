@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { requireCurrentUser } from "@/lib/server/auth";
-import { bulkUpdateTasksForTenant, createTaskForTenant, listTasksForTenant, listTasksPageForTenant } from "@/lib/server/tasks";
+import { bulkUpdateTasksForTenant, createTaskForTenant, listTasksForTenant, listTasksPageForTenant, type TaskInput } from "@/lib/server/tasks";
 import { assertTaskLinksAllowed } from "@/lib/server/task-links";
 import { badRequest, serverError, unauthorized } from "@/lib/server/http";
+import { taskCreate } from "@/lib/record-input";
+import { route } from "@/lib/server/route";
 
 export async function GET(request: Request) {
   try {
@@ -44,19 +46,17 @@ export async function GET(request: Request) {
   }
 }
 
-export async function POST(request: Request) {
-  try {
-    const user = await requireCurrentUser(request);
-    const body = await request.json().catch(() => ({}));
+export const POST = route(
+  {
+    guard: requireCurrentUser, body: taskCreate, maxBytes: 1024 * 1024, failed: "Failed to create task",
+    onError: (error) => (error instanceof Error && error.message === "TASK_TITLE_REQUIRED" ? badRequest("Task title is required") : null),
+  },
+  async ({ user, body: sent }) => {
+    const body = sent as TaskInput;
     await assertTaskLinksAllowed(user, body);
-    const task = await createTaskForTenant(user, body);
-    return NextResponse.json(task);
-  } catch (error) {
-    if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
-    if (error instanceof Error && error.message === "TASK_TITLE_REQUIRED") return badRequest("Task title is required");
-    return serverError("Failed to create task", error);
-  }
-}
+    return createTaskForTenant(user, body);
+  },
+);
 
 export async function PATCH(request: Request) {
   try {

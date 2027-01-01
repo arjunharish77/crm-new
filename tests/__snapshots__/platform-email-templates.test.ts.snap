@@ -1,5 +1,33 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`system.sign_in_alert v1 > tells about a lock and about wrong codes in plain words, with no link and no tracking 1`] = `
+{
+  "subject": "Too many wrong passwords for your account",
+  "text": "Hi Asha,
+
+Somebody typed a wrong password for your account several times. For up to 30 minutes, nobody can sign in to it from the place where that happened. You can still sign in from anywhere else.
+
+If it was you, wait, or choose a new password with "Forgot password?" on the sign-in page. A new password ends the lock straight away. An admin of your workspace can also unlock your account.
+
+If it wasn't you, nobody got in and you don't have to do anything. Tell an admin of your workspace if this keeps happening.
+",
+}
+`;
+
+exports[`system.sign_in_alert v1 > tells about a lock and about wrong codes in plain words, with no link and no tracking 2`] = `
+{
+  "subject": "Wrong two-factor codes for your account",
+  "text": "Hi Asha,
+
+Somebody typed the right password for your account, and then a wrong two-factor code five times. Those tries didn't get in.
+
+If it wasn't you, somebody knows your password. Choose a new one now with "Forgot password?" on the sign-in page, and tell an admin of your workspace.
+
+If it was you, check that your phone sets its time automatically, or use one of your backup codes.
+",
+}
+`;
+
 exports[`version pinning > pins every v1 output (a wording change must bump the version) 1`] = `
 {
   "invite": {

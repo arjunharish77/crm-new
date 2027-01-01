@@ -17,10 +17,13 @@ import { appBaseUrlString } from "@/lib/app-url";
 export type PlatformEmailCategory = "AUTHENTICATION" | "SYSTEM";
 export type PlatformEmailPurpose = "AUTH_PASSWORD_RESET" | "AUTH_INVITE" | "SYSTEM_SECURITY_NOTICE";
 export type MfaChange = "ENABLED" | "DISABLED" | "BACKUP_CODES_REGENERATED";
+/** What happened at sign-in: a lock after wrong passwords (for so many minutes), or wrong codes after the right password. */
+export type SignInAlert = { kind: "LOCKED"; minutes: number } | { kind: "WRONG_CODES" };
 
 type TemplateVars = {
   "auth.password_reset": { name: string | null; link: string };
   "system.mfa_change": { name: string | null; change: MfaChange };
+  "system.sign_in_alert": { name: string | null; alert: SignInAlert };
   "auth.invite": { name: string | null; link: string; workspaceName: string | null; inviterName: string | null; expiresInHours: number };
 };
 export type PlatformTemplateId = keyof TemplateVars;
@@ -162,6 +165,37 @@ const MFA_CHANGE: Definition<"system.mfa_change"> = {
   },
 };
 
+// No link, as in every security notice: the person goes to the sign-in page the way they always do.
+const SIGN_IN_ALERT: Definition<"system.sign_in_alert"> = {
+  id: "system.sign_in_alert",
+  version: 1,
+  category: "SYSTEM",
+  purpose: "SYSTEM_SECURITY_NOTICE",
+  render({ name, alert }) {
+    const greeting = greetingFor(name);
+    if (!["LOCKED", "WRONG_CODES"].includes(alert.kind) || (alert.kind === "LOCKED" && !(Number.isInteger(alert.minutes) && alert.minutes > 0))) throw new PlatformTemplateError("PLATFORM_TEMPLATE_VARIABLE_INVALID");
+    const minutes = alert.kind === "LOCKED" ? (alert.minutes === 1 ? "1 minute" : `${alert.minutes} minutes`) : "";
+    const [subject, ...paragraphs] = alert.kind === "LOCKED"
+      ? [
+        "Too many wrong passwords for your account",
+        `Somebody typed a wrong password for your account several times. For up to ${minutes}, nobody can sign in to it from the place where that happened. You can still sign in from anywhere else.`,
+        "If it was you, wait, or choose a new password with \"Forgot password?\" on the sign-in page. A new password ends the lock straight away. An admin of your workspace can also unlock your account.",
+        "If it wasn't you, nobody got in and you don't have to do anything. Tell an admin of your workspace if this keeps happening.",
+      ]
+      : [
+        "Wrong two-factor codes for your account",
+        "Somebody typed the right password for your account, and then a wrong two-factor code five times. Those tries didn't get in.",
+        "If it wasn't you, somebody knows your password. Choose a new one now with \"Forgot password?\" on the sign-in page, and tell an admin of your workspace.",
+        "If it was you, check that your phone sets its time automatically, or use one of your backup codes.",
+      ];
+    return {
+      subject,
+      text: `${[greeting, ...paragraphs].join("\n\n")}\n`,
+      html: `${platformLogoHtml()}${[greeting, ...paragraphs].map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join("")}`,
+    };
+  },
+};
+
 function durationText(hours: number) {
   if (!Number.isInteger(hours) || hours < 1 || hours > 24 * 14) throw new PlatformTemplateError("PLATFORM_TEMPLATE_VARIABLE_INVALID");
   if (hours % 24 === 0) return hours === 24 ? "day" : `${hours / 24} days`;
@@ -193,6 +227,7 @@ const INVITE: Definition<"auth.invite"> = {
 export const PLATFORM_TEMPLATES = {
   "auth.password_reset": PASSWORD_RESET,
   "system.mfa_change": MFA_CHANGE,
+  "system.sign_in_alert": SIGN_IN_ALERT,
   "auth.invite": INVITE,
 } as const satisfies { [K in PlatformTemplateId]: Definition<K> };
 

@@ -1,7 +1,7 @@
 import { query } from "@/lib/db/query";
 import { getTenantTimeZone } from "@/lib/server/date-format";
-import { peekRateLimit } from "@/lib/server/rate-limit";
 import { getEffectiveSecurityPolicy } from "@/lib/server/security-policy";
+import { lockedInWorkspace } from "@/lib/server/sign-in-locks";
 import {
   ACCOUNT_LOCKED_ACTION, ACTIVITY_COUNT_LIMIT, FAILED_SIGN_IN_ACTIONS, LOCKOUT_STAGES, REPEATED_FAILURES, SIGN_IN_ENTITY_TYPES,
   activityPaging, lockoutMoments, mergeLockouts, signInAuditMatch, signInIncludesSessions, signInKind, signInReasonKey, tallyLockouts,
@@ -30,8 +30,6 @@ type Admin = { id: string; tenantId: string | null };
 export const LOCKOUT_SCAN_LIMIT = 20_000;
 /** Accounts shown beside the chart. */
 const TOP_ACCOUNTS = 8;
-/** Accounts whose live counter is read for "locked out now". */
-const LOCKED_NOW_CANDIDATES = 100;
 
 // Each part of the list: its own rows in the range, newest first, cut to what the page can need.
 // $1 workspace, $2 from, $3 before.
@@ -178,18 +176,6 @@ export function lockoutsSavedSinceSql(tenantId: string, range: ActivityRange): S
   };
 }
 
-/** Accounts with a password failure inside the lockout time: the only ones that can be locked right now. */
-export function lockedNowCandidatesSql(tenantId: string, windowMinutes: number): SqlQuery {
-  return {
-    text: `select c."accountId", u.name, u.email from (
-         select distinct a."entityId" as "accountId" from "AuditLog" a
-         where a."tenantId" = $1 and a."entityType" = 'AUTH' and a.action = 'LOGIN_FAILED' and a."createdAt" >= now() - make_interval(mins => $2::int)
-         limit ${LOCKED_NOW_CANDIDATES}
-       ) c join "User" u on u.id = c."accountId" and u."tenantId" = $1`,
-    values: [tenantId, Math.max(1, Math.trunc(windowMinutes))],
-  };
-}
-
 const person = (id: string | null, name: string | null, email: string | null) => (id ? { id, name: name || email || "A removed account", email: email ?? "" } : null);
 
 export async function listSignInActivity(user: Admin, range: ActivityRange, filters: SignInFilters, pageInput: { page?: unknown; pageSize?: unknown } = {}) {
@@ -231,25 +217,25 @@ export async function getSignInSummary(user: Admin, range: ActivityRange) {
   const maxAttempts = Number(policy.maxLoginAttempts) || 0;
   const minutes = Number(policy.lockoutDurationMinutes) || 0;
   const run = <T extends Record<string, any>>(sql: SqlQuery) => query<T>(sql.text, sql.values);
-  const [days, top, signedIn, failures, saved, savedSince, candidates] = await Promise.all([
+  const [days, top, signedIn, failures, saved, savedSince, locks] = await Promise.all([
     run<{ day: string; failed: number; signedIn: number }>(signInDaysSql(tenantId, range, timeZone)),
     run<any>(signInTopSql(tenantId, range)),
     run<{ count: number }>(signedInCountSql(tenantId, range)),
     run<{ userId: string; at: string }>(lockoutFailuresSql(tenantId, range)),
     run<{ userId: string; at: string }>(savedLockoutsSql(tenantId, range)),
     run<{ since: string | null; coversRange: boolean }>(lockoutsSavedSinceSql(tenantId, range)),
-    minutes > 0 && maxAttempts > 0 ? run<{ accountId: string; name: string | null; email: string }>(lockedNowCandidatesSql(tenantId, minutes)) : Promise.resolve([]),
+    minutes > 0 && maxAttempts > 0 ? lockedInWorkspace(tenantId, minutes) : Promise.resolve([]),
   ]);
   const lockoutsCapped = failures.length > LOCKOUT_SCAN_LIMIT || saved.length > LOCKOUT_SCAN_LIMIT;
   // Saved lockouts, and for the time before the first saved one, those worked out from the failures.
   const lockouts = tallyLockouts(mergeLockouts(saved.slice(0, LOCKOUT_SCAN_LIMIT), lockoutMoments(failures.slice(0, LOCKOUT_SCAN_LIMIT), maxAttempts, minutes)));
 
-  // The live counter of each account that failed lately (the same key login/route.ts counts on). Reading it changes nothing.
-  const lockedNow = (await Promise.all(candidates.map(async (candidate) => {
-    const peek = await peekRateLimit({ key: `login-lockout:user:${candidate.accountId}`, limit: maxAttempts, windowSeconds: minutes * 60 }).catch(() => null);
-    if (!peek || peek.allowed) return null;
-    return { id: candidate.accountId, name: candidate.name || candidate.email, email: candidate.email, minutesLeft: Math.max(1, Math.ceil(peek.resetSeconds / 60)) };
-  }))).filter((entry): entry is NonNullable<typeof entry> => entry !== null).sort((a, b) => b.minutesLeft - a.minutesLeft);
+  // Read from the live counts of the sign-in route, which an unlock or a password reset ends.
+  const names = locks.length ? await query<{ id: string; name: string | null; email: string }>(`select id, name, email from "User" where "tenantId" = $1 and id = any($2::text[])`, [tenantId, locks.map((lock) => lock.userId)]) : [];
+  const lockedNow = names.map(({ id, name, email }) => ({
+    id, name: name || email, email,
+    minutesLeft: Math.max(1, Math.ceil((new Date(locks.find((lock) => lock.userId === id)!.until).getTime() - Date.now()) / 60_000)),
+  })).sort((a, b) => b.minutesLeft - a.minutesLeft);
 
   return {
     range,

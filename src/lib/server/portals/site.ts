@@ -86,6 +86,8 @@ export async function siteContext(request: Request): Promise<SiteContext> {
 // ---- Who is signed in -------------------------------------------------------------------------------------
 export const SESSION_COOKIE = "__Host-portal_session";
 export const CODE_COOKIE = "__Host-portal_code";
+/** An address was proven in this browser before (knownBrowser in codes.ts). It stays after signing out. */
+export const KNOWN_COOKIE = "__Host-portal_known";
 export const hashToken = (value: string) => createHash("sha256").update(value).digest("hex");
 export function cookieOf(headers: Headers, name: string): string | null {
   for (const part of (headers.get("cookie") ?? "").split(";")) {

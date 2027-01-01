@@ -94,15 +94,27 @@ curl -X POST "https://crm.example.com/api/v1/leads" \
 
 | Field | What to send |
 |---|---|
-| `name` | Must be there |
-| `email` | An email address |
+| `name` | Must be there. Up to 200 characters |
+| `email` | One email address |
 | `phone` | With the country code. Without one, the CRM uses the country of your workspace |
-| `company`, `source` | Text |
+| `company`, `source` | Text, up to 500 characters each |
 | `status` | One of your workspace's lead statuses, as it is written on the screen |
 | `customFields` | Your own fields. See below |
 | `doNotEmail`, `doNotCall`, `doNotSms`, `doNotWhatsapp` | `true` when the person doesn't want this |
 
 Your workspace's rules for duplicates and for [who gets new leads](settings/assignment-rules) work here too.
+
+### When a value can't be kept
+
+A wrong email doesn't stop the lead. The lead is added without it, and the answer has `warnings`:
+
+```
+"warnings": [
+  { "field": "email", "message": "The email isn't a valid address, so it was left out. …" }
+]
+```
+
+A `name`, `company` or `source` that is too long is shortened, also with a warning. What you sent is on the lead's timeline. Show the warnings to somebody: a wrong email often means a fault in your form.
 
 ### When the person is a lead already
 
@@ -120,7 +132,7 @@ An admin can choose to answer "Lead already exists" every time, also as the erro
 
 | Field | What to send |
 |---|---|
-| `title` | Must be there |
+| `title` | Must be there. Up to 250 characters |
 | `leadId` | Must be there. The `id` of the lead |
 | `opportunityTypeId` | Must be there. An `id` from `/api/v1/opportunity-types` |
 | `stageId` | The `id` of a stage of that type. Without it, the first stage |
@@ -165,6 +177,10 @@ The answer has a `message` that says what is wrong.
 | `500` | A fault on our side. Try again later with the same `Idempotency-Key` |
 
 ## Common questions
+
+### Our website sends signed messages without a key. Is that the same?
+
+No, that is [lead capture](connect/lead-capture). One message can have up to 256 KB there too. Its answers to the same message sent twice are on that page.
 
 ### Can the API change or delete a record?
 

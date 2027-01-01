@@ -5,15 +5,16 @@ import { customCaptureField, LEAD_CAPTURE_FIELDS, OPPORTUNITY_CAPTURE_FIELDS, ty
 import { checkCustomFieldWrite, customFieldCheckContext, customValueAsStored, listCustomFieldDefinitions, type CustomFieldObject } from "@/lib/repositories/custom-field-values-postgres";
 import { resolveLeadStatusForWrite } from "@/lib/repositories/lead-statuses-postgres";
 import { closingDay, storable } from "@/lib/capture/values";
+import { tidySentLead, type LeadText, type LeftOut } from "@/lib/record-input";
 import { phoneForImport } from "@/lib/phone";
 import { getTenantPhoneCountry, tenantPhoneColumns } from "@/lib/server/phone";
 
 // What a sender passed, as it would be stored, so that it can be compared with what is there. `lenient`: nobody is
 // there to correct a value (an ad, an agency's file), so a wrong one is marked and left out. Otherwise it refuses the
-// whole request with the same error as creating the record with it.
+// whole request with the same error as creating the record with it. A wrong email and a text that is too long never cost
+// anybody the lead, whoever sent it (owner, 1 Jan 2027): see `left`.
 
 const words = (value: unknown, most: number) => (value === undefined || value === null ? null : storable(storable(String(value)).trim().slice(0, most)) || null);
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 type Options = {
   lenient: boolean; mode?: FieldRuleMode;
@@ -26,6 +27,8 @@ export type Cleaned = {
   payload: Record<string, unknown>;
   /** Dependent dropdowns sent without the one they depend on: not for a new record, but they may fit one that is there. */
   alone: string[];
+  /** A wrong email that was left out and texts that were shortened, for the timeline and the answer (lib/capture/left-out.ts). */
+  left?: LeftOut[];
 };
 /** The fields as they came to a new record. */
 export const incomingToNew = ({ incoming, alone }: Cleaned): IncomingField[] => incoming.map((field) => (alone.includes(field.key) ? { ...field, invalid: true } : field));
@@ -79,9 +82,9 @@ export async function cleanLead(tenantId: string, lead: Record<string, unknown>,
     incoming.push({ key, label: LEAD_CAPTURE_FIELDS.find((field) => field.key === key)!.label, value, ...(invalid ? { invalid } : {}) });
     if (!invalid) payload[key] = value;
   };
-  put("name", words(lead.name, 250));
-  const email = words(lead.email, 254);
-  put("email", email, options.lenient && !!email && !EMAIL.test(email));
+  const { values, left } = tidySentLead(lead), wrong = (field: LeadText) => left.find((item) => item.field === field);
+  put("name", values.name);
+  put("email", values.email ?? wrong("email")?.sent.slice(0, 500), !values.email);
   if (words(lead.phone, 100)) {
     try { put("phone", (await tenantPhoneColumns(tenantId, lead.phone, tx)).phone); }
     catch (error) {
@@ -92,8 +95,8 @@ export async function cleanLead(tenantId: string, lead: Record<string, unknown>,
       put("phone", phone ?? words(lead.phone, 100), !phone);
     }
   }
-  put("company", words(lead.company, 500));
-  put("source", words(lead.source, 500));
+  put("company", values.company);
+  put("source", values.source);
   if (words(lead.status, 100)) {
     try { put("status", await resolveLeadStatusForWrite(tenantId, lead.status, null, tx)); }
     catch (error) { if (!options.lenient) throw error; put("status", words(lead.status, 100), true); }
@@ -102,7 +105,7 @@ export async function cleanLead(tenantId: string, lead: Record<string, unknown>,
   if (owner) put("ownerId", owner, !(await queryOne(`select id from "User" where id = $1 and "tenantId" = $2 and status = 'ACTIVE' and "deletedAt" is null`, [owner, tenantId], tx)));
   const custom = await cleanCustom(tenantId, "LEAD", null, lead.customFields ?? lead.data, options, tx);
   if (Object.keys(custom.values).length) payload.customFields = custom.values;
-  return { incoming: [...incoming, ...custom.incoming], payload, alone: custom.alone };
+  return { incoming: [...incoming, ...custom.incoming], payload, alone: custom.alone, left };
 }
 
 /** The column holds 13 digits before the point. */

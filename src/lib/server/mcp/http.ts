@@ -3,7 +3,7 @@ import { runWithTenantContext } from "@/lib/db/tenant-context";
 import { clientIpFromHeaders } from "@/lib/server/client-ip";
 import { errorDetail, logEvent } from "@/lib/server/logger";
 import { reportError } from "@/lib/server/error-reporting";
-import { checkRateLimit } from "@/lib/server/rate-limit";
+import { checkRateLimit, connectionFromRequest } from "@/lib/server/rate-limit";
 import { requestHostname } from "@/lib/server/tenant-branding-rules";
 import { resolveMcpPerson, type McpCaller } from "@/lib/server/mcp/access";
 import { resolveMcpAgent } from "@/lib/server/mcp/agents";
@@ -29,8 +29,7 @@ export function isDirectRequest(request: Request) {
 
 /** A plain ceiling per address, before a pass is known. Hosted AI apps share few addresses, so it is high. */
 export async function withinAddressLimit(request: Request, area: string, limit: number) {
-  const ip = clientIpFromHeaders(request.headers) ?? "unknown";
-  return checkRateLimit({ key: `mcp-${area}:ip:${ip}`, limit, windowSeconds: 60 });
+  return checkRateLimit({ key: `mcp-${area}:ip:${connectionFromRequest(request)}`, limit, windowSeconds: 60 });
 }
 
 /** MCP's own error shape, so AI apps show the words. No id: the request may not have been read. */

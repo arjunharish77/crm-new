@@ -6,13 +6,14 @@ vi.mock("@/lib/server/rate-limit", async (original) => ({ ...(await original<typ
 vi.mock("@/lib/server/whatsapp/files", () => ({ fetchReceivedFiles: mocks.files }));
 vi.mock("@/lib/server/whatsapp/inbound", () => ({ receiveWebhook: mocks.receive, verifyWebhook: mocks.verify, processWebhookEvents: mocks.process }));
 import { GET, POST } from "@/app/api/communications/webhooks/whatsapp/[connectionId]/route";
+import { forgetSendersForTests } from "@/lib/server/rate-limit-keys";
 
 const ID = "3f0c9a52-6d1e-4b7a-9c35-0a1b2c3d4e5f";
 const params = { params: Promise.resolve({ connectionId: ID }) };
 const post = (body: BodyInit, headers: Record<string, string> = {}, at = params) => POST(new Request("https://crm.example/x", { method: "POST", body, headers }), at);
 
 describe("Meta's WhatsApp webhook", () => {
-  beforeEach(() => { vi.clearAllMocks(); mocks.limit.mockResolvedValue({ allowed: true }); mocks.process.mockResolvedValue({}); mocks.files.mockResolvedValue({}); });
+  beforeEach(() => { vi.clearAllMocks(); forgetSendersForTests(); mocks.limit.mockResolvedValue({ allowed: true }); mocks.process.mockResolvedValue({}); mocks.files.mockResolvedValue({}); });
 
   it("stores the exact body first, answers, and works on it afterwards", async () => {
     mocks.receive.mockResolvedValue({ result: "STORED", eventId: "e1", tenantId: "t1" });
@@ -37,15 +38,17 @@ describe("Meta's WhatsApp webhook", () => {
     expect((await post("not json")).status).toBe(200);
     expect(mocks.after).not.toHaveBeenCalled();
   });
-  it("refuses an address that isn't a connection's id before it can name a rate-limit counter", async () => {
+  it("refuses an address that isn't a connection's id, which never names a rate-limit counter", async () => {
     for (const connectionId of ["c1", "x".repeat(5000), `${ID}/../x`, ID.toUpperCase()]) {
       const at = { params: Promise.resolve({ connectionId }) };
       expect((await post("{}", {}, at)).status).toBe(404);
       expect((await GET(new Request("https://crm.example/x"), at)).status).toBe(404);
     }
-    expect([mocks.limit.mock.calls.length, mocks.receive.mock.calls.length, mocks.verify.mock.calls.length]).toEqual([0, 0, 0]);
-    expect((await post("{}")).status).not.toBe(404);
-    expect(mocks.limit.mock.calls[0][0].key).toBe(`whatsapp-webhook:${ID}`);
+    expect([mocks.receive.mock.calls.length, mocks.verify.mock.calls.length]).toEqual([0, 0]);
+    expect([...new Set(mocks.limit.mock.calls.map(([limit]) => limit.key))]).toEqual(["whatsapp-webhook:refused:unknown", "whatsapp-webhook-check:refused:unknown"]);
+    mocks.receive.mockResolvedValue({ result: "IGNORED" });
+    for (let turn = 0; turn < 2; turn += 1) expect((await post("{}")).status).toBe(200);
+    expect(mocks.limit.mock.calls.at(-1)![0].key).toBe(`whatsapp-webhook:${ID}`);
   });
   it("refuses a body that is too large before reading it as an event", async () => {
     expect((await post(new Uint8Array(3 * 1024 * 1024 + 1))).status).toBe(413);

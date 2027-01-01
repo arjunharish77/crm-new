@@ -20,7 +20,9 @@ describe("what a portal says", () => {
   it("never reads a name as a wording to fill in", () => { expect(hindi("Upload: {amount} $& $1", { "Upload: {name}": "भेजें: {name}" })).toBe("भेजें: {amount} $& $1"); });
   it("lists every message a visitor can get from the server", () => {
     const files = ["accounts", "codes", "enquiry", "files", "messages", "submissions", "site", "site-http", "submission-row", "payments/visitor", "interviews", "staff-session"].map((name) => `src/lib/server/portals/${name}.ts`);
-    const said = files.flatMap((file) => [...read(file).matchAll(/PortalError\("([^"]+)"/g)].map((match) => match[1]));
+    // The code before an enquiry (ATK-03) is shared with the CRM's own forms.
+    files.push("src/lib/server/visitor-codes/engine.ts", "src/lib/server/visitor-codes/entry.ts", "src/lib/server/visitor-codes/wrong-codes.ts", "src/lib/server/visitor-codes/paid-codes.ts");
+    const said = files.flatMap((file) => [...read(file).matchAll(/PortalError\((?:[^"`(]*\? )?"([^"]+)"(?: : "([^"]+)")?/g)].flatMap((match) => [match[1], match[2]]).filter(Boolean));
     expect(said.length).toBeGreaterThan(40);
     expect(said.filter((text) => !list.has(text))).toEqual([]);
   });

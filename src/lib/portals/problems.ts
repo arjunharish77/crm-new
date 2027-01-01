@@ -1,6 +1,8 @@
+import type { CodeCheck, ReadyWays } from "@/lib/forms/code-check";
 import { blockDefinition, blockProps, type PortalLinkTarget, type PortalNode } from "./blocks";
 import { cleanPortalCss } from "./custom-css";
 import { allNodes, pageOfKind, pageWithBlock, walkNodes, type PortalDocument } from "./document";
+import { enquiryCodeProblem } from "./enquiry-code";
 import { allFields, stepsInCircle } from "./forms";
 import type { DueWhen } from "./payments";
 import { contrast, resolveColor } from "./style";
@@ -11,7 +13,7 @@ import { UI_WORDS } from "./ui-words";
 // The check before publishing, for the builder and AI apps. "stop": can't be published like this. "look": worth a look.
 
 export type PortalProblem = { level: "stop" | "look"; code: string; message: string; pageId?: string; partId?: string; nodeId?: string; formId?: string };
-export type KnownThings = { assetIds?: ReadonlySet<string>; programIds?: ReadonlySet<string>; fees?: ReadonlyArray<{ id: string; name: string; dueWhen: DueWhen }>; /** Interviews can be booked on this portal. */ interviews?: boolean };
+export type KnownThings = { assetIds?: ReadonlySet<string>; programIds?: ReadonlySet<string>; fees?: ReadonlyArray<{ id: string; name: string; dueWhen: DueWhen }>; /** Interviews can be booked on this portal. */ interviews?: boolean; /** Whether enquiries need a code, and the ways the workspace can send one. */ enquiryCode?: { check: CodeCheck; ready: ReadyWays } };
 
 const STARTER_PRIVACY = "Replace this with your own privacy notice before you publish";
 
@@ -114,6 +116,8 @@ export function portalProblems(document: PortalDocument, known: KnownThings = {}
     const keys = new Set(fields.map((field) => field.key));
     for (const entry of [...form.steps, ...fields]) for (const rule of entry.showIf?.rules ?? []) if (!keys.has(rule.field)) out.push({ level: "stop", code: "BROKEN_RULE", message: `"${"title" in entry ? entry.title : entry.label}" depends on a question that isn't there`, formId: form.id });
   }
+  const noCode = known.enquiryCode ? enquiryCodeProblem(document, known.enquiryCode.check, known.enquiryCode.ready) : null;
+  if (noCode) out.push({ level: "stop", code: "NO_CODE", ...noCode });
   // Steps that wait: for something that is there, that can happen before sending in, and never for each other.
   const feeById = known.fees ? new Map(known.fees.map((fee) => [fee.id, fee])) : null;
   for (const form of document.forms) {

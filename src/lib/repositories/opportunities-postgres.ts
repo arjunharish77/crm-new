@@ -37,6 +37,8 @@ import type { ChangeSource } from "@/lib/change-source";
 import { writeAuditRow, writeDeleteAuditRows } from "@/lib/server/audit-write";
 import { personName } from "@/lib/person-name";
 import { nextTaskStateSql } from "@/lib/next-task";
+import { checkOpportunityValues } from "@/lib/record-input";
+import { UserError } from "@/lib/user-error";
 
 type TenantUser = {
   apiKeyId?: string;
@@ -709,6 +711,8 @@ export async function updateOpportunityForTenant(user: TenantUser, id: string, p
   if (sanitized.stageId !== undefined) patch.push(['"stageId"', sanitized.stageId]);
   // A number in the title that this person sees as "[number hidden]" stays when they save the form.
   if (typeof sanitized.title === "string") sanitized.title = restoreContactsInText(user, existing.title, sanitized.title);
+  // An undo (`feeHold: false`) puts back what was there.
+  if (options.feeHold !== false) checkOpportunityValues(sanitized, existing);
   if (sanitized.title !== undefined) patch.push(["title", sanitized.title]);
   if (sanitized.amount !== undefined) patch.push(["amount", sanitized.amount]);
   if (sanitized.expectedCloseDate !== undefined) patch.push(['"expectedCloseDate"', (await withWorkspaceTimes(user.tenantId, sanitized, ["expectedCloseDate"])).expectedCloseDate]);
@@ -867,7 +871,7 @@ export const BULK_DELETE_OPPORTUNITIES_MAX = 1000;
 export async function deleteOpportunitiesForTenant(user: TenantUser, ids: string[]) {
   await assertFeatureEnabled(user.tenantId, "opportunityEnabled", { isPlatformAdmin: user.isPlatformAdmin });
   const unique = [...new Set(ids.filter((id) => typeof id === "string" && id))];
-  if (unique.length > BULK_DELETE_OPPORTUNITIES_MAX) throw new Error("BULK_LIMIT_EXCEEDED");
+  if (unique.length > BULK_DELETE_OPPORTUNITIES_MAX) throw new UserError("BULK_LIMIT_EXCEEDED", `You can delete up to ${BULK_DELETE_OPPORTUNITIES_MAX.toLocaleString("en-IN")} opportunities at once. Select fewer.`);
   const deletedIds = new Set<string>();
   const failed: Array<{ id: string; reason: string }> = [];
   if (unique.length) {

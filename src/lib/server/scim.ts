@@ -23,8 +23,8 @@ import { createTeamForTenant, updateTeamForTenant, deleteTeamForTenant, addTeamM
 // Known, stated limitation: this app has no SSO/SAML login of its own -- only password-based
 // /api/auth/login. SCIM provisions the User row (identity, profile, team/role assignment,
 // active status) but does not by itself grant the provisioned user a way to actually sign in;
-// an admin still needs to set a real password via the existing Users UI (or a future
-// password-reset flow, which doesn't exist yet either) before they can log in directly. This is
+// they still need a password, set by an admin on the Users page or by themselves with "Forgot
+// password", before they can log in directly. This is
 // an honest architectural gap, not something SCIM alone can close.
 
 export class ScimError extends Error {

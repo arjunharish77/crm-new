@@ -1,6 +1,7 @@
 import { redactForLog } from "@/lib/log-redaction";
 import { after, NextResponse } from "next/server";
 import { runInWorkspace } from "@/lib/db/tenant-context";
+import { webhookGate } from "@/lib/server/rate-limit-keys";
 import { readAtMost } from "@/lib/server/read-at-most";
 import {
   findPlivoCall,
@@ -68,11 +69,18 @@ function later(label: string, work: () => Promise<unknown>) {
 export async function POST(request: Request, context: { params: Promise<{ tenantId: string; action: string }> }) {
   const { tenantId, action } = await context.params;
   if (!(PLIVO_CALLBACK_ACTIONS as readonly string[]).includes(action)) return new Response("Not found", { status: 404 });
-  if (!TENANT_ID.test(tenantId)) return forbidden();
-  if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) return new Response("Payload too large", { status: 413 });
+  // Live calls depend on these answers, so both limits are far above what Plivo sends: about eight a call.
+  const gate = await webhookGate("plivo-webhook", tenantId, request, { accepted: 6000, refused: 1200 });
+  if (gate.retryAfter) return new Response("Too many requests", { status: 429, headers: { "Retry-After": String(gate.retryAfter) } });
+  if (!TENANT_ID.test(tenantId)) return gate.refused(forbidden());
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) return gate.refused(new Response("Payload too large", { status: 413 }));
   // Plivo has no signed-in user: the address names the workspace, and the signature is checked with that workspace's
   // own token before anything is changed. What runs after the answer (later) stays in the same workspace.
-  return runInWorkspace(tenantId, () => plivoCallback(request, tenantId, action));
+  const answer = await runInWorkspace(tenantId, () => plivoCallback(request, tenantId, action));
+  // 403 and 413 are only given before the signature was found right; a 500 is a fault of ours and counts as neither.
+  if (answer.status === 403 || answer.status === 413) return gate.refused(answer);
+  if (answer.status !== 500) await gate.accepted();
+  return answer;
 }
 
 async function plivoCallback(request: Request, tenantId: string, action: string) {

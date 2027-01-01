@@ -8,7 +8,7 @@ import { isNetworkAllowedForWorkspace } from "@/lib/server/workspace-networks";
 import { NETWORK_NOT_ALLOWED_MESSAGE } from "@/lib/sign-in-network-message";
 import { clientIpFromRequest } from "@/lib/server/rate-limit";
 import { readJsonAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
-import { longerThan, MAX_PASSWORD_LENGTH, MAX_STEP_TOKEN_LENGTH, PASSWORD_TOO_LONG_MESSAGE, SIGN_IN_BODY_BYTES } from "@/lib/server/sign-in-input";
+import { longerThan, MAX_PASSWORD_LENGTH, MAX_STEP_TOKEN_LENGTH, PASSWORD_TOO_LONG_MESSAGE, SIGN_IN_BODY_BYTES, textOf } from "@/lib/server/sign-in-input";
 
 // Completes a login that was interrupted by a policy-driven password-expiry block (see
 // auth/login/route.ts and auth/mfa/verify/route.ts). The password-change token proves the
@@ -19,14 +19,14 @@ import { longerThan, MAX_PASSWORD_LENGTH, MAX_STEP_TOKEN_LENGTH, PASSWORD_TOO_LO
 export async function POST(request: Request) {
   const { body, tooLarge } = await readJsonAtMost(request, SIGN_IN_BODY_BYTES);
   if (tooLarge) return tooLargeResponse();
-  const passwordChangeToken = body?.passwordChangeToken;
-  const newPassword = body?.newPassword;
+  const passwordChangeToken = textOf(body, "passwordChangeToken");
+  const newPassword = textOf(body, "newPassword");
 
   if (!passwordChangeToken || !newPassword) return badRequest("passwordChangeToken and newPassword are required");
   if (longerThan(passwordChangeToken, MAX_STEP_TOKEN_LENGTH)) return unauthorized("This session has expired -- please log in again");
   if (longerThan(newPassword, MAX_PASSWORD_LENGTH)) return badRequest(PASSWORD_TOO_LONG_MESSAGE);
 
-  const userId = await verifyPasswordChangeToken(String(passwordChangeToken));
+  const userId = await verifyPasswordChangeToken(passwordChangeToken);
   if (!userId) return unauthorized("This session has expired -- please log in again");
 
   const user = await getLoginUserById(userId);
@@ -47,7 +47,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    await changeExpiredPassword(user, String(newPassword), String(passwordChangeToken));
+    await changeExpiredPassword(user, newPassword, passwordChangeToken);
   } catch (error) {
     if (error instanceof Error && ["PASSWORD_CHANGE_NO_LONGER_VALID", "PASSWORD_SUBJECT_UNAVAILABLE"].includes(error.message)) return unauthorized("Please log in again to continue");
     if (error instanceof PasswordPolicyError) return badRequest(error.errors.join(", "));

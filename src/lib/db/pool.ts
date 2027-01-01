@@ -4,6 +4,7 @@ type GlobalWithPgPool = typeof globalThis & {
   __crmPgPool?: Pool;
   __crmRealtimePgPool?: Pool;
   __crmTenantPgPool?: Pool;
+  __crmCountingPgPool?: Pool;
 };
 
 function getDatabaseUrl() {
@@ -92,6 +93,25 @@ function createRealtimePool() {
   }), "live notifications");
 }
 
+// One connection, made when it is first needed, for a count that has to be committed while the caller's own transaction
+// stays open (lib/server/entry-hold.ts). Out of the main pool it could wait for a connection that only the callers
+// waiting beside it could give back.
+function createCountingPool() {
+  return withErrorListeners(new Pool({
+    connectionString: getDatabaseUrl(),
+    max: 1,
+    idleTimeoutMillis: Number(process.env.DATABASE_IDLE_TIMEOUT_MS || 30000),
+    connectionTimeoutMillis: Number(process.env.DATABASE_CONNECTION_TIMEOUT_MS || 10000),
+    statement_timeout: Number(process.env.DATABASE_STATEMENT_TIMEOUT_MS || 30000),
+    ssl: shouldUseSsl() ? { rejectUnauthorized: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== "false" } : undefined,
+  }), "counting");
+}
+
+export function getCountingPool() {
+  const globalForPool = globalThis as GlobalWithPgPool;
+  return (globalForPool.__crmCountingPgPool ??= createCountingPool());
+}
+
 export function getPool() {
   const globalForPool = globalThis as GlobalWithPgPool;
   if (process.env.NODE_ENV === "production") return globalForPool.__crmPgPool ?? (globalForPool.__crmPgPool = createPool());
@@ -141,6 +161,10 @@ export async function closePool() {
   if (globalForPool.__crmTenantPgPool) {
     await globalForPool.__crmTenantPgPool.end();
     globalForPool.__crmTenantPgPool = undefined;
+  }
+  if (globalForPool.__crmCountingPgPool) {
+    await globalForPool.__crmCountingPgPool.end();
+    globalForPool.__crmCountingPgPool = undefined;
   }
 }
 

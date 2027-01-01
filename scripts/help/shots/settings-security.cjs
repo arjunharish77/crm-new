@@ -6,6 +6,7 @@ module.exports = [
   { id: 'settings-audit-log', path: `${security}/audit-log`, ready: (page) => page.getByRole('row').nth(1), clip: content },
   { id: 'settings-sign-ins', path: `${security}/sign-in-activity`, size: [1280, 1000], ready: (page) => page.getByText('Lockouts').first(),
     steps: async (page) => { await page.getByRole('button', { name: 'Signed in', exact: true }).or(page.getByRole('radio', { name: 'Signed in', exact: true })).or(page.getByRole('tab', { name: 'Signed in', exact: true })).first().click(); await page.getByRole('row').nth(1).waitFor(); }, clip: content },
+  { id: 'settings-held-contact', path: `${security}/held-contact`, size: [1680, 800], ready: (page) => page.getByRole('row').nth(1), clip: content },
   { id: 'settings-export-activity', path: `${security}/export-activity`, size: [1440, 900], ready: (page) => page.getByText('Rows exported').first(), clip: content },
   {
     id: 'settings-privacy-request', path: `${security}/privacy-requests`,

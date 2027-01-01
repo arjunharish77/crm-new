@@ -6,4 +6,4 @@ import { reply, siteRoute, withSession } from "@/lib/server/portals/site-http";
 export const POST = siteRoute(async ({ request, site, ip, userAgent }) => {
   const session = await finishSignUp(site, cookieOf(request.headers, CODE_COOKIE), await jsonBody(request, 16384), { ip, userAgent });
   return withSession(reply({ account: session.account }, 201), session);
-}, 60);
+}, "sign-in");

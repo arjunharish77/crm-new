@@ -14,7 +14,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
     if (error instanceof Error && error.message === "CUSTOM_REPORT_NOT_FOUND") return NextResponse.json({ message: "Report not found" }, { status: 404 });
-    if (error instanceof Error && /REPORT_NAME_REQUIRED/.test(error.message)) return badRequest(error.message);
     if (error instanceof Error && error.message.startsWith("FEATURE_DISABLED")) {
       return badRequest("Advanced Reporting is not enabled for this workspace");
     }

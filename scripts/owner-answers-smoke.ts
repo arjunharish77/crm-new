@@ -322,6 +322,21 @@ async function main() {
     equal([withTests.recent.filter((row: any) => row.module === "CONNECTION_TEST").map((row: any) => row.status), withTests.budget.refusedToday], [["BLOCKED_BUDGET", "BLOCKED_BUDGET", "FAILED"], 2], "Usage and cost lists the tests, newest first, and counts the refused ones");
     await q(`update "AiProviderSettings" set "dailySpendLimitUsd" = 2 where "tenantId" = $1`, [tenantId]);
     equal((await testConnection(admin)).body.message, "The AI provider can't be reached.", "once the limit is raised the test is tried again");
+    // No monthly limit ever set: the standard 25 dollars count, and every admin is told once (SVC-13, 1 Jan 2027).
+    await clearUsage();
+    await q(`update "AiProviderSettings" set "dailySpendLimitUsd" = null, "monthlySpendLimitUsd" = null where "tenantId" = $1`, [tenantId]);
+    const spendAlerts = async () => (await q(`select "userId", title from "Notification" where "tenantId" = $1 and title like 'The AI assistant%' order by "createdAt", id`, [tenantId])).rows;
+    const mostOfIt = await reserve(24, {});
+    await settle(mostOfIt, { status: "SUCCESS", tokensIn: 1, tokensOut: 1, costUsd: 24, latencyMs: 1 });
+    equal([(await testConnection(admin)).body.message, await spendAlerts()], ["The AI provider can't be reached.", []], "24 dollars without a set limit: the test is still tried");
+    const restOfIt = await reserve(1, {});
+    await settle(restOfIt, { status: "SUCCESS", tokensIn: 1, tokensOut: 1, costUsd: 1, latencyMs: 1 });
+    const atStandard = [await testConnection(admin), await testConnection(admin)];
+    equal(atStandard.map((answer) => answer.body.blocked), [true, true], "25 dollars without a set limit: refused");
+    equal(await spendAlerts(), [{ userId: admin.id, title: "The AI assistant has reached this month's limit of $25.00" }], "the admins, and nobody else, are told once");
+    equal(((await as(admin, () => getAiUsageDashboard(admin))) as any).budget.monthlySpendLimitUsd, 25, "Usage and cost shows the standard limit");
+    await q(`update "AiProviderSettings" set "monthlySpendLimitUsd" = 40 where "tenantId" = $1`, [tenantId]);
+    equal((await testConnection(admin)).body.message, "The AI provider can't be reached.", "an admin's own figure counts instead");
     // Nothing set up: nothing to send, nothing to count.
     const rowsBefore = (await testRows()).length;
     await q(`update "AiProviderSettings" set enabled = false where "tenantId" = $1`, [tenantId]);

@@ -22,5 +22,5 @@ export function usePublicResource<T>(url: string) {
             .finally(() => { if (!controller.signal.aborted) setLoading(false); });
         return () => controller.abort();
     }, [url, attempt]);
-    return { data, loading, error: status !== null, notFound: status === 404 || status === 410, retry };
+    return { data, loading, error: status !== null, notFound: status === 404 || status === 410, /** There was something, and its time is over. */ gone: status === 410, retry };
 }

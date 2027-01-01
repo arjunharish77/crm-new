@@ -32,8 +32,8 @@ import { recordDirectDownload } from "../src/lib/server/download-audit";
 import * as exportActivity from "../src/lib/server/export-activity";
 import { listPlatformAuditRows } from "../src/lib/server/platform-audit-read";
 import { checkRateLimit } from "../src/lib/server/rate-limit";
+import { lockLinesSql } from "../src/lib/server/sign-in-locks";
 import { createUserSession } from "../src/lib/server/sessions";
-import { emailKeyPart } from "../src/lib/server/sign-in-input";
 import * as signInActivity from "../src/lib/server/sign-in-activity";
 import { POST as signInRoute } from "../src/app/api/auth/login/route";
 import { GET as importReportRoute } from "../src/app/api/integrations/csv/jobs/[id]/report/route";
@@ -156,8 +156,9 @@ async function main() {
       [perDay(failures.data.map((entry) => entry.at)), perDay(signedIn.data.map((entry) => entry.at))], "a day is the workspace's own day, not a UTC day");
 
     if (process.env.REDIS_URL) {
-      const limit = { key: `login-lockout:user:${ravi.id}`, limit: 3, windowSeconds: 30 * 60 };
+      const limit = { key: `login-lockout:user:${ravi.id}:0:203.0.113.7`, limit: 3, windowSeconds: 30 * 60 };
       await failed(ravi, 1);
+      await audit(tenantId, ravi.id, "ACCOUNT_LOCKED", "AUTH", ravi.id, 1, { diff: { maxAttempts: 3, minutes: 30, ip: "203.0.113.7" } });
       for (let attempt = 0; attempt < 3; attempt++) await checkRateLimit(limit);
       const live = await getSignInSummary(admin, range);
       equal(live.lockedNow.map((entry) => [entry.name, entry.minutesLeft >= 29 && entry.minutesLeft <= 30]), [["Ravi", true]], "an account whose live counter is at the limit is locked out now, with the time left");
@@ -233,24 +234,19 @@ async function main() {
     equal([afterUnknown.total - listBefore, JSON.stringify(afterUnknown).includes(nobody), JSON.stringify(await getSignInSummary(stranger, range)).includes(nobody)], [1, false, false], "Sign-in activity shows it to no workspace");
     const superAdminPage = await listPlatformAuditRows({ action: "PLATFORM_SIGN_IN_UNKNOWN_EMAIL", limit: 100 });
     check(superAdminPage.data.some((row) => (row.metadata as any)?.email === nobody && row.sourceIp === address && row.targetTenantId === null), "the Super Admin's audit log finds it under its own name, with the address");
-    // Five wrong tries, then the route's own 15 minutes over: an account and an address without one answer alike.
+    // Five wrong tries: an account and an address without one answer alike. (More about locks: sign-in-locks-smoke.ts.)
     if (process.env.REDIS_URL) {
-      const { default: Redis } = await import("ioredis");
-      const redis = new Redis(process.env.REDIS_URL);
-      try {
-        const omar = await person(otherTenantId, "Omar");
-        const real = (await q(`select email from "User" where id = $1`, [omar.id])).rows[0].email as string;
-        const none = `nobody.${randomUUID().slice(0, 8)}@smoke.invalid`;
-        const sixth: Array<{ status: number; body: any }> = [];
-        for (const email of [real, none]) {
-          for (let i = 0; i < 5; i++) assert.equal((await attempt(email, "wrong")).status, 401);
-          await redis.del(`ratelimit:login:email:${emailKeyPart(email)}`, `ratelimit:login:ip:${address}`);
-          sixth.push(await attempt(email, "wrong"));
-        }
-        equal([sixth[0].status, sixth[0].body?.message, sixth[1].status, sixth[1].body?.message], [429, "Too many failed login attempts. Try again in 30 minute(s).", 429, "Too many failed login attempts. Try again in 30 minute(s)."],
-          "after five wrong tries the sixth says the same for an account and for an email nobody has");
-        await q(`delete from "AuditLog" where "tenantId" = $1 and "entityId" = $2`, [otherTenantId, omar.id]);
-      } finally { redis.disconnect(); }
+      const omar = await person(otherTenantId, "Omar");
+      const real = (await q(`select email from "User" where id = $1`, [omar.id])).rows[0].email as string;
+      const none = `nobody.${randomUUID().slice(0, 8)}@smoke.invalid`;
+      const sixth: Array<{ status: number; body: any }> = [];
+      for (const email of [real, none]) {
+        for (let i = 0; i < 5; i++) assert.equal((await attempt(email, "wrong")).status, 401);
+        sixth.push(await attempt(email, "wrong"));
+      }
+      equal(sixth[0].body?.message, 'Too many wrong passwords. Wait 30 minutes, choose a new password with "Forgot password?", or ask an admin to unlock your account.', "the sixth says how long to wait and what helps");
+      equal([sixth[1].status, sixth[1].body], [429, sixth[0].body], "after five wrong tries the sixth says the same for an account and for an email nobody has");
+      await q(`delete from "AuditLog" where "tenantId" = $1 and "entityId" = $2`, [otherTenantId, omar.id]);
     }
     // Tidy this section's lines out of the way of the figures below.
     await q(`delete from "AuditLog" where "tenantId" = $1 and "entityId" = any($2::text[]) and "createdAt" > now() - interval '5 minutes'`, [tenantId, [lata.id, mira.id]]);
@@ -380,7 +376,7 @@ async function main() {
       ["lockout failures", signInActivity.lockoutFailuresSql(tenantId, range)],
       ["saved lockouts", signInActivity.savedLockoutsSql(tenantId, range)],
       ["lockouts saved since", signInActivity.lockoutsSavedSinceSql(tenantId, range)],
-      ["locked now", signInActivity.lockedNowCandidatesSql(tenantId, 30)],
+      ["locked now", lockLinesSql(tenantId, 30)],
       ["export list", exportActivity.exportListSql(tenantId, range, {}, { pageSize: 25, offset: 0 })],
       ["export list, one person and kind", exportActivity.exportListSql(tenantId, range, { userId: asha.id, module: "LEADS" }, { pageSize: 25, offset: 0 })],
       ["export list, a download at once", exportActivity.exportListSql(tenantId, range, { module: "PAYOUT_STATEMENT" }, { pageSize: 25, offset: 0 })],

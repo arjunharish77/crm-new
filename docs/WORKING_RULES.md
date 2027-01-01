@@ -45,7 +45,7 @@ These rules bind every person and agent working in this repository. They were co
 
 - **Never use the normal development database for tests.** Database tests use a **disposable, migrated PostgreSQL 16** cluster (loopback, generated password, removed afterwards). Pass every variable inline on one command line (zsh does not word-split an env string) and assert the target first.
 - Apply a new migration to the normal dev database only at the end, and only if the owner asks (`npm run db:check-migrations`).
-- One migration task in flight at a time. Check `ls migrations | tail -5` before taking a number. The latest is **0217** (27 Dec 2026, stage rules; both approved for production by the owner, 27 Dec 2026); 0215 is committed and approved, not released; 0214 is the latest in production.
+- One migration task in flight at a time. Check `ls migrations | tail -5` before taking a number. Which ones are in production stands in the [LEDGER](LEDGER.md#production-release-history).
 - Never run `scripts/demo-seed-smoke.ts` in parallel (fixed workspace id; deadlocks).
 - Smokes expect dev-DB fixtures (the seed admin `admintest@test.com`, an active PlatformAdmin, a lead in the seed tenant). Seed them first on a fresh disposable DB.
 - **Read-only production SQL pattern** (from the P1/P2 release runbooks): the owner runs it on the VPS, in bash inside tmux, from `/opt/unnatify-crm`, as `crm_admin` over the postgres container socket (no password), in a read-only transaction, and pastes the output:
@@ -60,6 +60,14 @@ These rules bind every person and agent working in this repository. They were co
 
   Put the query between `set default_transaction_read_only = on;` and `SQL`. The block relies on bash word splitting of `$DC`: if the login shell is zsh, type `bash` first. Queries return counts or ids, never personal data or secrets. Data changes go through audited screens, never hand-written SQL writes.
 - There are only a few live tenants (Unnati Vidya, UNext, Demo Tenant). The owner said on 8 Dec 2026 there was no live customer data to protect then; since 16 Dec Unnati Vidya and UNext are live, so production data now matters. Plan data checks for migrations that delete or rewrite rows (as was done for 0206).
+
+### 5.1 Writing a route (since 1 Jan 2027, release B of the audit)
+
+- A new route uses the frame `route()` (`src/lib/server/route.ts`): guard, workspace, module, body with size and schema, `once` for a repeated request, and what the person reads when it is our fault. Public pages, signed webhooks and uploads that read the stream themselves keep their own frames.
+- What somebody typed is checked with a zod schema through `checkInput`; leads, tasks and notes have theirs in `src/lib/record-input.ts`.
+- A refusal because of what somebody typed or chose is a `UserError(code, sentence)` (`src/lib/user-error.ts`), written once, where the rule is. A fault of ours stays a plain `Error` and is answered with a reference.
+- An id or text that a stranger can make up never goes into the key of a counter on its own ([security-secrets](crm/modules/security-secrets.md#done)).
+- An entry without an account passes on `actor.publicEntry` (`src/lib/public-entry.ts`), so that what follows knows that nobody proved the address.
 
 ## 6. Deploying
 

@@ -6,6 +6,8 @@ import { useConfirm } from "@/components/common/dialogs-provider";
 import { ErrorState } from "@/components/common/error-state";
 import { useEffect, useMemo, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { AI_TEXT_MAX_CHARACTERS } from "@/lib/ai-spend-words";
+import { AiTextCount } from "@/components/ai/ai-text-count";
 import { loadReportCatalog } from "@/lib/load-report-catalog";
 import { fieldRefLabel } from "@/lib/report-fields";
 import { operatorNeedsValue, reportFieldType } from "@/lib/report-value-options";
@@ -155,13 +157,14 @@ export function CustomReportBuilder({ selectedReport, reportId: routeReportId }:
     const [previewKey, setPreviewKey] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
     const [aiPrompt, setAiPrompt] = useState("");
+    const aiPromptTooLong = aiPrompt.trim().length > AI_TEXT_MAX_CHARACTERS;
     const [aiGenerating, setAiGenerating] = useState(false);
 
     // Gap checklist Module 7, item 7: "natural-language report/view helper." Never auto-saves --
     // populates the same builder state a human editing the form would, and shows the same
     // preview, so the generated definition is fully reviewable/editable before Save.
     const runAiReportPrompt = async () => {
-        if (!aiPrompt.trim() || aiGenerating) return;
+        if (!aiPrompt.trim() || aiPromptTooLong || aiGenerating) return;
         setAiGenerating(true);
         setPreview(null);
         try {
@@ -556,9 +559,12 @@ export function CustomReportBuilder({ selectedReport, reportId: routeReportId }:
                     <details className="rounded-xl border bg-card p-4">
                         <summary className="cursor-pointer text-sm font-medium">Describe it instead</summary>
                         <p className="my-2 text-sm text-muted-foreground">Say which records you want and the AI assistant fills in this report for you to check. For totals and averages, use Metrics.</p>
-                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                            <Input aria-label="Describe the report" placeholder="Website leads from the last 30 days" value={aiPrompt} onChange={(event) => setAiPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void runAiReportPrompt(); }} />
-                            <Button variant="outline" disabled={aiGenerating || !aiPrompt.trim()} onClick={runAiReportPrompt}><Sparkles className="size-4" />{aiGenerating ? "Building…" : "Build it"}</Button>
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                                <Input aria-label="Describe the report" aria-describedby="ai-report-count" aria-invalid={aiPromptTooLong || undefined} placeholder="Website leads from the last 30 days" value={aiPrompt} onChange={(event) => setAiPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void runAiReportPrompt(); }} />
+                                <AiTextCount id="ai-report-count" text={aiPrompt} />
+                            </div>
+                            <Button variant="outline" disabled={aiGenerating || !aiPrompt.trim() || aiPromptTooLong} onClick={runAiReportPrompt}><Sparkles className="size-4" />{aiGenerating ? "Building…" : "Build it"}</Button>
                         </div>
                     </details>
                 </TabsContent>

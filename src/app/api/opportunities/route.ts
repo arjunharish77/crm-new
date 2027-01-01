@@ -1,4 +1,3 @@
-import { redactForLog } from "@/lib/log-redaction";
 import { NextResponse } from "next/server";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import {
@@ -7,7 +6,9 @@ import {
 } from "@/lib/server/crm";
 import { requireCurrentUser } from "@/lib/server/auth";
 import { badRequest, serverError, unauthorized } from "@/lib/server/http";
-import { assertOpportunityRecordsAction, assertTypedAction } from "@/lib/server/template-access";
+import { assertTypedAction } from "@/lib/server/template-access";
+import { opportunityCreate } from "@/lib/record-input";
+import { route } from "@/lib/server/route";
 
 export async function GET(request: Request) {
   try {
@@ -42,29 +43,14 @@ export async function GET(request: Request) {
   }
 }
 
-export async function POST(request: Request) {
-  try {
-    const user = await requireCurrentUser(request);
-    const payload = await request.json().catch(() => null);
+const notEnabled = (error: unknown) => (error instanceof Error && error.message.startsWith("FEATURE_DISABLED") ? badRequest("Opportunities is not enabled for this workspace") : null);
+
+export const POST = route(
+  { guard: requireCurrentUser, body: opportunityCreate, maxBytes: 1024 * 1024, failed: "Failed to create opportunity", onError: notEnabled },
+  async ({ user, body: payload }) => {
     // Permission template actions: Create for the chosen opportunity type.
-    await assertTypedAction(user, "opportunities", "create", [payload?.opportunityTypeId]);
-
-    if (!payload?.title || !payload?.leadId || !payload?.opportunityTypeId) {
-      return badRequest("Title, lead, and opportunity type are required");
-    }
-
+    await assertTypedAction(user, "opportunities", "create", [payload.opportunityTypeId]);
     // Created by a signed-in user in the CRM: they own it (owner decision, 16 Dec 2026).
-    const opportunity = await createOpportunityForTenant(user, payload, { creatorOwns: true });
-    return NextResponse.json(opportunity);
-  } catch (error) {
-    if (error instanceof Error && error.message === "UNAUTHORIZED") {
-      return unauthorized();
-    }
-    if (error instanceof Error && error.message.startsWith("FEATURE_DISABLED")) {
-      return badRequest("Opportunities is not enabled for this workspace");
-    }
-
-    console.error("Opportunity create failed", redactForLog(error));
-    return serverError("Failed to create opportunity", error);
-  }
-}
+    return createOpportunityForTenant(user, payload, { creatorOwns: true });
+  },
+);

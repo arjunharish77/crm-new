@@ -15,6 +15,7 @@ const ADMIN_ONLY: Record<string, string[]> = {
   "lead-scoring/rules": ["POST"], "lead-scoring/rules/[id]": ["PATCH", "DELETE"], "lead-scoring/recompute-all": ["POST"],
   "integrations/csv/jobs": ["POST"], "integrations/csv/jobs/[id]/approve": ["POST"], "integrations/csv/jobs/[id]/reject": ["POST"], "integrations/csv/jobs/[id]/rows": ["GET"], "integrations/csv/jobs/[id]/cancel": ["POST"], "integrations/csv/jobs/[id]/undo": ["GET", "POST"],
   "integrations/csv/preview": ["POST"], "integrations/csv/templates": ["POST"], "integrations/csv/templates/[id]": ["DELETE"],
+  "case-macros": ["POST"], "case-macros/[id]": ["PATCH", "DELETE"],
   "communications/blocked-numbers": ["POST"], "communications/blocked-numbers/[id]/lift": ["POST"],
   "exports/[id]/approve": ["POST"], "exports/[id]/reject": ["POST"], "exports/sensitive-fields": ["POST"], "exports/sensitive-fields/[id]": ["DELETE"],
   "automation-v2/process-due": ["POST"],
@@ -38,8 +39,9 @@ const ADMIN_ONLY: Record<string, string[]> = {
   "lead-scoring/self-learning/settings": ["PUT"], "lead-scoring/self-learning/feature-catalog": ["PUT", "POST"],
 };
 
+// Written out, or built with route() (src/lib/server/route.ts), whose guard says who may.
 function handler(source: string, method: string) {
-  const match = source.match(new RegExp(`export async function ${method}\\b([\\s\\S]*?)(?=\\nexport async function|$)`));
+  const match = source.match(new RegExp(`export (?:async function ${method}\\b|const ${method} = route\\()([\\s\\S]*?)(?=\\nexport (?:async function|const)|$)`));
   return match?.[1] ?? null;
 }
 
@@ -50,8 +52,8 @@ describe("admin-only API writes", () => {
       const body = handler(source, method);
       if (body === null) continue; // e.g. legal hold is PATCH or POST, whichever exists
       it(`${method} /api/${route} requires an admin`, () => {
-        expect(body).toMatch(/requireTenantAdmin\(|requirePlatformAdmin\(/);
-        expect(body).not.toMatch(/requireCurrentUser\(/);
+        expect(body).toMatch(/requireTenantAdmin\(|requirePlatformAdmin\(|guard: (?:requireTenantAdmin|requirePlatformAdmin)\b/);
+        expect(body).not.toMatch(/requireCurrentUser\b/);
       });
     }
   }

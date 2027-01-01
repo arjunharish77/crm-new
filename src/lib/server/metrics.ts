@@ -18,6 +18,7 @@ import {
   executeReportQueryForTenant,
   validateMetricQueryDefinition,
 } from "@/lib/server/reporting-query";
+import { UserError } from "@/lib/user-error";
 
 type TenantUser = {
   id: string;
@@ -190,7 +191,7 @@ function validateGrain(grain: MetricGrain | null | undefined, hasGroupBy: boolea
 export async function createMetricForTenant(user: TenantUser, input: MetricInput) {
   assertMetricPermission(user, "create");
   await assertFeatureEnabled(user.tenantId, "advancedReporting", { isPlatformAdmin: user.isPlatformAdmin });
-  if (!input.name?.trim()) throw new Error("METRIC_NAME_REQUIRED");
+  if (!input.name?.trim()) throw new UserError("METRIC_NAME_REQUIRED", "Give the metric a name.");
   const validated = validateMetricQueryDefinition({
     root: input.root,
     aggregation: input.aggregation,
@@ -237,7 +238,7 @@ export async function updateMetricDefinitionForTenant(user: TenantUser, id: stri
 
   const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
   if (input.name !== undefined) {
-    if (!input.name.trim()) throw new Error("METRIC_NAME_REQUIRED");
+    if (!input.name.trim()) throw new UserError("METRIC_NAME_REQUIRED", "Give the metric a name.");
     patch.name = input.name.trim();
   }
   if (input.description !== undefined) patch.description = input.description;

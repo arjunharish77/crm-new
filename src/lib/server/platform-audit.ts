@@ -95,6 +95,10 @@ export const PLATFORM_AUDIT_ACTIONS: Readonly<Record<string, Rule>> = {
   PLATFORM_MFA_VERIFICATION_FAILED: authEvent(),
   PLATFORM_MFA_CODE_REPLAYED: authEvent(),
   PLATFORM_MFA_BACKUP_CODES_REGENERATED: authEvent(),
+  // A password or code asked for inside a session (session-checks.ts).
+  PLATFORM_PASSWORD_CHECK_FAILED: authEvent(),
+  PLATFORM_CODE_CHECK_FAILED: authEvent(),
+  PLATFORM_CHECKS_STOPPED: authEvent(),
   PLATFORM_BOOTSTRAP_COMPLETED: { actors: ["BOOTSTRAP"], tenant: "forbidden", fields: ["roleId", "platformAdminId"] },
   // Written only by the PlatformAdmin database trigger; the writer refuses it.
   PLATFORM_ADMIN_MEMBERSHIP_CHANGED: { actors: [], tenant: "forbidden", fields: [] },
@@ -113,6 +117,8 @@ export const PLATFORM_AUDIT_ACTIONS: Readonly<Record<string, Rule>> = {
   // Super Admin › People (platform-people-actions.ts): somebody let in again, always with a reason.
   USER_INVITATION_RESENT_BY_PLATFORM: tenantAdmin(["invitationId", "expiresAt"], true),
   USER_TWO_FACTOR_RESET_BY_PLATFORM: tenantAdmin(["twoFactor"], true),
+  // Also for accounts without a workspace.
+  USER_UNLOCKED_BY_PLATFORM: { actors: ADMIN, tenant: "optional", tenantClient: true, reason: true, fields: [] },
   SIGN_IN_NETWORKS_CHANGED: tenantAdmin(NETWORK_FIELDS),
   SECURITY_POLICY_CHANGED: { actors: ADMIN, tenant: "optional", tenantClient: true, fields: SECURITY_POLICY_FIELDS },
   TENANT_USAGE_LIMITS_CHANGED: tenantAdmin(USAGE_LIMIT_FIELDS),

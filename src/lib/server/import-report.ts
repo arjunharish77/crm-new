@@ -1,4 +1,5 @@
 import { csvQuotedCell } from "@/lib/csv-safe";
+import { TOO_LONG_FOR_LEAD } from "@/lib/record-input";
 
 // P3 WP-3M: the per-row outcome of a CSV import ("ImportJob".report, migration 0203), and the
 // downloadable report built from it. Stored values stay raw; every CSV cell goes through csvQuotedCell
@@ -30,6 +31,7 @@ export function importRowFailureReason(message: string): string {
   if (message === "LEAD_STATUS_UNKNOWN") return "Unknown lead status. Use one of the workspace's lead statuses (key or label).";
   if (message === "IMPORT_UPDATE_TARGET_NOT_FOUND") return "The matching record was no longer there.";
   if (message === "CUSTOM_FIELD_VALUE_INVALID") return "A custom field has a value of the wrong kind (for example text in a number field).";
+  if (message.includes("Lead_lengths_check")) return TOO_LONG_FOR_LEAD;
   return message;
 }
 

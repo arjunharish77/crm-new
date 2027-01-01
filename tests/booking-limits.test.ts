@@ -5,7 +5,8 @@ vi.mock("@/lib/server/rate-limit", () => ({
   peekRateLimit: async ({ key, limit }: { key: string; limit: number }) => ({ allowed: (counts.get(key) ?? 0) < limit, resetSeconds: 60 }),
   checkRateLimit: async ({ key, limit }: { key: string; limit: number }) => { counts.set(key, (counts.get(key) ?? 0) + 1); return { allowed: counts.get(key)! <= limit, resetSeconds: 60 }; },
 }));
-import { assertMayBook, connectionOf, countNewBooking, plainEmail } from "../src/lib/server/booking/limits";
+import { assertMayBook, countNewBooking, plainEmail } from "../src/lib/server/booking/limits";
+import { connectionOf } from "../src/lib/server/client-ip";
 import { forgetTimes, keptStarts } from "../src/lib/server/booking/times-kept";
 
 const page = { id: "page" };

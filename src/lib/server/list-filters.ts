@@ -1,3 +1,4 @@
+import { LEFT_OUT } from "@/lib/capture/left-out";
 import { canFilterByOwnerTeam, OWNER_TEAM_FIELD, type TeamFilterViewer } from "@/lib/owner-team-filter";
 import { normalizeFilterGroups, type FilterColumnEntry } from "@/lib/query-filters";
 import { canUseModule } from "@/lib/module-access";
@@ -143,6 +144,8 @@ export function searchableText(user: FieldPermissionUser, column: string, leadId
   let text = column;
   // The name first: with a number in it, it wouldn't be found once that number is taken out.
   if (leadId && isFieldHidden(user, "leads", "name")) text = `replace(${text}, coalesce((select btrim(named.name) from "Lead" named where named.id = ${leadId}), ''), ' ')`;
+  // What a lead was sent with and couldn't keep is on its timeline, each on a line of its own (lib/capture/left-out.ts).
+  for (const [field, start] of Object.entries(LEFT_OUT)) if (isFieldHidden(user, "leads", field)) text = `regexp_replace(${text}, '${start.replaceAll("'", "''")}[^\\n]*', ' ', 'g')`;
   if (isFieldHidden(user, "leads", "email")) text = `regexp_replace(${text}, '${EMAIL_SQL}', ' ', 'gi')`;
   if (isFieldHidden(user, "leads", "phone")) text = `regexp_replace(${text}, '${NUMBER_SQL}', ' ', 'g')`;
   return text;

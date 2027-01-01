@@ -145,7 +145,7 @@ describe("website push (signed inbound webhook)", () => {
   });
 
   it("captureInboundLead: the flags are written with the new lead (workspace credential: all editable); results returned", async () => {
-    db.queryOne.mockImplementation(async (sql: string) => (String(sql).includes('from "User"') ? { id: "owner-1", tenantId: "t1" } : null));
+    db.queryOne.mockImplementation(async (sql: string) => (String(sql).includes('from "User"') ? { id: "owner-1", tenantId: "t1" } : String(sql).includes('insert into "InboundWebhookEvent"') ? { id: "event-1" } : null));
     const { captureInboundLead } = await import("@/lib/server/inbound-webhooks");
     const result = await captureInboundLead("t1", { name: "Asha", email: "asha@pupil.example", doNotEmail: false, doNotWhatsapp: true }, "web-9");
     expect(result).toMatchObject({ duplicate: false, leadId: "lead-1", lead: { contactFlagResults: { doNotEmail: "OFF", doNotWhatsapp: "SET" } } });

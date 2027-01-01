@@ -5,6 +5,8 @@ import { assertCaseLinksVisible, createCaseForTenant, listCasesForTenant, withCr
 import { caseFilters } from "@/lib/server/case-filters";
 import { canOpenCase } from "@/lib/server/case-access";
 import { maskCaseForUser } from "@/lib/server/record-privacy";
+import { caseCreate } from "@/lib/record-input";
+import { route } from "@/lib/server/route";
 
 export async function GET(request: Request) {
   try {
@@ -17,23 +19,22 @@ export async function GET(request: Request) {
   }
 }
 
-export async function POST(request: Request) {
-  try {
-    const user = await requireInternalUser(request);
-    const body = await request.json().catch(() => null);
-    if (!body?.subject) return badRequest("Case subject is required");
+export const POST = route(
+  {
+    guard: requireInternalUser, body: caseCreate, maxBytes: 1024 * 1024, failed: "Failed to create case",
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "";
+      if (message === "CASE_SUBJECT_REQUIRED") return badRequest("Case subject is required");
+      if (message === "CASE_CONFIG_MISSING") return badRequest("Case type, status, or priority configuration is missing");
+      if (message === "CASE_CONFIG_INVALID") return badRequest("Choose a case type and priority from this workspace.");
+      if (message === "CASE_LINK_NOT_ACCESSIBLE") return forbidden("You can't link a case to a lead or opportunity you can't open.");
+      if (message.startsWith("MODULE_DISABLED")) return forbidden("Service desk is not enabled for this workspace");
+    },
+  },
+  async ({ user, body }) => {
     await assertCaseLinksVisible(user, body);
     const created = await createCaseForTenant(user, await withCreatorAsOwnerIfUnreachable(user, body));
     // Put in a queue or given to someone else, the new case may not be this person's to open.
-    return NextResponse.json({ ...maskCaseForUser(user, created), viewerCanOpen: await canOpenCase(user, created.id) });
-  } catch (error) {
-    if (error instanceof Error && error.message === "UNAUTHORIZED") return unauthorized();
-    if (error instanceof Error && error.message === "FORBIDDEN") return forbidden();
-    if (error instanceof Error && error.message === "CASE_SUBJECT_REQUIRED") return badRequest("Case subject is required");
-    if (error instanceof Error && error.message === "CASE_CONFIG_MISSING") return badRequest("Case type, status, or priority configuration is missing");
-    if (error instanceof Error && error.message === "CASE_CONFIG_INVALID") return badRequest("Choose a case type and priority from this workspace.");
-    if (error instanceof Error && error.message === "CASE_LINK_NOT_ACCESSIBLE") return forbidden("You can't link a case to a lead or opportunity you can't open.");
-    if (error instanceof Error && error.message.startsWith("MODULE_DISABLED")) return forbidden("Service desk is not enabled for this workspace");
-    return serverError("Failed to create case", error);
-  }
-}
+    return { ...maskCaseForUser(user, created), viewerCanOpen: await canOpenCase(user, created.id) };
+  },
+);

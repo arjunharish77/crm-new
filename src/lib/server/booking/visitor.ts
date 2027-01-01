@@ -4,11 +4,10 @@ import { changeRules, isZone, pickHost } from "@/lib/booking/times";
 import { queryOne, queryOneAsSystem, type Queryable } from "@/lib/db/query";
 import { runInWorkspace } from "@/lib/db/tenant-context";
 import { calendarFile } from "@/lib/portals/interviews";
-import { parsePhone } from "@/lib/phone";
 import type { PublicTenantBranding } from "@/lib/tenant-branding";
-import { getTenantPhoneCountry } from "@/lib/server/phone";
 import { phoneFor } from "@/lib/server/portals/people";
 import { getOwnPublicBranding } from "@/lib/server/tenant-branding-read";
+import { codeCountryRefusal } from "@/lib/server/visitor-codes/paid-codes";
 import { actorFor, addWhatWasMissing, captureVisitor, findVisitor, firstNameOf, inOneGo, markLinkUsed, visitorByLink, type KnownVisitor, type Newcomer } from "./people";
 import { askForCode, checkCode, hashOf, isToken, manageToken, spendProof, type Proof } from "./codes";
 import { afterCancel, afterTime, endBooking, hostName, insertBooking, lockBooking, moveBooking, pageOfBooking, type BookingRow } from "./book";
@@ -61,12 +60,11 @@ async function phoneOf(tenantId: string, value: string | undefined | null, clien
   if (!phone) throw new BookingError("Check the phone number. Add the country code for a number from abroad.", 400, { fields: { phone: "Check the number" } });
   return phone;
 }
-const countryName = (code: string) => new Intl.DisplayNames(["en"], { type: "region" }).of(code) ?? code;
-/** A code to a phone abroad can cost many times as much, and some numbers earn money with each one: only to the workspace's own country. */
+/** A code to a phone abroad can cost many times as much, and some numbers earn money with each one: only to the workspace's own country, and those an admin added. */
 async function assertOwnCountry(tenantId: string, phone: string, hasEmail: boolean) {
-  const own = await getTenantPhoneCountry(tenantId);
-  if (parsePhone(phone).country === own) return;
-  throw new BookingError(`We can only send codes to phone numbers in ${countryName(own)}. ${hasEmail ? "Choose email for your code instead." : "With this number you can't book online. Please call or write to us."}`, 400, { code: "OTHER_COUNTRY", fields: { phone: hasEmail ? "Choose email instead" : "Not possible online" } });
+  const refusal = await codeCountryRefusal(tenantId, phone);
+  if (!refusal) return;
+  throw new BookingError(`${refusal} ${hasEmail ? "Choose email for your code instead." : "With this number you can't book online. Please call or write to us."}`, 400, { code: "OTHER_COUNTRY", fields: { phone: hasEmail ? "Choose email instead" : "Not possible online" } });
 }
 export async function sendCode(slug: string, raw: unknown, ip: string): Promise<string> {
   const page = await open(slug), input = checked(codeInput, raw);
@@ -78,7 +76,7 @@ export async function sendCode(slug: string, raw: unknown, ip: string): Promise<
     if (input.channel !== "EMAIL") await assertOwnCountry(page.tenantId, destination, ways.includes("EMAIL"));
     // No code for a booking that would be refused.
     await assertMayBook(page, ip);
-    return askForCode(page, { channel: input.channel, destination, ip });
+    return askForCode(page, { channel: input.channel, destination, ip, orEmail: ways.includes("EMAIL") });
   });
 }
 

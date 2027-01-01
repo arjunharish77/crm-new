@@ -1,5 +1,6 @@
 import { queryAsSystem } from "@/lib/db/query";
 import { escapeLike } from "@/lib/query-filters";
+import { lockedAmong } from "@/lib/server/sign-in-locks";
 import { invitationStatusOf } from "@/lib/server/user-onboarding";
 import type { PersonFound } from "@/lib/platform-people";
 
@@ -28,14 +29,17 @@ export async function findPeople(term: string): Promise<{ people: PersonFound[];
      limit $3`,
     [`%${escapeLike(term)}%`, term.toLowerCase(), PEOPLE_LIMIT + 1],
   );
+  const shown = rows.slice(0, PEOPLE_LIMIT);
+  const locks = new Map((await lockedAmong(shown).catch(() => [])).map((lock) => [lock.userId, lock.until]));
   return {
     more: rows.length > PEOPLE_LIMIT,
-    people: rows.slice(0, PEOPLE_LIMIT).map((row) => ({
+    people: shown.map((row) => ({
       id: row.id, name: row.name, email: row.email, role: row.roleName ?? null,
       workspace: row.tenantId ? { id: row.tenantId, name: row.workspaceName ?? "", suspended: row.workspaceStatus === "SUSPENDED" } : null,
       active: row.status === "ACTIVE" && !row.deletedAt, deleted: !!row.deletedAt,
       platformAdmin: row.platformAdmin === true, twoStep: row.mfaEnabled === true, mustChangePassword: row.mustChangePassword === true,
       lastSignInAt: row.lastSignInAt ? new Date(row.lastSignInAt).toISOString() : null,
+      lockedUntil: locks.get(row.id) ?? null,
       invitation: row.inviteExpiresAt ? invitationStatusOf({ expiresAt: row.inviteExpiresAt, usedAt: row.inviteUsedAt, invalidatedReason: row.inviteEndedBy }) : null,
     })),
   };

@@ -820,7 +820,7 @@ describe("Next-Best-Action engine", () => {
       });
 
       const { approveRecommendation } = await import("@/lib/server/next-best-action");
-      await expect(approveRecommendation(MANAGER_USER, "rec-approval-1")).rejects.toThrow("NBA_RECOMMENDATION_NOT_PENDING_APPROVAL");
+      await expect(approveRecommendation(MANAGER_USER, "rec-approval-1")).rejects.toMatchObject({ code: "NBA_RECOMMENDATION_NOT_PENDING_APPROVAL" });
     });
 
     it("listPendingApprovalsForManager returns only the requesting manager's direct reports' pending approvals, enriched with record and owner names", async () => {

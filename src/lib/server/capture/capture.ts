@@ -9,6 +9,8 @@ import type { CountryCode } from "@/lib/phone-formats";
 import { FieldRuleError } from "@/lib/field-rules";
 import { changedSomething, customCaptureField, customCaptureKey, FIRST_CAPTURE, leftAsWas, newFields, planUpdate, REPEAT_CAPTURE, type CapturedField, type FieldRules } from "@/lib/capture/rules";
 import { storableJson } from "@/lib/capture/values";
+import { leftOutLines } from "@/lib/capture/left-out";
+import { tidySentLead, type LeftOut } from "@/lib/record-input";
 import { findSameOpportunity, typeSettings, type CaptureSettings } from "@/lib/capture/settings";
 import { fieldPermissionMap } from "@/lib/server/field-permissions";
 import { fieldRuleModeFor } from "@/lib/server/field-rules";
@@ -26,6 +28,7 @@ import { loadCaptureSettings } from "@/lib/server/capture/settings";
 import { assertFeatureEnabled } from "@/lib/server/entitlements";
 import { distributeRecord } from "@/lib/server/distribution-engine";
 import { createUserNotification } from "@/lib/server/notifications";
+import { entryAuditMark } from "@/lib/server/entry-origin";
 
 // The one step every push of a lead or opportunity goes through (docs/crm/LEAD_SOURCES_PLAN.md): find the person, make
 // the lead or update it by the workspace's field rules, the same for an opportunity, and note both on the timeline. All
@@ -53,6 +56,8 @@ export type LeadCapture = {
   result: "CREATED" | "UPDATED" | "UNCHANGED"; leadId: string; fields: CapturedField[]; matchedBy: string | null; ownerId: string | null;
   /** As the actor may see it; after the commit of a new lead, with the owner it was given. Null when it isn't theirs to open. */
   lead: Record<string, any> | null;
+  /** What was sent and couldn't be kept as it was: a line each on the timeline (`recordCapture`), and a warning in the answer. */
+  left?: LeftOut[];
 };
 export type OpportunityCapture = { result: "CREATED" | "UPDATED" | "REOPENED" | "UNCHANGED"; opportunityId: string; typeId: string; fields: CapturedField[]; opportunity: Record<string, any> | null };
 
@@ -167,17 +172,18 @@ export async function captureLead(input: LeadCaptureInput): Promise<LeadCapture>
   const lenient = !!origin.lenient;
   const cleaned = await cleanLead(tenantId, input.lead, { lenient, mode: fieldRuleModeFor(actor as never, "leads") }, tx);
   await lockPerson(tx, tenantId, cleaned.payload);
-  const name = cut(cleaned.payload.name, 250) || cut(cleaned.payload.email, 250) || cut(cleaned.payload.phone, 250) || input.standInName || "New lead";
+  const name = tidySentLead({ name: cleaned.payload.name || cleaned.payload.email || cleaned.payload.phone || input.standInName }).values.name || "New lead";
   const status = cleaned.payload.status ?? (await resolveLeadStatusForWrite(tenantId, null, null, tx));
   const found = await findLead(tenantId, { ...cleaned.payload, name, status }, tx);
 
   if (!found) {
     const at = unit.afterCommit.length;
     // As the sender wrote it, where it is checked again on saving; without the wrong values where nobody can correct them.
-    const { ownerId: _owner, ...given } = lenient ? cleaned.payload : { ...input.lead };
+    const { email = null, company = null, source = null } = cleaned.payload;
+    const { ownerId: _owner, ...given } = lenient ? cleaned.payload : { ...input.lead, email, company, source };
     const named = closedFields(actor, "leads").has("ownerId") ? null : (cleaned.payload.ownerId as string | undefined);
     const lead = await createLeadForTenant(actor as never, { ...given, name }, null, unit, { contactFlags: input.contactFlags, creatorOwns: input.creatorOwns, ownerId: input.ownerId ?? named ?? null });
-    const capture: LeadCapture = { result: "CREATED", leadId: lead.id, fields: newFields(lenient ? incomingToNew(cleaned) : cleaned.incoming), matchedBy: null, ownerId: null, lead };
+    const capture: LeadCapture = { result: "CREATED", leadId: lead.id, fields: newFields(lenient ? incomingToNew(cleaned) : cleaned.incoming), matchedBy: null, ownerId: null, lead, left: cleaned.left };
     const finish = unit.afterCommit[at];
     unit.afterCommit[at] = async () => { capture.lead = (await finish()) as Record<string, any>; capture.ownerId = capture.lead?.ownerId ?? null; };
     return capture;
@@ -192,13 +198,13 @@ export async function updateKnownLead(input: LeadCaptureInput & { leadId: string
   const row = await queryOne<Record<string, any>>(`select id, name, email, phone, company, source, status, "ownerId" from "Lead" where "tenantId" = $1 and id = $2 for no key update`, [tenantId, leadId], tx);
   if (!row) throw new Error("LEAD_NOT_FOUND");
   const theirs = !input.canOpenLead || (await input.canOpenLead(leadId, tx));
-  if (!theirs) return { result: "UNCHANGED", leadId, fields: cleaned.incoming.map(({ key, label, value, invalid }) => ({ key, label, value, outcome: invalid ? "INVALID" : "KEPT" })), matchedBy: input.matchedBy, ownerId: row.ownerId ?? null, lead: null };
+  if (!theirs) return { result: "UNCHANGED", leadId, fields: cleaned.incoming.map(({ key, label, value, invalid }) => ({ key, label, value, outcome: invalid ? "INVALID" : "KEPT" })), matchedBy: input.matchedBy, ownerId: row.ownerId ?? null, lead: null, left: cleaned.left };
   const custom = (await loadCustomFieldValues(tenantId, "LEAD", [leadId], tx)).get(leadId) ?? {};
   const current = { ...row, ...Object.fromEntries(Object.entries(custom).map(([key, value]) => [customCaptureField(key), value])) };
   const plan = planUpdate({ incoming: cleaned.incoming, current, rules: settings.lead.rules, own: origin.own?.lead, locked: new Set<string>(origin.unproven), closed: closedFields(actor, "leads"), said: input.said });
   const { fields, saved } = await writePlan(tx, unit, plan, !!input.contactFlags, (payload) => updateLeadForTenant(actor as never, leadId, payload, { contactFlags: input.contactFlags }, unit));
   const lead = saved ?? (await getLeadForCapture(actor as never, leadId, tx));
-  return { result: changedSomething(fields) ? "UPDATED" : "UNCHANGED", leadId, fields, matchedBy: input.matchedBy, ownerId: (saved?.ownerId ?? row.ownerId ?? null) as string | null, lead };
+  return { result: changedSomething(fields) ? "UPDATED" : "UNCHANGED", leadId, fields, matchedBy: input.matchedBy, ownerId: (saved?.ownerId ?? row.ownerId ?? null) as string | null, lead, left: cleaned.left };
 }
 
 /**
@@ -363,18 +369,19 @@ async function activity(tx: Queryable, actor: CaptureActor, key: SystemActivityK
   await tx.query(
     `insert into "Activity" (id, "tenantId", "objectId", "typeId", "leadId", "opportunityId", outcome, notes, "completedAt", "slaStatus", "isRecurring", "createdBy", "createdAt", "updatedAt", "createdSource")
      values ($1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp(), 'PENDING', false, $9, clock_timestamp(), clock_timestamp(), $10)`,
-    [id, actor.tenantId, await activityObjectId(actor as never, tx), await ensureSystemActivityType(actor as never, key, tx), links.leadId, links.opportunityId, isNew ? FIRST_CAPTURE : REPEAT_CAPTURE, notes.slice(0, 8000), actor.id, cleanSource(actor.changeSource)]);
+    [id, actor.tenantId, await activityObjectId(actor as never, tx), await ensureSystemActivityType(actor as never, key, tx), links.leadId, links.opportunityId, isNew ? FIRST_CAPTURE : REPEAT_CAPTURE, notes.slice(0, 16_000), actor.id, cleanSource(actor.changeSource)]);
   return id;
 }
 
 /**
  * The capture itself: one row with the values that were passed and what became of each, and an activity on the lead and
  * on the opportunity. The activities hold words only; the values are shown from the row, by what the reader may see.
+ * But a value that couldn't be kept (`left`) has a line of its own, which lib/server/contact-text.ts hides where it must.
  */
 export async function recordCapture(tx: Queryable, input: {
   /** Null: nobody to write activities under. The row is kept all the same. */
   actor: CaptureActor | null; tenantId: string; origin: CaptureOrigin; source?: ChangeSource | null; eventId?: string;
-  lead?: Pick<LeadCapture, "result" | "leadId" | "fields" | "matchedBy"> | null; leadId?: string | null;
+  lead?: Pick<LeadCapture, "result" | "leadId" | "fields" | "matchedBy" | "left"> | null; leadId?: string | null;
   opportunity?: Pick<OpportunityCapture, "result" | "opportunityId" | "typeId" | "fields"> | null;
   /** More to say on the lead's timeline, for example what a portal's visitor asked. */
   note?: string | null; reason?: string | null;
@@ -384,7 +391,7 @@ export async function recordCapture(tx: Queryable, input: {
   let leadActivityId: string | null = null, opportunityActivityId: string | null = null;
   if (actor && lead) {
     const what = lead.result === "CREATED" ? "This lead was created." : `Already a lead${lead.matchedBy ? `, recognised by ${lead.matchedBy}` : ""}. ${lead.result === "UPDATED" ? "Some of its fields were updated." : "Nothing on it was changed."}`;
-    leadActivityId = await activity(tx, actor, "LEAD_CAPTURE", { leadId: lead.leadId, opportunityId: null }, lead.result === "CREATED", [`Came in through ${from}. ${what}`, input.note].filter(Boolean).join("\n"));
+    leadActivityId = await activity(tx, actor, "LEAD_CAPTURE", { leadId: lead.leadId, opportunityId: null }, lead.result === "CREATED", [`Came in through ${from}. ${what}`, ...leftOutLines(lead.left), input.note].filter(Boolean).join("\n"));
   }
   if (actor && opportunity && leadId) {
     const what = { CREATED: "This opportunity was created.", UPDATED: "The lead had this opportunity already. Some of its fields were updated.", REOPENED: "The lead had this opportunity already. It was opened again.", UNCHANGED: "The lead had this opportunity already. Nothing on it was changed." }[opportunity.result];
@@ -398,7 +405,7 @@ export async function recordCapture(tx: Queryable, input: {
      on conflict (id) do update set status = 'DONE', origin = excluded.origin, reason = excluded.reason, "leadId" = excluded."leadId", "leadResult" = excluded."leadResult", "leadActivityId" = excluded."leadActivityId", "leadFields" = excluded."leadFields",
        "opportunityId" = excluded."opportunityId", "opportunityTypeId" = excluded."opportunityTypeId", "opportunityResult" = excluded."opportunityResult", "opportunityActivityId" = excluded."opportunityActivityId", "opportunityFields" = excluded."opportunityFields",
        campaign = coalesce(excluded.campaign, "CaptureEvent".campaign), payload = null, "personKeys" = '{}', "nextAttemptAt" = null, "leaseUntil" = null, "finishedAt" = now()`,
-    [id, input.tenantId, origin.way, source, origin.sourceId ?? null, origin.externalId?.slice(0, 300) ?? null, input.reason?.slice(0, 500) ?? null, leadId, lead?.result ?? null, leadActivityId, lead ? storableJson(lead.fields) : null,
+    [id, input.tenantId, origin.way, source ? { ...source, ...entryAuditMark() } : entryAuditMark(), origin.sourceId ?? null, origin.externalId?.slice(0, 300) ?? null, input.reason?.slice(0, 500) ?? null, leadId, lead?.result ?? null, leadActivityId, lead ? storableJson(lead.fields) : null,
       opportunity?.opportunityId ?? null, opportunity?.typeId ?? null, opportunity?.result ?? null, opportunityActivityId, opportunity ? storableJson(opportunity.fields) : null, origin.campaign && Object.keys(origin.campaign).length ? origin.campaign : null]);
   return id;
 }

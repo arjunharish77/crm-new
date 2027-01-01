@@ -7,8 +7,8 @@ import { personRoute, reply, withCode } from "@/lib/server/portals/site-http";
 export const POST = personRoute(async ({ request, site, account, ip }) => {
   const { challenge, channel } = await askContactCode(site, account, (await jsonBody(request, 4096) ?? {}) as Record<string, unknown>, ip);
   return withCode(reply({ sent: true, channel }), challenge);
-}, 60);
-export const PUT = personRoute(async ({ request, site, account }) => {
+}, "codes");
+export const PUT = personRoute(async ({ request, site, account, ip }) => {
   const body = await jsonBody(request, 4096) as { code?: unknown } | null;
-  return withCode(reply({ account: await checkContactCode(site, account, cookieOf(request.headers, CODE_COOKIE), body?.code, cookieOf(request.headers, SESSION_COOKIE)) }), null);
-}, 60);
+  return withCode(reply({ account: await checkContactCode(site, account, cookieOf(request.headers, CODE_COOKIE), body?.code, cookieOf(request.headers, SESSION_COOKIE), ip) }), null);
+}, "codes");

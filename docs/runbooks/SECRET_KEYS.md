@@ -36,14 +36,14 @@ DC="docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env"
 **How the switch works:** `deploy/vps/docker-compose.yml` always declares the secrets `crm_secret_keyring` and `crm_aws_app_files` for web and worker. Their host paths come from `deploy/vps/.env`:
 - `CRM_SECRET_KEYRING_HOST_FILE=/opt/unnatify-secrets/crm/secret_keyring`. Compose then sets `SECRET_KEYRING_FILE=/run/secrets/crm_secret_keyring`.
 - `CRM_AWS_APP_FILES_HOST_FILE=/opt/unnatify-secrets/crm/aws_app_files`. Compose then sets `AWS_SHARED_CREDENTIALS_FILE=/run/secrets/crm_aws_app_files` and `AWS_PROFILE=crm-files`.
-- `CRM_COMM_SIGNING_KEYS_HOST_FILE=/opt/unnatify-secrets/crm/comm_signing_keys` (Communications P1). Compose then sets `COMM_SIGNING_KEYS_FILE=/run/secrets/crm_comm_signing_keys` in **web only** and mounts `crm_comm_signing_keys` there; the worker gets neither. Rotation: docs-archive/crm-repo/docs/communications-p1/p1-5-aws-runbook.md Step 8.
+- `CRM_COMM_SIGNING_KEYS_HOST_FILE=/opt/unnatify-secrets/crm/comm_signing_keys` (Communications P1). Compose then sets `COMM_SIGNING_KEYS_FILE=/run/secrets/crm_comm_signing_keys` in **web only** and mounts `crm_comm_signing_keys` there; the worker gets neither. Rotation: §5.4.
 
-**Communications P1 files (note added 2026-12-13; procedure: the P1 RELEASE_RUNBOOK (archived: `docs-archive/crm-repo/docs/communications-p1/RELEASE_RUNBOOK.md`) Phase C; no values here):**
+**Files of the email service (how each is made: [REBUILD_ON_NEW_HOST.md](REBUILD_ON_NEW_HOST.md) §3 step 7; no values here).** The provisioning key (`aws_ses_provisioner`) and the key for the clients' domains (`aws_ses_sender_tenant`) lie beside the two in the table, with the same owner and mode, **due 15 March 2027**:
 
 | File | Location, owner, mode | Mounted into | Rotation |
 |---|---|---|---|
-| Service signing key (`{"current":{"id","secret"},"previous"?:{…}}`) | `/opt/unnatify-secrets/comm/signing_keys`, uid **10010**, **0400** (`COMM_SIGNING_KEYS_HOST_FILE`); the CRM copy above (`crm/comm_signing_keys`, uid 1001) must hold the same JSON | `communications-sender` only | Only on a reason (Q2 = C): both files, web recreated first, `previous` removed after ≥ 10 min (p1-5 Step 8) |
-| SES sender AWS key, profile `[comm-send]`, IAM user `unnatify-prod-comm-send` | `/opt/unnatify-secrets/comm/aws_ses_sender`, uid **10010**, **0400** (`COMM_AWS_SES_SENDER_HOST_FILE`) | `communications-sender` only | Every 90 days; current key created 2026-12-13, **due 13 March 2027** (p1-5 Step 8; not covered by `check-upgrade-env.py`) |
+| Service signing key (`{"current":{"id","secret"},"previous"?:{…}}`) | `/opt/unnatify-secrets/comm/signing_keys`, uid **10010**, **0400** (`COMM_SIGNING_KEYS_HOST_FILE`); the CRM copy above (`crm/comm_signing_keys`, uid 1001) must hold the same JSON | `communications-sender` only | Only on a reason (Q2 = C): both files, web recreated first, `previous` removed after ≥ 10 min (§5.4) |
+| SES sender AWS key, profile `[comm-send]`, IAM user `unnatify-prod-comm-send` | `/opt/unnatify-secrets/comm/aws_ses_sender`, uid **10010**, **0400** (`COMM_AWS_SES_SENDER_HOST_FILE`) | `communications-sender` only | Every 90 days; current key created 2026-12-13, **due 13 March 2027** (§5.3; not covered by `check-upgrade-env.py`) |
 | SQS events AWS key, profile `[comm-events]`, IAM user `unnatify-prod-comm-events` | `/opt/unnatify-secrets/comm/aws_sqs_events`, uid **10010**, **0400** (`COMM_AWS_SQS_EVENTS_HOST_FILE`) | `communications-events` only | As above, **due 13 March 2027** |
 
 Folder `/opt/unnatify-secrets/comm` is `root:root 0700`. The keys are entered only at a hidden prompt, never in `.env`, chat, Git or logs. None of these files is in any backup set; on loss, reissue (new AWS key via IAM, new signing key in both files).
@@ -332,7 +332,40 @@ The app-files IAM user's key is in `deploy/vps/.env` today, so it travels in `en
 
 5. A day later, confirm `aws iam get-access-key-last-used --access-key-id <old id>` shows no use after the switch (CloudTrail for detail). Then delete the key with `aws iam delete-access-key …`.
 
-The same pattern applies to the backup IAM key in `.env.backup` (BACKUP_AND_RESTORE §6) and, in P1, to the communications service's keys.
+The same pattern applies to the backup IAM key in `.env.backup` (BACKUP_AND_RESTORE §6) and to the keys of the email service, next.
+
+### 5.3 The four email keys: every 90 days, or at once on suspicion
+
+Due dates: [OPERATIONS.md](../ops/OPERATIONS.md) §4. One key at a time, outside 02:30–04:00 IST. On suspicion, start with step 4 (deactivate); email stops until the new key is in place.
+
+1. On the laptop, a second key for the IAM user: `aws iam create-access-key --user-name <IAM user> --profile unnatify-production`. The secret is shown once; keep that window private and close it after step 2. (IAM allows two keys per user: delete an old inactive one first.)
+2. On the server, write it at a hidden prompt: the command in [REBUILD_ON_NEW_HOST.md](REBUILD_ON_NEW_HOST.md) §3 step 7, part 2, with the file and profile from its table. It puts the new file in place of the old one and writes the date.
+3. Recreate only the container that reads it, and check that it is ready:
+
+   | Key | Container |
+   |---|---|
+   | `comm-send`, `comm-send-tenant` | `communications-sender` |
+   | `comm-events` | `communications-events` |
+   | `comm-provision` | `communications-provisioner` |
+
+   ```bash
+   sudo $DC --profile comm up -d --no-deps --force-recreate --wait <container>
+   sudo $DC --profile comm exec -T <container> node -e "fetch('http://127.0.0.1:8080/readyz').then(r=>r.text()).then(console.log)"
+   ```
+
+   `stale_credentials` means that the container still has the old file. Then send yourself a password reset, and a test email from a workspace.
+4. Deactivate the old key: `aws iam update-access-key --user-name <IAM user> --access-key-id <old id> --status Inactive --profile unnatify-production`.
+5. A day later: `aws iam get-access-key-last-used --access-key-id <old id>` must show no use since the switch. Then delete it. Write the date and the key's id, never its secret, into the ledger.
+
+### 5.4 The signing key between the CRM and the email service (only with a reason)
+
+Two files hold the same text: `/opt/unnatify-secrets/comm/signing_keys` (uid 10010) and `/opt/unnatify-secrets/crm/comm_signing_keys` (uid 1001), both 0400.
+
+1. Write `{"current":{"id":"<new id>","secret":"<new>"},"previous":{<the old current>}}` to both, each as a new file moved over the old one.
+2. Recreate **web first**, then `communications-sender`. The worker has no copy.
+3. After at least 10 minutes, write both files again without `previous`, and recreate both again.
+
+If the key itself may be known to somebody, leave `previous` out from the start and recreate both together: email waits for a moment. On a rebuilt server both files are new anyway (REBUILD_ON_NEW_HOST.md §3 step 7, part 1).
 
 ---
 

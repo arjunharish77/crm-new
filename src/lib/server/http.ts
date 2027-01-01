@@ -15,6 +15,8 @@ import { TaskLinkNotAllowedError } from "@/lib/server/task-link-error";
 import { UnsupportedFilterError } from "@/lib/query-filters";
 import { DesignProblemError } from "@/lib/server/designed-reports/problem";
 import { ReportTooLargeError } from "@/lib/server/report-too-large";
+import { UserError } from "@/lib/user-error";
+import { isTooLongForLead, TOO_LONG_FOR_LEAD } from "@/lib/record-input";
 
 export function unauthorized(message = "Unauthorized") {
   return NextResponse.json({ message }, { status: 401 });
@@ -226,6 +228,8 @@ const DISPOSITION_SETTING_MESSAGES: Record<string, string> = {
 };
 
 export function serverError(message = "Internal server error", error?: unknown) {
+  // What somebody typed or chose can't be used: the sentence and the code are written where the rule is (lib/user-error.ts).
+  if (error instanceof UserError) return NextResponse.json({ code: "USER_MESSAGE", errorCode: error.code, message: error.message, ...(error.fieldErrors ? { fieldErrors: error.fieldErrors } : {}) }, { status: error.status });
   if (error instanceof PhoneValidationError) return userMessage(error.message, 400);
   // Answers that break the published form's rules; the renderer shows each message beside its question.
   if (error instanceof FormValidationError) return NextResponse.json({ code: "USER_MESSAGE", message: "Some answers need fixing.", fieldErrors: error.fieldErrors }, { status: 400 });
@@ -368,6 +372,12 @@ export function serverError(message = "Internal server error", error?: unknown) 
   if ((error as { code?: unknown } | null | undefined)?.code === "23503" && error instanceof Error && error.message.startsWith("insert or update on table")) {
     logEvent("warn", message, { error: error.message });
     return userMessage("Something this refers to no longer exists. Refresh the page and try again.", 400);
+  }
+
+  // Something far longer than a lead may hold (INT-14, migration 0238).
+  if (isTooLongForLead(error)) {
+    logEvent("warn", message, { error: "Lead_lengths_check" });
+    return userMessage(TOO_LONG_FOR_LEAD, 400);
   }
 
   // And a delete the database refuses because other rows still point at it (23001: the same on PostgreSQL 18).

@@ -205,7 +205,7 @@ describe("wiring", () => {
   });
 
   it("opportunity and activity routes check the record's type", () => {
-    expect(read("src/app/api/opportunities/route.ts")).toContain('assertTypedAction(user, "opportunities", "create", [payload?.opportunityTypeId])');
+    expect(read("src/app/api/opportunities/route.ts")).toContain('assertTypedAction(user, "opportunities", "create", [payload.opportunityTypeId])');
     expect(read("src/app/api/opportunities/[id]/route.ts")).toContain('assertOpportunityRecordsAction(user, "edit", [id])');
     expect(read("src/app/api/opportunities/[id]/route.ts")).toContain('assertOpportunityRecordsAction(user, "delete", [id])');
     expect(read("src/app/api/opportunities/bulk/route.ts")).toContain('assertOpportunityRecordsAction(user, "delete", ids)');

@@ -4,7 +4,7 @@ summary: Accept your invitation, sign in, and what to do when you forget your pa
 for: Everyone
 order: 10
 screens: /login, /forgot-password, /accept-invitation, /reset-password, /change-password
-keywords: log in, login, password, forgot password, invitation, invite, can't sign in, locked, expired
+keywords: log in, login, password, forgot password, invitation, invite, can't sign in, locked, unlock, too many wrong passwords, expired
 related: start/two-step-sign-in, start/find-your-way
 ---
 Your admin creates your account. You get an email with a link, and you choose your own password.
@@ -40,6 +40,12 @@ Look in your spam folder. For safety, the page says the same thing whether or no
 ### Why does it ask me to choose a new password?
 
 Your workspace can make passwords expire after some time. Choose a new one and you are signed in.
+
+### It says "Too many wrong passwords". How long must I wait?
+
+After 5 wrong passwords you usually wait 30 minutes. Your workspace can choose other numbers. You don't have to wait: press **Forgot password?** and choose a new password, or ask an admin to unlock your account. The wait only counts where the wrong passwords were typed, so you can still sign in from another place.
+
+You also get an email about it. If it wasn't you, choose a new password.
 
 ### It says the account belongs to a different workspace
 

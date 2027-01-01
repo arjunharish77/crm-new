@@ -4,7 +4,7 @@ summary: Who gets the lead, which stage it starts in, where questions go, and re
 for: Admins and portal managers
 order: 140
 screens: /dashboard/portals/[id]
-keywords: lead owner, source, stage when sent in, filling in for somebody, questions, reminders, sender, closed text, largest file
+keywords: enquiry, code, verify, lead owner, source, stage when sent in, filling in for somebody, questions, reminders, sender, closed text, largest file
 related: service/portal-sign-in, service/portal-what-people-see, service/portal-messages, service/portal-partners, settings/assignment-rules
 module: Portals
 ---
@@ -23,6 +23,12 @@ Open the portal and the tab **Settings**. You need the level **Manage** for Port
 ## Who gets the lead
 
 Choose a person as **Owner of a new lead**, or **By your assignment rules**. See [Decide who gets new leads](settings/assignment-rules). A lead that is already in the CRM keeps its owner.
+
+## Enquiries without an account
+
+Does your portal have an enquiry form? Anybody can send it. Under **Sign-in** › **Enquiries**, set **Ask for a code first** to **Always**. Then the visitor first types a code that the CRM sends, so the email or phone number is really theirs. Under **Send the code by**, choose email, SMS or WhatsApp.
+
+With **Off**, the form only asks while far more enquiries come in than usual. Admins get a notification then.
 
 ## The stage when it is sent in
 

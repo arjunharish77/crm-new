@@ -7,7 +7,7 @@ vi.mock("@/lib/server/auth", () => auth);
 vi.mock("@/lib/server/platform-actor", () => ({ requireSavedPlatformAdmin: vi.fn(async () => undefined) }));
 vi.mock("@/lib/db/query", async (original) => ({ ...(await original<typeof import("@/lib/db/query")>()), ...db }));
 
-const person = (more: Partial<PersonFound> = {}): PersonFound => ({ id: "u1", name: "Demo Counsellor 1", email: "demo.counsellor1@example.com", role: "Counsellor", workspace: { id: "t1", name: "Demo Institute", suspended: false }, platformAdmin: false, active: true, deleted: false, twoStep: false, mustChangePassword: false, lastSignInAt: null, invitation: null, ...more });
+const person = (more: Partial<PersonFound> = {}): PersonFound => ({ id: "u1", name: "Demo Counsellor 1", email: "demo.counsellor1@example.com", role: "Counsellor", workspace: { id: "t1", name: "Demo Institute", suspended: false }, platformAdmin: false, active: true, deleted: false, twoStep: false, mustChangePassword: false, lastSignInAt: null, invitation: null, lockedUntil: null, ...more });
 const ask = async (query: string) => { const { GET } = await import("@/app/api/platform-admin/people/route"); return GET(new Request(`http://localhost/api/platform-admin/people?${query}`)); };
 
 describe("why somebody can't sign in", () => {
@@ -23,6 +23,10 @@ describe("why somebody can't sign in", () => {
     expect(label({ invitation: "EXPIRED", lastSignInAt: "2026-12-01T00:00:00Z" })).toBe("Can sign in");
     expect(label({ mustChangePassword: true })).toBe("Has to choose a password");
     expect(signInState(person({ twoStep: true })).help).toContain("authenticator");
+    expect(label({ lockedUntil: "2027-01-01T10:00:00Z" })).toBe("Locked");
+    expect(signInState(person({ lockedUntil: "2027-01-01T10:00:00Z" })).help).toMatch(/Unlock/);
+    // What an unlock doesn't help with comes first.
+    expect(label({ lockedUntil: "2027-01-01T10:00:00Z", active: false })).toBe("Switched off");
   });
 });
 
@@ -43,26 +47,30 @@ describe("GET /api/platform-admin/people", () => {
   });
 
   it("says when there are more, and never sends what isn't shown", async () => {
-    db.queryAsSystem.mockResolvedValue(Array.from({ length: 51 }, (_, index) => ({ id: `u${index}`, name: "Demo", email: `demo${index}@example.com`, status: "ACTIVE", tenantId: "t1", workspaceName: "Demo", workspaceStatus: "ACTIVE", password: "x", phone: "1" })));
+    db.queryAsSystem.mockResolvedValueOnce(Array.from({ length: 51 }, (_, index) => ({ id: `u${index}`, name: "Demo", email: `demo${index}@example.com`, status: "ACTIVE", tenantId: "t1", workspaceName: "Demo", workspaceStatus: "ACTIVE", password: "x", phone: "1" })));
     const body = await (await ask("search=demo")).json();
     expect([body.people.length, body.more]).toEqual([50, true]);
-    expect(Object.keys(body.people[0]).sort()).toEqual(["active", "deleted", "email", "id", "invitation", "lastSignInAt", "mustChangePassword", "name", "platformAdmin", "role", "twoStep", "workspace"]);
+    expect(Object.keys(body.people[0]).sort()).toEqual(["active", "deleted", "email", "id", "invitation", "lastSignInAt", "lockedUntil", "mustChangePassword", "name", "platformAdmin", "role", "twoStep", "workspace"]);
   });
 });
 
 describe("what Super Admin can do for somebody", () => {
   it("offers an invitation only while it can still be used, and a reset only when two-factor is on", () => {
-    expect(peopleActions(person({ invitation: "EXPIRED" }))).toEqual({ resendInvitation: true, resetTwoFactor: false });
+    expect(peopleActions(person({ invitation: "EXPIRED" }))).toEqual({ resendInvitation: true, resetTwoFactor: false, unlock: false });
     expect(peopleActions(person({ invitation: "REVOKED" })).resendInvitation).toBe(true);
     for (const more of [{ invitation: null }, { invitation: "ACCEPTED" }, { invitation: "PENDING", active: false }, { invitation: "PENDING", workspace: { id: "t1", name: "Demo", suspended: true } }] as Partial<PersonFound>[]) {
       expect(peopleActions(person(more)).resendInvitation).toBe(false);
     }
     expect(peopleActions(person({ twoStep: true })).resetTwoFactor).toBe(true);
+    // Unlock is for anybody who is locked: also another Super Admin, and an account without a workspace.
+    const lockedUntil = "2027-01-01T10:00:00Z";
+    for (const more of [{}, { platformAdmin: true }, { workspace: null }] as Partial<PersonFound>[]) expect(peopleActions(person({ lockedUntil, ...more })).unlock).toBe(true);
+    expect(peopleActions(person({ lockedUntil, deleted: true, active: false })).unlock).toBe(false);
   });
 
   it("offers nothing for a Super Admin, a deleted person or an account without a workspace", () => {
     for (const more of [{ platformAdmin: true }, { deleted: true }, { workspace: null }] as Partial<PersonFound>[]) {
-      expect(peopleActions(person({ twoStep: true, invitation: "PENDING", ...more }))).toEqual({ resendInvitation: false, resetTwoFactor: false });
+      expect(peopleActions(person({ twoStep: true, invitation: "PENDING", ...more }))).toEqual({ resendInvitation: false, resetTwoFactor: false, unlock: false });
     }
   });
 });

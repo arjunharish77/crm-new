@@ -81,14 +81,15 @@ Every request of a staff session passes `assertStaffMay`, a list of what is allo
 
 | Item | Status | Release |
 |---|---|---|
-| Whole module of the plan: builder, student side, staging and live, addresses, submissions, payments, SMS, AI apps, help pages | locally tested, reviewed (30 Dec 2026) | none yet |
-| Second build ([PORTALS_2_PLAN](../PORTALS_2_PLAN.md), 22 answers): one page for everything, order per fee, interviews, news by SMS and WhatsApp, link from a lead, staff tools, fields of the CRM, PDF, automations, results | locally tested, reviewed (30 Dec 2026) | none yet |
-| Five kept questions answered (decisions 23 to 27): closed fields at publishing, portal details in WhatsApp blanks, refund task, required papers first | locally tested (30 Dec 2026) | none yet |
+| **Codes on a portal (ATK-03, AUTH-19, AUTH-24, ATK-06):** the enquiry form can ask for a code, as public forms do (portal settings > Enquiries). Sign-in: 15 wrong codes a day per address and portal, 50 an hour per connection. A browser that signed in before is known for a year by the cookie `__Host-portal_known` (random, no personal data) and keeps its own count, so a stranger can't keep a student out. `scripts/portal-codes-smoke.ts` (21 checks) | locally tested, 1 Jan 2027 (release B of the audit) | not deployed |
+| Whole module of the plan: builder, student side, staging and live, addresses, submissions, payments, SMS, AI apps, help pages | deployed 31 Dec 2026 | `sha-6778466e` |
+| Second build ([PORTALS_2_PLAN](../PORTALS_2_PLAN.md), 22 answers): one page for everything, order per fee, interviews, news by SMS and WhatsApp, link from a lead, staff tools, fields of the CRM, PDF, automations, results | deployed 31 Dec 2026 | `sha-6778466e` |
+| Five kept questions answered (decisions 23 to 27): closed fields at publishing, portal details in WhatsApp blanks, refund task, required papers first | deployed 31 Dec 2026 | `sha-6778466e` |
 
 ## Not tried yet
 
 - No gateway, SMS provider or virus scanner was tried with a real account; all were tested against made-up answers.
-- No real client domain was connected. The new Caddyfile lines weren't checked with `caddy validate` (no Caddy on the laptop).
+- No real client domain was connected. The Caddyfile is checked with `caddy validate` on the server at each release (no Caddy on the laptop).
 - No AI app has built a portal for real yet.
 
 ## Limits
@@ -103,11 +104,12 @@ Every request of a staff session passes `assertStaffMay`, a list of what is allo
 - To an address that isn't proven yet, only what has to be acted on is emailed (a document, a change, a fee, an interview), without saying what it is.
 - An interview can be booked once the form is sent in. When the application is turned down, a booked interview stays: the person gets no reminder and the interviewer is told; staff cancel it.
 - Interviews: no calendar of Google or Microsoft is read, no video link is made by itself, no campus visits or exam slots.
+- The enquiry form takes 10 entries per 10 minutes from one connection, which is tight for a college where many share one. The new sentences about codes (1 Jan 2027) are in English in every language.
 - Client JavaScript isn't possible; HTML is cleaned and CSS stays inside the portal.
 
 ## Pending
 
-- Owner: commit, deploy (migrations 0220 to 0222 are approved for production, 30 Dec 2026); the AWS steps for the scanner; a real domain, Razorpay test keys, SMS account with DLT.
+- Owner: the AWS steps for the scanner; a real domain, Razorpay test keys, SMS account with DLT.
 
 ## Owner decisions
 

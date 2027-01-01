@@ -83,13 +83,28 @@ describe("import governance", () => {
       const preview = await previewImportForTenant(user, {
         module: "LEAD",
         duplicateMode: "SKIP",
-        mappings: [{ source: "email", target: "email" }],
-        rows: [{ email: "new@example.com" }, { email: "existing@example.com" }],
+        mappings: [{ source: "email", target: "email" }, { source: "name", target: "name" }],
+        rows: [{ email: "new@example.com", name: "Asha" }, { email: "existing@example.com" }],
       });
 
       expect(preview).toMatchObject({ total: 2, wouldCreate: 1, wouldSkip: 1, wouldUpdate: 0, wouldFail: 0, isDestructive: false });
       expect(leadsRepoMocks.createLeadForTenant).not.toHaveBeenCalled();
       expect(dbMocks.execute).not.toHaveBeenCalled();
+    });
+
+    it("says before the import that a new lead without a name can't be made", async () => {
+      answerDuplicateLookup(() => null);
+      const preview = await previewImportForTenant(user, { module: "LEAD", duplicateMode: "SKIP", mappings: [{ source: "email", target: "email" }], rows: [{ email: "new@example.com" }] });
+      expect(preview).toMatchObject({ total: 1, wouldCreate: 0, wouldFail: 1 });
+      expect(JSON.stringify(preview)).toContain("Lead name is required.");
+    });
+
+    it("checks an opportunity's and an activity's values as their screens do, before the import", async () => {
+      const deals = await previewImportForTenant(user, {
+        module: "OPPORTUNITY", duplicateMode: "CREATE", mappings: ["title", "leadId", "opportunityTypeId", "amount"].map((key) => ({ source: key, target: key })),
+        rows: [{ title: "Seat", leadId: "l1", opportunityTypeId: "o1", amount: "50000" }, { title: "Seat", leadId: "l1", opportunityTypeId: "o1", amount: "a lot" }, { title: "x".repeat(251), leadId: "l1", opportunityTypeId: "o1" }],
+      });
+      expect(deals).toMatchObject({ total: 3, wouldCreate: 1, wouldFail: 2, sampleErrors: [{ row: 2, message: "Write the amount as a number, like 50000." }, { row: 3, message: "The title can have at most 250 characters." }] });
     });
 
     it("flags itself as destructive when duplicateMode=UPDATE actually matches existing records", async () => {

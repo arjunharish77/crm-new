@@ -1,4 +1,4 @@
-import { randomUUID, randomBytes, createHash } from "crypto";
+import { randomUUID, randomBytes, createHash, createHmac, timingSafeEqual } from "crypto";
 import bcrypt from "bcryptjs";
 import QRCode from "qrcode";
 import { query, queryOne, execute, queryOneAsSystem, executeAsSystem } from "@/lib/db/query";
@@ -7,6 +7,7 @@ import { getEffectiveSecurityPolicyForAuthUser } from "@/lib/server/security-pol
 import { createAuditLog } from "@/lib/server/crm";
 import { recordAccountSecurityEvent } from "@/lib/server/password-policy";
 import { revokeAllOtherSessions, revokeAllSessionsForUser } from "@/lib/server/sessions";
+import { endSignInLocks } from "@/lib/server/sign-in-locks";
 import { isSystemEmailConfigured, sendSystemEmail } from "@/lib/server/system-email";
 import { platformReplyTo, renderPlatformTemplate, type MfaChange } from "@/lib/server/platform-email-templates";
 import { notifyMfaChangeThroughIntent, platformAuthEmailRoute } from "@/lib/server/comm-platform-producer";
@@ -29,16 +30,19 @@ type TotpCheck = "ACCEPTED" | "REPLAYED" | "NO_MATCH";
 // G5: the seed is sealed for its account's workspace, or platform scope for a no-workspace account.
 const mfaSecretContext = (user: TenantUser) => ({ purpose: "user.mfa_secret" as const, tenantId: user.tenantId ?? null, ref: credentialRef("user.mfa_secret", user.id) });
 
+// The seed is stored encrypted (legacy rows may still be plain text until rewrapped). One that can't be opened is "",
+// which matches nothing; the failure is recorded by the crypto module.
+function openSeed(user: TenantUser, secret: string): string {
+  try {
+    return readStoredSecret(secret, mfaSecretContext(user)) ?? "";
+  } catch {
+    return "";
+  }
+}
+
 async function claimTotpCode(user: TenantUser, secret: string, code: string, system = false): Promise<TotpCheck> {
   const userId = user.id;
-  // The seed is stored encrypted (legacy rows may still be plain text until rewrapped). A seed that
-  // can't be opened matches nothing; the failure is recorded by the crypto module.
-  let seed = "";
-  try {
-    seed = readStoredSecret(secret, mfaSecretContext(user)) ?? "";
-  } catch {
-    seed = "";
-  }
+  const seed = openSeed(user, secret);
   const step = seed ? matchTotpStep(seed, code) : null;
   if (step === null) return "NO_MATCH";
   const run = system ? executeAsSystem : execute;
@@ -155,10 +159,10 @@ export async function confirmMfaEnrollment(user: TenantUser, token: string) {
   const now = new Date().toISOString();
   await execute(`update "User" set "mfaEnabled" = true, "mfaEnrolledAt" = $1 where id = $2 and "mfaEnabled" = false`, [now, user.id]);
 
-  const backupCodes = generateBackupCodes(BACKUP_CODE_COUNT);
+  const backupCodes = generateBackupCodes(BACKUP_CODE_COUNT), seed = openSeed(user, row.mfaSecret);
   await execute(`delete from "MfaBackupCode" where "userId" = $1`, [user.id]); // clear any codes from a prior enrollment
   for (const code of backupCodes) {
-    const codeHash = await bcrypt.hash(code, 10);
+    const codeHash = backupCodeHash(seed, user.id, code);
     await execute(
       `insert into "MfaBackupCode" (id, "userId", "tenantId", "codeHash", used, "createdAt") values ($1, $2, $3, $4, false, $5)`,
       [randomUUID(), user.id, user.tenantId, codeHash, now],
@@ -175,7 +179,7 @@ export async function disableMfa(user: TenantUser, token: string) {
   if (!row?.mfaEnabled || !row.mfaSecret) throw new Error("MFA_NOT_ENABLED");
   const totp = await claimTotpCode(user, row.mfaSecret, token);
   if (totp === "REPLAYED") throw new Error("INVALID_MFA_CODE");
-  if (totp === "NO_MATCH" && !(await consumeBackupCodeIfValid(user.id, token))) throw new Error("INVALID_MFA_CODE");
+  if (totp === "NO_MATCH" && !(await consumeBackupCodeIfValid(user, row.mfaSecret, token))) throw new Error("INVALID_MFA_CODE");
 
   await execute(`update "User" set "mfaEnabled" = false, "mfaSecret" = null, "mfaEnrolledAt" = null, "mfaLastTotpStep" = null where id = $1`, [user.id]);
   await execute(`delete from "MfaBackupCode" where "userId" = $1`, [user.id]);
@@ -188,10 +192,28 @@ export async function disableMfa(user: TenantUser, token: string) {
 // Verification (TOTP or a backup code) -- the actual login-time check.
 // ---------------------------------------------------------------------------------------------
 
-async function consumeBackupCodeIfValid(userId: string, rawCode: string): Promise<boolean> {
-  const candidates = await query<{ id: string; codeHash: string }>(`select id, "codeHash" from "MfaBackupCode" where "userId" = $1 and used = false`, [userId]);
+// Backup codes are random, so a slow hash protects nothing that a key doesn't, and ten slow ones for each wrong code
+// kept the server busy (audit of January 2027, AUTH-04). The key is the account's own two-factor seed, which is stored
+// encrypted and is made, replaced and removed together with these codes. Codes stored before keep their bcrypt hash.
+const BACKUP_CODE_SHAPE = /^([A-Z0-9]{4})-?([A-Z0-9]{4})$/;
+const KEYED_HASH = "h1$";
+
+function backupCodeHash(seed: string, userId: string, code: string): string {
+  if (!seed) throw new Error("MFA_SECRET_UNREADABLE");
+  return `${KEYED_HASH}${createHmac("sha256", seed).update(`backup-code:${userId}:${code}`).digest("hex")}`;
+}
+
+async function consumeBackupCodeIfValid(user: TenantUser, secret: string, rawCode: string): Promise<boolean> {
+  // Six digits from the app, and anything else that can't be a backup code, are wrong without a look at the codes.
+  const parts = BACKUP_CODE_SHAPE.exec(rawCode.replace(/\s/g, "").toUpperCase());
+  if (!parts) return false;
+  const code = `${parts[1]}-${parts[2]}`, seed = openSeed(user, secret);
+  const keyed = seed ? Buffer.from(backupCodeHash(seed, user.id, code)) : null;
+  const candidates = await query<{ id: string; codeHash: string }>(`select id, "codeHash" from "MfaBackupCode" where "userId" = $1 and used = false`, [user.id]);
   for (const candidate of candidates) {
-    if (await bcrypt.compare(rawCode.trim().toUpperCase(), candidate.codeHash)) {
+    const stored = Buffer.from(candidate.codeHash);
+    const matches = candidate.codeHash.startsWith(KEYED_HASH) ? !!keyed && stored.length === keyed.length && timingSafeEqual(stored, keyed) : await bcrypt.compare(code, candidate.codeHash);
+    if (matches) {
       // Only the request that flips it from unused wins; a parallel one updates 0 rows.
       const claimed = await execute(`update "MfaBackupCode" set used = true, "usedAt" = $1 where id = $2 and used = false`, [new Date().toISOString(), candidate.id]);
       return claimed > 0;
@@ -215,7 +237,7 @@ export async function verifyMfaLoginCode(
     await recordAccountSecurityEvent(user, "MFA_VERIFIED", ...(event ? [event] : []));
     return { valid: true, usedBackupCode: false };
   }
-  if (totp === "NO_MATCH" && (await consumeBackupCodeIfValid(user.id, code))) {
+  if (totp === "NO_MATCH" && (await consumeBackupCodeIfValid(user, row.mfaSecret, code))) {
     await recordAccountSecurityEvent(user, "MFA_VERIFIED_WITH_BACKUP_CODE", ...(event ? [event] : []));
     return { valid: true, usedBackupCode: true };
   }
@@ -233,11 +255,11 @@ export async function regenerateBackupCodes(user: TenantUser, token: string) {
   if (!row?.mfaEnabled || !row.mfaSecret) throw new Error("MFA_NOT_ENABLED");
   if ((await claimTotpCode(user, row.mfaSecret, token)) !== "ACCEPTED") throw new Error("INVALID_MFA_CODE");
 
-  const backupCodes = generateBackupCodes(BACKUP_CODE_COUNT);
+  const backupCodes = generateBackupCodes(BACKUP_CODE_COUNT), seed = openSeed(user, row.mfaSecret);
   const now = new Date().toISOString();
   await execute(`delete from "MfaBackupCode" where "userId" = $1`, [user.id]);
   for (const code of backupCodes) {
-    const codeHash = await bcrypt.hash(code, 10);
+    const codeHash = backupCodeHash(seed, user.id, code);
     await execute(
       `insert into "MfaBackupCode" (id, "userId", "tenantId", "codeHash", used, "createdAt") values ($1, $2, $3, $4, false, $5)`,
       [randomUUID(), user.id, user.tenantId, codeHash, now],
@@ -295,13 +317,15 @@ export async function revokeTrustedDevice(userId: string, deviceId: string) {
 // ---------------------------------------------------------------------------------------------
 
 export async function resetMfaForUserAsAdmin(adminUser: TenantUser, targetUserId: string, targetTenantId: string) {
-  const target = await queryOne<{ id: string }>(`select id from "User" where id = $1 and "tenantId" = $2`, [targetUserId, targetTenantId]);
-  if (!target) throw new Error("USER_NOT_FOUND");
+  const person = await queryOne<{ id: string }>(`select id from "User" where id = $1 and "tenantId" = $2`, [targetUserId, targetTenantId]);
+  if (!person) throw new Error("USER_NOT_FOUND");
   await execute(`update "User" set "mfaEnabled" = false, "mfaSecret" = null, "mfaEnrolledAt" = null, "mfaLastTotpStep" = null where id = $1`, [targetUserId]);
   await execute(`delete from "MfaBackupCode" where "userId" = $1`, [targetUserId]);
   await execute(`delete from "TrustedDevice" where "userId" = $1`, [targetUserId]);
   // Whoever is signed in as that user signs in again (with their password, then a new two-factor set-up) (S3).
   await revokeAllSessionsForUser(targetUserId, "MFA_RESET_BY_ADMIN");
+  // Nor does a wait after wrong codes of the old set-up hold up the new one.
+  await endSignInLocks(person.id);
   await createAuditLog(adminUser as any, "MFA_ADMIN_RESET", "USER", targetUserId, null, null, { resetBy: adminUser.id }).catch(() => undefined);
 }
 

@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { execute, query, queryOne, jsonbParam, type Queryable } from "@/lib/db/query";
 import { maskLinkedColumns } from "@/lib/server/record-privacy";
 import { createTaskForTenant } from "@/lib/repositories/tasks-postgres";
+import { UserError } from "@/lib/user-error";
 
 type TenantUser = {
   id: string;
@@ -100,7 +101,7 @@ async function replacePlaybookItems(tenantId: string, playbookId: string, items:
 
 export async function createTaskPlaybookForTenant(user: TenantUser, input: TaskPlaybookInput) {
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
-  if (!input.name?.trim()) throw new Error("PLAYBOOK_NAME_REQUIRED");
+  if (!input.name?.trim()) throw new UserError("PLAYBOOK_NAME_REQUIRED", "Give the playbook a name.");
   const now = new Date().toISOString();
   const playbook = await queryOne<any>(
     `insert into "TaskPlaybook" (id, "tenantId", name, description, "targetModule", "isActive", "createdBy", "updatedBy", "createdAt", "updatedAt")
@@ -120,7 +121,7 @@ export async function updateTaskPlaybookForTenant(user: TenantUser, id: string, 
 
   const patch: Record<string, unknown> = { updatedAt: new Date().toISOString(), updatedBy: user.id };
   if (input.name !== undefined) {
-    if (!input.name.trim()) throw new Error("PLAYBOOK_NAME_REQUIRED");
+    if (!input.name.trim()) throw new UserError("PLAYBOOK_NAME_REQUIRED", "Give the playbook a name.");
     patch.name = input.name.trim();
   }
   if (input.description !== undefined) patch.description = input.description || null;
@@ -172,7 +173,7 @@ export async function applyTaskPlaybookForTenant(
   if (!user.tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
   const leadId = input.leadId ?? null;
   const opportunityId = input.opportunityId ?? null;
-  if (!leadId && !opportunityId) throw new Error("LEAD_OR_OPPORTUNITY_REQUIRED");
+  if (!leadId && !opportunityId) throw new UserError("LEAD_OR_OPPORTUNITY_REQUIRED", "Choose the lead or the opportunity these tasks are for.");
 
   const playbook = await getTaskPlaybookForTenant(user, playbookId);
   if (!playbook) throw new Error("PLAYBOOK_NOT_FOUND");

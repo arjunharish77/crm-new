@@ -64,6 +64,14 @@ On **Activity**, choose a type instead of **All types**, or a period instead of 
 
 Your role may not see that field. You may still be able to call: the CRM dials without showing the number.
 
+### Activity says that a message or a call waits for an admin
+
+The lead came from a form without a code, and your workspace reached its daily limit for such entries. An admin decides in [Held messages and calls](settings/held-contact). You can still write to the lead or call them yourself.
+
+### The student sent an email address, but the lead has none
+
+What they sent isn't a real address, for example "demo.student1 at example". The CRM then adds the lead without an email. On **Activity**, press the **Lead capture** line to read what was sent. A name that is too long is shortened, and the line has all of it.
+
 ### Does it work on a phone?
 
 Yes. The most used buttons are then at the bottom of the screen.

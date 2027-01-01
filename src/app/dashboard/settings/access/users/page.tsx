@@ -8,7 +8,7 @@ import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import { HandOverDialog } from "./hand-over-dialog";
 import { ColumnDef } from "@tanstack/react-table";
-import { ArrowRightLeft, Copy, MailX, MoreHorizontal, KeyRound, Laptop, Pencil, Send, Shield, ShieldOff, UserCheck, UserPlus, UserSearch, UserX, Users } from "lucide-react";
+import { ArrowRightLeft, Copy, MailX, MoreHorizontal, KeyRound, Laptop, LockOpen, Pencil, Send, Shield, ShieldOff, UserCheck, UserPlus, UserSearch, UserX, Users } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { DataTable } from "@/components/ui/data-table";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -16,7 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, Button as IconButton } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
-import { formatWorkspaceDateTime, formatWorkspaceRelativeTime } from "@/lib/date-format";
+import { formatWorkspaceDateTime, formatWorkspaceRelativeTime, formatWorkspaceTime } from "@/lib/date-format";
 import { User } from "@/types/user";
 import { InviteUserDialog } from "./invite-user-dialog";
 import { EditUserDialog } from "./edit-user-dialog";
@@ -35,9 +35,13 @@ import { useAuth } from "@/providers/auth-provider";
 type InvitationState = { id: string; status: "PENDING" | "EXPIRED" | "ACCEPTED" | "REVOKED" | "SUPERSEDED"; expiresAt: string; invitedAt: string; delivery: "NOT_SENT" | "QUEUED" | "SENT" | "FAILED" | null };
 type AccessState = { userId: string; mustChangePassword: boolean; mustChangePasswordSetAt: string | null; invitation: InvitationState | null };
 
-function accessBadges(state: AccessState | undefined) {
-    if (!state) return [];
+/** Who can't sign in at some place at present, after too many wrong passwords or codes. */
+type SignInLock = { userId: string; until: string; kind: "PASSWORD" | "CODE" };
+
+function accessBadges(state: AccessState | undefined, lock?: SignInLock) {
     const badges: { label: string; title: string }[] = [];
+    if (lock) badges.push({ label: `Locked until ${formatWorkspaceTime(lock.until)}`, title: lock.kind === "CODE" ? "Too many wrong two-factor codes. Unlock them from the menu." : "Too many wrong passwords. They can still sign in from another place, or unlock them from the menu." });
+    if (!state) return badges;
     if (state.mustChangePassword) badges.push({ label: "Password change pending", title: state.mustChangePasswordSetAt ? `Temporary password set ${formatWorkspaceDateTime(state.mustChangePasswordSetAt)}` : "Temporary password not yet replaced" });
     const invitation = state.invitation;
     if (invitation?.status === "PENDING") {
@@ -72,14 +76,18 @@ export default function UsersPage() {
     const [generatingResetLinkId, setGeneratingResetLinkId] = useState<string | null>(null);
     const [resetLink, setResetLink] = useState<{ userName: string; url: string; expiresAt: string } | null>(null);
     const [accessStates, setAccessStates] = useState<Record<string, AccessState>>({});
+    const [locks, setLocks] = useState<Record<string, SignInLock>>({});
+    const [unlockingId, setUnlockingId] = useState<string | null>(null);
     const [invitationBusyId, setInvitationBusyId] = useState<string | null>(null);
 
     const fetchAccessStates = useCallback(async () => {
         try {
-            const data = await apiFetch<{ users: AccessState[] }>("/users/access-status");
+            const data = await apiFetch<{ users: AccessState[]; locks?: SignInLock[] }>("/users/access-status");
+            setLocks(Object.fromEntries((data?.locks ?? []).map((lock) => [lock.userId, lock])));
             setAccessStates(Object.fromEntries((data?.users ?? []).map((state) => [state.userId, state])));
         } catch {
             setAccessStates({});
+            setLocks({});
         }
     }, []);
 
@@ -181,6 +189,19 @@ export default function UsersPage() {
         }
     };
 
+    const unlockUser = async (user: User) => {
+        setUnlockingId(user.id);
+        try {
+            await apiFetch(`/admin/users/${user.id}/unlock`, { method: "POST" });
+            toast.success(`${user.name || user.email} can try to sign in again`);
+            fetchAccessStates();
+        } catch (error: any) {
+            toast.error(error?.message || "The account couldn't be unlocked. Try again.");
+        } finally {
+            setUnlockingId(null);
+        }
+    };
+
     const generatePasswordResetLink = async (user: User) => {
         setGeneratingResetLinkId(user.id);
         try {
@@ -267,8 +288,8 @@ export default function UsersPage() {
 
     // Edit and the menu, the same in the table and on the phone card.
     const userActions = (user: User) => (
-        <div className="flex gap-1">
-            <Button variant="ghost" size="sm" onClick={() => handleEdit(user)}><Pencil className="size-4" />Edit</Button>
+        <>
+            <Button variant="ghost" size="sm" onClick={() => handleEdit(user)}><Pencil className="size-4" /><span className="max-md:sr-only">Edit</span></Button>
             <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                     <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${user.name || user.email}`}><MoreHorizontal className="size-4" /></Button>
@@ -283,13 +304,14 @@ export default function UsersPage() {
                     {accessStates[user.id]?.invitation && ["PENDING", "EXPIRED"].includes(accessStates[user.id]?.invitation?.status ?? "") ? (
                         <DropdownMenuItem disabled={invitationBusyId === user.id} onSelect={() => revokeInvitation(user)}><MailX className="size-4" />Revoke invitation</DropdownMenuItem>
                     ) : null}
+                    {locks[user.id] && <DropdownMenuItem disabled={unlockingId === user.id} onSelect={() => unlockUser(user)}><LockOpen className="size-4" />Unlock</DropdownMenuItem>}
                     <DropdownMenuItem disabled={resettingMfaId === user.id} onSelect={() => resetUserMfa(user)}><ShieldOff className="size-4" />Reset two-factor sign-in</DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => setHandOver({ id: user.id, name: user.name || user.email })}><ArrowRightLeft className="size-4" />Hand over records</DropdownMenuItem>
                     {user.status === 'INACTIVE' && <DropdownMenuItem onSelect={() => handleReactivate(user)}><UserCheck className="size-4" />Reactivate user</DropdownMenuItem>}
                     {user.status === 'ACTIVE' && user.id !== me?.id && <DropdownMenuItem disabled={deactivating} onSelect={() => handleDeactivate([user.id])}><UserX className="size-4" />Deactivate user</DropdownMenuItem>}
                 </DropdownMenuContent>
             </DropdownMenu>
-        </div>
+        </>
     );
 
     const columns = useMemo<ColumnDef<User, any>[]>(() => [
@@ -357,7 +379,7 @@ export default function UsersPage() {
                         >
                             {plainStatus(status)}
                         </Badge>
-                        {accessBadges(accessStates[row.original.id]).map((badge) => (
+                        {accessBadges(accessStates[row.original.id], locks[row.original.id]).map((badge) => (
                             <span key={badge.label} title={badge.title} className="text-xs text-muted-foreground">{badge.label}</span>
                         ))}
                     </div>
@@ -374,13 +396,7 @@ export default function UsersPage() {
                 </span>
             ),
         },
-        {
-            id: 'actions',
-            header: '',
-            size: 110,
-            cell: ({ row }) => userActions(row.original),
-        },
-    ], [handleDeactivate, resettingMfaId, generatingResetLinkId, deactivating, accessStates, invitationBusyId, me?.id]);
+    ], [accessStates, locks]);
 
     const [assignManagerDialogOpen, setAssignManagerDialogOpen] = useState(false);
 
@@ -409,6 +425,7 @@ export default function UsersPage() {
                     isAllSelected={isAllSelected}
                     onSelectAllFiltered={handleSelectAllFiltered}
                     onClearSelection={clearSelection}
+                    rowActions={userActions}
                     mobileCard={(user) => (
                         <div className="space-y-1.5">
                             <div className="flex min-w-0 items-start justify-between gap-2">
@@ -419,8 +436,7 @@ export default function UsersPage() {
                                 <StatusBadge tone={user.status === "ACTIVE" ? "success" : "neutral"} label={plainStatus(user.status)} />
                             </div>
                             <p className="text-xs text-muted-foreground">{[user.role?.name, user.team?.name || "No team", user.lastLoginAt ? `Last sign-in ${formatWorkspaceDateTime(user.lastLoginAt)}` : "Never signed in"].filter(Boolean).join(" · ")}</p>
-                            {accessBadges(accessStates[user.id]).map((badge) => <p key={badge.label} className="text-xs text-muted-foreground">{badge.label}</p>)}
-                            {userActions(user)}
+                            {accessBadges(accessStates[user.id], locks[user.id]).map((badge) => <p key={badge.label} className="text-xs text-muted-foreground">{badge.label}</p>)}
                         </div>
                     )}
                     emptyState={{

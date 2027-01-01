@@ -28,6 +28,8 @@ vi.mock("@/lib/server/inbound-webhooks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/server/inbound-webhooks")>()),
   runVerifiedInboundWebhookRequest: vi.fn(async (_tenantId, _body, _headers, work) => ({ ok: true, value: await work() })),
 }));
+// Checked on a database (scripts/webhook-abuse-smoke.ts).
+vi.mock("@/lib/server/signed-once", () => ({ answerSignedOnce: async (_signed: unknown, work: () => Promise<{ answer: Response }>) => (await work()).answer }));
 
 const writes = () => db.statements.filter(({ sql }) => /^\s*(insert|update|delete)/i.test(sql));
 

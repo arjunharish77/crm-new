@@ -11,6 +11,7 @@ import { withTransaction } from "@/lib/db/transaction";
 import { withClient } from "@/lib/db/pool";
 import { assertCommitted } from "@/lib/db/transaction-safety";
 import { getTenantContext } from "@/lib/db/tenant-context";
+import { endSignInLocks } from "@/lib/server/sign-in-locks";
 import { isSystemEmailConfigured, sendSystemEmail } from "@/lib/server/system-email";
 import { platformAppBaseUrl, platformReplyTo, renderPlatformTemplate } from "@/lib/server/platform-email-templates";
 import { enqueuePlatformEmailInOwnTransaction, platformAuthEmailRoute } from "@/lib/server/comm-platform-producer";
@@ -387,6 +388,8 @@ async function consumePasswordToken(rawToken: string, newPassword: string, purpo
       await auditPasswordChange(user, "PASSWORD_RESET_COMPLETED", client);
     }
   });
+  // The person has shown that the mailbox is theirs: no lock is left at any place (AUTH-06).
+  await endSignInLocks(user.id);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -48,7 +48,7 @@ Tell your admin the two names. Until then, write a note on both leads, so nobody
 
 ### Can a merge be undone?
 
-Yes. An admin does that from the merge history in [duplicates](settings/duplicates).
+Yes. An admin does that from the merge history in [duplicates](settings/duplicates). Do it soon: the lead that stayed goes back to how it was before the merge, so later changes to its details are lost.
 
 ### Two people share one phone number. Is that a duplicate?
 

@@ -1,6 +1,8 @@
 import { randomUUID } from "crypto";
 import { appBaseUrlString } from "@/lib/app-url";
-import { execute, query, queryOne, queryAsSystem } from "@/lib/db/query";
+import { surveyClosed } from "@/lib/case-survey";
+import { execute, query, queryOne, queryAsSystem, queryOneAsSystem } from "@/lib/db/query";
+import { runInWorkspace } from "@/lib/db/tenant-context";
 import { assertModuleEnabled, isModuleEnabledForTenant } from "@/lib/server/module-entitlements";
 import { createUserNotification } from "@/lib/server/notifications";
 import { requireTenantId } from "@/lib/server/tenant-guard";
@@ -23,7 +25,18 @@ const LOW_SCORE_THRESHOLD = 2;
 // the existing unsubscribe-link flow already uses (CommunicationOutbox.id as its own token) --
 // no separate signed-token scheme exists anywhere else in this codebase's public routes to
 // reuse instead.
+//
+// Nobody is signed in, so the survey's own row says which workspace this is; everything after that runs as that workspace.
+async function surveyWorkspace(id: string): Promise<string | null> {
+  return (await queryOneAsSystem<{ tenantId: string }>('select "tenantId" from "CaseSurveyResponse" where id = $1', [id]))?.tenantId ?? null;
+}
+
 export async function getCaseSurveyForPublic(id: string) {
+  const tenantId = await surveyWorkspace(id);
+  return tenantId ? runInWorkspace(tenantId, () => openSurvey(id)) : null;
+}
+
+async function openSurvey(id: string) {
   const row = await queryOne<any>(
     `select r.id, r."tenantId", r."caseId", r.channel, r."sentAt", r."respondedAt", r.score, r.comment, c."caseNumber", c.subject
      from "CaseSurveyResponse" r join "Case" c on c.id = r."caseId" and c."tenantId" = r."tenantId"
@@ -33,22 +46,31 @@ export async function getCaseSurveyForPublic(id: string) {
   if (!row) return null;
   // A survey link for a tenant whose Service Desk is off is treated like an unknown link.
   if (!(await isModuleEnabledForTenant(row.tenantId, "SERVICE_DESK"))) return null;
-  const { tenantId: _tenantId, ...survey } = row;
+  const { tenantId: _tenantId, caseId: _caseId, comment: _comment, ...survey } = row;
   return survey;
 }
 
 export async function submitCaseSurveyResponse(id: string, input: { score: number; comment?: string | null }) {
+  const tenantId = await surveyWorkspace(id);
+  if (!tenantId) throw new Error("CASE_SURVEY_NOT_FOUND");
+  return runInWorkspace(tenantId, () => answerSurvey(id, input));
+}
+
+async function answerSurvey(id: string, input: { score: number; comment?: string | null }) {
   const existing = await queryOne<any>('select * from "CaseSurveyResponse" where id = $1', [id]);
   if (!existing) throw new Error("CASE_SURVEY_NOT_FOUND");
   if (!(await isModuleEnabledForTenant(existing.tenantId, "SERVICE_DESK"))) throw new Error("CASE_SURVEY_NOT_FOUND");
   if (existing.respondedAt) throw new Error("CASE_SURVEY_ALREADY_SUBMITTED");
+  if (surveyClosed(existing)) throw new Error("CASE_SURVEY_ENDED");
   if (!Number.isFinite(input.score) || input.score < 1 || input.score > 5) throw new Error("CASE_SURVEY_SCORE_INVALID");
 
   const now = new Date().toISOString();
   const updated = await queryOne<any>(
-    `update "CaseSurveyResponse" set "respondedAt" = $1, score = $2, comment = $3 where id = $4 returning *`,
-    [now, Math.round(input.score), input.comment?.trim() || null, id],
+    `update "CaseSurveyResponse" set "respondedAt" = $1, score = $2, comment = $3 where id = $4 and "tenantId" = $5 and "respondedAt" is null returning *`,
+    [now, Math.round(input.score), input.comment?.trim() || null, id, existing.tenantId],
   );
+  // Two at the same moment: the first one counts.
+  if (!updated) throw new Error("CASE_SURVEY_ALREADY_SUBMITTED");
 
   if (updated) {
     const caseRow = await queryOne<{ tenantId: string }>('select "tenantId" from "Case" where id = $1', [updated.caseId]);

@@ -3,5 +3,5 @@ import { myTargets } from "@/lib/server/targets/progress";
 import { targetAnswer } from "@/lib/server/targets/route";
 
 export async function GET(request: Request) {
-  return targetAnswer(async () => myTargets(await requireCurrentUser(request)), "Failed to load your targets");
+  return targetAnswer(request, async () => myTargets(await requireCurrentUser(request)), "Failed to load your targets");
 }

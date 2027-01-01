@@ -13,6 +13,7 @@ import { assertModuleEnabled, isModuleEnabledForTenant } from "@/lib/server/modu
 import { loadAgentLimits } from "@/lib/server/agent-limits";
 import { runAutomationsForEvent } from "@/lib/repositories/automations-postgres";
 import { aiAuditMark, aiOriginOfRecord, withAiOrigin } from "@/lib/server/ai-origin";
+import { entryAuditMark, entryOriginOfRecord, withEntryOrigin } from "@/lib/server/entry-origin";
 import { createUserNotification } from "@/lib/server/notifications";
 import { enqueueWebhookEvent, type WebhookEventType } from "@/lib/server/webhook-outbox";
 import { enqueueAppEvent } from "@/lib/server/marketplace-events";
@@ -30,6 +31,7 @@ import { mayBeHiddenNumber, searchableText } from "@/lib/server/list-filters";
 import { auditMetadataFor, userIdForWrite, type ChangeSource } from "@/lib/change-source";
 import { openRecordIds } from "@/lib/server/open-links";
 import { personName } from "@/lib/person-name";
+import { UserError } from "@/lib/user-error";
 
 // Gap checklist Module 16's app event bus, "case" event domain -- previously undelivered since
 // no automation-trigger-equivalent hook existed for Case at the time of that pass; confirmed
@@ -216,6 +218,8 @@ async function writeCaseAuditLog(
   let metadata: Record<string, unknown> | null = auditMetadataFor(user as { changeSource?: ChangeSource | null });
   const ai = aiAuditMark((user as { changeSource?: ChangeSource | null }).changeSource);
   if (ai) metadata = { ...metadata, ...ai };
+  const entry = entryAuditMark();
+  if (entry) metadata = { ...metadata, ...entry };
   if (!userId) {
     const fallback = await queryOne<{ id: string }>(
       `select coalesce(
@@ -698,7 +702,7 @@ export async function listCaseTypesForTenant(user: TenantUser) {
 
 export async function createCaseTypeForTenant(user: TenantUser, input: { name: string; description?: string | null; order?: number }) {
   const tenantId = await assertServiceDeskEnabled(user);
-  if (!input.name?.trim()) throw new Error("CASE_TYPE_NAME_REQUIRED");
+  if (!input.name?.trim()) throw new UserError("CASE_TYPE_NAME_REQUIRED", "Give the case type a name.");
   const now = new Date().toISOString();
   return queryOne<any>(
     `insert into "CaseType" (id, "tenantId", name, description, "order", "isActive", "createdAt", "updatedAt")
@@ -750,7 +754,7 @@ async function clearOtherDefaultCaseStatuses(tenantId: string, exceptId?: string
 
 export async function createCaseStatusForTenant(user: TenantUser, input: { name: string; category: string; order?: number; isDefault?: boolean; isClosedStatus?: boolean }) {
   const tenantId = await assertServiceDeskEnabled(user);
-  if (!input.name?.trim()) throw new Error("CASE_STATUS_NAME_REQUIRED");
+  if (!input.name?.trim()) throw new UserError("CASE_STATUS_NAME_REQUIRED", "Give the status a name.");
   const isDefault = input.isDefault === true;
   if (isDefault) await clearOtherDefaultCaseStatuses(tenantId);
   const now = new Date().toISOString();
@@ -822,7 +826,7 @@ async function clearOtherDefaultCasePriorities(tenantId: string, exceptId?: stri
 
 export async function createCasePriorityForTenant(user: TenantUser, input: { name: string; level?: number; color?: string | null; isDefault?: boolean }) {
   const tenantId = await assertServiceDeskEnabled(user);
-  if (!input.name?.trim()) throw new Error("CASE_PRIORITY_NAME_REQUIRED");
+  if (!input.name?.trim()) throw new UserError("CASE_PRIORITY_NAME_REQUIRED", "Give the priority a name.");
   const isDefault = input.isDefault === true;
   if (isDefault) await clearOtherDefaultCasePriorities(tenantId);
   const now = new Date().toISOString();
@@ -872,7 +876,7 @@ export async function listCaseQueuesForTenant(user: TenantUser) {
 
 export async function createCaseQueueForTenant(user: TenantUser, input: { name: string; description?: string | null }) {
   const tenantId = await assertServiceDeskEnabled(user);
-  if (!input.name?.trim()) throw new Error("CASE_QUEUE_NAME_REQUIRED");
+  if (!input.name?.trim()) throw new UserError("CASE_QUEUE_NAME_REQUIRED", "Give the queue a name.");
   const now = new Date().toISOString();
   return queryOne<any>(
     `insert into "CaseQueue" (id, "tenantId", name, description, "isDefault", "roundRobinCursor", "createdAt", "updatedAt")
@@ -930,7 +934,7 @@ export async function listCaseSlaPoliciesForTenant(user: TenantUser) {
 
 export async function createCaseSlaPolicyForTenant(user: TenantUser, input: { name: string; caseTypeId?: string | null; casePriorityId?: string | null; firstResponseMinutes: number; resolutionMinutes: number; isActive?: boolean }) {
   const tenantId = await assertServiceDeskEnabled(user);
-  if (!input.name?.trim()) throw new Error("CASE_SLA_POLICY_NAME_REQUIRED");
+  if (!input.name?.trim()) throw new UserError("CASE_SLA_POLICY_NAME_REQUIRED", "Give the SLA policy a name.");
   const now = new Date().toISOString();
   return queryOne<any>(
     `insert into "CaseSlaPolicy" (id, "tenantId", name, "caseTypeId", "casePriorityId", "firstResponseMinutes", "resolutionMinutes", "isDefault", "isActive", "createdAt", "updatedAt")
@@ -1066,7 +1070,8 @@ export async function processCaseSlaEscalations(limit = 200, now = new Date()) {
       // Whoever sets the mark sends it: runs can overlap.
       if (!(await queryOne('update "Case" set "slaWarningFiredAt" = $1 where "tenantId" = $2 and id = $3 and "slaWarningFiredAt" is null returning id', [nowIso, caseRow.tenantId, caseRow.id]))) return;
       // A case an AI app made or changed last: a message its deadline sets off waits for a person (SVC-10).
-      await withAiOrigin(await aiOriginOfRecord(caseRow.tenantId, "CASE", caseRow.id), () => runAutomationsForEvent({ id: "system", tenantId: caseRow.tenantId }, "CASE_SLA_WARNING", "CASE", caseRow.id, caseRow)).catch(() => undefined);
+      // One that an entry without a code made: the message counts against the day's number (ATK-03).
+      await withEntryOrigin(await entryOriginOfRecord(caseRow.tenantId, "CASE", caseRow.id), async () => withAiOrigin(await aiOriginOfRecord(caseRow.tenantId, "CASE", caseRow.id), () => runAutomationsForEvent({ id: "system", tenantId: caseRow.tenantId }, "CASE_SLA_WARNING", "CASE", caseRow.id, caseRow))).catch(() => undefined);
       await emitCaseBusEvent(caseRow.tenantId, "CASE_SLA_WARNING", caseRow);
     });
   }
@@ -1090,7 +1095,7 @@ export async function processCaseSlaEscalations(limit = 200, now = new Date()) {
     await inWorkspace(caseRow.tenantId, async () => {
       if (!(await queryOne('update "Case" set "slaBreachedFiredAt" = $1 where "tenantId" = $2 and id = $3 and "slaBreachedFiredAt" is null returning id', [nowIso, caseRow.tenantId, caseRow.id]))) return;
       const systemUser = { id: "system", tenantId: caseRow.tenantId };
-      await withAiOrigin(await aiOriginOfRecord(caseRow.tenantId, "CASE", caseRow.id), () => runAutomationsForEvent(systemUser, "CASE_SLA_BREACHED", "CASE", caseRow.id, caseRow)).catch(() => undefined);
+      await withEntryOrigin(await entryOriginOfRecord(caseRow.tenantId, "CASE", caseRow.id), async () => withAiOrigin(await aiOriginOfRecord(caseRow.tenantId, "CASE", caseRow.id), () => runAutomationsForEvent(systemUser, "CASE_SLA_BREACHED", "CASE", caseRow.id, caseRow))).catch(() => undefined);
       await emitCaseBusEvent(caseRow.tenantId, "CASE_SLA_BREACHED", caseRow);
 
       const priority = await queryOne<{ level: number }>('select level from "CasePriority" where "tenantId" = $1 and id = $2', [caseRow.tenantId, caseRow.priorityId]);

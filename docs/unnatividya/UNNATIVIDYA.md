@@ -80,7 +80,25 @@ The independent public website **unnatividya.com** (Next.js app in `apps/unnativ
 
 ## Deploy
 
-Follow the website deploy sequence (archived `apps/unnatividya/docs/CMS_PUBLISHING_DEPLOYMENT.md` "Existing VPS upgrade: one sequence"): back up the website database; pull; build the website image on the VPS (the image build runs `export-catalog`); run website migrations (`deploy/vps/scripts/setup-unnatividya-db.sh` applies all, tracked in `schema_migration`); run `sync-articles-to-db.js` / `sync-guides-to-db.js` before switching readers; restart; verify lead capture, article URLs, sitemaps, admin access, analytics and Caddy redirects. Never in the 02:30–04:00 IST window. Caddy is shared with the CRM: after a Caddyfile change recreate Caddy. First admin: `run --rm unnatividya-web node scripts/create-admin.js --email … --password …` (email OTP on by default). Required `.env` keys for the website live in `deploy/vps/.env` (`UNNATIVIDYA_*`, `GROQ_API_KEY`, `GROQ_MODEL`, ZeptoMail, Search Console verification).
+Owner, one command at a time, from `/opt/unnatify-crm`; stop when one fails. Never in the 02:30–04:00 IST window.
+
+```bash
+DC="docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env"
+git rev-parse --short HEAD                               # write it down: the way back
+sudo deploy/vps/scripts/backup-postgres.sh               # CRM and website databases; only when there is a website migration
+git fetch origin && git reset --hard origin/main         # never with sudo
+sudo $DC build unnatividya-web                           # also exports the catalogue
+sudo $DC run --rm --no-deps unnatividya-web node scripts/db-migrate-local.js      # prints Skipped or Applied for each
+sudo $DC run --rm --no-deps unnatividya-web node scripts/check-catalog-ready.js   # must say ready: true
+sudo $DC up -d --no-deps unnatividya-web
+sudo $DC logs --tail=80 unnatividya-web
+```
+
+- New articles or guides that live in the code: before the last two lines, run `scripts/sync-articles-to-db.js` or `scripts/sync-guides-to-db.js` the same way. They add what is missing and never overwrite what the CMS holds.
+- Don't start `unnatividya-crm-worker`: without the CRM link switched on it restarts for ever.
+- *Check:* the home page, a course, an article, an enquiry (it must appear under Leads in the website's admin; it reaches the CRM only once the CRM link and its worker are switched on), the sitemap, the admin sign-in.
+- *Way back:* put the checkout on the commit written down above and build again; website migrations stay.
+- The website's own image is built while the CRM runs: look at `free -h` first. Caddy is shared with the CRM: after a Caddyfile change recreate Caddy. First admin: the set-up page `/admin/setup`. `scripts/create-admin.js` takes the password on the command line, where the shell keeps it: only on an empty server, and change the password afterwards (email OTP on by default). Required `.env` keys for the website live in `deploy/vps/.env` (`UNNATIVIDYA_*`, `GROQ_API_KEY`, `GROQ_MODEL`, ZeptoMail, Search Console verification).
 
 ## Known issues / risks
 

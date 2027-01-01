@@ -21,6 +21,7 @@ import { leadNameSql } from "@/lib/server/open-links";
 import { applyRecordScopeClause, orReportsClause } from "@/lib/server/record-scope";
 import { canReadRecordModule } from "@/lib/server/template-access";
 import { isTenantAdminPermissions } from "@/lib/tenant-admin";
+import { UserError } from "@/lib/user-error";
 
 type TenantUser = {
   id: string;
@@ -820,7 +821,14 @@ async function applyDispositionMapping(
   if (Object.keys(leadPatch).length && context.leadId) {
     try {
       const { updateLeadForTenant } = await import("@/lib/repositories/leads-postgres");
-      const updated = await updateLeadForTenant(system as any, context.leadId, leadPatch);
+      const save = () => updateLeadForTenant(system as any, context.leadId!, leadPatch);
+      // A wrong email or a text that is too long never keeps the call's status and other answers from being saved.
+      const updated = await save().catch((error) => {
+        if (!(error instanceof UserError) || !error.fieldErrors) throw error;
+        for (const field of Object.keys(error.fieldErrors)) delete leadPatch[field];
+        result.notes.push(`Not saved on the lead: ${error.message}`);
+        return Object.keys(leadPatch).length ? save() : null;
+      });
       result.lead = updated ? "updated" : "skipped";
     } catch (error) {
       result.lead = "skipped";

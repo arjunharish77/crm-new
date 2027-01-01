@@ -1,6 +1,6 @@
 # Backup and restore runbook (CRM VPS)
 
-**Scope:** the nightly off-server backup and the weekly restore test (phase B section B1, which is also Communications P0 group 6). Plan: archived `docs-archive/crm-repo/docs/phase-b/b1-backups-restore.md` (summary in `docs/ops/OPERATIONS.md` §3). Rebuilding on a new server: [REBUILD_ON_NEW_HOST.md](REBUILD_ON_NEW_HOST.md).
+**Scope:** the nightly off-server backup and the weekly restore test (phase B section B1, which is also Communications P0 group 6). Summary: `docs/ops/OPERATIONS.md` §3. Rebuilding on a new server: [REBUILD_ON_NEW_HOST.md](REBUILD_ON_NEW_HOST.md).
 
 **Targets:** data loss of at most 24 hours (RPO, nightly sets) and a 4-hour rebuild (RTO target). Point-in-time recovery is deferred until about 10 customers.
 
@@ -134,7 +134,7 @@ Keep these as separate entries:
 
 The Communications key files (`/opt/unnatify-secrets/comm/*`) need no offline copy: a rebuild issues new ones ([REBUILD_ON_NEW_HOST.md](REBUILD_ON_NEW_HOST.md) §3 step 7).
 
-### 1.8 Old local dumps (OPS-13)
+### 1.8 Old local dumps
 
 Delete `db-dumps/supabase-data.sql` and `supabase-schema.sql` on the developer machine if the data is real, or move them into an encrypted volume. The owner does this; agents never delete it.
 

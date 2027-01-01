@@ -111,6 +111,21 @@ describe("system.mfa_change v1", () => {
   });
 });
 
+describe("system.sign_in_alert v1", () => {
+  it("tells about a lock and about wrong codes in plain words, with no link and no tracking", () => {
+    for (const alert of [{ kind: "LOCKED", minutes: 30 }, { kind: "WRONG_CODES" }] as const) {
+      const rendered = renderPlatformTemplate("system.sign_in_alert", { name: "Asha <Rao>", alert });
+      expect(rendered).toMatchObject({ category: "SYSTEM", purpose: "SYSTEM_SECURITY_NOTICE", templateVersion: 1 });
+      expect(rendered.html).not.toMatch(/href=/);
+      assertNoTracking(rendered.html, rendered.text);
+      expect({ subject: rendered.subject, text: rendered.text }).toMatchSnapshot();
+    }
+  });
+  it("refuses a lock without its minutes and an unknown kind", () => {
+    for (const alert of [{ kind: "LOCKED", minutes: 0 }, { kind: "LOCKED" }, { kind: "SOMETHING" }]) expect(() => renderPlatformTemplate("system.sign_in_alert", { name: null, alert: alert as never })).toThrow("PLATFORM_TEMPLATE_VARIABLE_INVALID");
+  });
+});
+
 describe("version pinning", () => {
   it("pins every v1 output (a wording change must bump the version)", () => {
     const outputs = {

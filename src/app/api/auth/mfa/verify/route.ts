@@ -3,50 +3,48 @@ import { getActivePlatformAdminByUserId, getLoginUserById, isTenantSuspended } f
 import { verifyMfaPendingToken, signPasswordChangeToken } from "@/lib/server/auth";
 import { issueSessionForUser } from "@/lib/server/login-flow";
 import { verifyMfaLoginCode, createTrustedDevice } from "@/lib/server/mfa";
-import { badRequest, tooManyRequests, unauthorized, userMessage } from "@/lib/server/http";
+import { badRequest, tooManyRequests, userMessage } from "@/lib/server/http";
 import { isNetworkAllowedForWorkspace } from "@/lib/server/workspace-networks";
 import { NETWORK_NOT_ALLOWED_MESSAGE } from "@/lib/sign-in-network-message";
-import { checkRateLimit, clientIpFromRequest } from "@/lib/server/rate-limit";
+import { clientIpFromRequest } from "@/lib/server/rate-limit";
+import { countCodeTry } from "@/lib/server/sign-in-locks";
+import { tellAboutSignIn } from "@/lib/server/sign-in-notices";
 import { getEffectiveSecurityPolicyForAuthUser } from "@/lib/server/security-policy";
 import { isPasswordExpired, passwordRuleForForms } from "@/lib/server/password-policy";
 import { readJsonAtMost, tooLargeResponse } from "@/lib/server/read-at-most";
-import { longerThan, MAX_CODE_LENGTH, MAX_STEP_TOKEN_LENGTH, SIGN_IN_BODY_BYTES } from "@/lib/server/sign-in-input";
+import { longerThan, MAX_CODE_LENGTH, MAX_STEP_TOKEN_LENGTH, SIGN_IN_BODY_BYTES, textOf } from "@/lib/server/sign-in-input";
 
 const TRUSTED_DEVICE_COOKIE = "mfa_trusted_device";
+const WRONG_CODE = "That code isn't right. Check it and try again, or use one of your backup codes.";
+const STEP_OVER = "This step took too long. Load the page again and sign in with your password.";
+/** A refusal with our own words: the browser shows "Your session has expired" for any other 401. */
+const refused = (message: string) => userMessage(message, 401);
 
 // The second step of a login for an MFA-enabled account -- see auth/login/route.ts, which
 // issues the short-lived mfaToken this route consumes instead of a real session token.
 export async function POST(request: Request) {
   const { body, tooLarge } = await readJsonAtMost(request, SIGN_IN_BODY_BYTES);
   if (tooLarge) return tooLargeResponse();
-  const mfaToken = body?.mfaToken;
-  const code = body?.code;
+  const mfaToken = textOf(body, "mfaToken");
+  const code = textOf(body, "code");
   const rememberDevice = !!body?.rememberDevice;
 
   if (!mfaToken || !code) return badRequest("mfaToken and code are required");
-  if (longerThan(mfaToken, MAX_STEP_TOKEN_LENGTH)) return unauthorized("This MFA session has expired -- please log in again");
-  if (longerThan(code, MAX_CODE_LENGTH)) return unauthorized("Invalid or expired code");
+  if (longerThan(mfaToken, MAX_STEP_TOKEN_LENGTH)) return refused(STEP_OVER);
+  if (longerThan(code, MAX_CODE_LENGTH)) return refused(WRONG_CODE);
 
-  const userId = await verifyMfaPendingToken(String(mfaToken));
-  if (!userId) return unauthorized("This MFA session has expired -- please log in again");
-
-  // Per-user attempt throttle, independent of the main login lockout (which only tracks
-  // password failures) -- a 6-digit TOTP code is far more brute-forceable in principle than a
-  // real password, so this gets its own tight ceiling.
-  const throttle = await checkRateLimit({ key: `mfa-verify:user:${userId}`, limit: 10, windowSeconds: 15 * 60 });
-  if (!throttle.allowed) {
-    return tooManyRequests(`Too many MFA attempts. Try again in ${Math.ceil(throttle.resetSeconds / 60)} minute(s).`, throttle.resetSeconds);
-  }
+  const userId = await verifyMfaPendingToken(mfaToken);
+  if (!userId) return refused(STEP_OVER);
 
   const user = await getLoginUserById(userId);
-  if (!user) return unauthorized("Account not found");
+  if (!user) return refused(STEP_OVER);
 
   const platformAdmin = await getActivePlatformAdminByUserId(user.id);
   if (!platformAdmin && (await isTenantSuspended(user.tenantId))) {
-    return unauthorized("This workspace has been suspended. Contact your administrator.");
+    return refused("This workspace has been suspended. Contact your administrator.");
   }
   if (!platformAdmin && user.status && user.status !== "ACTIVE") {
-    return unauthorized("This account has been deactivated. Contact your administrator.");
+    return refused("This account has been deactivated. Contact your administrator.");
   }
 
   // Same network rule as the password step (the address can change between the two steps).
@@ -55,8 +53,17 @@ export async function POST(request: Request) {
     return userMessage(NETWORK_NOT_ALLOWED_MESSAGE, 403);
   }
 
-  const verification = await verifyMfaLoginCode(user, String(code));
-  if (!verification.valid) return unauthorized("Invalid or expired code");
+  // Codes have a count of their own, separate from wrong passwords: 5 wrong in 15 minutes, and longer waits after ten in
+  // a day (sign-in-locks.ts). Counted before the code is checked; a right one is given back (AUTH-15).
+  const codeTry = await countCodeTry(userId);
+  if (!codeTry.allowed) return tooManyRequests(codeTry.message, codeTry.waitSeconds);
+  const verification = await verifyMfaLoginCode(user, code).catch(async (error) => { await codeTry.right(); throw error; });
+  if (!verification.valid) {
+    // The password was right, so somebody knows it.
+    if ((await codeTry.wrong()).tell) tellAboutSignIn(user.id, { kind: "WRONG_CODES" });
+    return refused(WRONG_CODE);
+  }
+  await codeTry.right();
 
   // Same password-expiry gate as the plain login path (auth/login/route.ts) -- placed after
   // MFA is verified here too, so an expired password never lets a real session issue without

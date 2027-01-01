@@ -29,6 +29,7 @@ import { campaignPace, campaignRecords, legacyStats, whatsAppCampaignRoute, What
 import {
   assertWhatsAppCampaignLaunchable, assertWhatsAppRouteForSave, checkWhatsAppCampaignAudience, feedWhatsAppCampaign, sendWhatsAppCampaignTest, whatsAppCampaignResults, whatsAppCampaignStatusChanged,
 } from "@/lib/server/marketing-whatsapp";
+import { UserError } from "@/lib/user-error";
 
 type TenantUser = {
   id: string;
@@ -240,7 +241,7 @@ export async function upsertMarketingCampaignForTenant(user: TenantUser, input: 
   const now = new Date().toISOString();
   const id = input.id || randomUUID();
   const name = String(input.name ?? "").trim();
-  if (!name) throw new Error("CAMPAIGN_NAME_REQUIRED");
+  if (!name) throw new UserError("CAMPAIGN_NAME_REQUIRED", "Give the campaign a name.");
   const channel = normalizeChannel(input.channel);
   const body = String(input.body ?? "").trim();
   const campaignType = input.campaignType === "DRIP" ? "DRIP" : "BROADCAST";

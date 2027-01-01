@@ -12,7 +12,7 @@ vi.mock("@/lib/server/comm-preferences", () => ({ ...service, PREFERENCE_ERROR_M
 const limiter = vi.hoisted(() => ({ allowed: true }));
 vi.mock("@/lib/server/rate-limit", () => ({
   checkRateLimit: vi.fn(async () => ({ allowed: limiter.allowed, remaining: 0, resetSeconds: 42 })),
-  clientIpFromRequest: () => "203.0.113.9",
+  connectionFromRequest: () => "203.0.113.9",
 }));
 
 const TOKEN = `pt1.k202612.${"A".repeat(120)}`;

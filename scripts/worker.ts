@@ -63,6 +63,7 @@ import { sweepPortals } from "@/lib/server/portals/watch";
 import { sweepLeadSources } from "@/lib/server/capture/sweep";
 import { sweepBookings } from "@/lib/server/booking/sweep";
 import { sweepAdResults } from "@/lib/server/capture/results-send";
+import { sweepHeld } from "@/lib/server/entry-held";
 import { runMcpUpkeep } from "@/lib/server/mcp/daily";
 import { refreshDueKnowledge } from "@/lib/server/voice-bot-knowledge";
 import { dispatchVoiceBotCalls } from "@/lib/server/voice-bot-calls";
@@ -158,6 +159,7 @@ const RECURRING_PROCESSORS: Record<string, () => Promise<unknown>> = {
   // The recycle bin's 30 days end here too. Decision 31: archived automations, forms, views, reports, rules and templates are kept for 30
   // days, then removed.
   "archive.purge": async () => ({ automations: await purgeArchivedAutomations(200), forms: await purgeArchivedForms(200), ...(await purgeArchivedItems(200)), recycleBin: await purgeExpiredRecycleBin() }),
+  "entries.held": () => sweepHeld(),
   "mcp.upkeep": () => runMcpUpkeep(),
   "housekeeping.run": () => runHousekeeping(5000),
   "voiceBots.refreshKnowledge": () => refreshDueKnowledge(50),
