@@ -5,7 +5,7 @@ import { tableExportRequest } from "@/lib/table-export-keys";
 import { PageHeader } from "@/components/layout/page-header";
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ColumnDef } from "@tanstack/react-table";
 import { CirclePause, CirclePlay, Flag, Hand, Inbox, LifeBuoy, ListChecks, Plus, StickyNote, Tag, UserCog } from "lucide-react";
@@ -18,6 +18,7 @@ import { CASE_NONE, CASE_PAGE_SIZES, NO_CASE_FILTERS, caseListNarrowed, caseList
 import { newCaseQueueWarning, type CaseQueueOption } from "@/components/cases/case-visibility";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { useKeptAnswer, useKeptList, useKeptSetup } from "@/hooks/use-kept-answer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -58,24 +59,29 @@ function CasesList() {
     const setSearch = useCallback((q: string) => updateList({ q }), [updateList]);
     const serviceDeskEnabled = useModuleEnabled("SERVICE_DESK");
 
-    const [data, setData] = useState<any[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [fetchError, setFetchError] = useState<string | null>(null);
-    const [accessDenied, setAccessDenied] = useState(false);
-    const [totalItems, setTotalItems] = useState(0);
-    const lastRequest = useRef(0);
+    // The list as it was at once when somebody comes back to it, and refreshed behind it (hooks/use-kept-answer.ts).
+    const { rows: data, total: totalItems, loading, error: fetchError, refused: accessDenied, isRowWaiting, reload: fetchData } = useKeptList<any>(serviceDeskEnabled ? caseListRequest(list) : null, "The cases couldn't be loaded.");
+    // A page past the end (cases moved on, or an old link): show the last one there is.
+    const pastTheEnd = !loading && !fetchError && !data.length && totalItems > 0 && list.page > 0;
+    useEffect(() => {
+        if (pastTheEnd) updateList({ page: Math.max(0, Math.ceil(totalItems / list.size) - 1) });
+    }, [pastTheEnd, totalItems, list.size, updateList]);
 
-    const [statuses, setStatuses] = useState<any[]>([]);
-    const [priorities, setPriorities] = useState<any[]>([]);
-    const [queues, setQueues] = useState<CaseQueueOption[]>([]);
-    const [types, setTypes] = useState<any[]>([]);
-    const [users, setUsers] = useState<any[]>([]);
+    // Read-only options any internal user may load; the /case-* endpoints are admin-only.
+    const { answer: options, error: optionsError, reload: reloadOptions } = useKeptAnswer<CaseCreateOptions>("/cases/options", { freshMs: 5 * 60_000 });
+    const { rows: users, error: usersError, reload: reloadUsers } = useKeptSetup<any>("/users");
+    const statuses = useMemo<any[]>(() => (Array.isArray(options?.statuses) ? options.statuses : []), [options]);
+    const priorities = useMemo<any[]>(() => (Array.isArray(options?.priorities) ? options.priorities : []), [options]);
+    const queues = useMemo<CaseQueueOption[]>(() => (Array.isArray(options?.queues) ? options.queues : []), [options]);
+    const types = useMemo<any[]>(() => (Array.isArray(options?.types) ? options.types : []), [options]);
+    // The list still loads; the filters and the create form say what's missing (UI/UX plan §5.15).
+    const configError = !!(optionsError || usersError);
+    const fetchConfig = () => { void reloadOptions(); void reloadUsers(); };
 
     const request = caseListRequest(list).split("?")[1] ?? "";
     const ticks = useRowTicks({ rows: data, total: totalItems, listPath: "/cases", request });
     const [bulk, setBulk] = useState<BulkCaseKind | null>(null);
 
-    const [configError, setConfigError] = useState(false);
     const [subjectError, setSubjectError] = useState<string | null>(null);
 
     const [createOpen, setCreateOpen] = useState(false);
@@ -84,60 +90,6 @@ function CasesList() {
 
     const teamFilterOn = canFilterByOwnerTeam(user);
     const teams = useTeams(teamFilterOn && serviceDeskEnabled);
-
-    const fetchConfig = useCallback(async () => {
-        setConfigError(false);
-        try {
-            // Read-only options any internal user may load; the /case-* endpoints are admin-only.
-            const [options, usersData] = await Promise.all([
-                apiFetch<CaseCreateOptions>("/cases/options"),
-                apiFetch<any[]>("/users"),
-            ]);
-            setStatuses(Array.isArray(options?.statuses) ? options.statuses : []);
-            setPriorities(Array.isArray(options?.priorities) ? options.priorities : []);
-            setQueues(Array.isArray(options?.queues) ? options.queues : []);
-            setTypes(Array.isArray(options?.types) ? options.types : []);
-            setUsers(Array.isArray(usersData) ? usersData : []);
-        } catch {
-            // The list still loads; the filters and the create form say what's missing (UI/UX plan §5.15).
-            setConfigError(true);
-        }
-    }, []);
-
-    const fetchData = useCallback(async () => {
-        const request = ++lastRequest.current;
-        setLoading(true);
-        setFetchError(null);
-        try {
-            const response = await apiFetch<{ data: any[]; meta: { total: number } }>(caseListRequest(list));
-            if (request !== lastRequest.current) return;
-            const rows = Array.isArray(response?.data) ? response.data : [];
-            const total = response?.meta?.total ?? 0;
-            // A page past the end (cases moved on, or an old link): show the last one there is.
-            if (!rows.length && total > 0 && list.page > 0) {
-                updateList({ page: Math.max(0, Math.ceil(total / list.size) - 1) });
-                return;
-            }
-            setAccessDenied(false);
-            setData(rows);
-            setTotalItems(total);
-        } catch (error: any) {
-            if (request !== lastRequest.current) return;
-            if (error?.status === 403) setAccessDenied(true);
-            else setFetchError("The cases couldn't be loaded.");
-        } finally {
-            if (request === lastRequest.current) setLoading(false);
-        }
-    }, [list, updateList]);
-
-    useEffect(() => {
-        fetchConfig();
-    }, [fetchConfig]);
-
-    useEffect(() => {
-        if (serviceDeskEnabled) fetchData();
-        else setLoading(false);
-    }, [fetchData, serviceDeskEnabled]);
 
     const statusById = useMemo(() => new Map(statuses.map((s) => [s.id, s])), [statuses]);
     const priorityById = useMemo(() => new Map(priorities.map((p) => [p.id, p])), [priorities]);
@@ -151,9 +103,9 @@ function CasesList() {
             size: 260,
             enableSorting: true,
             cell: ({ row }) => (
-                <Link href={`/dashboard/cases/${row.original.id}`} className="font-medium hover:underline" onClick={(e) => e.stopPropagation()}>
+                <HoverLink href={`/dashboard/cases/${row.original.id}`} className="font-medium hover:underline" onClick={(e) => e.stopPropagation()}>
                     #{row.original.caseNumber} · {row.original.subject}
-                </Link>
+                </HoverLink>
             ),
         },
         {
@@ -317,7 +269,8 @@ function CasesList() {
                     storageKey="cases-table"
                     data={data}
                     columns={columns}
-                    loading={loading}
+                    loading={loading || pastTheEnd}
+                    isRowWaiting={isRowWaiting}
                     error={fetchError}
                     onRetry={fetchData}
                     getRowId={(row) => row.id}

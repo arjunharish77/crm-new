@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Headphones, PhoneCall, PhoneOutgoing, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { useVisibleInterval } from "@/hooks/use-visible-interval";
 import { formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { StandardSheet } from "@/components/common/standard-sheet";
@@ -78,11 +79,7 @@ export function CallsPanel({ botId, canManage, initialCallId = null }: { botId: 
 
     useEffect(() => { load(); }, [load]);
     const live = !!calls?.some((call) => LIVE.has(call.status));
-    useEffect(() => {
-        if (!live) return;
-        const timer = setInterval(load, 4000);
-        return () => clearInterval(timer);
-    }, [live, load]);
+    useVisibleInterval(load, 4000, live);
 
     const cancel = async (call: CallRow) => {
         try {
@@ -201,15 +198,19 @@ function CallMyPhoneDialog({ botId, open, onClose, onStarted }: { botId: string;
 function CallSheet({ botId, callId, onClose }: { botId: string; callId: string | null; onClose: () => void }) {
     const phoneFormat = usePhoneDisplayFormat();
     const [call, setCall] = useState<CallDetail | null>(null);
-    useEffect(() => {
-        setCall(null);
+    // The call that is open now: an answer about the one before it is left out.
+    const wanted = useRef<string | null>(null);
+    const load = useCallback(() => {
         if (!callId) return;
-        let stop = false;
-        const load = () => apiFetch<CallDetail>(`/voice-bots/${botId}/calls/${callId}`).then((detail) => { if (!stop) setCall(detail); }).catch(() => undefined);
-        load();
-        const timer = setInterval(() => { if (!stop) load(); }, 4000);
-        return () => { stop = true; clearInterval(timer); };
+        apiFetch<CallDetail>(`/voice-bots/${botId}/calls/${callId}`).then((detail) => { if (wanted.current === callId) setCall(detail); }).catch(() => undefined);
     }, [botId, callId]);
+    useEffect(() => {
+        wanted.current = callId;
+        setCall(null);
+        load();
+        return () => { wanted.current = null; };
+    }, [callId, load]);
+    useVisibleInterval(load, 4000, !!callId);
     const status = call ? STATUS[call.status] ?? { label: call.status, tone: "neutral" as const } : null;
     const replies = (call?.turns ?? []).map((turn) => turn.answerMs ?? turn.replyMs).sort((a, b) => a - b);
     const typical = replies.length ? replies[Math.floor((replies.length - 1) / 2)] : null;

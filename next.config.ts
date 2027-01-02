@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { CACHE_RULES } from "./src/lib/kept-answers";
 import { LEGACY_REDIRECTS } from "./src/lib/legacy-routes";
 
 // Gap checklist: "Add security headers and browser protections." Confirmed by direct audit
@@ -20,7 +21,7 @@ import { LEGACY_REDIRECTS } from "./src/lib/legacy-routes";
 const CSP_DEFAULT =
   "default-src 'self'; " +
   "script-src 'self' 'unsafe-inline'; " + // NO_FLASH_SCRIPT in app/layout.tsx is a genuine inline <script>; a nonce-based CSP would need per-request middleware plumbing this pass doesn't attempt
-  "style-src 'self' 'unsafe-inline'; " + // Tailwind arbitrary values, inline style={{}} usage, and MUI/Emotion's runtime-injected <style> tags (this app is mid-migration off MUI) all need this
+  "style-src 'self' 'unsafe-inline'; " + // inline style={{}} on elements and the <style> tags that libraries add at run time (the pop-up messages) need this
   "img-src 'self' data: blob: https:; " + // user-uploaded avatars/attachments/QR codes (data:) and third-party-hosted images referenced in records
   "font-src 'self' data:; " +
   "media-src 'self' blob:; " + // voice samples in the voice bot builder play from a blob: URL; call recordings are same-origin
@@ -84,14 +85,6 @@ const nextConfig: NextConfig = {
   // routes and pages (the image holds node_modules anyway, see the Dockerfile). Measured 1 Jan 2027: the build
   // needed 5.7 GB with them and ran out of its 6 GB, 5.0 GB without, and it is two minutes faster.
   serverExternalPackages: ["bullmq", "ioredis", "nodemailer", "@sentry/node", "undici", "libphonenumber-js", "tldts"],
-  transpilePackages: [
-    "@mui/material",
-    "@mui/system",
-    "@mui/utils",
-    "@mui/icons-material",
-    "@mui/x-data-grid",
-    "@mui/x-date-pickers",
-  ],
   experimental: {
     // The proxy passes on at most 10 MB of a request unless told otherwise, which cut off larger uploads.
     // Caddy refuses bodies over 30 MB before they get here.
@@ -106,6 +99,7 @@ const nextConfig: NextConfig = {
       { source: "/:path((?!f/|public-form/|api/integrations/telephony/agent-panel/frame).*)*", headers: SECURITY_HEADERS },
       { source: "/f/:slug*", headers: EMBEDDABLE_FORM_HEADERS },
       { source: "/public-form/:id*", headers: EMBEDDABLE_FORM_HEADERS },
+      ...CACHE_RULES,
       // The browser asks for this file by itself to see whether it changed.
       { source: "/push-sw.js", headers: [{ key: "Cache-Control", value: "no-cache" }] },
       // Help pictures: their address carries a version, so a browser can keep them.

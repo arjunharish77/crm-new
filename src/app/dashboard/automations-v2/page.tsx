@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
+import { HoverLink } from '@/components/common/hover-link';
 import { useRouter } from 'next/navigation';
 import { ColumnDef } from '@tanstack/react-table';
 import { toast } from 'sonner';
@@ -136,9 +136,9 @@ export default function AutomationsV2Page() {
             size: 300,
             cell: ({ row }) => (
                 <div className="min-w-0">
-                    <Link href={`/dashboard/automations-v2/${row.original.id}`} className="font-medium hover:underline" onClick={(event) => event.stopPropagation()}>
+                    <HoverLink href={`/dashboard/automations-v2/${row.original.id}`} className="font-medium hover:underline" onClick={(event) => event.stopPropagation()}>
                         {!row.original.publishedVersion && row.original.draftName ? row.original.draftName : row.original.name}
-                    </Link>
+                    </HoverLink>
                     {row.original.description ? <div className="max-w-[360px] truncate text-xs text-muted-foreground">{row.original.description}</div> : null}
                 </div>
             ),
@@ -191,7 +191,7 @@ export default function AutomationsV2Page() {
                 title="Automations"
                 description="Workflows that run on their own when something happens in the CRM."
                 meta={loading || failed ? undefined : <span className="tabular-nums">{formatCount(counts.active)} on · {formatCount(counts.off)} off</span>}
-                primaryAction={<Button asChild><Link href="/dashboard/automations-v2/new"><Plus className="size-4" />New automation</Link></Button>}
+                primaryAction={<Button asChild><HoverLink href="/dashboard/automations-v2/new"><Plus className="size-4" />New automation</HoverLink></Button>}
             />
             <DataTable exportName="Automations"
                 storageKey="automations-v2-table"
@@ -234,7 +234,7 @@ export default function AutomationsV2Page() {
                                 </>
                             ) : (
                                 <>
-                                    <DropdownMenuItem asChild><Link href={`/dashboard/automations-v2/${automation.id}`}><Pencil className="size-4" />Open in builder</Link></DropdownMenuItem>
+                                    <DropdownMenuItem asChild><HoverLink href={`/dashboard/automations-v2/${automation.id}`}><Pencil className="size-4" />Open in builder</HoverLink></DropdownMenuItem>
                                     {automation.isActive || isAdmin ? <DropdownMenuItem onSelect={() => handlers.current.setActive(automation, !automation.isActive)}>
                                         <Power className="size-4" />{automation.isActive ? 'Turn off' : 'Turn on'}
                                     </DropdownMenuItem> : null}
@@ -272,7 +272,7 @@ export default function AutomationsV2Page() {
                     icon: <Workflow />,
                     title: 'No automations yet',
                     description: 'Automations send emails, assign leads, create tasks and more, on their own, when something happens.',
-                    action: <Button asChild><Link href="/dashboard/automations-v2/new"><Plus className="size-4" />New automation</Link></Button>,
+                    action: <Button asChild><HoverLink href="/dashboard/automations-v2/new"><Plus className="size-4" />New automation</HoverLink></Button>,
                 }}
             />
         </div>

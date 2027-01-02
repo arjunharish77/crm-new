@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useParams } from "next/navigation";
 import { CircleCheck, Hash } from "lucide-react";
 import { EmptyState } from "@/components/common/empty-state";
@@ -98,7 +98,7 @@ export default function TargetResultsPage() {
             <PageHeader
                 title={target.name} description={target.note || target.counts} backHref="/dashboard" backLabel="Home"
                 meta={<>{target.archived ? <StatusBadge tone="neutral">Deleted</StatusBadge> : page.closed ? <StatusBadge tone="neutral">Final</StatusBadge> : <StatusBadge tone="info">Running</StatusBadge>}</>}
-                secondaryActions={admin && !target.archived ? <Button variant="outline" asChild><Link href={`/dashboard/settings/rewards/targets/${id}`}><Hash className="size-4" />Numbers</Link></Button> : undefined}
+                secondaryActions={admin && !target.archived ? <Button variant="outline" asChild><HoverLink href={`/dashboard/settings/rewards/targets/${id}`}><Hash className="size-4" />Numbers</HoverLink></Button> : undefined}
             />
             <div className="mb-3 flex flex-wrap items-center gap-2">
                 {target.weekly && target.monthly ? <SegmentedControl label="Weeks or months" options={[{ value: "WEEK", label: "Week" }, { value: "MONTH", label: "Month" }]} value={page.periodType} onChange={(value) => { setStart(""); setPeriod(value); }} /> : null}
@@ -113,7 +113,7 @@ export default function TargetResultsPage() {
             {page.problem ? <p role="alert" className="mb-3 rounded-lg border border-status-warning bg-status-warning/40 px-3 py-2 text-sm">This can&apos;t be counted now: {page.problem}</p> : null}
             {target.note && target.counts !== target.name ? <p className="mb-3 text-sm text-muted-foreground">{target.counts}</p> : null}
             {!page.people.length && !page.teams.length ? (
-                <EmptyState title={`Nothing for ${page.label} yet`} description={admin ? "Give people a number first. Results are counted every five minutes." : "Results appear here once there is a number for you."} action={admin && !target.archived ? <Button variant="outline" asChild><Link href={`/dashboard/settings/rewards/targets/${id}`}>Set numbers</Link></Button> : undefined} />
+                <EmptyState title={`Nothing for ${page.label} yet`} description={admin ? "Give people a number first. Results are counted every five minutes." : "Results appear here once there is a number for you."} action={admin && !target.archived ? <Button variant="outline" asChild><HoverLink href={`/dashboard/settings/rewards/targets/${id}`}>Set numbers</HoverLink></Button> : undefined} />
             ) : (
                 <div className="space-y-4">
                     {page.teams.length ? <section aria-labelledby="target-teams"><h2 id="target-teams" className="mb-2 text-sm font-semibold">Teams</h2>{table(page.teams, "Team", "teams")}</section> : null}

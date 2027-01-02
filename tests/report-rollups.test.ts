@@ -218,7 +218,7 @@ describe("report rollup freshness controls", () => {
       expect(dbMocks.execute).toHaveBeenCalledTimes(1);
       const [sql, params] = dbMocks.execute.mock.calls[0];
       expect(sql).toContain("status = 'STALE'");
-      expect(sql).toContain("status not in ('REFRESHING', 'ERROR')");
+      expect(sql).toContain("status not in ('STALE', 'REFRESHING', 'ERROR')");
       expect(params[1]).toBe("tenant-a");
     });
 

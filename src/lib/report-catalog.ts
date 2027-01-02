@@ -3,7 +3,7 @@ import { isTenantAdminPermissions } from "@/lib/tenant-admin";
 import { EMAIL_REPORT_DATASETS, EMAIL_REPORT_KEYS, isEmailReportKey } from "@/lib/communication-reports/datasets";
 import { canSeeReport } from "@/lib/report-access";
 import type { CallReportKey } from "@/lib/call-report-keys";
-import { effectiveTenantFeatures } from "@/lib/tenant-provisioning";
+import { effectiveTenantFeatures } from "@/lib/tenant-features";
 import { voiceBotAccess } from "@/lib/voice-bot-access-level";
 import type { WhatsAppReportKey } from "@/lib/whatsapp/reports";
 

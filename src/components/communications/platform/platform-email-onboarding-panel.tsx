@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { apiFetch } from "@/lib/api";
 import { Section } from "@/components/common/section";
 import { StatusBadge } from "@/components/common/status-badge";
@@ -99,10 +99,10 @@ export function EmailOnboardingPanel() {
                         <TableCell className="min-w-0 break-words font-medium">{row.tenantName}<span className="block text-xs font-normal text-muted-foreground">{row.done} of 4 done</span></TableCell>
                         {row.steps.map((step) => (
                           <TableCell key={step.key}>
-                            <Link href={step.href} className="inline-flex flex-col gap-0.5 rounded-md hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${step.label} for ${row.tenantName}: ${step.detail}. Open the page`}>
+                            <HoverLink href={step.href} className="inline-flex flex-col gap-0.5 rounded-md hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${step.label} for ${row.tenantName}: ${step.detail}. Open the page`}>
                               <StatusBadge tone={TONE[step.state]} label={step.state === "done" ? "Done" : step.state === "partial" ? "In progress" : "To do"} />
                               <span className="text-xs text-muted-foreground">{step.detail}</span>
-                            </Link>
+                            </HoverLink>
                           </TableCell>
                         ))}
                       </TableRow>

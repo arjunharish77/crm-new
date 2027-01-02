@@ -1,25 +1,14 @@
 import { requireCurrentUser } from "@/lib/server/auth";
 import { unauthorized } from "@/lib/server/http";
-import { registerLiveStream } from "@/lib/server/live-streams";
+import { watchLiveStream } from "@/lib/server/live-stream-checks";
+import { comeBackAfterMs, registerLiveStream } from "@/lib/server/live-streams";
 import { subscribeToNotifications } from "@/lib/server/realtime-notifications";
 import { readUnreadNotificationSnapshot, type NotificationRow } from "@/lib/server/notification-reader";
 import { maskNotificationsForUser } from "@/lib/server/notification-privacy";
-import { validateSession } from "@/lib/server/sessions";
-import { isTenantSuspended } from "@/lib/repositories/auth-admin-postgres";
 import { clientIpFromHeaders } from "@/lib/server/client-ip";
-import { NetworkNotAllowedError } from "@/lib/server/network-not-allowed-error";
-import { assertWorkspaceNetworkAllowed } from "@/lib/server/workspace-networks";
 import { RateLimitExceededError } from "@/lib/server/rate-limit";
 
 export const runtime = "nodejs";
-
-// F05 fix (WP05): the connection-time checks (WP02) confirm the session/tenant are valid when a
-// stream OPENS, but a long-lived SSE connection could previously keep delivering notifications
-// indefinitely after a mid-connection revocation (logout elsewhere, admin-revoked session,
-// tenant suspended) until the browser happened to reconnect on its own. Rechecked on this
-// interval instead -- comfortably under the audit's own "auth revocation propagation <=60s"
-// target (section 9) while not meaningfully more expensive than the existing heartbeat.
-const REAUTH_INTERVAL_MS = 30_000;
 
 // 22 Dec 2026: a person over the general request limit used to get a 401 here. EventSource treats
 // any non-200 answer as final, so that tab stopped getting live notifications (inbound-call popups
@@ -27,6 +16,12 @@ const REAUTH_INTERVAL_MS = 30_000;
 // closes: the browser reconnects by itself once the window has reset. The spread stops a window
 // full of tabs from all coming back in the same second.
 const RATE_LIMIT_RETRY_SPREAD_MS = 10_000;
+
+// A page whose stream is paused, because this person has ten newer ones (live-stream-checks.ts), opens it again when
+// somebody looks at it (live-stream.ts). A browser that still runs an older page doesn't know the event `paused` and
+// comes back by itself, but only after this long, so that its tabs don't push each other out all the time.
+const PAUSED_RETRY_FROM_MS = 10 * 60_000;
+const PAUSED_RETRY_SPREAD_MS = 10 * 60_000;
 
 function comeBackLater(error: RateLimitExceededError) {
   const delayMs = error.retryAfterSeconds * 1000 + Math.floor(Math.random() * RATE_LIMIT_RETRY_SPREAD_MS);
@@ -65,6 +60,7 @@ export async function GET(request: Request) {
     async start(controller) {
       let unsubscribe: (() => void) | null = null;
       let forgetStream: (() => void) | null = null;
+      let forgetWatch: (() => void) | null = null;
       let streamClosed = false;
       let cleanedUp = false;
       const send = (payload: unknown) => {
@@ -90,36 +86,6 @@ export async function GET(request: Request) {
           // The browser may already have closed the stream.
         }
       };
-      const reauth = setInterval(async () => {
-        try {
-          if (user.sessionId) {
-            const validation = await validateSession(user.sessionId);
-            if (!validation.valid) {
-              closeUnauthorized();
-              return;
-            }
-          }
-          // A workspace that narrows its networks (or turns partners back in) closes streams that
-          // are open from an address it no longer allows.
-          if (user.tenantId && !user.isPlatformAdmin && !user.isImpersonating) {
-            try {
-              await assertWorkspaceNetworkAllowed({ id: user.id, tenantId: user.tenantId, isPartner: !!user.isPartner }, clientIpFromHeaders(request.headers));
-            } catch (error) {
-              if (error instanceof NetworkNotAllowedError) {
-                closeUnauthorized();
-                return;
-              }
-              throw error;
-            }
-          }
-          if (user.tenantId && !user.isPlatformAdmin && (await isTenantSuspended(user.tenantId))) {
-            closeUnauthorized();
-          }
-        } catch {
-          // A transient DB error during the recheck shouldn't kill an otherwise-healthy stream;
-          // the next interval tick (or the connection's own natural reconnect) tries again.
-        }
-      }, REAUTH_INTERVAL_MS);
 
       const closeForResync = () => {
         streamClosed = true;
@@ -132,7 +98,7 @@ export async function GET(request: Request) {
         streamClosed = true;
         cleanup = null;
         clearInterval(heartbeat);
-        clearInterval(reauth);
+        forgetWatch?.();
         unsubscribe?.();
         forgetStream?.();
         request.signal.removeEventListener("abort", closeForResync);
@@ -145,6 +111,18 @@ export async function GET(request: Request) {
         closeForResync();
       });
       if (streamClosed) return;
+      // A connection that drops (a network change, a lost LISTEN connection) comes back after this long.
+      controller.enqueue(encoder.encode(`retry: ${comeBackAfterMs()}\n\n`));
+      forgetWatch = watchLiveStream({
+        user,
+        ip: clientIpFromHeaders(request.headers),
+        refuse: closeUnauthorized,
+        pause: () => {
+          const comeBack = PAUSED_RETRY_FROM_MS + Math.floor(Math.random() * PAUSED_RETRY_SPREAD_MS);
+          try { controller.enqueue(encoder.encode(`retry: ${comeBack}\nevent: paused\ndata: {}\n\n`)); } catch { /* Already disconnected. */ }
+          closeForResync();
+        },
+      });
 
       try {
         // F10 fix: one shared LISTEN connection per web process (see realtime-notifications.ts),

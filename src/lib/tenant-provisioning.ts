@@ -1,16 +1,8 @@
 import { z } from 'zod';
 import { dependencyViolations } from '@/lib/module-dependencies';
 import { NOT_BUILT_MODULE_KEYS, isModuleOnByDefault, type ModuleAvailability } from '@/lib/module-availability';
-export const TENANT_FEATURE_LABELS = {
- opportunityEnabled:'Opportunities', automationEnabled:'Automations', salesGroupsEnabled:'Sales Groups',
- formBuilderEnabled:'Form Builder', advancedReporting:'Advanced Reporting', apiAccessEnabled:'API Access',
- payoutsEnabled:'Payouts & Commissions', gamificationEnabled:'Gamification',
-} as const;
-export type TenantFeatureKey = keyof typeof TENANT_FEATURE_LABELS;
-export const MODULE_FEATURE_KEYS: Record<string,TenantFeatureKey> = {
- OPPORTUNITIES:'opportunityEnabled', AUTOMATIONS:'automationEnabled', FORMS:'formBuilderEnabled',
- REPORTS:'advancedReporting', PAYOUTS:'payoutsEnabled', GAMIFICATION:'gamificationEnabled',
-};
+import { MODULE_FEATURE_KEYS, TENANT_FEATURE_LABELS, type TenantFeatureKey } from '@/lib/tenant-features';
+export { effectiveTenantFeatures, MODULE_FEATURE_KEYS, TENANT_FEATURE_LABELS, type TenantFeatureKey } from '@/lib/tenant-features';
 export type PlatformModuleOption = {key:string;name:string;description?:string;category:string;isCore:boolean;availability?:ModuleAvailability};
 const featureShape = Object.fromEntries(Object.keys(TENANT_FEATURE_LABELS).map(key=>[key,z.boolean().optional()])) as Record<TenantFeatureKey,z.ZodOptional<z.ZodBoolean>>;
 export const tenantProvisioningSchema=z.object({
@@ -38,14 +30,6 @@ export function resolveTenantProvisioning(catalog:PlatformModuleOption[], input:
  const violations=dependencyViolations(Object.fromEntries(modules.map(m=>[m.moduleKey,m.status==='ENABLED'])),key=>names[key]??key);
  if(violations.length)throw new Error(`MODULE_DEPENDENCY: ${violations.map(v=>v.message).join(' ')}`);
  return {features,modules};
-}
-
-// The features a workspace has. The six that are modules follow the module alone (decision 15,
-// migration 0126); the stored flag values for them are ignored.
-export function effectiveTenantFeatures(features:Record<string,boolean>, statuses:Record<string,string>){
- const result={...features};
- for(const [module,feature] of Object.entries(MODULE_FEATURE_KEYS))result[feature]=statuses[module]!=='DISABLED'&&statuses[module]!=='SUSPENDED';
- return result;
 }
 
 /** Operator-facing limits: catalog membership is not proof of complete feature delivery. */

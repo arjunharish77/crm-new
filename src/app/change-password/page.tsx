@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { KeyRound, Loader2 } from "lucide-react";
-import { motion } from "framer-motion";
 import { PasswordRuleList, passwordMeetsRule, useWorkspacePasswordRule } from "@/components/account/password-rule";
 import { BrandLogo } from "@/components/brand/brand-logo";
 import { Button } from "@/components/ui/button";
@@ -11,7 +10,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiFetch } from "@/lib/api";
-import { fadeInUp } from "@/lib/motion";
+import { openAfresh } from "@/lib/fresh-page";
 import { useAuth } from "@/providers/auth-provider";
 
 // WP-10 (owner decision 2): reached right after signing in with a temporary password an
@@ -19,7 +18,7 @@ import { useAuth } from "@/providers/auth-provider";
 // the temporary password again and chooses their own. Their other sessions end; this one stays.
 export default function ChangePasswordPage() {
     const router = useRouter();
-    const { user, isLoading, login, logout } = useAuth();
+    const { user, isLoading, logout } = useAuth();
     const rule = useWorkspacePasswordRule(!!user);
     const [currentPassword, setCurrentPassword] = useState("");
     const [newPassword, setNewPassword] = useState("");
@@ -52,18 +51,16 @@ export default function ChangePasswordPage() {
         setSaving(true);
         try {
             await apiFetch("/auth/change-password", { method: "POST", body: JSON.stringify({ currentPassword, newPassword }) });
-            await login();
-            router.replace("/dashboard");
+            openAfresh("/dashboard");
         } catch (caught: any) {
             setError(caught?.message || "The password couldn't be changed.");
-        } finally {
             setSaving(false);
         }
     };
 
     return (
         <div className="flex min-h-dvh w-full items-center justify-center bg-background px-4 py-6">
-            <motion.div variants={fadeInUp} initial="initial" animate="animate" className="w-full max-w-[440px]">
+            <div className="w-full max-w-[440px] animate-in fade-in slide-in-from-bottom-4 duration-300">
                 <BrandLogo className="mx-auto mb-6 h-9" />
                 <Card className="overflow-hidden rounded-3xl shadow-[0_4px_20px_rgba(0,0,0,0.05)]">
                     <div className="px-5 pt-6 pb-4 text-center sm:px-8">
@@ -102,7 +99,7 @@ export default function ChangePasswordPage() {
                         )}
                     </CardContent>
                 </Card>
-            </motion.div>
+            </div>
         </div>
     );
 }

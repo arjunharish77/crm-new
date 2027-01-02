@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { Upload, Download, FileUp } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -43,13 +43,13 @@ export function ImportsSection({ s }: { s: IntegrationsSettings }) {
                             the Leads and Opportunities lists); the dialog stays for activities and saved-mapping upkeep. */}
                         <div className="flex min-w-0 flex-wrap gap-2">
                             <Button size="sm" asChild>
-                                <Link href="/dashboard/imports/new?module=LEAD">
+                                <HoverLink href="/dashboard/imports/new?module=LEAD">
                                     <FileUp className="size-4" />
                                     Import leads
-                                </Link>
+                                </HoverLink>
                             </Button>
                             <Button size="sm" variant="outline" asChild>
-                                <Link href="/dashboard/imports/new?module=OPPORTUNITY">Import opportunities</Link>
+                                <HoverLink href="/dashboard/imports/new?module=OPPORTUNITY">Import opportunities</HoverLink>
                             </Button>
                             <Button size="sm" variant="ghost" onClick={() => setIsImportOpen(true)}>
                                 <Upload className="size-4" />

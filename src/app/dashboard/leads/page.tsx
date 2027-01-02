@@ -2,7 +2,7 @@
 
 import { buildCustomFieldColumns, customFieldColumnsHidden, customFieldFilterFields, useCustomFieldDefinitions } from "@/components/common/custom-field-columns";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { AudioLines, BellOff, Eye, Filter as FilterIcon, History, ListPlus, Mail, MoreHorizontal, Pencil, PencilLine, Phone, PhoneCall, Tag, Trash2, UserCog } from "lucide-react";
@@ -10,7 +10,6 @@ import { Lead } from "@/types/leads";
 import { PaginatedResponse } from "@/types/common";
 import { useTeams } from "@/components/records/use-teams";
 import { canFilterByOwnerTeam, OWNER_TEAM_FIELD } from "@/lib/owner-team-filter";
-import { listErrorMessage } from "@/lib/error-utils";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
 import { DataTable } from "@/components/ui/data-table";
@@ -32,7 +31,7 @@ import { chipsFromGroups, groupsToFilterConfig, groupsToQuery, parseGroups } fro
 import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { ImportButton } from "@/components/imports/import-button";
 import { ContextualFormsPanel } from "@/components/forms/contextual-forms-panel";
-import { isAbortError, useAbortableRequest } from "@/hooks/use-abortable-request";
+import { useKeptList, useKeptNumbers, useKeptSetup } from "@/hooks/use-kept-answer";
 import { useListScrollRestore, useListUrl } from "@/components/records/use-list-url";
 import { OwnerFilter, ownerFilterGroup, seesOthersRecords } from "@/components/records/owner-filter";
 import { useLeadSources } from "@/components/leads/use-lead-sources";
@@ -68,6 +67,7 @@ const RecordPreview = lazyWindow(loadRecordPreview);
 const BulkFieldUpdateDialog = lazyWindow(() => import("@/components/records/bulk-field-update-dialog").then((loaded) => loaded.BulkFieldUpdateDialog));
 const BulkChangesDialog = lazyWindow(() => import("@/components/records/bulk-changes-dialog").then((loaded) => loaded.BulkChangesDialog));
 
+const NO_COUNTS: Array<{ status: string; count: number }> = [];
 const CATEGORY_VIEWS = ["all", "OPEN", "CONVERTED", "LOST"] as const;
 type CategoryView = (typeof CATEGORY_VIEWS)[number];
 const SORTABLE = ["name", "status", "owner", "lastActivityAt", "score", "source", "createdAt"];
@@ -79,7 +79,6 @@ export default function LeadsPage() {
     const router = useRouter();
     const { user } = useAuth();
     const confirm = useConfirm();
-    const nextFetchSignal = useAbortableRequest();
     const { statuses, display } = useLeadStatuses();
     // Buttons the person can't use are hidden (role module level + permission template actions).
     const { can, canChangeOwner, canWriteNotes } = useRecordAccess();
@@ -122,11 +121,6 @@ export default function LeadsPage() {
 
     const filterGroups = useMemo(() => parseGroups(urlFilters), [urlFilters]);
     const filters = useMemo(() => groupsToFilterConfig(filterGroups), [filterGroups]);
-    const [data, setData] = useState<Lead[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [fetchError, setFetchError] = useState<string | null>(null);
-    const [totalItems, setTotalItems] = useState(0);
-    const [statusCounts, setStatusCounts] = useState<Array<{ status: string; count: number }>>([]);
 
     const [isAllSelected, setIsAllSelected] = useState(false);
     const [selectedRows, setSelectedRows] = useState<string[]>([]);
@@ -135,13 +129,14 @@ export default function LeadsPage() {
     const [leadToEdit, setLeadToEdit] = useState<Lead | null>(null);
     const [taskLead, setTaskLead] = useState<Lead | null>(null);
     const [filterOpen, setFilterOpen] = useState(false);
-    const [users, setUsers] = useState<any[]>([]);
     const teamFilterOn = canFilterByOwnerTeam(user);
     const teams = useTeams(teamFilterOn);
 
     const [addToListOpen, setAddToListOpen] = useState(false);
-    const [staticLists, setStaticLists] = useState<any[]>([]);
-    const [targetListId, setTargetListId] = useState("");
+    const { rows: leadLists } = useKeptSetup<any>("/lead-lists");
+    const staticLists = useMemo(() => leadLists.filter((list) => list.type === "STATIC"), [leadLists]);
+    const [chosenListId, setTargetListId] = useState("");
+    const targetListId = chosenListId || staticLists[0]?.id || "";
     const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
     const [bulkAssignUserId, setBulkAssignUserId] = useState<string | null>(null);
     const [bulkAssignReason, setBulkAssignReason] = useState("");
@@ -167,55 +162,23 @@ export default function LeadsPage() {
         return params;
     }, [effectiveFilters, search]);
 
-    const fetchData = useCallback(async () => {
-        if (!listReady) return;
-        setLoading(true);
-        setFetchError(null);
-        const signal = nextFetchSignal();
-        try {
-            const params = listParams({ page: String(pageIndex + 1), limit: String(pageSize) });
-            if (sort) { params.set("sort", sort.id); params.set("dir", sort.desc ? "desc" : "asc"); }
-            const response = await apiFetch<PaginatedResponse<Lead> | Lead[]>(`/leads?${params.toString()}`, { signal });
-            if ('meta' in response && response.data) {
-                setData(response.data);
-                setTotalItems(response.meta.total);
-            } else if (Array.isArray(response)) {
-                setData(response);
-                setTotalItems(response.length);
-            }
-        } catch (error) {
-            // A superseded request: the newer call owns loading and state.
-            if (isAbortError(error)) return;
-            setFetchError(listErrorMessage(error, "Leads couldn't be loaded."));
-        } finally {
-            if (!signal.aborted) setLoading(false);
-        }
-    }, [listReady, listParams, pageIndex, pageSize, sort, nextFetchSignal]);
-    useEffect(() => { fetchData(); }, [fetchData]);
+    // The list as it was at once when somebody comes back to it, and refreshed behind it (hooks/use-kept-answer.ts).
+    const listPath = useMemo(() => {
+        if (!listReady) return null;
+        const params = listParams({ page: String(pageIndex + 1), limit: String(pageSize) });
+        if (sort) { params.set("sort", sort.id); params.set("dir", sort.desc ? "desc" : "asc"); }
+        return `/leads?${params.toString()}`;
+    }, [listReady, listParams, pageIndex, pageSize, sort]);
+    const { rows: data, total: totalItems, loading, error: fetchError, isRowWaiting, reload: fetchData, setRows: setData } = useKeptList<Lead>(listPath, "Leads couldn't be loaded.");
     // Refetch when the header's Create menu adds a lead (no full reload).
     useRecordsChanged(["lead"], fetchData);
 
-    const fetchCounts = useCallback(() => {
-        apiFetch<Array<{ status: string; count: number }>>("/leads/status-counts")
-            .then((rows) => setStatusCounts(Array.isArray(rows) ? rows : []))
-            .catch(() => setStatusCounts([]));
-    }, []);
-    useEffect(() => { fetchCounts(); }, [fetchCounts]);
+    const { numbers, reload: fetchCounts } = useKeptNumbers<Array<{ status: string; count: number }>>("/leads/status-counts");
+    const statusCounts = Array.isArray(numbers) ? numbers : NO_COUNTS;
 
     // Partners may not list the workspace's people, so they don't ask.
     const canListUsers = !!user && !isPartnerUser(user as Parameters<typeof isPartnerUser>[0]);
-    useEffect(() => {
-        if (!canListUsers) return;
-        apiFetch<any[]>("/users").then((rows) => setUsers(Array.isArray(rows) ? rows : [])).catch(() => undefined);
-    }, [canListUsers]);
-
-    useEffect(() => {
-        apiFetch<any[]>("/lead-lists").then((lists) => {
-            const staticOnly = Array.isArray(lists) ? lists.filter((list) => list.type === "STATIC") : [];
-            setStaticLists(staticOnly);
-            if (staticOnly[0]?.id) setTargetListId((current) => current || staticOnly[0].id);
-        }).catch(() => undefined);
-    }, []);
+    const { rows: users } = useKeptSetup<any>(canListUsers ? "/users" : null);
 
     // Any change to what's listed starts at page 1 (updateListUrl) and clears the selection.
     const changeList = useCallback((patch: Parameters<typeof updateListUrl>[0]) => {
@@ -482,6 +445,7 @@ export default function LeadsPage() {
                 columns={allColumns}
                 defaultColumnVisibility={columnDefaults}
                 loading={loading}
+                isRowWaiting={isRowWaiting}
                 error={fetchError}
                 onRetry={fetchData}
                 getRowId={(row) => row.id}
@@ -658,7 +622,7 @@ export default function LeadsPage() {
                             {staticLists.map((list) => <SelectItem key={list.id} value={list.id}>{list.name}</SelectItem>)}
                         </SelectContent>
                     </Select>
-                    {staticLists.length === 0 ? <p className="text-xs text-muted-foreground">There are no static lists yet. <Link href="/dashboard/lists" className="text-primary hover:underline">Create one in Lists</Link>.</p> : null}
+                    {staticLists.length === 0 ? <p className="text-xs text-muted-foreground">There are no static lists yet. <HoverLink href="/dashboard/lists" className="text-primary hover:underline">Create one in Lists</HoverLink>.</p> : null}
                 </div>
             </StandardDialog>
 

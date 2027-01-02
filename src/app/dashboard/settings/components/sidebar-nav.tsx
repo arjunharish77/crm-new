@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { ChevronDown, LayoutGrid, Menu, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { useNavigationItems } from "@/components/layout/use-navigation-items";
@@ -81,7 +81,7 @@ export function SettingsSidebar() {
         const current = active?.href === page.href;
         return (
             <li key={page.href}>
-                <Link
+                <HoverLink
                     href={page.href}
                     onClick={afterOpening}
                     aria-current={current ? "page" : undefined}
@@ -94,7 +94,7 @@ export function SettingsSidebar() {
                     )}
                 >
                     {page.title}
-                </Link>
+                </HoverLink>
             </li>
         );
     };
@@ -120,7 +120,7 @@ export function SettingsSidebar() {
                 </div>
                 <div ref={listRef} className="min-h-0 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain xl:pr-1">
                     {!searching ? (
-                        <Link
+                        <HoverLink
                             href={SETTINGS_HOME}
                             onClick={afterOpening}
                             aria-current={onHome ? "page" : undefined}
@@ -128,7 +128,7 @@ export function SettingsSidebar() {
                         >
                             <LayoutGrid className="size-4 shrink-0" aria-hidden />
                             All settings
-                        </Link>
+                        </HoverLink>
                     ) : null}
                     {SETTINGS_GROUPS.map((group) => {
                         const items = orderedSettingsPages(group.key, listed.filter((page) => page.group === group.key));
@@ -171,7 +171,7 @@ export function SettingsSidebar() {
                             </div>
                         );
                     })}
-                    {!listed.length ? <p className="px-2 py-3 text-sm text-muted-foreground">No settings match. Your own password, two-factor and preferences are in <Link href="/dashboard/account" className="text-primary hover:underline">My account</Link>.</p> : null}
+                    {!listed.length ? <p className="px-2 py-3 text-sm text-muted-foreground">No settings match. Your own password, two-factor and preferences are in <HoverLink href="/dashboard/account" className="text-primary hover:underline">My account</HoverLink>.</p> : null}
                 </div>
             </div>
         </nav>

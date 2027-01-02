@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useState, type ReactNode } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { ChevronDown } from "lucide-react";
 import { NamedIcon } from "@/components/common/named-icon";
 import { formatWorkspaceDateTime, formatWorkspaceTime } from "@/lib/date-format";
@@ -55,7 +55,7 @@ export function useOpenSet() {
 
 function Actor({ actor }: { actor: ChangeActor }) {
   return actor.href ? (
-    <Link href={actor.href} className="rounded-sm text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{actor.text}</Link>
+    <HoverLink href={actor.href} className="rounded-sm text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{actor.text}</HoverLink>
   ) : (
     <span>{actor.text}</span>
   );
@@ -67,7 +67,7 @@ function Value({ field }: { field: FeedField }) {
   }
   const text = formatChangeValue(field.type, field.value);
   if (field.href) {
-    return <Link href={field.href} className="rounded-sm text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{text}</Link>;
+    return <HoverLink href={field.href} className="rounded-sm text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{text}</HoverLink>;
   }
   return <span className={cn(field.type === "LONG_TEXT" && "whitespace-pre-wrap")}>{text}</span>;
 }
@@ -185,7 +185,7 @@ export function FeedRow({ row, open, onToggle }: { row: FeedRowModel; open: bool
           {row.changes?.length ? <ChangeList changes={row.changes} /> : null}
           {row.links?.length ? (
             <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-              {row.links.map((link) => <li key={link.href ?? link.label}>{link.href ? <Link href={link.href} className="rounded-sm text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{link.label}</Link> : <span className="text-muted-foreground">{link.label}</span>}</li>)}
+              {row.links.map((link) => <li key={link.href ?? link.label}>{link.href ? <HoverLink href={link.href} className="rounded-sm text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{link.label}</HoverLink> : <span className="text-muted-foreground">{link.label}</span>}</li>)}
             </ul>
           ) : null}
           {row.history?.length ? (

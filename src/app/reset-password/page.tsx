@@ -9,8 +9,6 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { KeyRound, Loader2, CheckCircle2 } from "lucide-react";
-import { motion } from "framer-motion";
-import { fadeInUp } from "@/lib/motion";
 import { TenantBrand, usePublicTenantBranding } from "@/components/brand/tenant-brand";
 import { brandedAuthPath } from "@/lib/tenant-branding";
 
@@ -67,7 +65,7 @@ function ResetPasswordForm() {
 
     return (
         <div className="flex min-h-dvh w-full items-center justify-center bg-background px-4 py-6">
-            <motion.div variants={fadeInUp} initial="initial" animate="animate" className="w-full max-w-[440px]">
+            <div className="w-full max-w-[440px] animate-in fade-in slide-in-from-bottom-4 duration-300">
                 <div className="mb-6 flex min-w-0 justify-center"><TenantBrand {...tenantBrand} className="h-9" /></div>
                 <Card className="overflow-hidden rounded-3xl shadow-[0_4px_20px_rgba(0,0,0,0.05)]">
                     <div className="px-5 pt-6 pb-4 text-center sm:px-8">
@@ -109,7 +107,7 @@ function ResetPasswordForm() {
                         )}
                     </CardContent>
                 </Card>
-            </motion.div>
+            </div>
         </div>
     );
 }

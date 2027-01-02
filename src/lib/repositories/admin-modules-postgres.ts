@@ -4,6 +4,7 @@ import { execute, query, queryOne, jsonbParam, type Queryable } from "@/lib/db/q
 import { withTransaction } from "@/lib/db/transaction";
 import { writeAuditRow, type AuditWriter } from "@/lib/server/audit-write";
 import { mergeTenantFlags } from "@/lib/repositories/tenant-flags";
+import { forgetWorkspaceSetup } from "@/lib/server/workspace-setup-cache";
 import { isValidTimeZone } from "@/lib/server/date-format";
 import { requireTenantId } from "@/lib/server/tenant-guard";
 import { UserError } from "@/lib/user-error";
@@ -377,6 +378,7 @@ export async function updateGeneralSettingsForTenant(user: TenantUser, input: Re
     }
     if (Object.keys(changed).length) await mergeTenantFlags(tx, tenantId, "generalSettings", changed);
   });
+  forgetWorkspaceSetup(tenantId);
 
   return getGeneralSettingsForTenant(user);
 }

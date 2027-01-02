@@ -19,7 +19,7 @@ import { CreateTeamDialog } from "./create-team-dialog";
 import { useConfirmDelete } from "@/components/common/used-by-note";
 import { ErrorState } from "@/components/common/error-state";
 import { countOf } from "@/lib/display/labels";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { RowActionsMenu } from "@/components/communications/shared/row-actions-menu";
 
 export default function TeamsPage() {
@@ -185,10 +185,10 @@ export default function TeamsPage() {
                         <ul className="divide-y md:hidden">
                             {teams.map((team) => (
                                 <li key={team.id} className="flex min-w-0 items-center gap-2 px-3 py-2">
-                                    <Link href={`/dashboard/settings/access/teams/${team.id}`} className="min-w-0 flex-1 rounded-sm py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                                    <HoverLink href={`/dashboard/settings/access/teams/${team.id}`} className="min-w-0 flex-1 rounded-sm py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                                         <span className="block truncate text-sm font-medium">{team.name}</span>
                                         <span className="block truncate text-xs text-muted-foreground">{[countOf(team.memberCount ?? 0, "member"), team.description].filter(Boolean).join(" · ")}</span>
-                                    </Link>
+                                    </HoverLink>
                                     <RowActionsMenu label={`Actions for ${team.name}`} actions={[
                                         { key: "edit", label: "Edit", onSelect: () => handleEdit(team) },
                                         { key: "delete", label: "Delete", destructive: true, onSelect: () => handleDelete(team) },

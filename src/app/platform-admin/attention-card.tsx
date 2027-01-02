@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { ChevronRight, RefreshCw } from "lucide-react";
 import { ErrorState } from "@/components/common/error-state";
 import { StatusBadge } from "@/components/common/status-badge";
@@ -54,13 +54,13 @@ export function AttentionCard() {
                                     const badge = BADGE[item.state as Exclude<AttentionState, "ok">];
                                     return (
                                         <li key={item.key}>
-                                            <Link href={item.href} className="flex min-w-0 items-center gap-3 px-4 py-2.5 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                                            <HoverLink href={item.href} className="flex min-w-0 items-center gap-3 px-4 py-2.5 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
                                                 <span className="min-w-0 flex-1">
                                                     <span className="flex flex-wrap items-center gap-2 text-sm font-medium">{item.area}<StatusBadge tone={badge.tone} label={badge.label} /></span>
                                                     <span className="block break-words text-sm text-muted-foreground">{item.text}</span>
                                                 </span>
                                                 <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                                            </Link>
+                                            </HoverLink>
                                         </li>
                                     );
                                 })}

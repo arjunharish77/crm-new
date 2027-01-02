@@ -55,6 +55,8 @@ export interface DataTableProps<TData> {
   data: TData[]
   getRowId?: (row: TData) => string
   loading?: boolean
+  // Rows that were just changed here and are being read again: drawn as waiting, so nobody sees them as they were (useKeptList).
+  isRowWaiting?: (row: TData) => boolean
   emptyState?: Omit<EmptyStateProps, "action"> & { action?: React.ReactNode }
   // A failed fetch must never look like "zero results" -- pass the error message (or `true`
   // for a generic one) and this renders ErrorState with a retry button instead of EmptyState.
@@ -235,6 +237,7 @@ export function DataTable<TData>({
   data,
   getRowId,
   loading,
+  isRowWaiting,
   emptyState,
   error,
   onRetry,
@@ -406,6 +409,9 @@ export function DataTable<TData>({
     ? ownSelectionOffer(rows.map((row) => row.id), rowIds, rowSelectionIds ?? [])
     : null
 
+  // The card keeps its height while it waits.
+  const card = (row: TData) => (isRowWaiting?.(row) ? <div aria-busy="true" className="animate-pulse rounded-md bg-muted *:invisible">{mobileCard?.(row)}</div> : mobileCard?.(row))
+
   // Toolbar and column headers stay in place while loading and on empty or error states (UI/UX
   // plan item 4), so search, filters and "clear" are always reachable and the layout doesn't jump.
   const toolbar = (
@@ -523,7 +529,7 @@ export function DataTable<TData>({
         >
           {row.getVisibleCells().map((cell) => (
             <TableCell key={cell.id} className={cn(DENSITY_CELL_CLASS[density], fixedLayout && "overflow-hidden text-ellipsis", cell.column.id === "__actions__" && STICKY_ACTIONS_CELL)}>
-              {flexRender(cell.column.columnDef.cell, cell.getContext())}
+              {isRowWaiting?.(row.original) && !cell.column.id.startsWith("__") ? <Skeleton className="h-4 w-3/5" /> : flexRender(cell.column.columnDef.cell, cell.getContext())}
             </TableCell>
           ))}
         </TableRow>
@@ -559,9 +565,9 @@ export function DataTable<TData>({
               ) : null}
               {onRowClick ? (
                 <button type="button" onClick={() => onRowClick(row.original)} className={cn("block min-w-0 flex-1 px-3 py-3 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", enableRowSelection && "pl-0", rowActions && "pr-1")}>
-                  {mobileCard(row.original)}
+                  {card(row.original)}
                 </button>
-              ) : <div className={cn("min-w-0 flex-1 px-3 py-3", enableRowSelection && "pl-0", rowActions && "pr-1")}>{mobileCard(row.original)}</div>}
+              ) : <div className={cn("min-w-0 flex-1 px-3 py-3", enableRowSelection && "pl-0", rowActions && "pr-1")}>{card(row.original)}</div>}
               {rowActions && onPhone ? <div className="flex shrink-0 items-center gap-0.5 py-1.5 pr-1.5">{rowActions(row.original)}</div> : null}
             </li>
           ))}

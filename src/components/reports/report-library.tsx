@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { ChevronRight, Star } from "lucide-react";
 import { EmptyState } from "@/components/common/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -159,7 +159,7 @@ export function ReportLibrary({ groups, favourites, onToggleFavourite, search }:
                                         <li key={report.value} className={cn(ROW, "transition-colors focus-within:ring-2 focus-within:ring-ring hover:bg-muted")}>
                                             <span className="min-w-0 flex-1">
                                                 {/* The link covers the row, so it carries the full second line as its tooltip; the star sits above it. */}
-                                                <Link href={report.href} title={report.description} className="block truncate text-sm font-medium after:absolute after:inset-0 after:rounded-md focus-visible:outline-none">{report.label}</Link>
+                                                <HoverLink href={report.href} title={report.description} className="block truncate text-sm font-medium after:absolute after:inset-0 after:rounded-md focus-visible:outline-none">{report.label}</HoverLink>
                                                 <span className="block truncate text-xs text-muted-foreground">{report.description}</span>
                                             </span>
                                             <button type="button" aria-pressed={starred} aria-label={`Favourite: ${report.label}`} title={starred ? "Remove from favourites" : "Add to favourites"} onClick={() => onToggleFavourite(report.value)} className="relative z-[1] flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">

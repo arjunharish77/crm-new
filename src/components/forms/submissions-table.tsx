@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { ColumnDef } from "@tanstack/react-table";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import {
@@ -133,13 +133,13 @@ export function SubmissionsTable({ formId }: SubmissionsTableProps) {
                 const lead = row.original.lead;
                 if (!lead) return <span className="text-sm text-muted-foreground">—</span>;
                 return (
-                    <Link
+                    <HoverLink
                         href={`/dashboard/leads/${lead.id}`}
                         className="inline-flex items-center gap-1 font-bold text-primary no-underline hover:underline"
                     >
                         {lead.name}
                         <OpenInNewIcon className="size-3.5 text-muted-foreground" />
-                    </Link>
+                    </HoverLink>
                 );
             },
         },
@@ -251,10 +251,10 @@ export function SubmissionsTable({ formId }: SubmissionsTableProps) {
                             </DropdownMenuItem>
                             {submission.lead && (
                                 <DropdownMenuItem asChild>
-                                    <Link href={`/dashboard/leads/${submission.lead.id}`}>
+                                    <HoverLink href={`/dashboard/leads/${submission.lead.id}`}>
                                         <OpenInNewIcon className="size-4" />
                                         Open lead
-                                    </Link>
+                                    </HoverLink>
                                 </DropdownMenuItem>
                             )}
                         </DropdownMenuContent>
@@ -264,7 +264,7 @@ export function SubmissionsTable({ formId }: SubmissionsTableProps) {
                     <div className="space-y-1">
                         <div className="flex items-start justify-between gap-2">
                             {submission.lead
-                                ? <Link href={`/dashboard/leads/${submission.lead.id}`} className="min-w-0 break-words font-medium text-primary hover:underline">{submission.lead.name}</Link>
+                                ? <HoverLink href={`/dashboard/leads/${submission.lead.id}`} className="min-w-0 break-words font-medium text-primary hover:underline">{submission.lead.name}</HoverLink>
                                 : <span className="min-w-0 break-words font-medium">{submission.data?.email || submission.data?.Email || "No lead"}</span>}
                             <Badge variant="outline" className={cn("text-xs font-semibold", STATUS_BADGE_CLASSNAMES[submission.status])}>{STATUS_LABELS[submission.status] ?? "Unknown"}</Badge>
                         </div>

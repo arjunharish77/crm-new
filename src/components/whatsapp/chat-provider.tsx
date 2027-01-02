@@ -10,6 +10,7 @@ import { useChatSignal } from "@/components/whatsapp/use-chat-signal";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { ChatButtonState } from "@/lib/whatsapp/chat-types";
+import { whenLookedAt } from "@/lib/when-changed";
 import { OPEN_CHAT_EVENT } from "@/lib/whatsapp/open-chat";
 import { useAuth } from "@/providers/auth-provider";
 
@@ -42,7 +43,11 @@ export function WhatsAppChatProvider({ children }: { children: React.ReactNode }
         // A failed refresh keeps the last known count; the next signal tries again.
         apiFetch<ChatButtonState>("/communications/whatsapp/unread").then(setState, () => undefined);
     }, [active]);
-    useEffect(() => { if (active) load(); else setState({ enabled: false }); }, [active, load]);
+    // A tab that was opened in the background asks when it is first looked at.
+    useEffect(() => {
+        if (!active) { setState({ enabled: false }); return; }
+        return whenLookedAt(load);
+    }, [active, load]);
     useChatSignal(state.enabled ? state.ref : null, load);
 
     // Other things in this corner (the incoming call window, the end of a page) make room for the button.

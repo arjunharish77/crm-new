@@ -12,10 +12,14 @@ function registry(): Registry {
   return (shared.__crmLiveStreams ??= { open: new Set(), stopping: false });
 }
 
-// Each browser gets its own time to come back, so they don't all return in the same second.
+/** Each browser gets its own time to come back after its stream ended, so they don't all return in the same second. */
+export function comeBackAfterMs() {
+  return RETRY_FROM_MS + Math.floor(Math.random() * (RETRY_TO_MS - RETRY_FROM_MS + 1));
+}
+
 function closeOne(close: CloseStream) {
   try {
-    close(RETRY_FROM_MS + Math.floor(Math.random() * (RETRY_TO_MS - RETRY_FROM_MS + 1)));
+    close(comeBackAfterMs());
   } catch {
     // The browser may already be gone.
   }

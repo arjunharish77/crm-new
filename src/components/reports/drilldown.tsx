@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useMemo, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { lazyWindow } from "@/components/common/lazy-window";
 import { usePathname } from "next/navigation";
 import { drilldownTitle, parseDrilldown, type Drill } from "@/lib/drilldown";
@@ -51,14 +52,15 @@ export function DrilldownProvider({ children }: { children: ReactNode }) {
 }
 
 /** A link in a report. Records open in the window; a click meant for a new tab still opens the page. */
-export function DrillLink({ href, label, ...props }: Omit<ComponentProps<typeof Link>, "href"> & { href: string; label?: string }) {
+export function DrillLink({ href, label, ...props }: Omit<ComponentProps<typeof HoverLink>, "href"> & { href: string; label?: string }) {
     const drilldown = useDrilldown();
     const opens = useMemo(() => !!drilldown && !!parseDrilldown(href), [drilldown, href]);
-    if (!opens) return <Link href={href} title={label} {...(drilldown?.inside ? { target: "_blank", rel: "noopener" } : {})} {...props} />;
+    if (!opens) return <HoverLink href={href} title={label} {...(drilldown?.inside ? { target: "_blank", rel: "noopener" } : {})} {...props} />;
     const click = (event: MouseEvent<HTMLAnchorElement>) => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         drilldown!.open(href, label);
     };
+    // A window opens in place of the page, so the page is never fetched beforehand.
     return <Link href={href} title={label} prefetch={false} aria-haspopup="dialog" onClick={click} {...props} />;
 }

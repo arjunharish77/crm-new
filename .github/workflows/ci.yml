@@ -169,6 +169,9 @@ jobs:
           # so a build that outgrows it fails here first (tests/build-memory.test.ts).
           NODE_OPTIONS: --max-old-space-size=6144
         run: npm run build
+      # FE-15: a page that has grown past its script budget is seen here, not by the people who open it.
+      - name: Script size of every page
+        run: node scripts/check-page-size.js
       # Final gate C2: production refuses to start without SECRET_KEYRING_FILE (G5). A keyring for this run
       # only: a fresh random current key, the key the development keyring derives from the CI test secret
       # (so values the seed and smokes wrote stay readable) and that test secret as legacyV1. Written to the

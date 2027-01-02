@@ -372,10 +372,12 @@ function inferSourceWatermark(report: any): string | null {
 // unrelated reports refresh a bit sooner than strictly necessary) than under-invalidate (a
 // report keeps confidently showing FRESH while the data behind it has already changed). One that
 // failed stays ERROR: it isn't shown as fresh, and as STALE it lost its wait and was tried every minute.
+// A row that is STALE already isn't written again (BE-113): every save of a record wrote all of them, and two saves in
+// one workspace waited for each other.
 export async function invalidateReportRollupsForTenant(tenantId: string | null | undefined) {
   if (!tenantId) return;
   await execute(
-    `update "ReportRefreshState" set status = 'STALE', "updatedAt" = $1 where "tenantId" = $2 and status not in ('REFRESHING', 'ERROR')`,
+    `update "ReportRefreshState" set status = 'STALE', "updatedAt" = $1 where "tenantId" = $2 and status not in ('STALE', 'REFRESHING', 'ERROR')`,
     [new Date().toISOString(), tenantId],
   );
 }

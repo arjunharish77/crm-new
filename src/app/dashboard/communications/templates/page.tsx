@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useRouter } from "next/navigation";
 import { Blocks, Code2, Type } from "lucide-react";
 import { toast } from "sonner";
@@ -143,13 +143,13 @@ export default function EmailTemplatesPage() {
         <ul className="grid gap-2 sm:grid-cols-3" aria-label="Editors">
           {EDITORS.map((editor) => (
             <li key={editor.type}>
-              <Link
+              <HoverLink
                 href={`${TEMPLATES_PATH}/new?type=${editor.type}`}
                 className="flex h-full flex-col gap-1 rounded-xl border bg-card p-3 text-sm hover:border-primary hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span className="flex items-center gap-2 font-medium"><editor.icon className="size-4 text-primary" aria-hidden />{editor.label}</span>
                 <span className="text-xs text-muted-foreground">{editor.description}</span>
-              </Link>
+              </HoverLink>
             </li>
           ))}
         </ul>

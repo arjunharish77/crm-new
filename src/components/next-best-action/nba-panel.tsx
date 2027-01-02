@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
+import { recommendationsPath } from "@/lib/record-page-paths";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -42,7 +43,7 @@ export function NextBestActionPanel({ recordType, recordId, title = "Recommended
 
     const fetchRecommendations = useCallback(() => {
         setLoading(true);
-        return apiFetch<NbaRecommendation[]>(`/next-best-action/recommendations?recordType=${recordType}&recordId=${recordId}`)
+        return apiFetch<NbaRecommendation[]>(recommendationsPath(recordType, recordId))
             .then((data) => setRecommendations(Array.isArray(data) ? data : []))
             .catch(() => setRecommendations([]))
             .finally(() => setLoading(false));

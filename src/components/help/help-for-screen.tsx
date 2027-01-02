@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useEffect, useState } from "react";
 import { helpForScreen, type HelpSearchEntry } from "@/lib/help/search";
 import { loadHelpIndex } from "./help-index";
@@ -22,10 +22,10 @@ export function HelpForScreen() {
       <ul className="divide-y overflow-hidden rounded-xl border bg-card">
         {pages.map((page) => (
           <li key={page.path}>
-            <Link href={`/help/${page.path}`} className="block px-4 py-3 hover:bg-muted focus-visible:bg-muted focus-visible:outline-none">
+            <HoverLink href={`/help/${page.path}`} className="block px-4 py-3 hover:bg-muted focus-visible:bg-muted focus-visible:outline-none">
               <span className="block text-sm font-medium">{page.title}</span>
               <span className="mt-0.5 block text-sm text-muted-foreground">{page.summary}</span>
-            </Link>
+            </HoverLink>
           </li>
         ))}
       </ul>

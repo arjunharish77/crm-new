@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { ErrorState } from "@/components/common/error-state";
@@ -206,7 +206,7 @@ export function PlatformHealthConsole() {
         <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
           {view.links.map((link) => (
             <li key={link.href} className="rounded-md border bg-card px-3 py-2">
-              <Link href={link.href} className="text-sm font-medium underline-offset-4 hover:underline">{link.label}</Link>
+              <HoverLink href={link.href} className="text-sm font-medium underline-offset-4 hover:underline">{link.label}</HoverLink>
               <p className="text-xs text-muted-foreground">{link.purpose}</p>
             </li>
           ))}

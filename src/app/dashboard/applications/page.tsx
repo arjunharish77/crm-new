@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { FileUp, Filter as FilterIcon, Plus, Tag, UserCog } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/providers/auth-provider";
@@ -140,9 +140,9 @@ export default function ApplicationsPage() {
             header: "Application",
             size: 160,
             cell: ({ row }) => (
-                <Link className="font-medium hover:underline" href={"/dashboard/applications/" + row.original.id} onClick={(event) => event.stopPropagation()}>
+                <HoverLink className="font-medium hover:underline" href={"/dashboard/applications/" + row.original.id} onClick={(event) => event.stopPropagation()}>
                     {row.original.applicationNumber}
-                </Link>
+                </HoverLink>
             ),
         },
         { id: "applicant", header: "Applicant", size: 200, cell: ({ row }) => row.original.applicantName || <span className="text-muted-foreground">{noApplicant(row.original)}</span> },
@@ -181,7 +181,7 @@ export default function ApplicationsPage() {
                 secondaryActions={<>
                     {canUseApplications(user, "manage") ? (
                         <Button variant="outline" asChild>
-                            <Link href="/dashboard/applications/numbering">Numbering rules</Link>
+                            <HoverLink href="/dashboard/applications/numbering">Numbering rules</HoverLink>
                         </Button>
                     ) : null}
                     {user?.isTenantAdmin || user?.isPlatformAdmin ? <Button variant="outline" onClick={() => setImporting(true)}><FileUp className="size-4" />Import</Button> : null}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { AddSourceWindow } from "@/components/capture/add-source-window";
@@ -78,20 +78,20 @@ export default function LeadSourcesPage() {
                                             const now = state(source);
                                             return (
                                                 <TableRow key={source.id}>
-                                                    <TableCell data-label="Name" className="max-w-0 min-w-40 truncate font-medium max-md:max-w-none"><Link href={sourcePage(source.id)} className="hover:underline focus-visible:underline" title={source.name}>{source.name}</Link></TableCell>
+                                                    <TableCell data-label="Name" className="max-w-0 min-w-40 truncate font-medium max-md:max-w-none"><HoverLink href={sourcePage(source.id)} className="hover:underline focus-visible:underline" title={source.name}>{source.name}</HoverLink></TableCell>
                                                     <TableCell data-label="From" className="whitespace-nowrap">{SOURCE_KIND_LABELS[source.kind]}</TableCell>
                                                     <TableCell data-label="State" title={source.lastError ?? undefined}><StatusBadge tone={now.tone}>{now.label}</StatusBadge></TableCell>
                                                     <TableCell data-label="Received" className="text-right tabular-nums">{number(source.counts.received)}</TableCell>
                                                     <TableCell data-label="New leads" className="text-right tabular-nums">{number(source.counts.made)}</TableCell>
                                                     <TableCell data-label="Came again" className="text-right tabular-nums">{number(source.counts.again)}</TableCell>
-                                                    <TableCell data-label="Refused" className="text-right tabular-nums">{source.counts.refused ? <Link href={`${sourcePage(source.id)}?filter=REFUSED`} className="text-destructive hover:underline">{number(source.counts.refused)}</Link> : 0}</TableCell>
+                                                    <TableCell data-label="Refused" className="text-right tabular-nums">{source.counts.refused ? <HoverLink href={`${sourcePage(source.id)}?filter=REFUSED`} className="text-destructive hover:underline">{number(source.counts.refused)}</HoverLink> : 0}</TableCell>
                                                     <TableCell data-label="Last lead" className="whitespace-nowrap">{source.lastReceivedAt ? formatWorkspaceDateTime(source.lastReceivedAt) : "—"}</TableCell>
                                                 </TableRow>
                                             );
                                         })}
                                     </TableBody>
                                 </Table>
-                                <p className="border-t px-4 py-2 text-xs text-muted-foreground">Numbers are of the last 30 days. What happens to a lead that is there already is set in <Link href="/dashboard/settings/integrations/capture-rules" className="text-primary hover:underline">Capture rules</Link>.</p>
+                                <p className="border-t px-4 py-2 text-xs text-muted-foreground">Numbers are of the last 30 days. What happens to a lead that is there already is set in <HoverLink href="/dashboard/settings/integrations/capture-rules" className="text-primary hover:underline">Capture rules</HoverLink>.</p>
                             </Card>
                         )}
                     </div>

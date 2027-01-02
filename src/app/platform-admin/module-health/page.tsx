@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
@@ -79,7 +79,7 @@ export default function ModuleHealthPage() {
                             {shown.map((item) => (
                                 <li key={`${item.tenantId}-${item.moduleKey}`} className="min-w-0 rounded-lg border bg-card px-3 py-2">
                                     <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                        <Link href={`/platform-admin/tenants/${item.tenantId}`} className="min-w-0 break-words text-sm font-medium text-primary underline-offset-2 hover:underline">{item.tenantName}</Link>
+                                        <HoverLink href={`/platform-admin/tenants/${item.tenantId}`} className="min-w-0 break-words text-sm font-medium text-primary underline-offset-2 hover:underline">{item.tenantName}</HoverLink>
                                         <span className="min-w-0 break-words text-sm">{item.moduleName}</span>
                                         <ModuleHealthBadge health={{ ...item, checked: true, checksFailed: 0 }} />
                                     </div>

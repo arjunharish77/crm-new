@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // In-memory caches never show one person's or workspace's data to the next person in the same
@@ -5,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const apiMocks = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 vi.mock("@/lib/api", () => apiMocks);
 
-import { registerSessionCache, resetSessionCaches, sessionCacheScope, setSessionCacheScope } from "@/lib/session-cache-registry";
+import { dropOthersCaches, registerSessionCache, resetSessionCaches, sessionCacheScope, setSessionCacheScope } from "@/lib/session-cache-registry";
 import { fetchCached, invalidateViewsMetadataCache } from "@/lib/views-metadata-cache";
 import { loadAvailableForms } from "@/lib/available-forms-cache";
 
@@ -42,6 +43,55 @@ describe("registry", () => {
   });
 });
 
+// The sign-in page has no sign-in state of its own, so each area starts a new one, with the browser's memory as it was.
+describe("a new start of the sign-in state", () => {
+  const reset = vi.fn();
+  beforeEach(() => { reset.mockReset(); });
+
+  it("keeps what the same person had, and drops another person's, workspace's or visit's", () => {
+    const unregister = registerSessionCache(reset);
+    asUser("t-1", "u-1");
+    resetSessionCaches();
+    reset.mockReset();
+    dropOthersCaches();
+    expect(reset).not.toHaveBeenCalled();
+    for (const next of [() => asUser("t-1", "u-2"), () => asUser("t-2", "u-2"), () => asUser("t-2", "u-2", true), () => setSessionCacheScope({})]) {
+      reset.mockReset();
+      next();
+      dropOthersCaches();
+      expect(reset).toHaveBeenCalledTimes(1);
+      dropOthersCaches();
+      expect(reset).toHaveBeenCalledTimes(1);
+    }
+    unregister();
+  });
+
+  it("is checked by AuthProvider before anything is shown to the person it found", () => {
+    const source = readFileSync("src/providers/auth-provider.tsx", "utf8");
+    expect(source).toMatch(/setSessionCacheScope\(scopeOf\(profile\)\);\s*dropOthersCaches\(\);\s*if \(start\?\.user\) handOverStartUp\(start\.answers\);\s*setUser\(profile\);/);
+  });
+});
+
+describe("signing out", () => {
+  // Drawn once more for nobody, a page asked the server, was refused, and the browser went to the sign-in page a second
+  // time, as if the session had expired and with the way back to the last person's page.
+  it("takes the page away at once", () => {
+    const source = readFileSync("src/providers/auth-provider.tsx", "utf8");
+    const logout = source.slice(source.indexOf("const logout = "), source.indexOf("const value = "));
+    expect(logout).toMatch(/^const logout = useCallback\(\(\) => \{\s*setLeaving\(true\);/);
+    // Moves on once the server has ended the session, with a new page.
+    expect(logout).toMatch(/Promise\.race\(\[ended,.*LONGEST_GOODBYE_MS.*\.then\(\(\) => openAfresh\('\/login'\)\)/);
+    expect(source).toMatch(/\{leaving \? <p role="status".*Signing out…<\/p> : children\}/);
+  });
+
+  it("reads a new name without drawing the page for each step inside the CRM", () => {
+    const source = readFileSync("src/providers/auth-provider.tsx", "utf8");
+    const provider = source.slice(source.indexOf("export function AuthProvider"));
+    expect(provider).not.toMatch(/usePathname|useRouter/);
+    expect(provider).toContain("<AuthContext.Provider value={value}>");
+  });
+});
+
 describe("views metadata cache", () => {
   it("never serves workspace A's users to workspace B", async () => {
     asUser("t-a", "u-a");
@@ -54,6 +104,7 @@ describe("views metadata cache", () => {
   });
 
   it("is emptied by a reset and by invalidate", async () => {
+    vi.stubGlobal("window", {}); // Kept in a browser only.
     asUser("t-a", "u-a");
     const loader = vi.fn(async () => ["x"]);
     await fetchCached("teams", loader);
@@ -65,6 +116,7 @@ describe("views metadata cache", () => {
     invalidateViewsMetadataCache("teams");
     await fetchCached("teams", loader);
     expect(loader).toHaveBeenCalledTimes(3);
+    vi.unstubAllGlobals();
   });
 });
 

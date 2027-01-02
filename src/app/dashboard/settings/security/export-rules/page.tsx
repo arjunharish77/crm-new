@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
@@ -117,7 +117,7 @@ export default function ExportRulesPage() {
                 </div>
             )}
             <p className="mt-3 text-sm text-muted-foreground">
-                A rule on leads or opportunities applies to every export of that data, because those exports always hold every field. A rule on reports or forms applies to every report or form export. Approve or reject waiting exports in <Link href="/dashboard/approvals" className="text-primary hover:underline">My work › Approvals</Link>.
+                A rule on leads or opportunities applies to every export of that data, because those exports always hold every field. A rule on reports or forms applies to every report or form export. Approve or reject waiting exports in <HoverLink href="/dashboard/approvals" className="text-primary hover:underline">My work › Approvals</HoverLink>.
             </p>
 
             <StandardDialog

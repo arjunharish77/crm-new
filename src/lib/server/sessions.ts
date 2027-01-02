@@ -2,7 +2,7 @@ import { randomUUID } from "crypto";
 import { query, queryOne, execute, queryAsSystem, queryOneAsSystem, executeAsSystem, type Queryable } from "@/lib/db/query";
 import { closeMcpConnectionsOfSession, closeMcpConnectionsOfUser } from "@/lib/server/mcp/close-on-sign-out";
 import { endAlerts } from "@/lib/server/push/sealed";
-import { getEffectiveSecurityPolicyForAuthUser } from "@/lib/server/security-policy";
+import { DEFAULT_SECURITY_POLICY, getEffectiveSecurityPolicyForAuthUser } from "@/lib/server/security-policy";
 
 const ABSOLUTE_SESSION_DAYS = 7;
 const IMPERSONATION_SESSION_HOURS = 4;
@@ -115,16 +115,48 @@ export type SessionValidation = { valid: true; row: SessionRow } | { valid: fals
 // whether this request's session is even valid), plus once more, redundantly-but-harmlessly,
 // from the notifications/SSE route after context is already set for the same session/tenant.
 export async function validateSession(sessionId: string): Promise<SessionValidation> {
-  const row = await queryOneAsSystem<SessionRow>(`select ${COLUMNS} from "UserSession" where id = $1 limit 1`, [sessionId]);
-  if (!row) return { valid: false, reason: "NOT_FOUND" };
+  const row = await queryOneAsSystem<SessionWithPolicy>(SESSION_WITH_POLICY_SQL, [[sessionId]]);
+  return row ? judgeSession(row) : { valid: false, reason: "NOT_FOUND" };
+}
+
+/**
+ * validateSession for many sessions in one statement (the live streams, live-stream-checks.ts). A session whose person
+ * can't be found any more, for which validateSession throws, is "UNKNOWN".
+ */
+export async function validateSessions(sessionIds: string[]): Promise<Map<string, SessionValidation | "UNKNOWN">> {
+  const results = new Map<string, SessionValidation | "UNKNOWN">(sessionIds.map((id) => [id, { valid: false, reason: "NOT_FOUND" }]));
+  if (!results.size) return results;
+  for (const row of await queryAsSystem<SessionWithPolicy>(SESSION_WITH_POLICY_SQL, [[...results.keys()]])) {
+    try { results.set(row.id, judgeSession(row)); } catch { results.set(row.id, "UNKNOWN"); }
+  }
+  return results;
+}
+
+type SessionWithPolicy = SessionRow & { policySubject: string | null; enforceSessionTimeout: boolean | null; sessionTimeoutMinutes: number | null };
+
+// The session and the idle time its workspace allows, in one statement (BE-103). The policy is chosen as in
+// getEffectiveSecurityPolicyForAuthUser: the saved person must be of the session's workspace and not removed, and the
+// workspace's own row wins over the one for all workspaces.
+const SESSION_WITH_POLICY_SQL = `select s.${COLUMNS.split(", ").join(", s.")}, u.id as "policySubject", p."enforceSessionTimeout", p."sessionTimeoutMinutes"
+  from "UserSession" s
+  left join "User" u on u.id = s."userId" and u."tenantId" is not distinct from s."tenantId" and u."deletedAt" is null
+  left join lateral (
+    select "enforceSessionTimeout", "sessionTimeoutMinutes" from "SecurityPolicy"
+    where "tenantId" = u."tenantId" or "tenantId" is null
+    order by "tenantId" nulls last limit 1
+  ) p on true
+  where s.id = any($1::text[])`;
+
+function judgeSession({ policySubject, enforceSessionTimeout, sessionTimeoutMinutes, ...row }: SessionWithPolicy): SessionValidation {
   if (row.revokedAt) return { valid: false, reason: "REVOKED" };
   if (new Date(row.expiresAt).getTime() <= Date.now()) return { valid: false, reason: "EXPIRED" };
 
   if (!row.isImpersonation) {
-    const policy = await getEffectiveSecurityPolicyForAuthUser({ id: row.userId, tenantId: row.tenantId });
-    if (policy.enforceSessionTimeout) {
+    // A stale/mismatched subject must not turn an enforced policy into permissive defaults.
+    if (!policySubject) throw new Error("AUTH_POLICY_SUBJECT_NOT_FOUND");
+    if (enforceSessionTimeout ?? DEFAULT_SECURITY_POLICY.enforceSessionTimeout) {
       const idleMs = Date.now() - new Date(row.lastActiveAt).getTime();
-      if (idleMs > policy.sessionTimeoutMinutes * 60 * 1000) return { valid: false, reason: "IDLE_TIMEOUT" };
+      if (idleMs > (sessionTimeoutMinutes ?? DEFAULT_SECURITY_POLICY.sessionTimeoutMinutes) * 60 * 1000) return { valid: false, reason: "IDLE_TIMEOUT" };
     }
   }
 

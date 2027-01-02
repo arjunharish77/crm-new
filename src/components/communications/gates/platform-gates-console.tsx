@@ -19,7 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { StatusTone } from "@/lib/display/status";
 import { FormSkeleton } from "@/components/communications/shared/form-skeleton";
 import { WorkspaceFilterBar, filterWorkspaceRows, type WorkspaceFilterMode } from "@/components/communications/shared/workspace-filter";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 
 // Communications P2 WP-A: Super Admin controls for tenant communications. The platform emergency
 // stop (holds every workspace's communications; sign-in and security email are not affected) and
@@ -272,7 +272,7 @@ export function PlatformGatesConsole() {
             <EmergencyStopPanel stop={data.emergencyStop} onChanged={load} />
             <Section
                 title="Workspace features"
-                description={<>Every Communications feature is off for a workspace until switched on here. A trial stops sending the moment it ends. Email domains (and the domain limit) are set on the <Link className="underline underline-offset-2" href="/platform-admin/communications/email-domains">Email domains</Link> page. These features only affect the new Communications service, not today&apos;s email connectors.</>}
+                description={<>Every Communications feature is off for a workspace until switched on here. A trial stops sending the moment it ends. Email domains (and the domain limit) are set on the <HoverLink className="underline underline-offset-2" href="/platform-admin/communications/email-domains">Email domains</HoverLink> page. These features only affect the new Communications service, not today&apos;s email connectors.</>}
             >
                 <TenantGatesTable
                     tenants={data.tenants}

@@ -49,7 +49,7 @@ import { cn } from '@/lib/utils';
 import { useAskText, useConfirm } from "@/components/common/dialogs-provider";
 import { useArchiveActions } from "@/hooks/use-archive-actions";
 import { ArchivedItemsSection } from "@/components/common/archived-items-section";
-import Link from 'next/link';
+import { HoverLink } from '@/components/common/hover-link';
 import { ErrorState } from '@/components/common/error-state';
 import { EmptyState } from '@/components/common/empty-state';
 import { StatusBadge } from '@/components/common/status-badge';
@@ -1160,12 +1160,12 @@ function ScorePreviewSection() {
                                     return (
                                         <TableRow key={score.id}>
                                             <TableCell>
-                                                <Link
+                                                <HoverLink
                                                     href={score.recordType === 'OPPORTUNITY' ? `/dashboard/opportunities/${score.recordId}` : `/dashboard/leads/${score.recordId}`}
                                                     className="text-sm text-primary hover:underline"
                                                 >
                                                     Open {score.recordType === 'OPPORTUNITY' ? 'opportunity' : 'lead'}
-                                                </Link>
+                                                </HoverLink>
                                                 <div className="font-mono text-xs text-muted-foreground">{score.recordId.slice(0, 8)}</div>
                                             </TableCell>
                                             <TableCell><StatusBadge kind="scoreBand" value={score.scoreBand} /></TableCell>

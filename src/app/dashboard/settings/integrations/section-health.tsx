@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { CheckCircle2, Ban, Info, AlertTriangle, Loader2, RefreshCw, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -84,7 +84,7 @@ export function ConnectionHealthSection({ s }: { s: IntegrationsSettings }) {
                                             <StatusBadge {...connectorHealthStatus(check.status)} />
                                             {fix ? (
                                                 <Button asChild variant="outline" size="sm">
-                                                    <Link href={fix.href} aria-label={`${fix.label} (${check.label})`}>{fix.label}</Link>
+                                                    <HoverLink href={fix.href} aria-label={`${fix.label} (${check.label})`}>{fix.label}</HoverLink>
                                                 </Button>
                                             ) : null}
                                         </div>

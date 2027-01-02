@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { Pencil, RotateCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { UnsavedGuard, differs } from "@/app/dashboard/settings/components/unsaved-guard";
@@ -295,7 +295,7 @@ function ResultList({ path, asked, plan, there, refresh, onChanged }: { path: st
                             return (
                                 <TableRow key={row.id}>
                                     <TableCell data-label="Happened" className="whitespace-nowrap">{formatWorkspaceDateTime(row.happenedAt)}</TableCell>
-                                    <TableCell data-label="Lead" className="max-w-56 max-md:max-w-none truncate">{row.leadId ? <Link href={`/dashboard/leads/${row.leadId}`} className="font-medium hover:underline">{row.leadName ?? "Lead"}</Link> : <span className="text-muted-foreground">A lead you can&apos;t open</span>}</TableCell>
+                                    <TableCell data-label="Lead" className="max-w-56 max-md:max-w-none truncate">{row.leadId ? <HoverLink href={`/dashboard/leads/${row.leadId}`} className="font-medium hover:underline">{row.leadName ?? "Lead"}</HoverLink> : <span className="text-muted-foreground">A lead you can&apos;t open</span>}</TableCell>
                                     <TableCell data-label="Result" className="max-w-64 max-md:max-w-none truncate">{row.eventName}</TableCell>
                                     <TableCell data-label="State" className="whitespace-normal"><div className="min-w-0 max-w-72 max-md:text-right"><StatusBadge tone={now.tone}>{now.label}</StatusBadge>{row.reason ? <span className="mt-0.5 block text-xs text-muted-foreground">{row.reason}</span> : null}</div></TableCell>
                                     <TableCell className="text-right">{plan.isActive && (row.status === "REFUSED" || row.status === "FAILED") ? <Button size="sm" variant="ghost" className="h-7 max-md:h-10" isLoading={busy === row.id} onClick={() => void again(row)}><RotateCw className="size-3.5" aria-hidden />Send again</Button> : null}</TableCell>

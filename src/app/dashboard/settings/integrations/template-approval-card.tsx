@@ -1,5 +1,5 @@
 "use client";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
@@ -184,7 +184,7 @@ export function PlainTemplateList({ templates, onUpdated, onEdit }: {
                                 {isDesignedTemplate(template) ? (
                                     // IN-02: designed in the builder; its approval is there too.
                                     <Button size="xs" variant="outline" asChild>
-                                        <Link href={template.id ? `/dashboard/communications/templates/${encodeURIComponent(template.id)}` : "/dashboard/communications/templates"}>Open in Communications</Link>
+                                        <HoverLink href={template.id ? `/dashboard/communications/templates/${encodeURIComponent(template.id)}` : "/dashboard/communications/templates"}>Open in Communications</HoverLink>
                                     </Button>
                                 ) : (
                                     <div className="flex flex-wrap items-center gap-1">
@@ -199,7 +199,7 @@ export function PlainTemplateList({ templates, onUpdated, onEdit }: {
                 </ul>
             )}
             <p className="text-xs text-muted-foreground">
-                Saving a template adds a new version in Draft. {requireApproval ? 'Only approved templates send.' : 'Drafts can be sent too.'} A rejected version never sends until it is corrected and saved again. Set in <Link className="underline underline-offset-2" href={TEMPLATE_APPROVAL_SETTING_HREF}>Email › Approvals</Link>.
+                Saving a template adds a new version in Draft. {requireApproval ? 'Only approved templates send.' : 'Drafts can be sent too.'} A rejected version never sends until it is corrected and saved again. Set in <HoverLink className="underline underline-offset-2" href={TEMPLATE_APPROVAL_SETTING_HREF}>Email › Approvals</HoverLink>.
             </p>
 
             <StandardDialog

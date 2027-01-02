@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { toast } from "sonner";
 import { PhoneCall, PhoneIncoming, UserPlus, Activity as ActivityIcon, ListTodo, UserCheck, History, X } from "lucide-react";
 import { useNotifications } from "./notification-provider";
@@ -208,9 +208,9 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
                                 {active.context.leadMatches.map((lead) => (
                                     <div key={lead.id} className="rounded-md border p-3">
                                         <div className="flex items-center justify-between gap-2">
-                                            <Link href={`/dashboard/leads/${lead.id}`} className="font-medium text-primary hover:underline" onClick={dismiss}>
+                                            <HoverLink href={`/dashboard/leads/${lead.id}`} className="font-medium text-primary hover:underline" onClick={dismiss}>
                                                 {lead.name}
-                                            </Link>
+                                            </HoverLink>
                                             <Badge variant="outline">{display(lead.status).label}</Badge>
                                         </div>
                                         <p className="text-xs text-muted-foreground">{lead.company || lead.email || ""}</p>
@@ -227,10 +227,10 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
                                                 Disposition
                                             </Button>
                                             <Button size="sm" variant="ghost" asChild>
-                                                <Link href={`/dashboard/leads/${lead.id}`} onClick={dismiss}>
+                                                <HoverLink href={`/dashboard/leads/${lead.id}`} onClick={dismiss}>
                                                     <History className="size-3.5" />
                                                     Open lead
-                                                </Link>
+                                                </HoverLink>
                                             </Button>
                                         </div>
                                     </div>
@@ -256,14 +256,14 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
                                 <p className="mb-1 text-xs font-medium text-muted-foreground">Opportunities</p>
                                 <div className="space-y-1">
                                     {active.context.opportunityMatches.map((opportunity) => (
-                                        <Link
+                                        <HoverLink
                                             key={opportunity.id}
                                             href={`/dashboard/opportunities/${opportunity.id}`}
                                             onClick={dismiss}
                                             className="block text-sm text-primary hover:underline"
                                         >
                                             {[opportunity.leadName, opportunity.title, opportunity.stageName].filter(Boolean).join(" · ")}
-                                        </Link>
+                                        </HoverLink>
                                     ))}
                                 </div>
                             </div>
@@ -303,7 +303,7 @@ export function InboundCallPopupProvider({ children }: { children: React.ReactNo
 
             {taskFor && (
                 // The task window asks "Discard your unsaved changes?" through the app's DialogsProvider,
-                // which the root layout puts above this popup.
+                // which AppProviders puts above this popup.
                 <CreateTaskDialog
                     open
                     onClose={() => setTaskFor(null)}

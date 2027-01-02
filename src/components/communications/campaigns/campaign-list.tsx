@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { Badge } from "@/components/ui/badge";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { CAMPAIGNS_PATH, CAMPAIGN_STATUS_TEXT, RUN_STATUS_TEXT, type CalendarEntryView, type CampaignStatusKey } from "@/components/communications/campaigns/types";
@@ -56,7 +56,7 @@ export function CampaignCalendar({ entries, timeZone, truncated }: { entries: Ca
                 <li key={`${entry.campaignId}:${entry.occurrenceKey}`} className="flex flex-wrap items-start justify-between gap-2 px-3 py-2 text-sm">
                   <div className="min-w-0 flex-1 basis-60">
                     <span className="font-mono tabular-nums">{entry.workspaceLocalDateTime.slice(11, 16)}</span>{" "}
-                    <Link href={`${CAMPAIGNS_PATH}/${encodeURIComponent(entry.campaignId)}`} className="font-medium underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{entry.campaignName}</Link>
+                    <HoverLink href={`${CAMPAIGNS_PATH}/${encodeURIComponent(entry.campaignId)}`} className="font-medium underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{entry.campaignName}</HoverLink>
                     {entry.scheduleTimezone !== timeZone ? <span className="block text-xs text-muted-foreground">{localLabel(entry.scheduleLocalDateTime)} in {entry.scheduleTimezone}</span> : null}
                     {DST_TEXT[entry.dstAdjustment] ? <span className="block text-xs text-muted-foreground">{DST_TEXT[entry.dstAdjustment]}</span> : null}
                     {entry.quietHoursReleaseAt ? <span className="block text-xs text-muted-foreground">Quiet hours: starts at {formatWorkspaceDateTime(entry.quietHoursReleaseAt)}</span> : null}

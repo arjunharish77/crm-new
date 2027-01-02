@@ -1,51 +1,26 @@
-import { registerSessionCache, sessionCacheScope } from "@/lib/session-cache-registry";
+import { CancelledError } from "@tanstack/react-query";
+import { keptAnswers, keptKey } from "@/lib/own-changes";
 
-// Shared in-memory cache for the reference/metadata lookups the Views page and its Smart View
-// builder fetch repeatedly (users, teams, sales groups, roles, activity/opportunity types...).
-// Keys are scoped to the signed-in workspace + person, and the whole cache is cleared on
-// sign-out, sign-in and impersonation. A short TTL keeps them fresh enough.
+// The workspace's setup under a name of its own, for lists that are put together from an answer (users, teams, sales
+// groups, roles, types...). Kept with everything else this tab has read (own-changes.ts): for this person only, gone on
+// sign-out, sign-in and impersonation and after a change to the setup.
 const TTL_MS = 5 * 60 * 1000;
 /** For lists that grow by themselves: lead sources and dropdown fields. With sharedGet's own minute, a new value shows within about a minute. */
 export const SHORT_AGE_MS = 30 * 1000;
 
-const cache = new Map<string, { data: unknown; expiresAt: number }>();
-const inFlight = new Map<string, Promise<unknown>>();
-
-registerSessionCache(() => {
-  cache.clear();
-  inFlight.clear();
-});
-
-const scoped = (key: string) => `${sessionCacheScope()}|${key}`;
-
 export async function fetchCached<T>(key: string, loader: () => Promise<T>, maxAgeMs = TTL_MS): Promise<T> {
-  const scopedKey = scoped(key);
-  const cached = cache.get(scopedKey);
-  if (cached && cached.expiresAt > Date.now()) return cached.data as T;
-
-  const pending = inFlight.get(scopedKey);
-  if (pending) return pending as Promise<T>;
-
-  const promise = loader()
-    .then((data) => {
-      cache.set(scopedKey, { data, expiresAt: Date.now() + maxAgeMs });
-      inFlight.delete(scopedKey);
-      return data;
-    })
-    .catch((error) => {
-      inFlight.delete(scopedKey);
-      throw error;
-    });
-  inFlight.set(scopedKey, promise);
-  return promise;
+  const queryKey = keptKey("named", key);
+  for (;;) {
+    try {
+      return await keptAnswers().fetchQuery({ queryKey, queryFn: async () => (await loader()) ?? null, staleTime: maxAgeMs, meta: { setup: true }, structuralSharing: false }) as T;
+    } catch (error) {
+      // The setup was changed while this was on its way (own-changes.ts): asked again, unless it is for somebody else by now.
+      if (!(error instanceof CancelledError) || keptKey("named", key).join() !== queryKey.join()) throw error;
+    }
+  }
 }
 
 export function invalidateViewsMetadataCache(key?: string) {
-  if (key) {
-    cache.delete(scoped(key));
-    inFlight.delete(scoped(key));
-  } else {
-    cache.clear();
-    inFlight.clear();
-  }
+  const [scope, access, kind, name] = keptKey("named", key ?? "");
+  keptAnswers().removeQueries({ queryKey: key ? [scope, access, kind, name] : [scope, access, kind] });
 }

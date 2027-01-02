@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { toast } from "sonner";
 import { ArrowRight, CheckCircle2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
@@ -16,7 +16,7 @@ import { useRecordsChanged } from "@/lib/records-events";
 import { formatWorkspaceDate, formatWorkspaceDateParts, formatWorkspaceRelativeTime, formatWorkspaceTime, isPastDate } from "@/lib/date-format";
 import { formatCount, formatMoney } from "@/lib/display/format";
 import { cn } from "@/lib/utils";
-import { MyTargets } from "@/components/dashboard/my-targets";
+import { MyTargets, useMyTargets } from "@/components/dashboard/my-targets";
 import { EmptyState } from "@/components/common/empty-state";
 import { endOfWorkspaceToday } from "@/components/tasks/task-overdue";
 
@@ -47,6 +47,16 @@ export function MyDay() {
     const [newLeads, setNewLeads] = useState<Section>(null);
     const [pipeline, setPipeline] = useState<Section>(null);
     const [failed, setFailed] = useState(false);
+    const [loaded, setLoaded] = useState(false);
+    const targets = useMyTargets();
+    // Everything is drawn in one go, so nothing moves down when the next answer comes. Slow targets aren't waited for.
+    const [waitedEnough, setWaitedEnough] = useState(false);
+    useEffect(() => {
+        if (!loaded) return;
+        const timer = setTimeout(() => setWaitedEnough(true), 600);
+        return () => clearTimeout(timer);
+    }, [loaded]);
+    const settled = loaded && (targets !== null || waitedEnough);
 
     const load = useCallback(async () => {
         if (!userId) return;
@@ -114,6 +124,7 @@ export function MyDay() {
             setFollowUps(dueFollowUps);
             setNewLeads(leads);
             setPipeline(opportunities);
+            setLoaded(true);
         } catch {
             setFailed(true);
         }
@@ -154,7 +165,7 @@ export function MyDay() {
 
     // One message instead of a row of empty boxes when there is nothing to do. New leads and the
     // open pipeline still show when they have something in them.
-    const caughtUp = nothingToDo([...(showTasks ? [overdue, today] : []), ...(showActivities ? [followUps] : [])]);
+    const caughtUp = settled && nothingToDo([...(showTasks ? [overdue, today] : []), ...(showActivities ? [followUps] : [])]);
     const hasRows = (section: Section) => section === null || section.total > 0;
 
     if (failed) return <ErrorState description="Your day couldn't be loaded." onRetry={load} />;
@@ -169,16 +180,18 @@ export function MyDay() {
                 <h2 className="text-lg font-semibold">{greeting}{firstName ? `, ${firstName}` : ""}</h2>
                 <p className="text-sm text-muted-foreground">{formatWorkspaceDateParts(new Date(), { weekday: "long", day: "numeric", month: "long" })}</p>
             </div>
-            {caughtUp ? <EmptyState variant="inline" icon={<CheckCircle2 />} title="You're all caught up" description="No tasks or follow-ups are due." /> : null}
-            <MyTargets />
-            <div className="grid gap-4 empty:hidden md:grid-cols-2 xl:grid-cols-3">
-                {showTasks && !caughtUp ? <DayCard title="Overdue tasks" section={overdue} tone="danger" empty="Nothing overdue." viewAll="/dashboard/tasks?view=overdue" onComplete={completeTask} /> : null}
-                {showTasks && !caughtUp ? <DayCard title="Due today" section={today} empty="Nothing else due today." viewAll="/dashboard/tasks?view=today" onComplete={completeTask} /> : null}
-                {showActivities && !caughtUp ? <DayCard title="Follow-ups due" section={followUps} empty="No follow-ups due." viewAll="/dashboard/activities?by=me" /> : null}
-                {showLeads && (!caughtUp || hasRows(newLeads)) ? <DayCard title="New leads this week" section={newLeads} empty="No new leads assigned to you this week." viewAll={`/dashboard/leads?sort=-createdAt&filters=${encodeFilters([{ field: "ownerId", operator: "equals", value: user?.id ?? "" }])}`} /> : null}
-                {opportunitiesEnabled && (!caughtUp || hasRows(pipeline)) ? (
-                    <DayCard title="My open pipeline" section={pipeline} empty="No open opportunities." viewAll={`/dashboard/opportunities?view=OPEN&sort=expectedCloseDate&filters=${encodeFilters([{ field: "ownerId", operator: "equals", value: user?.id ?? "" }])}`} />
-                ) : null}
+            <div key={settled ? "day" : "waiting"} className="space-y-4">
+                {caughtUp ? <EmptyState variant="inline" icon={<CheckCircle2 />} title="You're all caught up" description="No tasks or follow-ups are due." /> : null}
+                {settled && targets ? <MyTargets items={targets} /> : null}
+                <div className="grid gap-4 empty:hidden md:grid-cols-2 xl:grid-cols-3">
+                    {showTasks && !caughtUp ? <DayCard title="Overdue tasks" section={settled ? overdue : null} tone="danger" empty="Nothing overdue." viewAll="/dashboard/tasks?view=overdue" onComplete={completeTask} /> : null}
+                    {showTasks && !caughtUp ? <DayCard title="Due today" section={settled ? today : null} empty="Nothing else due today." viewAll="/dashboard/tasks?view=today" onComplete={completeTask} /> : null}
+                    {showActivities && !caughtUp ? <DayCard title="Follow-ups due" section={settled ? followUps : null} empty="No follow-ups due." viewAll="/dashboard/activities?by=me" /> : null}
+                    {showLeads && (!caughtUp || hasRows(newLeads)) ? <DayCard title="New leads this week" section={settled ? newLeads : null} empty="No new leads assigned to you this week." viewAll={`/dashboard/leads?sort=-createdAt&filters=${encodeFilters([{ field: "ownerId", operator: "equals", value: user?.id ?? "" }])}`} /> : null}
+                    {opportunitiesEnabled && (!caughtUp || hasRows(pipeline)) ? (
+                        <DayCard title="My open pipeline" section={settled ? pipeline : null} empty="No open opportunities." viewAll={`/dashboard/opportunities?view=OPEN&sort=expectedCloseDate&filters=${encodeFilters([{ field: "ownerId", operator: "equals", value: user?.id ?? "" }])}`} />
+                    ) : null}
+                </div>
             </div>
         </div>
     );
@@ -217,21 +230,21 @@ function DayCard({ title, section, empty, viewAll, tone, onComplete }: {
                                     <CheckCircle2 className="size-4" />
                                 </IconButton>
                             ) : null}
-                            <Link href={row.href} className={cn("block min-w-0 flex-1 rounded-sm py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", !row.taskId && "px-2")}>
+                            <HoverLink href={row.href} className={cn("block min-w-0 flex-1 rounded-sm py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", !row.taskId && "px-2")}>
                                 <span className="block truncate text-sm font-medium">{row.title}</span>
                                 <span className="flex min-w-0 gap-2 text-xs text-muted-foreground">
                                     {row.detail ? <span className="truncate">{row.detail}</span> : null}
                                     {row.meta ? <span className={cn("ml-auto shrink-0", row.urgent && "text-destructive")}>{row.meta}</span> : null}
                                 </span>
-                            </Link>
+                            </HoverLink>
                         </li>
                     ))}
                 </ul>
             )}
             {section && section.total > section.rows.length ? (
-                <Link href={viewAll} className="flex items-center justify-center gap-1 border-t px-4 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                <HoverLink href={viewAll} className="flex items-center justify-center gap-1 border-t px-4 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
                     View all {formatCount(section.total)}<ArrowRight className="size-3.5" aria-hidden />
-                </Link>
+                </HoverLink>
             ) : null}
         </Card>
     );

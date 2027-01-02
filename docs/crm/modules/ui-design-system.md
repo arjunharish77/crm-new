@@ -74,7 +74,7 @@ Main menu (since 23 Dec 2026, deployed 25 Dec 2026): My work (Dashboard, Tasks, 
 | **UI-19** public forms | Headings, phone box, branded reply-to page, email and number boxes, autofill, fields moved without dragging in the form builder | Superseded: topic choices on the preference page (B06; owner, 14 Dec: one "Unsubscribe from all") |
 | **UI-20** Super Admin | Menu groups, plain words, real environment, honest health; Branding & domain tab on the workspace page; a Super Admin without a workspace goes to Super Admin instead of an empty dashboard | — |
 | **UI-21** wording | Main pages, one time format, sentence case, "…" everywhere, the app's own confirm boxes. `BUSINESS_COMMUNICATION` was only the name of a test template | — |
-| **UI-22** speed | Each record loads once; email composer data loads once; reports on very large workspaces (BE-7) | 24 requests on a lead without cases, 25 with (measured 25 Dec 2026; each remaining one fills something visible); no agreed limits |
+| **UI-22** speed | Each record loads once; email composer data loads once; reports on very large workspaces (BE-7) | ~~24 requests on a lead~~ one answer for the page since release D (2 Jan 2027); no agreed limits |
 | **UI-23** education fields | — | Guardian and course of interest: not built, custom fields instead (owner, 25 Dec 2026). Minors and an own word for "Company" still need an owner decision |
 | **UI-24** final acceptance | Admin, manager, counsellor and partner logins; desktop, 390 px and 320 px; light and dark | A real iPhone or iPad, a screen reader, saving through every form (Safari and Firefox engines, tablet width, 200% zoom and text: 110 screens each, 27 Dec 2026, locally tested) |
 

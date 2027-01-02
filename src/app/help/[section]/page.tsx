@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { notFound } from "next/navigation";
 import { ChevronRight } from "lucide-react";
 import { HelpCrumbs } from "@/components/help/help-crumbs";
@@ -46,10 +46,10 @@ export default async function HelpSectionPage({ params }: Props) {
           <ul className="grid gap-x-2 p-1.5 md:grid-cols-2">
             {group.articles.map((article) => (
               <li key={article.path}>
-                <Link href={`/help/${article.path}`} className="group/page flex h-full items-start gap-2 rounded-lg px-2.5 py-2 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <HoverLink href={`/help/${article.path}`} className="group/page flex h-full items-start gap-2 rounded-lg px-2.5 py-2 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{article.title}</span><span className="mt-0.5 block text-sm text-muted-foreground">{article.summary}</span></span>
                   <ChevronRight aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground group-hover/page:text-foreground" />
-                </Link>
+                </HoverLink>
               </li>
             ))}
           </ul>

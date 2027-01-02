@@ -43,19 +43,19 @@ Who does it: lines under "Owner actions" and lines that start with "Owner" are t
 | Virus scanner for uploaded files: none are scanned today; portals take no files until it is there | owner runs the AWS steps | S | [OPERATIONS §4](../ops/OPERATIONS.md#4-aws) |
 | Backups above 5 GiB need an upload in parts, or the nightly backup fails | engineering | S | release L |
 | A save waits for its automations, and a trigger can be lost (was BE-17; now BE-101, High) | engineering | M | release E |
-| Each save rewrites all stored report copies of the workspace (was BE-41; now BE-113) | engineering | S | release D |
-| Workspace settings are read from the database at every use (was BE-44; now BE-104) | engineering | S | release D |
+| ~~Each save rewrites all stored report copies of the workspace (was BE-41; now BE-113)~~ | engineering | S | done in release D, 2 Jan 2027 |
+| ~~Workspace settings are read from the database at every use (was BE-44; now BE-104)~~ | engineering | S | done in release D, 2 Jan 2027 |
 
 ### Full audit, January 2027 (owner, 1 Jan 2027): release A built, the rest planned
-322 findings, none Critical, 21 High. Summary, method and the full fix order: [AUDIT_2027-01.md](AUDIT_2027-01.md). Every non-security finding with its fix: [AUDIT_2027-01_FINDINGS.md](AUDIT_2027-01_FINDINGS.md). Security, privacy-law and public-claims details are kept off this repository (owner's decision, 1 Jan 2027). Status: release A **deployed** 1 Jan 2027 (`sha-a0400668`); the documents pass and release B **deployed** the same day (`sha-488722ca`); release C **reviewed**, not committed; every other line below **planned** (waits for the owner's word).
+322 findings, none Critical, 21 High. Summary, method and the full fix order: [AUDIT_2027-01.md](AUDIT_2027-01.md). Every non-security finding with its fix: [AUDIT_2027-01_FINDINGS.md](AUDIT_2027-01_FINDINGS.md). Security, privacy-law and public-claims details are kept off this repository (owner's decision, 1 Jan 2027). Status: release A **deployed** 1 Jan 2027 (`sha-a0400668`); the documents pass and release B **deployed** the same day (`sha-488722ca`); release C **committed** (`81c866a4`, CI green 2 Jan 2027); release D **built and reviewed** on 2 Jan 2027, goes live together with C; every other line below **planned** (waits for the owner's word).
 
 - **Group A is planned as one release (owner, 1 Jan 2027: "yes, plan group A", then seven answers). Approved, built and deployed on 1 Jan 2027 (`sha-a0400668`).** Decisions: (1) the website's code may be changed for WEB-01 and WEB-02 only; (2) the old website-visit tracker is removed (decision D11 carried out); (3) a workspace's audit log is kept 400 days by default and never under 365 once a retention rule exists (one migration, 0236); (4) voice bots dial only the workspace's own country by default, an admin can add countries per bot, premium-rate numbers are always refused, and a daily limit of bot minutes per workspace is added; (5) through an AI app, a change of a lead's phone or email needs a person's confirm, and a new workspace setting, off by default, decides whether AI-made changes may set off messages and calls; (6) the emergency runbooks are corrected now and rehearsed on a rented server after the release is live; (7) one release. The build plan with its details is in the private audit folder.
 - **Every one of the 322 findings is assigned to a release (owner, 1 Jan 2027: "extend the plan to cover everything").** The table, the ids per release and what each release needs are in [AUDIT_2027-01.md §5](AUDIT_2027-01.md#5-roadmap-every-finding-assigned-to-a-release). Recommended order; after A all **planned**, none approved to build:
   - **A** First fixes (25 findings, 11 High): **deployed 1 Jan 2027 (`sha-a0400668`).** Still to come: the four read-only checks for calls without a lead and swapped dates, making the repository private, and the rebuild rehearsal on a rented server (owner, 1 Jan 2027).
-  - **Docs** Documents pass (14): **done 1 Jan 2027, not committed.**
+  - **Docs** Documents pass (14): **deployed 1 Jan 2027** (`sha-488722ca`).
   - **B** Abuse and limits, with one route frame (22, 1 High): **deployed 1 Jan 2027** (`sha-488722ca`, migrations 0237 and 0238). What it is: [automations](modules/automations.md#done), [integrations-api](modules/integrations-api.md#done), [security-secrets](modules/security-secrets.md#done); what to know for a rollback: [PAST_RELEASES](../ops/PAST_RELEASES.md).
-  - **C** Correct results: merge, payouts, points, repeat presses (22, 1 High), and sources and dropdowns that fill themselves (owner, 1 Jan 2027): approved for building; **built and reviewed on 1 Jan 2027, not committed**; migrations 0239 to 0243 need their own approval for production.
-  - **D** Fewer calls per page (25, 1 High).
+  - **C** Correct results: merge, payouts, points, repeat presses (22, 1 High), and sources and dropdowns that fill themselves (owner, 1 Jan 2027): approved for building; **built and reviewed on 1 Jan 2027, committed (`81c866a4`), CI green on 2 Jan 2027**; migrations 0239 to 0243 need their own approval for production; goes live together with D (owner, 1 Jan 2027).
+  - **D** Fewer calls per page (25, 1 High): **built and reviewed on 2 Jan 2027**, no migration, one new package; goes live together with C. Left out on purpose, for later: the first rows of the four busiest pages drawn on the server (decide after the new measurement), and the other screens (about 300 files) on the shared browser cache when they are next touched.
   - **E** Automations and reliability (19, 1 High).
   - **F** Screens (31, 2 High).
   - **G** Access and hidden fields (25).
@@ -70,12 +70,19 @@ Who does it: lines under "Owner actions" and lines that start with "Owner" are t
   - **Owner** two decisions, no build (2 High).
 - **Found while building release C (1 Jan 2027); each waits for its release:**
   - C, left out on purpose: after a merge, other linked rows stay with the merged-away record; the kept lead's own old number isn't recognised; an old default assignment rule without conditions still sits above a newly chosen default (the list warns); "expired document" of applications uses the database's day (`applications-postgres.ts`); an MSG91 SMS without an answer can only be settled by a person.
-  - D: for people without AI rights (partners, for example) the menu asks for the number of AI requests on every page and is always refused (`use-ai-requests.ts`).
+  - ~~D: for people without AI rights (partners, for example) the menu asks for the number of AI requests on every page and is always refused~~ (2 Jan 2027: it comes with the one answer of the start; later only every three minutes, in a tab somebody looks at).
   - G: two small rules of payouts (details in the private audit folder).
   - H: the record of a merge keeps both people's details after a privacy erasure.
   - F: payouts: nobody can close a cycle; an adjustment pressed twice is saved twice; the automatic approval writes no line in the audit log; the patterns `{yyyy}` and `{partner}` in invoice numbers do nothing; the financial year changes at midnight UTC.
   - Sources and dropdowns: options an import found in its last 25 rows aren't added when the worker dies just then (the next record with the value adds them); two API calls at the same moment make one option but may keep two spellings; the voice bot's own field editor replaces the whole list of options; no screen shows a field's history (`FieldDefinitionVersion`) yet.
   - M: `voice-bot-limits-smoke` failed once in 14 runs (blocked instead of dialling), not explained; `comm-wpm-reports-native-check` expects an older list of set-up steps.
+- **Left for later by release D (2 Jan 2027, in the plan the owner approved):**
+  - The other screens (about 300 files that read data) move to the shared cache (`useKeptAnswer`, `useKeptList`) when they are next touched; until then they ask each time, as before. Most worth it: Views, the automations editor, reports.
+  - The first rows of a list drawn by the server, without waiting for scripts.
+  - Heavier than they need to be: zod on the leads list, the lead page, reports and Super Admin's workspace pages; framer-motion in the dashboard's layout (five places use it). `src/components/dashboard/analytics-dashboard.tsx` isn't used by anything.
+  - F: the opportunity list's Value column shows 0 where the amount is hidden from the person; the board says "Hidden".
+  - F: Settings home moves a little while it loads (0.11) in a workspace with many modules; as before D.
+  - J: the root layout has two small inline scripts (theme, start of the page); a content policy with nonces has to cover both.
 - **Found while building release B (1 Jan 2027); each waits for its release:**
   - B or later: public downloads, previews and logos have only the general ceiling for people without a sign-in; a portal's enquiry form takes 10 entries per 10 minutes from one connection, which is tight for a college; the new sentences about codes on portals aren't translated; the list of a form's entries doesn't show whether the address was proven; a page of another website that sends straight to a form's address can't ask for a code.
   - E: counters share the Redis of the job queues.
@@ -253,8 +260,8 @@ What was built: [LEDGER](../LEDGER.md), entry of 26 Dec 2026. One migration, **0
 ### Phase D — everyday usability — [ui-design-system](modules/ui-design-system.md), [core-records](modules/core-records.md)
 - UI packages UI-04 to UI-24: built except UI-17 (with the ML fix), UI-23 (owner decision), the last checks of UI-24 and single open points. Exact state per package: [ui-design-system](modules/ui-design-system.md#pending).
 - Counsellor top 15 (audit §4.5) and the old wave-4 list; student lead model: guardian and course of interest dropped by the owner on 25 Dec 2026 (custom fields instead); terminology still open (UX-73/74/75).
-- Frontend foundations: TanStack Query, typed APIs, lint ratchet, ~~stale-response guards~~ (25 Dec 2026, local), server rendering for public forms, ~~workspace time zone~~ (FE-16; 27 Dec 2026, locally tested) (FE-2…FE-16) (audit §4.6; round-2 wave 6).
-- Lead page: 24–25 requests (25 Dec 2026, local); each one fills something visible.
+- Frontend foundations: ~~TanStack Query~~ (2 Jan 2027, release D, for five lists and their records), typed APIs, lint ratchet, ~~stale-response guards~~ (25 Dec 2026, local), server rendering for public forms, ~~workspace time zone~~ (FE-16; 27 Dec 2026, locally tested) (FE-2…FE-16) (audit §4.6; round-2 wave 6).
+- ~~Lead page: 24–25 requests~~ (2 Jan 2027, release D: one answer for the page; [core-records](modules/core-records.md#done)).
 - ~~Email normalisation (BE-27)~~ (25 Dec 2026, local; erasure left to B4); ~~undo for bulk delete~~ (BE-31; the recycle bin, 25 Dec 2026, local); last record-creation paths outside `createLeadForTenant` (phase A §7).
 
 ### Phase E — admissions suite — [applications-catalog](modules/applications-catalog.md)

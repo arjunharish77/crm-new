@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Eye, Pencil, Star } from "lucide-react";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/common/dialogs-provider";
+import { useVisibleInterval } from "@/hooks/use-visible-interval";
 import { ErrorState } from "@/components/common/error-state";
 import { RecordPicker, type PickedRecord } from "@/components/common/record-picker";
 import { DescriptionList, Section } from "@/components/common/section";
@@ -101,11 +102,7 @@ export function MessageCampaignPage({ campaignId }: { campaignId: string }) {
     const viaAccount = !!campaign && !!whatsAppCampaignRoute(campaign);
     const running = campaign?.status === "RUNNING";
     // While it sends, the figures move as Meta reports: read again every 20 seconds.
-    useEffect(() => {
-        if (!viaAccount || !running) return;
-        const timer = window.setInterval(() => { void load(true); }, 20_000);
-        return () => window.clearInterval(timer);
-    }, [viaAccount, running, load]);
+    useVisibleInterval(() => { void load(true); }, 20_000, viaAccount && running);
     useEffect(() => {
         if (!viaAccount) return;
         let stale = false;

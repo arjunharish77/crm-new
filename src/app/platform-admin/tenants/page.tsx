@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useRouter } from "next/navigation";
 import { ColumnDef } from "@tanstack/react-table";
 import { Ban, Building2, CheckCircle2 } from "lucide-react";
@@ -72,7 +72,7 @@ export default function TenantsPage() {
             accessorKey: "name", header: "Workspace", size: 260,
             cell: ({ row }) => (
                 <div className="min-w-0">
-                    <Link href={`/platform-admin/tenants/${row.original.id}`} onClick={(event) => event.stopPropagation()} className="block truncate font-medium hover:underline">{row.original.name}</Link>
+                    <HoverLink href={`/platform-admin/tenants/${row.original.id}`} onClick={(event) => event.stopPropagation()} className="block truncate font-medium hover:underline">{row.original.name}</HoverLink>
                     <span className="block truncate font-mono text-xs text-muted-foreground">{row.original.id}</span>
                 </div>
             ),

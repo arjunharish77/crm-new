@@ -5,7 +5,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { toast } from "sonner";
 import { AudioLines, Plus, Pencil, Trash2, Users, BarChart3 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
@@ -162,15 +162,15 @@ function CallCampaignsSettingsPageContent() {
                                         <TableCell>{campaign.dialledBy === "BOT" ? <span className="inline-flex items-center gap-1"><AudioLines className="size-3.5" aria-hidden />Voice bot</span> : "People"}</TableCell>
                                         <TableCell>
                                             {total > 0 ? (
-                                                <Link href={`/dashboard/settings/calling/campaigns/${campaign.id}/analytics`} title={breakdown} className="inline-flex items-center gap-1 text-primary hover:underline">
+                                                <HoverLink href={`/dashboard/settings/calling/campaigns/${campaign.id}/analytics`} title={breakdown} className="inline-flex items-center gap-1 text-primary hover:underline">
                                                     <BarChart3 className="size-3.5" aria-hidden />{completed} of {total} completed
-                                                </Link>
+                                                </HoverLink>
                                             ) : <span className="text-muted-foreground">Nobody added yet</span>}
                                         </TableCell>
                                         <TableCell>
                                             <div className="flex items-center justify-end gap-1">
                                                 {campaign.status === "ACTIVE" && campaign.dialledBy !== "BOT" && (
-                                                    <Button size="sm" asChild><Link href={`/dashboard/call-center/campaigns/${campaign.id}`}>Work campaign</Link></Button>
+                                                    <Button size="sm" asChild><HoverLink href={`/dashboard/call-center/campaigns/${campaign.id}`}>Work campaign</HoverLink></Button>
                                                 )}
                                                 {campaign.status !== "ACTIVE" ? (
                                                     <Button size="sm" variant="outline" onClick={() => setStatus(campaign, "ACTIVE")}>
@@ -509,7 +509,7 @@ function CampaignDialog({
                     // (inside its calling hours, voicemail counted as unanswered); the campaign's are for people.
                     <p className="text-sm text-muted-foreground" data-testid="campaign-bot-retries">
                         Uses {voiceBots.find((option) => option.id === voiceBotId)?.name ?? "the bot"}&apos;s retry rules.{" "}
-                        {voiceBotId ? <Link href={`/dashboard/voice-bots/${voiceBotId}?tab=calling`} className="font-medium text-primary hover:underline">Change them in the bot</Link> : null}
+                        {voiceBotId ? <HoverLink href={`/dashboard/voice-bots/${voiceBotId}?tab=calling`} className="font-medium text-primary hover:underline">Change them in the bot</HoverLink> : null}
                     </p>
                 ) : (
                 <div className="flex flex-wrap gap-3">

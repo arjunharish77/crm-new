@@ -1,5 +1,5 @@
-import { MotionPreferences } from "@/components/common/motion-preferences";
+import ThemeRegistry from "@/components/providers/ThemeRegistry";
 
 export default function Layout({ children }: { children: React.ReactNode }) {
-  return <MotionPreferences>{children}</MotionPreferences>;
+  return <ThemeRegistry>{children}</ThemeRegistry>;
 }

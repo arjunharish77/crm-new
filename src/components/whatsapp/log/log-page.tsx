@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ArrowDownLeft, ArrowUpRight, ListFilter, MessagesSquare } from "lucide-react";
 import { ErrorState } from "@/components/common/error-state";
@@ -153,7 +153,7 @@ function Log({ options }: { options: LogOptions }) {
                 return (
                     <span className="flex min-w-0 items-baseline gap-1.5" title={[who.name, second].filter(Boolean).join(" · ")}>
                         {record
-                            ? <Link href={record} onClick={(event) => event.stopPropagation()} className="min-w-0 truncate rounded-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{who.name}</Link>
+                            ? <HoverLink href={record} onClick={(event) => event.stopPropagation()} className="min-w-0 truncate rounded-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{who.name}</HoverLink>
                             : <span className="min-w-0 truncate font-medium">{who.name}</span>}
                         {second ? <span className="shrink-0 text-xs text-muted-foreground">{second}</span> : null}
                     </span>

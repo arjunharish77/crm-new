@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, type TooltipContentProps } from "recharts";
 import { apiFetch } from "@/lib/api";
 import { formatWorkspaceDate } from "@/lib/date-format";
 import { Button } from "@/components/ui/button";
 import { DatasetTable, datasetUrl, formatDatasetCell, type DatasetResultView } from "@/components/communications/campaigns/analytics-dataset";
 import { apiProblem, formatNumber } from "@/components/communications/campaigns/types";
+import { lazyChart } from "@/components/reports/lazy-chart";
+
+const DeliveredPerDayPlot = lazyChart(() => import("@/components/communications/campaigns/delivered-per-day-plot").then((loaded) => loaded.DeliveredPerDayPlot));
 
 // CA-19 / RE-04 (Piece 3 UI audit, 21 Dec 2026): four headline numbers and one trend above the
 // campaign analytics tables. The numbers come from the "comm_campaign_overview" dataset (rates are
@@ -45,22 +47,6 @@ export function overviewTiles(row: Row | null | undefined): Array<{ key: string;
     { key: "click", label: "Click rate", value: formatDatasetCell(row?.clickRate, "rate"), caption: "Of delivered emails with click tracking" },
     { key: "conversions", label: "Conversions", value: formatDatasetCell(row?.attributedConversions, "count"), caption: "Attributed, not caused: credited to the last email click" },
   ];
-}
-
-function TrendTooltip({ active, payload }: TooltipContentProps<number, string>) {
-  if (!active || !payload?.length) return null;
-  const row = payload[0].payload as Row;
-  return (
-    <div className="rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
-      <p className="mb-1 font-medium">{formatWorkspaceDate(String(row.day))}</p>
-      <dl className="grid grid-cols-[auto_auto] gap-x-3 gap-y-0.5 tabular-nums">
-        <dt className="text-muted-foreground">Delivered</dt><dd className="text-right">{formatDatasetCell(row.delivered, "count")}</dd>
-        <dt className="text-muted-foreground">Opened (estimate)</dt><dd className="text-right">{formatDatasetCell(row.opensUnique, "count")}</dd>
-        <dt className="text-muted-foreground">Clicked</dt><dd className="text-right">{formatDatasetCell(row.clicksUnique, "count")}</dd>
-        <dt className="text-muted-foreground">Bounced</dt><dd className="text-right">{formatDatasetCell(row.bounced, "count")}</dd>
-      </dl>
-    </div>
-  );
 }
 
 export function CampaignOverview({ params, title = "At a glance" }: { params: Record<string, string | null | undefined>; title?: string }) {
@@ -102,17 +88,7 @@ export function CampaignOverview({ params, title = "At a glance" }: { params: Re
                 : asTable && daily.result ? <DatasetTable result={daily.result} caption="Emails per day" />
                   : (
                     <div role="img" aria-label={chartLabel} className="h-40 w-full text-[#1f6fb2] dark:text-[#4d9ad6]">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={days} margin={{ top: 4, right: 4, bottom: 0, left: 0 }} barCategoryGap={2}>
-                          <CartesianGrid vertical={false} stroke="var(--border)" />
-                          <XAxis dataKey="day" tickLine={false} axisLine={false} fontSize={11} stroke="var(--muted-foreground)" minTickGap={24}
-                            tickFormatter={(value: string) => formatWorkspaceDate(value).replace(/,?\s*\d{4}$/, "")} />
-                          <YAxis tickLine={false} axisLine={false} fontSize={11} stroke="var(--muted-foreground)" width={44} allowDecimals={false}
-                            tickFormatter={(value: number) => new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(value)} />
-                          <Tooltip content={(props) => <TrendTooltip {...(props as TooltipContentProps<number, string>)} />} cursor={{ fill: "var(--muted)", opacity: 0.5 }} />
-                          <Bar dataKey="delivered" name="Delivered" fill="currentColor" radius={[4, 4, 0, 0]} maxBarSize={28} isAnimationActive={false} />
-                        </BarChart>
-                      </ResponsiveContainer>
+                      <DeliveredPerDayPlot days={days} />
                     </div>
                   )}
           <p className="mt-2 text-xs text-muted-foreground">Each email counts on the day it was sent, in the workspace time zone.</p>

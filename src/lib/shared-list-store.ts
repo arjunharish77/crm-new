@@ -8,7 +8,8 @@ import { registerSessionCache, sessionCacheScope } from "@/lib/session-cache-reg
 //      for by every tab, and a change to it starts a new set here (`access` below);
 //   2. an answer belongs to one person in one workspace, and all are dropped on sign-in, sign-out and
 //      impersonation;
-//   3. any change sent to the server from this browser drops them all, also an answer still on its way.
+//   3. a change to the setup sent from this browser drops them all, also an answer still on its way. A change to a
+//      record (a saved lead, a note, a ticked task) leaves them (own-changes.ts; FE-06, audit of January 2027).
 const KEPT_MS = 60_000;
 const PREFIX = "crm.list|";
 const DROPPED = "crm.lists-dropped";
@@ -23,6 +24,9 @@ export function setSharedListAccess(person: unknown) {
     for (let index = 0; index < text.length; index += 1) hash = ((hash * 33) ^ text.charCodeAt(index)) >>> 0;
     access = `${hash.toString(36)}.${text.length.toString(36)}`;
 }
+
+/** Stands for what this person may do: part of the name of everything that is kept for them. */
+export const sharedListAccess = () => access;
 
 const droppedAt = () => Number(storageGet(DROPPED)) || 0;
 

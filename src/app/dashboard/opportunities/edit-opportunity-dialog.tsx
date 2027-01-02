@@ -34,8 +34,10 @@ export function EditOpportunityDialog({
 
     const handleClose = () => setOpen(false);
 
+    // By its id: when the page behind is refreshed the window stays as it is, with what was typed in it.
+    const opportunityId = opportunity?.id;
     useEffect(() => {
-        if (!open || !opportunity?.id) return;
+        if (!open || !opportunityId) return;
 
         let cancelled = false;
         setLoading(true);
@@ -43,7 +45,7 @@ export function EditOpportunityDialog({
         setFullOpportunity(null);
         const controller = new AbortController();
 
-        apiFetch<Opportunity>(`/opportunities/${opportunity.id}`, { signal: controller.signal })
+        apiFetch<Opportunity>(`/opportunities/${opportunityId}`, { signal: controller.signal })
             .then((data) => {
                 if (!cancelled) {
                     if (!data) { setLoadError(true); return; }
@@ -63,7 +65,7 @@ export function EditOpportunityDialog({
             cancelled = true;
             controller.abort();
         };
-    }, [open, opportunity, attempt]);
+    }, [open, opportunityId, attempt]);
 
     return (
         <StandardDialog

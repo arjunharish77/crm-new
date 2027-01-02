@@ -28,6 +28,8 @@ The menu with three dots at the end of a row has **Call**, **Send email** and **
 
 Every column is a stage, and every card is an opportunity. It shows one **Opportunity type** at a time, because each type has its own stages.
 
+The number and the amount at the top of a column are for the whole stage, for what you search and filter. The cards come in parts: first 25, and more as you scroll down in the column. You can also press **Show more**.
+
 Drag a card to the next column when the student takes the next step. See [move an opportunity](sales/move-opportunity).
 
 ## Analytics
@@ -55,6 +57,10 @@ No. Change them on the lead. The student's opportunities show the new ones at on
 ### Why do I see only one type on the board?
 
 Choose another type in the **Opportunity type** box. The list shows **All types** together.
+
+### Why does a column say "Value hidden"?
+
+Your admin has hidden the amount from you. The number of opportunities is still right.
 
 ### Can I change many opportunities at once?
 

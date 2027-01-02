@@ -27,7 +27,7 @@ vi.mock("@/lib/db/query", () => db);
 vi.mock("@/lib/server/mcp/close-on-sign-out", () => ({ closeMcpConnectionsOfSession: vi.fn(async () => false), closeMcpConnectionsOfUser: vi.fn(async () => undefined) }));
 vi.mock("@/lib/server/push/sealed", () => ({ endAlerts: vi.fn(async () => undefined) }));
 const policyMocks = vi.hoisted(() => ({ getEffectiveSecurityPolicyForAuthUser: vi.fn() }));
-vi.mock("@/lib/server/security-policy", () => policyMocks);
+vi.mock("@/lib/server/security-policy", () => ({ ...policyMocks, DEFAULT_SECURITY_POLICY: { enforceSessionTimeout: true, sessionTimeoutMinutes: 60 } }));
 
 // B21: ending the support session and its platform audit row commit together.
 const platformAuditMocks = vi.hoisted(() => {
@@ -64,7 +64,8 @@ const admin = { id: "admin-1", email: "admin@example.invalid", name: "Admin", te
 const visitor = { id: "target-user", tenantId: "tenant-a", isImpersonating: true, impersonatedBy: "admin-1", sessionId: "support-session-1", impersonatorSessionId: "admin-session-1" };
 const ownSession = (changes: Record<string, unknown> = {}) => ({
   id: "admin-session-1", tenantId: null, userId: "admin-1", isImpersonation: false, impersonatedBy: null,
-  createdAt: new Date(Date.now() - HOUR).toISOString(), lastActiveAt: new Date(Date.now() - 60_000).toISOString(), expiresAt: new Date(Date.now() + 5 * HOUR).toISOString(), revokedAt: null, ...changes,
+  createdAt: new Date(Date.now() - HOUR).toISOString(), lastActiveAt: new Date(Date.now() - 60_000).toISOString(), expiresAt: new Date(Date.now() + 5 * HOUR).toISOString(), revokedAt: null,
+  policySubject: "admin-1", enforceSessionTimeout: null, sessionTimeoutMinutes: null, ...changes,
 });
 
 /** The admin's own session row as the database has it; the support session ends with one update. */

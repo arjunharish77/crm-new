@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { Check, Phone } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
@@ -71,7 +71,7 @@ export function NumbersPanel() {
                 icon={<Phone className="size-10 text-muted-foreground" />}
                 title="No phone numbers yet"
                 description="Connect Plivo in Settings › Phone system. Your Plivo numbers then appear here."
-                action={<Link href="/dashboard/settings/integrations?section=phone-system" className="text-sm font-medium text-primary hover:underline">Open Phone system</Link>}
+                action={<HoverLink href="/dashboard/settings/integrations?section=phone-system" className="text-sm font-medium text-primary hover:underline">Open Phone system</HoverLink>}
             />
         );
     }

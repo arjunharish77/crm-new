@@ -62,7 +62,7 @@ describe("the incoming-call popup", () => {
   });
 
   it("gives the window the app's own Discard question", () => {
-    // The root layout puts DialogsProvider above the call providers, so the popup's task window (and
+    // AppProviders puts DialogsProvider above the call providers, so the popup's task window (and
     // the Disposition window ActiveCallProvider opens) can ask before closing. See
     // tests/editor-dismiss-guard.test.ts for the guard's own rules.
     expect(source).toContain("<CreateTaskDialog");

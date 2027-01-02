@@ -38,7 +38,7 @@ import { emitRecordsChanged } from '@/lib/records-events';
 import { useModuleAccess } from '@/hooks/use-module-access';
 import { useCanCreateAnyType, useRecordAccess } from '@/hooks/use-record-access';
 import Link from "next/link";
-import { WorkspaceBrand } from "@/components/brand/tenant-brand";
+import { WorkspaceBrand } from "@/components/brand/workspace-brand";
 
 // The header is on every page of the app, so what it opens is downloaded when it is first opened
 // (UI review 23 Dec 2026, S3): search, and the Create windows for a lead, opportunity, activity, case,
@@ -85,7 +85,7 @@ export function Header({ onToggleNavigation, navigationOpen, helpOpen, onToggleH
     const [createMenuOpen, setCreateMenuOpen] = React.useState(false);
 
     // The record on screen (lead, opportunity, case or application) and what it implies.
-    const { record: contextRecord, defaults: contextDefaults } = useRecordContext(pathname);
+    const { record: contextRecord, defaults: contextDefaults } = useRecordContext(pathname, createMenuOpen || searchOpen);
     const serviceDeskEnabled = useModuleEnabled('SERVICE_DESK');
     const { canRaise: canRaiseTicket } = useTicketAccess();
     const catalogEnabled = useModuleEnabled('PRODUCT_CATALOG');

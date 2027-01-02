@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { usePathname } from "next/navigation";
 import { Bell, Bot, CalendarClock, History, KeyRound, SlidersHorizontal, UserRound } from "lucide-react";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
@@ -40,7 +40,7 @@ export function AccountNav() {
                     const Icon = page.icon;
                     return (
                         <li key={page.href} className="shrink-0">
-                            <Link
+                            <HoverLink
                                 href={page.href}
                                 aria-current={active ? "page" : undefined}
                                 className={cn(
@@ -50,7 +50,7 @@ export function AccountNav() {
                             >
                                 <Icon className="size-4 shrink-0" aria-hidden />
                                 <span className="whitespace-nowrap">{page.title}</span>
-                            </Link>
+                            </HoverLink>
                         </li>
                     );
                 })}

@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/layout/page-header";
 
 import * as React from "react";
 import { Copy, Download, Link2, RefreshCcw } from "lucide-react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useAuth } from "@/providers/auth-provider";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { toast } from "sonner";
@@ -404,7 +404,7 @@ export default function ExportRequestsPage() {
       </StandardDialog>
 
       {/* Shown once the list is in, so it is never pushed down the page by the rows arriving. */}
-      {isAdmin && (loaded || fetchError) ? <p className="text-sm text-muted-foreground">Fields that make an export wait for approval are set in <Link href="/dashboard/settings/security/export-rules" className="text-primary hover:underline">Settings › Export rules</Link>.</p> : null}
+      {isAdmin && (loaded || fetchError) ? <p className="text-sm text-muted-foreground">Fields that make an export wait for approval are set in <HoverLink href="/dashboard/settings/security/export-rules" className="text-primary hover:underline">Settings › Export rules</HoverLink>.</p> : null}
     </div>
   );
 }

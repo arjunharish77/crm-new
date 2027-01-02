@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { PageHeader } from "@/components/layout/page-header";
 import { SETTINGS_GROUPS, settingsSections } from "@/lib/settings-pages";
 import { useSettingsMenuPages } from "./components/sidebar-nav";
@@ -31,7 +31,7 @@ export default function SettingsHomePage() {
                                     <ul>
                                         {section.pages.map((page) => (
                                             <li key={page.href}>
-                                                <Link href={page.href} title={page.description} className="-mx-1.5 block rounded-md px-1.5 py-0.5 text-sm leading-5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:py-2">{page.title}</Link>
+                                                <HoverLink href={page.href} title={page.description} className="-mx-1.5 block rounded-md px-1.5 py-0.5 text-sm leading-5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:py-2">{page.title}</HoverLink>
                                             </li>
                                         ))}
                                     </ul>
@@ -45,7 +45,7 @@ export default function SettingsHomePage() {
                 <section aria-labelledby="settings-elsewhere" className="mt-1 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
                     <h2 id="settings-elsewhere" className="font-semibold">Managed in other places</h2>
                     <ul className="flex flex-wrap gap-x-4 gap-y-1">
-                        {elsewhere.map((page) => <li key={page.href}><Link href={page.homeHref ?? page.href} className="text-primary hover:underline">{page.title}</Link></li>)}
+                        {elsewhere.map((page) => <li key={page.href}><HoverLink href={page.homeHref ?? page.href} className="text-primary hover:underline">{page.title}</HoverLink></li>)}
                     </ul>
                 </section>
             ) : null}

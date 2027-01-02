@@ -10,6 +10,7 @@ import { pauseModuleWork, restoreModuleWork } from "@/lib/server/module-lifecycl
 import { TENANT_ADMIN_ROLE_SQL } from "@/lib/tenant-admin";
 import { getTenantContext, runWithTenantContext } from "@/lib/db/tenant-context";
 import { requireSavedPlatformAdmin } from "@/lib/server/platform-actor";
+import { moduleRowOfRequest } from "@/lib/server/request-modules";
 
 type TenantUser = {
   id: string;
@@ -69,8 +70,16 @@ export async function isModuleEnabledForTenant(tenantId: string | null | undefin
   return isEntitlementStatusOn(moduleKey, row?.status, row?.trialEndsAt);
 }
 
-/** assertModuleEnabled for a request user (platform admins bypass, matching the rest of the app). */
+/**
+ * assertModuleEnabled for a request user (platform admins bypass, matching the rest of the app). The person of a request
+ * brings the modules that were read with them, so it costs no statement (BE-104); for anyone else the database is asked.
+ */
 export async function assertTenantModule(user: { tenantId?: string | null; isPlatformAdmin?: boolean }, moduleKey: string) {
+  const known = user.isPlatformAdmin ? undefined : moduleRowOfRequest(user, moduleKey);
+  if (known !== undefined) {
+    if (platformModuleAvailability(moduleKey) !== "AVAILABLE" || !isEntitlementStatusOn(moduleKey, known?.status, known?.trialEndsAt)) throw new Error(`MODULE_DISABLED:${moduleKey}`);
+    return;
+  }
   return assertModuleEnabled(user.tenantId, moduleKey, { isPlatformAdmin: user.isPlatformAdmin });
 }
 

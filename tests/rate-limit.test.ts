@@ -88,6 +88,21 @@ class FakeRedis {
     return chain;
   }
 
+  // BE-103 (January 2027 audit): the person's count and the workspace's in one trip. Does what COUNT_BOTH_SCRIPT says;
+  // scripts/signed-in-person-smoke.ts runs the script itself on a real Redis.
+  trips = 0;
+  async eval(_script: string, keyCount: number, ...rest: Array<string | number>) {
+    this.trips += 1;
+    const keys = rest.slice(0, keyCount) as string[];
+    const [windowSeconds, limit] = rest.slice(keyCount).map(Number);
+    const count = async (key: string) => {
+      const [[, n], , [, ttl]] = await this.multi().incr(key).expire(key, windowSeconds, "NX").ttl(key).exec();
+      return [n, ttl] as number[];
+    };
+    const first = await count(keys[0]);
+    return first[0] > limit || !keys[1] ? first : [...first, ...(await count(keys[1]))];
+  }
+
   // F23 fix (WP11): getActiveRateLimitViolationSnapshot scans for "ratelimit-violations:*" keys
   // and reads their current values -- a single-page fake (real ioredis SCAN is cursor-paginated;
   // this fake just returns everything in one page and a "0" cursor, which is exactly what real
@@ -275,6 +290,25 @@ describe("assertGeneralRateLimit", () => {
     expect([...redis.hashes.keys()].filter((key) => key.includes("calm-1"))).toEqual([]);
   });
 
+  it("counts the person and the workspace in one trip to Redis", async () => {
+    fakeRedisInstance.trips = 0;
+    const separately = vi.spyOn(fakeRedisInstance, "multi");
+    await assertGeneralRateLimit({ id: "one-trip", tenantId: "tenant-trip" });
+    expect(fakeRedisInstance.trips).toBe(1);
+    expect(separately).toHaveBeenCalledTimes(2); // both inside that trip
+    separately.mockRestore();
+    expect(fakeRedisInstance.store.get("ratelimit:general:user:one-trip")?.count).toBe(1);
+    expect(fakeRedisInstance.store.get("ratelimit:general:tenant:tenant-trip")?.count).toBe(1);
+  });
+
+  it("does not count a refused person for their workspace", async () => {
+    fakeRedisInstance.store.set("ratelimit:general:user:too-fast", { count: GENERAL_USER_LIMIT, expiresAt: Date.now() + 40_000, hasExplicitExpiry: true });
+    const refused = await assertGeneralRateLimit({ id: "too-fast", tenantId: "tenant-calm" }).catch((error) => error);
+    expect(refused).toBeInstanceOf(RateLimitExceededError);
+    expect(refused.retryAfterSeconds).toBe(40);
+    expect(fakeRedisInstance.store.has("ratelimit:general:tenant:tenant-calm")).toBe(false);
+  });
+
   it("skips the per-tenant check entirely when the user has no tenant", async () => {
     await expect(assertGeneralRateLimit({ id: "user-3", tenantId: null })).resolves.toBeUndefined();
   });
@@ -337,6 +371,18 @@ describe("getActiveRateLimitViolationSnapshot", () => {
 });
 
 describe("when Redis is unreachable (round-2 plan S9)", () => {
+  it("keeps both general ceilings with in-process counters", async () => {
+    resetRateLimitMemoryForTests();
+    const down = vi.spyOn(fakeRedisInstance, "eval").mockRejectedValue(new Error("connect ECONNREFUSED"));
+    try {
+      for (let i = 0; i < GENERAL_USER_LIMIT; i++) await assertGeneralRateLimit({ id: "down-1", tenantId: "tenant-down" });
+      await expect(assertGeneralRateLimit({ id: "down-1", tenantId: "tenant-down" })).rejects.toBeInstanceOf(RateLimitExceededError);
+      await expect(assertGeneralRateLimit({ id: "down-2", tenantId: "tenant-down" })).resolves.toBeUndefined();
+    } finally {
+      down.mockRestore();
+    }
+  });
+
   it("keeps limiting with an in-process counter instead of allowing everything", async () => {
     resetRateLimitMemoryForTests();
     const multi = vi.spyOn(fakeRedisInstance as any, "multi").mockImplementation(() => {

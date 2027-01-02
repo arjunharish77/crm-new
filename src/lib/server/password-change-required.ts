@@ -29,6 +29,7 @@ export type RequestTarget = { method: string; pathname: string };
 // be met; turning two-factor off is not allowed until the password is changed).
 const ALLOWED: Array<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/auth\/me$/ },
+  { method: "GET", path: /^\/api\/start-up$/ }, // for them only who they are (start-up.ts)
   { method: "GET", path: /^\/api\/auth\/password-policy$/ },
   { method: "POST", path: /^\/api\/auth\/change-password$/ },
   { method: "POST", path: /^\/api\/auth\/logout$/ },

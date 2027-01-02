@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Hourglass, Send, X } from "lucide-react";
@@ -165,5 +165,5 @@ function timeLeft(until: string) {
 }
 
 function Who({ entry }: { entry: HeldEntry }) {
-    return entry.href ? <Link href={entry.href} title={entry.who} className="block truncate font-medium text-primary hover:underline">{entry.who}</Link> : <span className="block truncate">{entry.who}</span>;
+    return entry.href ? <HoverLink href={entry.href} title={entry.who} className="block truncate font-medium text-primary hover:underline">{entry.who}</HoverLink> : <span className="block truncate">{entry.who}</span>;
 }

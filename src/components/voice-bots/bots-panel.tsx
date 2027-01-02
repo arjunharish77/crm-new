@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { Bot, ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
@@ -60,9 +60,9 @@ export function BotsPanel({ onCreate }: { onCreate: () => void }) {
                             {bots.map((bot) => (
                                 <TableRow key={bot.id}>
                                     <TableCell className="max-w-72">
-                                        <Link href={`/dashboard/voice-bots/${bot.id}`} className="block truncate font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                                        <HoverLink href={`/dashboard/voice-bots/${bot.id}`} className="block truncate font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                                             {bot.name}
-                                        </Link>
+                                        </HoverLink>
                                         {bot.config.description ? <span className="block truncate text-xs text-muted-foreground">{bot.config.description}</span> : null}
                                     </TableCell>
                                     <TableCell><StatusBadge tone={BOT_STATUS[bot.status].tone} label={BOT_STATUS[bot.status].label} /></TableCell>

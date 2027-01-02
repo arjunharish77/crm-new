@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { Plus } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { recordApplicationsPath, recordCasesPath } from "@/lib/record-page-paths";
 import { formatWorkspaceDate } from "@/lib/date-format";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/common/error-state";
@@ -33,11 +34,10 @@ function useLinked(enabled: boolean, key: string, fetchRows: (signal: AbortSigna
 }
 
 // The server picks this record's applications and cases, including those of records merged into it.
-const recordParam = (record: RecordRef) => `${record.entityType === "LEAD" ? "leadId" : "opportunityId"}=${encodeURIComponent(record.entityId)}&limit=200`;
 
 export function useLinkedApplications(record: RecordRef, enabled: boolean): LinkedRecords {
     return useLinked(enabled, `${record.entityType}:${record.entityId}`, async (signal) => {
-        const result = await apiFetch<{ data?: any[]; total?: number }>(`/applications?${recordParam(record)}`, { signal });
+        const result = await apiFetch<{ data?: any[]; total?: number }>(recordApplicationsPath(record.entityType, record.entityId), { signal });
         const all = result?.data ?? [];
         return {
             partial: Number(result?.total ?? 0) > all.length,
@@ -51,7 +51,7 @@ export function useLinkedApplications(record: RecordRef, enabled: boolean): Link
 
 export function useLinkedCases(record: RecordRef, enabled: boolean): LinkedRecords {
     return useLinked(enabled, `${record.entityType}:${record.entityId}`, async (signal) => {
-        const result = await apiFetch<{ data?: any[]; meta?: { total?: number } }>(`/cases?${recordParam(record)}`, { signal });
+        const result = await apiFetch<{ data?: any[]; meta?: { total?: number } }>(recordCasesPath(record.entityType, record.entityId), { signal });
         const all = result?.data ?? [];
         // Status names only when there is a case to show. Open to every internal user; the /case-statuses list is for admins only.
         const options = all.length ? await apiFetch<{ statuses?: any[] }>("/cases/options", { signal }).catch(() => null) : null;
@@ -91,13 +91,13 @@ export function LinkedRecordsPanel({ linked, noun, nouns, createLabel, onCreate 
                 <ul className="divide-y rounded-lg border">
                     {pages.items.map((row) => (
                         <li key={row.id}>
-                            <Link href={row.href} className="flex items-center justify-between gap-4 px-3 py-2.5 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                            <HoverLink href={row.href} className="flex items-center justify-between gap-4 px-3 py-2.5 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
                                 <span className="min-w-0">
                                     <span className="block truncate font-medium">{row.title}</span>
                                     {row.detail ? <span className="block truncate text-sm text-muted-foreground">{row.detail}</span> : null}
                                 </span>
                                 {row.at ? <span className="shrink-0 text-sm text-muted-foreground">{formatWorkspaceDate(row.at)}</span> : null}
-                            </Link>
+                            </HoverLink>
                         </li>
                     ))}
                 </ul>

@@ -13,6 +13,7 @@ import { createTenantScopedUser } from "../src/lib/repositories/auth-admin-postg
 import { createCustomFieldForTenant } from "../src/lib/server/admin-modules";
 import { saveCustomFieldValues } from "../src/lib/repositories/custom-field-values-postgres";
 import { fetchExportRows } from "../src/lib/server/exports";
+import { forgetWorkspaceSetup } from "../src/lib/server/workspace-setup-cache";
 const require = createRequire(import.meta.url);
 const d = require("./db-utils.js");
 
@@ -63,8 +64,10 @@ async function main() {
     const jobId = randomUUID();
     await q(`insert into "ImportJob" (id,"tenantId","userId",module,status,mapping,rows,"filePath","updatedAt") values ($1,$2,$3,$4,$5,$6,$7,'inline.csv',now())`, [jobId, actors[0].tenantId, actors[0].id, "LEAD", "QUEUED", JSON.stringify({ fields: [], duplicateMode: "CREATE", defaultPhoneCountry: "IN" }), JSON.stringify([{ name: "Imported valid", phone: "9000000099" }, { name: "Imported invalid", phone: "broken" }])]);
     await q(`update "TenantConfig" set "featureFlags" = jsonb_set("featureFlags", '{generalSettings,defaultPhoneCountry}', '"US"') where "tenantId" = $1`, [actors[0].tenantId]);
+    forgetWorkspaceSetup(actors[0].tenantId); // changed behind the CRM's back
     const processed = await processImportJob(jobId);
     await q(`update "TenantConfig" set "featureFlags" = jsonb_set("featureFlags", '{generalSettings,defaultPhoneCountry}', '"IN"') where "tenantId" = $1`, [actors[0].tenantId]);
+    forgetWorkspaceSetup(actors[0].tenantId);
     equal([processed.status, processed.stats.created, processed.stats.failed], ["COMPLETED_WITH_ERRORS", 1, 1]);
     equal((await q('select phone from "Lead" where "tenantId" = $1 and name = $2', [actors[0].tenantId, "Imported valid"])).rows[0].phone, "+919000000099");
     const form = await createFormForTenant(actors[1], { name: "Phone public form" });

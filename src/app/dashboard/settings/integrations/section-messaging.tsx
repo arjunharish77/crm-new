@@ -1,5 +1,5 @@
 "use client";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { withArticle } from "@/lib/display/article";
 import { PhoneFormatSelect } from "@/components/common/phone-format-select";
 import { PhoneTokenHelp } from "@/components/common/phone-token-help";
@@ -476,7 +476,7 @@ export function MessagingSection(_props: { s?: unknown }) {
             <ul className="divide-y border-y" aria-label="Where the providers are now">
                 {CHANNEL_PROVIDER_PAGES.map((page) => (
                     <li key={page.channel} className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-3 py-1.5 text-sm">
-                        <Link href={page.href} className="font-medium text-primary hover:underline">{page.title}</Link>
+                        <HoverLink href={page.href} className="font-medium text-primary hover:underline">{page.title}</HoverLink>
                         <span className="text-muted-foreground">{page.description}</span>
                     </li>
                 ))}

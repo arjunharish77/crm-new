@@ -44,6 +44,7 @@ const MODULES = {
 const ALLOW = {
   "reports/rollups/process-jobs": "Cron endpoint protected by REPORTING_CRON_SECRET; it only runs refreshes a tenant requested through the (gated) refresh route.",
   "reports/rollups/process-schedule": "Cron endpoint protected by REPORTING_CRON_SECRET; scheduled refreshes, not a tenant request.",
+  "opportunities/[id]/page": "Runs the GET handlers of the page's own addresses, each with its module check, and answers what they answer; scripts/record-page-smoke.ts compares them with the module off.",
   "assignment/reassign": "Manual owner reassignment (leads/opportunities lists, view row actions) is core CRM, not the Distribution Engine; only simulations/rules are Distribution.",
 };
 

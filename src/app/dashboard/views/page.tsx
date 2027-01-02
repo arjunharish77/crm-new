@@ -1,7 +1,7 @@
 "use client";
 
 import { customFieldFilterFields, useCustomFieldDefinitions } from "@/components/common/custom-field-columns";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 
 import { ErrorState } from "@/components/common/error-state";
 
@@ -601,7 +601,7 @@ export default function ViewsPage() {
             const value = <ViewCell module={activeTab.module} record={row.original} column={column.key} />;
             // The first column opens the record (UI/UX plan §5.9).
             const href = index === 0 ? viewRecordHref(activeTab.module, row.original) : null;
-            return href ? <Link href={href} onClick={(event) => event.stopPropagation()} className="font-medium hover:underline">{value}</Link> : value;
+            return href ? <HoverLink href={href} onClick={(event) => event.stopPropagation()} className="font-medium hover:underline">{value}</HoverLink> : value;
         },
     })) : [], [activeTab, columns, activeIsServer]);
     // Precomputed once per (records, chip config) change rather than recalculated on every
@@ -845,7 +845,7 @@ export default function ViewsPage() {
                                 return (
                                     <div className="space-y-1">
                                         <div className="flex items-start justify-between gap-2">
-                                            {href ? <Link href={href} className="min-w-0 break-words font-medium hover:underline">{title}</Link> : <span className="min-w-0 break-words font-medium">{title}</span>}
+                                            {href ? <HoverLink href={href} className="min-w-0 break-words font-medium hover:underline">{title}</HoverLink> : <span className="min-w-0 break-words font-medium">{title}</span>}
                                             {cardPill ? <span className="shrink-0"><ViewCell module={activeTab.module} record={record} column={cardPill} /></span> : null}
                                         </div>
                                         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-sm">

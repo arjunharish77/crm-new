@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Check, X, LogIn } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
 import { apiFetch } from "@/lib/api";
+import { openAfresh } from "@/lib/fresh-page";
 import { useAuth } from "@/providers/auth-provider";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -38,8 +38,7 @@ const ACTION_LABELS: Record<string, string> = {
 };
 
 export default function PrivilegedActionsPage() {
-    const { user, login } = useAuth();
-    const router = useRouter();
+    const { user } = useAuth();
     const [requests, setRequests] = useState<PrivilegedActionRequest[]>([]);
     const [loadError, setLoadError] = useState(false);
     const requestVersion = useRef(0);
@@ -113,11 +112,9 @@ export default function PrivilegedActionsPage() {
         setActingId(request.id);
         try {
             // F06 fix (WP05): the claim route now sets the impersonation session as an HttpOnly
-            // cookie directly on its own response -- login() just re-reads "who am I now".
+            // cookie directly on its own response. The band at the top of the dashboard says whose workspace is open.
             await apiFetch(`/privileged-action-requests/${request.id}/claim`, { method: "POST" });
-            await login();
-            toast.success("Impersonation session started");
-            router.push("/dashboard");
+            openAfresh("/dashboard");
         } catch (error: any) {
             toast.error(error?.message || "Impersonation couldn't be started");
         } finally {

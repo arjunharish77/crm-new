@@ -3,14 +3,12 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Loader2, MailOpen } from "lucide-react";
-import { motion } from "framer-motion";
 import { PasswordRuleList, passwordMeetsRule, type PasswordRule } from "@/components/account/password-rule";
 import { BrandLogo } from "@/components/brand/brand-logo";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { fadeInUp } from "@/lib/motion";
 
 // WP-10 (LEDGER Q6): the invitation email's link. The token is in the URL fragment (#token=…), which
 // browsers never send to a server, and it is removed from the address bar as soon as it is read. It
@@ -73,7 +71,7 @@ export default function AcceptInvitationPage() {
 
     return (
         <div className="flex min-h-dvh w-full items-center justify-center bg-background px-4 py-6">
-            <motion.div variants={fadeInUp} initial="initial" animate="animate" className="w-full max-w-[440px]">
+            <div className="w-full max-w-[440px] animate-in fade-in slide-in-from-bottom-4 duration-300">
                 <BrandLogo className="mx-auto mb-6 h-9" />
                 <Card className="overflow-hidden rounded-3xl shadow-[0_4px_20px_rgba(0,0,0,0.05)]">
                     <div className="px-5 pt-6 pb-4 text-center sm:px-8">
@@ -116,7 +114,7 @@ export default function AcceptInvitationPage() {
                         )}
                     </CardContent>
                 </Card>
-            </motion.div>
+            </div>
         </div>
     );
 }

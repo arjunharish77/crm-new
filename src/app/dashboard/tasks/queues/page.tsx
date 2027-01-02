@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { useAbortableRequest } from "@/hooks/use-abortable-request";
@@ -225,7 +225,7 @@ export default function TaskQueuesPage() {
                                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                                         <div className="min-w-0">
                                             <div className="flex flex-wrap items-center gap-2">
-                                                <Link href={`/dashboard/tasks?taskId=${task.id}`} className="text-sm font-medium hover:underline">{task.title}</Link>
+                                                <HoverLink href={`/dashboard/tasks?taskId=${task.id}`} className="text-sm font-medium hover:underline">{task.title}</HoverLink>
                                                 <Badge tone="neutral">{humanizeEnum(task.status)}</Badge>
                                                 <Badge tone="neutral">{humanizeEnum(task.priority)} priority</Badge>
                                                 {task.claimedBy ? (

@@ -4,7 +4,7 @@ import { CircleHelp } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useWorkspaceBranding } from "@/components/brand/tenant-brand";
+import { useWorkspaceBranding } from "@/components/brand/workspace-brand";
 import { useHelpVisible } from "@/components/help/use-help-visible";
 
 // The help centre's own page, on the pages about the screen the person is on, with their workspace's logo. It

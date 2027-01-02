@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { History } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { StandardDialog } from "@/components/common/standard-dialog";
@@ -74,7 +74,7 @@ export function VersionHistoryButton({ version }: { version: TemplateVersionView
                     <span className="text-xs text-muted-foreground">Open now</span>
                   ) : (
                     <Button asChild size="sm" variant="outline">
-                      <Link href={`${TEMPLATES_PATH}/${encodeURIComponent(item.id)}`} onClick={() => setOpen(false)}>Open</Link>
+                      <HoverLink href={`${TEMPLATES_PATH}/${encodeURIComponent(item.id)}`} onClick={() => setOpen(false)}>Open</HoverLink>
                     </Button>
                   )}
                 </li>

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import type { ColumnDef } from "@tanstack/react-table";
 import { History } from "lucide-react";
 import { apiFetch } from "@/lib/api";
@@ -92,7 +92,7 @@ function What({ entry, isAdmin, showActor }: { entry: AuditEntry; isAdmin: boole
       {showActor ? <><span className="font-medium">{auditActor(entry)}</span>{" "}</> : null}
       {lead}{joiner ? ` ${joiner}` : ""}{" "}
       {name && href ? (
-        <Link href={href} onClick={(event) => event.stopPropagation()} className="rounded-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{name}</Link>
+        <HoverLink href={href} onClick={(event) => event.stopPropagation()} className="rounded-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{name}</HoverLink>
       ) : name ? <span className="font-medium">{name}</span> : null}
     </span>
   );

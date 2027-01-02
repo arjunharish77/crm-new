@@ -1,4 +1,4 @@
-import { vi } from "vitest";
+import { beforeEach, vi } from "vitest";
 
 // Vitest already sets NODE_ENV to "test" by default; no need to assign it here
 // (its type is declared read-only, and reassigning it isn't necessary).
@@ -14,6 +14,9 @@ process.env.DATA_ACCESS_MODE = "postgres";
 // reproduced directly while building WP11's CI workflow. Unsetting it here makes hermeticity an
 // invariant of this suite, not an accident of whatever environment happens to run it.
 delete process.env.REDIS_URL;
+
+// What src/lib/server/workspace-setup-cache.ts keeps for up to 30 seconds must not pass from one test to the next.
+beforeEach(() => { delete (globalThis as { __crmWorkspaceSetup?: unknown }).__crmWorkspaceSetup; });
 
 // getCurrentUser() falls back to next/headers's cookies() when no bearer token is
 // present; that API is only valid inside a real Next.js request scope. Stub it so any

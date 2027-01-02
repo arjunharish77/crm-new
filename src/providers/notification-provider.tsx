@@ -1,7 +1,7 @@
 
 "use client";
 
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './auth-provider';
 import { toast } from "sonner";
@@ -167,59 +167,58 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         return () => { otherTabs.current = null; channel.close(); };
     }, []);
 
-    const unreadIds = () => notifications.filter((item) => !item.read && item.id).map((item) => item.id as string);
-    const setRead = (ids: string[], read: boolean) => {
-        const target = new Set(ids);
-        setNotifications((prev) => prev.map((item) => (item.id && target.has(item.id) ? { ...item, read } : item)));
-        otherTabs.current?.postMessage({ ids, read } satisfies ReadMessage);
-    };
+    // One object until the list itself changes, so that only then everything that shows notifications is drawn again.
+    const value = useMemo(() => {
+        const unreadIds = () => notifications.filter((item) => !item.read && item.id).map((item) => item.id as string);
+        const setRead = (ids: string[], read: boolean) => {
+            const target = new Set(ids);
+            setNotifications((prev) => prev.map((item) => (item.id && target.has(item.id) ? { ...item, read } : item)));
+            otherTabs.current?.postMessage({ ids, read } satisfies ReadMessage);
+        };
 
-    // "Mark all as read", with Undo (§11.6 D: a reversible change is done, then undoable).
-    const markAllAsRead = () => {
-        const ids = unreadIds();
-        if (!ids.length) return;
-        setRead(ids, true);
-        patchRead(ids, true).catch(() => {
-            setRead(ids, false);
-            toast.error("Couldn't mark notifications as read");
-        });
-        toast.success(`${ids.length} notification${ids.length === 1 ? "" : "s"} marked as read`, {
-            duration: 6000,
-            action: {
-                label: "Undo",
-                onClick: () => {
-                    setRead(ids, false);
-                    patchRead(ids, false).catch(() => toast.error("Couldn't undo"));
+        // "Mark all as read", with Undo (§11.6 D: a reversible change is done, then undoable).
+        const markAllAsRead = () => {
+            const ids = unreadIds();
+            if (!ids.length) return;
+            setRead(ids, true);
+            patchRead(ids, true).catch(() => {
+                setRead(ids, false);
+                toast.error("Couldn't mark notifications as read");
+            });
+            toast.success(`${ids.length} notification${ids.length === 1 ? "" : "s"} marked as read`, {
+                duration: 6000,
+                action: {
+                    label: "Undo",
+                    onClick: () => {
+                        setRead(ids, false);
+                        patchRead(ids, false).catch(() => toast.error("Couldn't undo"));
+                    },
                 },
-            },
-        });
-    };
+            });
+        };
 
-    // Kept for existing callers: marks everything read and empties the list.
-    const clearNotifications = () => {
-        const ids = unreadIds();
-        setRead(ids, true);
-        setNotifications([]);
-        if (ids.length) patchRead(ids, true).catch(() => undefined);
-    };
+        // Kept for existing callers: marks everything read and empties the list.
+        const clearNotifications = () => {
+            const ids = unreadIds();
+            setRead(ids, true);
+            setNotifications([]);
+            if (ids.length) patchRead(ids, true).catch(() => undefined);
+        };
 
-    // Opening one notification marks only that one read.
-    const markAsRead = (id: string | undefined) => {
-        if (!id) return;
-        setRead([id], true);
-        patchRead([id], true).catch(() => undefined);
-    };
+        // Opening one notification marks only that one read.
+        const markAsRead = (id: string | undefined) => {
+            if (!id) return;
+            setRead([id], true);
+            patchRead([id], true).catch(() => undefined);
+        };
 
-    useEffect(() => { readRef.current = markAsRead; });
+        return { notifications, unreadCount, clearNotifications, markAsRead, markAllAsRead };
+    }, [notifications, unreadCount]);
+
+    useEffect(() => { readRef.current = value.markAsRead; }, [value]);
 
     return (
-        <NotificationContext.Provider value={{
-            notifications,
-            unreadCount,
-            clearNotifications,
-            markAsRead,
-            markAllAsRead,
-        }}>
+        <NotificationContext.Provider value={value}>
             {children}
         </NotificationContext.Provider>
     );

@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Flag, Hand, ListChecks, Lock, SlidersHorizontal, StickyNote, TicketCheck, UserCog, UserMinus, UserPlus } from "lucide-react";
@@ -119,7 +119,7 @@ function Tickets() {
             cell: ({ row: { original: ticket } }) => (
                 <span className="flex min-w-0 items-center gap-1.5">
                     {ticket.unread ? <span className="size-2 shrink-0 rounded-full bg-primary" role="img" aria-label="Something new" title="Something new" /> : null}
-                    <Link href={ticketPath(ticket.id)} onClick={(event) => event.stopPropagation()} className={ticket.unread ? "min-w-0 truncate font-semibold hover:underline" : "min-w-0 truncate font-medium hover:underline"}><span className="text-muted-foreground">{ticket.code}</span> {ticket.subject}</Link>
+                    <HoverLink href={ticketPath(ticket.id)} onClick={(event) => event.stopPropagation()} className={ticket.unread ? "min-w-0 truncate font-semibold hover:underline" : "min-w-0 truncate font-medium hover:underline"}><span className="text-muted-foreground">{ticket.code}</span> {ticket.subject}</HoverLink>
                     {ticket.visibility === "PRIVATE" ? <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-label="Private" /> : null}
                 </span>
             ),

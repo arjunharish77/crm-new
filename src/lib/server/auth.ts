@@ -1,7 +1,7 @@
 import jwt, { type SignOptions } from "jsonwebtoken";
 import { cookies, headers } from "next/headers";
 import * as pgAuth from "@/lib/repositories/auth-admin-postgres";
-import { assertGeneralRateLimit } from "@/lib/server/rate-limit";
+import { assertGeneralRateLimit, RateLimitExceededError } from "@/lib/server/rate-limit";
 import { validateSession, touchSessionIfStale } from "@/lib/server/sessions";
 import { beginRequestContext, enterTenantContext } from "@/lib/db/tenant-context";
 import { canUseModule, moduleRequirementForRequest } from "@/lib/module-access";
@@ -11,6 +11,7 @@ import { NetworkNotAllowedError } from "@/lib/server/network-not-allowed-error";
 import { assertWorkspaceNetworkAllowed } from "@/lib/server/workspace-networks";
 import { PasswordChangeRequiredError, passwordChangeAllowsRequest, requestTargetOf, type RequestTarget } from "@/lib/server/password-change-required";
 import { isPlatformAdminMfaPending } from "@/lib/server/platform-admin-mfa";
+import { giveModulesToRequest } from "@/lib/server/request-modules";
 
 type JwtPayload = {
   sub: string;
@@ -189,7 +190,7 @@ async function resolveUserFromPayload(payload: JwtPayload, clientIp: string | nu
   // separately -- see getRuntimePool()).
   enterTenantContext({ tenantId: user.tenantId ?? null, userId: user.id, roleId: user.roleId ?? null });
 
-  return {
+  const requestUser = {
     ...user,
     isPlatformAdmin: platformAdminMfaPending ? false : user.isPlatformAdmin,
     platformAdminMfaPending,
@@ -199,6 +200,9 @@ async function resolveUserFromPayload(payload: JwtPayload, clientIp: string | nu
     impersonatorSessionId: payload.isImpersonating ? payload.impersonatorSid ?? null : null,
     sessionId: payload.sid ?? null,
   };
+  // The module checks of this request answer from what was just read (assertTenantModule, BE-104).
+  giveModulesToRequest(user, requestUser);
+  return requestUser;
 }
 
 // Public entry point for callers that already have a raw token from somewhere other than the
@@ -249,8 +253,39 @@ export async function getCurrentUserForSignOut(request?: Request) {
   return currentUserOrThrow(request, true);
 }
 
+export type CurrentUser = NonNullable<Awaited<ReturnType<typeof getUserFromToken>>>;
+
+// Requests made inside the server for a person who is already known: the parts of a page's one answer
+// (page-parts.ts). By the object itself, so nothing that comes from outside can ever be one.
+const knownUsers = new WeakMap<Request, CurrentUser>();
+
+/** `request`, made by us, asked by `user`: signed in, within the limits, and counted once with the request around it. */
+export function withKnownUser(request: Request, user: CurrentUser): Request {
+  knownUsers.set(request, user);
+  return request;
+}
+
+function copyOfKnown(known: CurrentUser): CurrentUser {
+  const copy = { ...known };
+  giveModulesToRequest(known, copy);
+  return copy;
+}
+
 export async function getCurrentUser(request?: Request) {
+  const known = request && knownUsers.get(request);
+  if (known) return copyOfKnown(known);
   return currentUserOrThrow(request).catch(signedOutWhenNetworkRefused);
+}
+
+/**
+ * For /api/start-up, where "nobody" is an answer too: counted as a request like any other, and a refused network says so
+ * (throws NetworkNotAllowedError). `tooMany`: over the limit; the person may still be told who they are, and nothing else.
+ */
+export async function currentUserForStartUp(request: Request): Promise<{ user: CurrentUser; tooMany: boolean } | null> {
+  const user = await currentUserOrThrow(request);
+  if (!user) return null;
+  const tooMany = await assertGeneralRateLimit(user, request).then(() => false, (error) => { if (error instanceof RateLimitExceededError) return true; throw error; });
+  return { user, tooMany };
 }
 
 export function requireCurrentUser(request?: Request) {
@@ -261,6 +296,13 @@ export function requireCurrentUser(request?: Request) {
 }
 
 async function requireCurrentUserResolved(request?: Request) {
+  const known = request && knownUsers.get(request);
+  if (request && known) {
+    // What depends on the address is checked for every part, as for a request of its own.
+    assertModuleAccessForRequest(known, request);
+    if (known.isImpersonating) assertImpersonationAllowsRequest(request);
+    return copyOfKnown(known);
+  }
   // currentUserOrThrow, not getCurrentUser: a network refusal must reach serverError (a 401 that
   // says why), not become a bare "UNAUTHORIZED".
   const user = await currentUserOrThrow(request);

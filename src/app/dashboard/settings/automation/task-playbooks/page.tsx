@@ -5,7 +5,7 @@ import { ErrorState } from "@/components/common/error-state";
 
 import { useEffect, useState } from "react";
 import { Plus, Pencil, Trash2, ClipboardList, ArrowUp, ArrowDown, X, BarChart3 } from "lucide-react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { formatWorkspaceDate, formatWorkspaceDateTime } from "@/lib/date-format";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
@@ -286,7 +286,7 @@ export default function TaskPlaybooksSettingsPage() {
                                     return (
                                         <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
                                             <div className="min-w-0 flex-1 basis-56">
-                                                {href && (row.opportunityTitle || row.leadName) ? <Link href={href} className="font-medium hover:underline">{label}</Link> : <span className="font-medium">{label}</span>}
+                                                {href && (row.opportunityTitle || row.leadName) ? <HoverLink href={href} className="font-medium hover:underline">{label}</HoverLink> : <span className="font-medium">{label}</span>}
                                                 <p className="text-xs text-muted-foreground">
                                                     {formatWorkspaceDateTime(row.appliedAt)} · {row.source === "MANUAL" ? (row.appliedByName ? `by ${row.appliedByName}` : "by hand") : "by an automation"}
                                                 </p>

@@ -1,20 +1,19 @@
 "use client";
 
 import { buildCustomFieldColumns, customFieldColumnsHidden, customFieldFilterFields, useCustomFieldDefinitions } from "@/components/common/custom-field-columns";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { HoverLink } from "@/components/common/hover-link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ColumnDef } from "@tanstack/react-table";
 import { AudioLines, BarChart3 as AnalyticsIcon, BellOff, Eye, Filter as FilterIcon, History, Kanban as KanbanIcon, List as ListIcon, Mail, MoreHorizontal, Pencil, PencilLine, Phone, Trash2, UserCog } from "lucide-react";
 import { CallWithVoiceBotDialog, useVoiceBotCalling } from "@/components/voice-bots/call-with-voice-bot";
-import { Opportunity, OpportunityType } from "@/types/opportunities";
+import { Opportunity, OpportunityType, StageDefinition } from "@/types/opportunities";
 import { PaginatedResponse } from "@/types/common";
 import { useTeams } from "@/components/records/use-teams";
 import { canFilterByOwnerTeam, OWNER_TEAM_FIELD } from "@/lib/owner-team-filter";
 import { isPartnerUser } from "@/lib/navigation-access";
 import { useAuth } from "@/providers/auth-provider";
-import { listErrorMessage } from "@/lib/error-utils";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
 import { DataTable } from "@/components/ui/data-table";
@@ -35,8 +34,12 @@ import { BulkContactFlagsDialog } from "@/components/leads/bulk-contact-flags-di
 import { SegmentedControl } from "@/components/common/page-tabs";
 import { StatusBadge } from "@/components/common/status-badge";
 import { EmptyState } from "@/components/common/empty-state";
+import { ErrorState } from "@/components/common/error-state";
 import { useConfirm } from "@/components/common/dialogs-provider";
-import { KanbanBoard } from "@/components/opportunities/kanban-board";
+import { BOARD_HEIGHT, KanbanBoard } from "@/components/opportunities/kanban-board";
+import { rememberBoardPlace } from "@/components/opportunities/board-place";
+import { useOpportunityBoard } from "@/components/opportunities/use-opportunity-board";
+import { findCard, type BoardCard } from "@/lib/opportunity-board";
 import { useStageMove } from "@/components/opportunities/stage-move-dialog";
 import dynamic from "next/dynamic";
 import { NbaCountChip } from "@/components/next-best-action/nba-count-chip";
@@ -46,7 +49,8 @@ import { FilterConfig, FilterField } from "@/types/filters";
 import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { ImportButton } from "@/components/imports/import-button";
 import { ContextualFormsPanel } from "@/components/forms/contextual-forms-panel";
-import { isAbortError, useAbortableRequest } from "@/hooks/use-abortable-request";
+import { useKeptList, useKeptNumbers, useKeptSetup } from "@/hooks/use-kept-answer";
+import { fetchCached } from "@/lib/views-metadata-cache";
 import { useUrlState } from "@/hooks/use-url-state";
 import { useUrlPaging } from "@/hooks/use-url-paging";
 import { useListScrollRestore } from "@/components/records/use-list-url";
@@ -85,6 +89,7 @@ const BOARD_TYPE_STORAGE_KEY = "unnatify.opportunities.boardTypeId";
 const VIEWS = ["all", "OPEN", "WON", "LOST"] as const;
 type View = (typeof VIEWS)[number];
 type Mode = "LIST" | "KANBAN" | "ANALYTICS";
+type Counts = Record<View, number> & { openByType: Record<string, number> };
 const SORTABLE = ["title", "amount", "stage", "priority", "owner", "expectedCloseDate", "createdAt"];
 const DEFAULT_HIDDEN = { leadName: false, phone: false, email: false, pendingNbaCount: false, createdAt: false };
 
@@ -100,8 +105,6 @@ export default function OpportunitiesPage() {
     const router = useRouter();
     const confirm = useConfirm();
     const [stageMoveDialog, askStageMove] = useStageMove();
-    const nextFetchSignal = useAbortableRequest();
-    const nextCountSignal = useAbortableRequest();
     // Buttons the person can't use are hidden (role module level + permission template actions, per type).
     const { can, canChangeOwner } = useRecordAccess();
 
@@ -123,21 +126,14 @@ export default function OpportunitiesPage() {
     const filterGroups = useMemo<FilterGroup[]>(() => parseGroups(urlFilters), [urlFilters]);
     const filters = useMemo<FilterConfig>(() => groupsToFilterConfig(filterGroups), [filterGroups]);
     const [filterOpen, setFilterOpen] = useState(false);
-    const [data, setData] = useState<Opportunity[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [fetchError, setFetchError] = useState<string | null>(null);
-    const [totalItems, setTotalItems] = useState(0);
     const { paging, ready, firstPage, changePaging } = useUrlPaging();
-    const [counts, setCounts] = useState<Record<View, number>>({ all: 0, OPEN: 0, WON: 0, LOST: 0 });
-    const [opportunityTypes, setOpportunityTypes] = useState<OpportunityType[]>([]);
-    const [typesLoaded, setTypesLoaded] = useState(false);
+    const { rows: opportunityTypes, loaded: typesLoaded, error: typesError } = useKeptSetup<OpportunityType>("/opportunity-types");
     const [chosenTypeId, setSelectedTypeId] = useUrlState<string>("type", "ALL");
     // The board shows one type at a time: with "All types" chosen it opens the last used type, else the
     // one with the most open deals. The list keeps "All types".
     const [boardTypeId, setBoardTypeId] = useState<string | null>(null);
     const selectedTypeId = mode === "KANBAN" && chosenTypeId === "ALL" ? boardTypeId ?? "ALL" : chosenTypeId;
     const findingBoardType = mode === "KANBAN" && selectedTypeId === "ALL" && (!typesLoaded || opportunityTypes.length > 0);
-    const [users, setUsers] = useState<any[]>([]);
     const { user } = useAuth();
     const teamFilterOn = canFilterByOwnerTeam(user);
     const teams = useTeams(teamFilterOn);
@@ -148,7 +144,7 @@ export default function OpportunitiesPage() {
     const [bulkAssignUserId, setBulkAssignUserId] = useState<string | null>(null);
     const [bulkAssignReason, setBulkAssignReason] = useState("");
     const [bulkBusy, setBulkBusy] = useState(false);
-    const [opportunityToEdit, setOpportunityToEdit] = useState<Opportunity | null>(null);
+    const [opportunityToEdit, setOpportunityToEdit] = useState<Pick<Opportunity, "id"> | null>(null);
     const telephonyEnabled = useModuleEnabled("TELEPHONY");
     const { call: placeClickToCall } = useClickToCall();
     const callOpportunity = (opportunity: Opportunity) => void placeClickToCall(opportunity.phone || null, { ...(opportunity.lead ? { leadId: opportunity.leadId } : {}), opportunityId: opportunity.id, label: opportunity.leadName || opportunity.title });
@@ -167,84 +163,56 @@ export default function OpportunitiesPage() {
         return groups.length ? JSON.stringify(groups) : "";
     }, [urlFilters]);
 
-    const listParams = useCallback((extra: Record<string, string> = {}, viewValue: View = view) => {
+    const paramsOf = useCallback((viewValue: View, extra: Record<string, string> = {}) => {
         const params = new URLSearchParams(extra);
         if (selectedTypeId !== "ALL") params.set("opportunityTypeId", selectedTypeId);
         const applied = filtersWithView(viewValue);
         if (applied) params.set("filters", applied);
         if (search.trim()) params.set("q", search.trim());
         return params;
-    }, [selectedTypeId, filtersWithView, search, view]);
+    }, [selectedTypeId, filtersWithView, search]);
+    const listParams = useCallback((extra: Record<string, string> = {}) => {
+        const params = paramsOf(view, extra);
+        if (sort) { params.set("sort", sort.id); params.set("dir", sort.desc ? "desc" : "asc"); }
+        return params;
+    }, [paramsOf, view, sort]);
 
-    const fetchData = useCallback(async () => {
-        if (!ready || findingBoardType) return;
-        setLoading(true);
-        setFetchError(null);
-        const signal = nextFetchSignal();
-        try {
-            const params = listParams({
-                page: mode === "LIST" ? String(paging.page + 1) : "1",
-                limit: mode === "LIST" ? String(paging.pageSize) : "500",
-            });
-            if (sort) { params.set("sort", sort.id); params.set("dir", sort.desc ? "desc" : "asc"); }
-            const response = await apiFetch<PaginatedResponse<Opportunity> | Opportunity[]>(`/opportunities?${params.toString()}`, { signal });
-            if ('meta' in response && response.data) {
-                setData(response.data);
-                setTotalItems(response.meta.total);
-            } else if (Array.isArray(response)) {
-                setData(response);
-                setTotalItems(response.length);
-            }
-        } catch (error) {
-            if (isAbortError(error)) return;
-            setFetchError(listErrorMessage(error, "Opportunities couldn't be loaded."));
-        } finally {
-            if (!signal.aborted) setLoading(false);
-        }
-    }, [listParams, mode, paging, sort, nextFetchSignal, findingBoardType, ready]);
-    useEffect(() => { fetchData(); }, [fetchData]);
-    useListScrollRestore(!loading && data.length > 0);
-    useRecordsChanged(["opportunity"], fetchData);
+    // The board has its own answer: each stage's number, amount and first cards (FE-21).
+    const selectedType = useMemo(() => opportunityTypes.find((type) => type.id === selectedTypeId) ?? null, [opportunityTypes, selectedTypeId]);
+    const boardQuery = useMemo(() => (mode === "KANBAN" && ready && selectedType ? listParams().toString() : null), [mode, ready, selectedType, listParams]);
+    const board = useOpportunityBoard(boardQuery, sort);
+    const reloadBoard = board.reload;
 
-    // Counts for the quick views, for the current type and search.
-    const fetchCounts = useCallback(async () => {
-        if (!ready || findingBoardType) return;
-        const signal = nextCountSignal();
-        const entries = await Promise.all(VIEWS.map(async (value) => {
-            try {
-                const params = listParams({ page: "1", limit: "1" }, value);
-                const response = await apiFetch<PaginatedResponse<Opportunity>>(`/opportunities?${params.toString()}`, { signal });
-                return [value, Number(response?.meta?.total ?? 0)] as const;
-            } catch {
-                return [value, 0] as const;
-            }
-        }));
-        if (!signal.aborted) setCounts(Object.fromEntries(entries) as Record<View, number>);
-    }, [listParams, nextCountSignal, findingBoardType, ready]);
-    useEffect(() => { fetchCounts(); }, [fetchCounts]);
+    // The list as it was at once when somebody comes back to it, and refreshed behind it (hooks/use-kept-answer.ts).
+    const listPath = useMemo(() => (ready && mode !== "KANBAN"
+        ? `/opportunities?${listParams({ page: mode === "LIST" ? String(paging.page + 1) : "1", limit: String(paging.pageSize) }).toString()}`
+        : null), [listParams, mode, paging, ready]);
+    const { rows: data, total: totalItems, loading, error: fetchError, isRowWaiting, reload: fetchList } = useKeptList<Opportunity>(listPath, "Opportunities couldn't be loaded.");
+    // What is on the screen: the list, or the board (which loads itself when its question changes).
+    const fetchData = useCallback(() => { if (mode === "KANBAN") void reloadBoard(); else void fetchList(); }, [mode, reloadBoard, fetchList]);
+    useListScrollRestore(mode === "KANBAN" ? !!board.board : !loading && data.length > 0);
+
+    // The numbers on the quick views, for the current type, search and filters, in one call (FE-09). null: not known
+    // (loading, or it couldn't be loaded). Then no number is shown, and its place stays free.
+    const { numbers: counts, reload: fetchCounts } = useKeptNumbers<Counts>(ready && !findingBoardType ? `/opportunities/counts?${paramsOf("all").toString()}` : null);
+    useRecordsChanged(["opportunity"], () => { fetchData(); fetchCounts(); });
 
     // Partners may not list the workspace's people, so they don't ask.
     const canListUsers = !!user && !isPartnerUser(user as Parameters<typeof isPartnerUser>[0]);
-    useEffect(() => {
-        if (!canListUsers) return;
-        apiFetch<any[]>("/users").then((rows) => setUsers(Array.isArray(rows) ? rows : [])).catch(() => undefined);
-    }, [canListUsers]);
+    const { rows: users } = useKeptSetup<any>(canListUsers ? "/users" : null);
 
+    const startedWithType = useRef(false);
     useEffect(() => {
-        apiFetch<OpportunityType[]>("/opportunity-types").then((rows) => {
-            const types = Array.isArray(rows) ? rows : [];
-            setOpportunityTypes(types);
-            const saved = storageGet(SELECTED_TYPE_STORAGE_KEY);
-            // A link with its own type or filters is shown as it is, not with the type used last time.
-            const params = new URLSearchParams(window.location.search);
-            const linkedType = params.get("type");
-            if (linkedType && !types.some((type) => type.id === linkedType)) setSelectedTypeId("ALL");
-            const fromLink = params.has("filters") || !!linkedType;
-            if (saved && !fromLink && types.some((type) => type.id === saved)) setSelectedTypeId(saved);
-        }).catch(() => undefined).finally(() => setTypesLoaded(true));
-        // Once, when the page opens.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+        if (!typesLoaded || typesError || startedWithType.current) return;
+        startedWithType.current = true;
+        const saved = storageGet(SELECTED_TYPE_STORAGE_KEY);
+        // A link with its own type or filters is shown as it is, not with the type used last time.
+        const params = new URLSearchParams(window.location.search);
+        const linkedType = params.get("type");
+        if (linkedType && !opportunityTypes.some((type) => type.id === linkedType)) setSelectedTypeId("ALL");
+        const fromLink = params.has("filters") || !!linkedType;
+        if (saved && !fromLink && opportunityTypes.some((type) => type.id === saved)) setSelectedTypeId(saved);
+    }, [typesLoaded, typesError, opportunityTypes, setSelectedTypeId]);
 
     useEffect(() => {
         if (mode !== "KANBAN" || chosenTypeId !== "ALL" || boardTypeId || !opportunityTypes.length) return;
@@ -254,11 +222,8 @@ export default function OpportunitiesPage() {
             return;
         }
         let active = true;
-        const open = JSON.stringify([{ id: "view", logic: "AND", conditions: [{ id: "view", field: "stageCategory", operator: "equals", value: "OPEN" }] }]);
-        Promise.all(opportunityTypes.map((type) => apiFetch<PaginatedResponse<Opportunity>>(`/opportunities?${new URLSearchParams({ page: "1", limit: "1", opportunityTypeId: type.id, filters: open }).toString()}`)
-            .then((response) => [type.id, Number(response?.meta?.total ?? 0)] as const)
-            .catch(() => [type.id, 0] as const)))
-            .then((entries) => { if (active) setBoardTypeId(boardTypeToOpen(opportunityTypes, null, Object.fromEntries(entries))); });
+        fetchCached("open-deals-by-type", () => apiFetch<Counts>("/opportunities/counts").then((numbers) => numbers.openByType)).catch(() => ({}))
+            .then((openDeals) => { if (active) setBoardTypeId(boardTypeToOpen(opportunityTypes, null, openDeals)); });
         return () => { active = false; };
     }, [mode, chosenTypeId, boardTypeId, opportunityTypes]);
 
@@ -287,16 +252,22 @@ export default function OpportunitiesPage() {
     }, [setUrlFilters, firstPage]);
 
     const previewFilterCount = useCallback(async (groups: FilterGroup[]) => {
-        const params = new URLSearchParams({ page: "1", limit: "1" });
+        const params = new URLSearchParams();
         if (selectedTypeId !== "ALL") params.set("opportunityTypeId", selectedTypeId);
         const query = groupsToQuery(groups);
         if (query) params.set("filters", query);
-        const response = await apiFetch<PaginatedResponse<Opportunity> | Opportunity[]>(`/opportunities?${params.toString()}`);
-        return "meta" in response ? response.meta.total : Array.isArray(response) ? response.length : 0;
+        return (await apiFetch<Counts>(`/opportunities/counts?${params.toString()}`)).all;
     }, [selectedTypeId]);
 
-    const selectedType = useMemo(() => opportunityTypes.find((type) => type.id === selectedTypeId) ?? null, [opportunityTypes, selectedTypeId]);
     const allStages = useMemo(() => opportunityTypes.flatMap((type: any) => type.stages ?? []), [opportunityTypes]);
+    // For the board's cards: also a stage that was removed, for an opportunity that is still in it.
+    const stagesById = useMemo(() => new Map<string, StageDefinition>(opportunityTypes.flatMap((type: any) => [...(type.stages ?? []), ...(type.archivedStages ?? [])]).map((stage: any) => [stage.id, stage])), [opportunityTypes]);
+    const stageOf = useCallback((card: BoardCard) => stagesById.get(card.stageId ?? ""), [stagesById]);
+    const rememberPlace = useCallback((change: Parameters<typeof rememberBoardPlace>[1]) => { if (boardQuery) rememberBoardPlace(boardQuery, change); }, [boardQuery]);
+    // What the page shows now, in the list or on the board: for the buttons that work on it.
+    const shownIds = mode === "KANBAN" ? board.board?.columns.flatMap((column) => column.cards.map((card) => card.id)) ?? [] : data.map((opportunity) => opportunity.id);
+    const shownTotal = mode === "KANBAN" ? board.board?.columns.reduce((sum, column) => sum + column.total, 0) ?? counts?.[view] ?? totalItems : totalItems;
+    const titleOf = (id: string) => (data.find((item) => String(item.id) === id) ?? findCard(board.board, id))?.title ?? undefined;
     // The type picked in the toolbar narrows the checks; "All types" uses the module-wide setting.
     const scopeTypeId = selectedTypeId !== "ALL" ? selectedTypeId : null;
     const canCreate = opportunityTypes.length ? pickableTypes(opportunityTypes).some((type) => can("opportunities", "create", type.id)) : can("opportunities", "create");
@@ -308,19 +279,21 @@ export default function OpportunitiesPage() {
 
     // Won and Lost ask for a reason (UI/UX plan §11.4); it is kept on the stage history.
     const updateOpportunityStage = async (id: string, stageId: string) => {
-        const opportunity = data.find((item) => item.id === id);
+        const opportunity = findCard(board.board, id);
+        if (!opportunity || opportunity.stageId === stageId) return;
         const stage = allStages.find((item: any) => item.id === stageId);
-        if (!opportunity || !stage || opportunity.stageId === stageId) return;
+        if (!stage) { toast.error("This stage is new. Reload the page to move opportunities to it."); return; }
         if (!can("opportunities", "edit", opportunity.opportunityTypeId)) { toast.error("You can't change this opportunity's stage."); return; }
         const answer = await askStageMove(opportunity, stage);
         if (answer === null) return;
         const previous = opportunity.stageId;
-        setData((current) => current.map((item) => (item.id === id ? { ...item, stageId, stage, stageSince: new Date().toISOString() } : item)));
         try {
-            if (answer === "plain") await apiFetch(`/opportunities/${id}`, { method: 'PATCH', body: JSON.stringify({ stageId }) });
-            else fetchData(); // Filled in on the way: the amount, a date or a custom field.
+            await board.move(id, stageId, async () => {
+                if (answer === "plain") await apiFetch(`/opportunities/${id}`, { method: 'PATCH', body: JSON.stringify({ stageId }) });
+            });
+            if (answer === "saved") fetchData(); // Filled in on the way: the amount, a date or a custom field.
             fetchCounts();
-            toast.success(`${opportunity.title}: ${stage.label || stage.name}`, {
+            toast.success(`${opportunity.title || "Opportunity"}: ${stage.label || stage.name}`, {
                 duration: 6000,
                 action: stage.isClosed ? undefined : {
                     label: "Undo",
@@ -328,6 +301,7 @@ export default function OpportunitiesPage() {
                         try {
                             await apiFetch(`/opportunities/${id}`, { method: 'PATCH', body: JSON.stringify({ stageId: previous }) });
                             fetchData();
+                            fetchCounts();
                         } catch {
                             toast.error("Couldn't undo");
                         }
@@ -335,7 +309,6 @@ export default function OpportunitiesPage() {
                 },
             });
         } catch (error: any) {
-            setData((current) => current.map((item) => (item.id === id ? opportunity : item)));
             toast.error(error?.message || "Couldn't change the stage");
         }
     };
@@ -347,9 +320,9 @@ export default function OpportunitiesPage() {
             accessorKey: 'title', id: "title", header: 'Opportunity', enableSorting: true, size: 240,
             cell: ({ row }) => (
                 <div className="min-w-0 max-w-60">
-                    <Link href={`/dashboard/opportunities/${row.original.id}`} onClick={(event) => event.stopPropagation()} className="block truncate font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <HoverLink href={`/dashboard/opportunities/${row.original.id}`} onClick={(event) => event.stopPropagation()} className="block truncate font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                         {row.original.title}
-                    </Link>
+                    </HoverLink>
                     {row.original.leadName ? <span className="block truncate text-xs text-muted-foreground">{row.original.leadName}</span> : null}
                 </div>
             ),
@@ -467,7 +440,7 @@ export default function OpportunitiesPage() {
         },
     });
 
-    const selectedCount = isAllSelected ? totalItems : selectedRows.length;
+    const selectedCount = isAllSelected ? shownTotal : selectedRows.length;
     const voiceBotCalling = useVoiceBotCalling();
     const [voiceBotOpen, setVoiceBotOpen] = useState(false);
     const [contactFlagsOpen, setContactFlagsOpen] = useState(false);
@@ -499,12 +472,11 @@ export default function OpportunitiesPage() {
         if (!ok) return;
         // One request per 1,000 records (Section 8 #5); each failure comes back with its reason.
         const { deleted, failed } = await deleteOpportunitiesInBatches(ids);
-        const titles = new Map(data.map((opportunity) => [String(opportunity.id), opportunity.title]));
         showBulkResult({
             done: "deleted",
             succeeded: deleted,
             noun: ["opportunity", "opportunities"],
-            failures: failed.map((failure) => ({ label: titles.get(failure.id) || "An opportunity", reason: failure.reason })),
+            failures: failed.map((failure) => ({ label: titleOf(failure.id) || "An opportunity", reason: failure.reason })),
         });
         clearSelection();
         fetchData();
@@ -534,10 +506,10 @@ export default function OpportunitiesPage() {
         <ListToolbar
             search={{ value: search, onChange: (value) => { setSearch(value); resetPaging(); }, placeholder: "Search title or lead", label: "Search opportunities", inputId: "opportunities-search" }}
             quickFilters={[
-                { value: "all", label: "All", count: counts.all },
-                { value: "OPEN", label: "Open", count: counts.OPEN },
-                { value: "WON", label: "Won", count: counts.WON },
-                { value: "LOST", label: "Lost", count: counts.LOST },
+                { value: "all", label: "All", count: counts?.all ?? null },
+                { value: "OPEN", label: "Open", count: counts?.OPEN ?? null },
+                { value: "WON", label: "Won", count: counts?.WON ?? null },
+                { value: "LOST", label: "Lost", count: counts?.LOST ?? null },
             ]}
             quickFilter={view}
             onQuickFilterChange={(value) => { setView(value as View); resetPaging(); }}
@@ -566,7 +538,9 @@ export default function OpportunitiesPage() {
             <div className="flex h-full flex-grow flex-col">
                 <PageHeader
                     title="Opportunities"
-                    meta={<span className="tabular-nums">{formatCount(counts.all)} {counts.all === 1 ? "opportunity" : "opportunities"}</span>}
+                    meta={counts
+                        ? <span className="tabular-nums">{formatCount(counts.all)} {counts.all === 1 ? "opportunity" : "opportunities"}</span>
+                        : <span aria-hidden className="invisible tabular-nums">000 opportunities</span>}
                     primaryAction={canCreate ? <CreateOpportunityDialog onSuccess={() => { fetchData(); fetchCounts(); }} /> : undefined}
                     menuItems={canEditScope ? [{ label: "Recent bulk changes", icon: <History className="size-4" />, onSelect: () => setBulkChangesOpen(true) }] : undefined}
                     secondaryActions={<>
@@ -585,8 +559,8 @@ export default function OpportunitiesPage() {
                             moduleName="OPPORTUNITIES"
                             filters={{ ...filters, opportunityTypeId: selectedTypeId !== "ALL" ? selectedTypeId : null, viewMode: mode, urlFilters: filtersWithView(view), q: search.trim() || null }}
                             selectedIds={isAllSelected ? [] : selectedRows}
-                            currentPageIds={data.map((opportunity) => opportunity.id)}
-                            totalItems={totalItems}
+                            currentPageIds={shownIds}
+                            totalItems={shownTotal}
                         /> : null}
                         <ContextualFormsPanel placement="OPPORTUNITY_CREATE" context={{}} requireModules={["lead", "opportunity"]} triggerLabel="Lead + opportunity" autoOpenSingle onSaved={fetchData} />
                     </>}
@@ -599,6 +573,7 @@ export default function OpportunitiesPage() {
                         columns={allColumns}
                         defaultColumnVisibility={columnDefaults}
                         loading={loading}
+                        isRowWaiting={isRowWaiting}
                         error={fetchError}
                         onRetry={fetchData}
                         getRowId={(row) => row.id}
@@ -631,7 +606,7 @@ export default function OpportunitiesPage() {
                                         {telephonyEnabled && !opportunity.phoneReviewReason && (opportunity.phone || opportunity.phoneHidden) ? <DropdownMenuItem onSelect={() => callOpportunity(opportunity)}><Phone className="size-4" />Call</DropdownMenuItem> : null}
                                         <DropdownMenuItem onSelect={() => setEmailTarget({ opportunity, at: Date.now() })}><Mail className="size-4" />Send email</DropdownMenuItem>
                                         {opportunity.leadId ? <WhatsAppMenuItem lead={{ ...opportunity, id: opportunity.leadId }} opportunityId={opportunity.id} /> : null}
-                                        {opportunity.lead ? <DropdownMenuItem asChild><Link href={`/dashboard/leads/${opportunity.leadId}`}>Open lead</Link></DropdownMenuItem> : null}
+                                        {opportunity.lead ? <DropdownMenuItem asChild><HoverLink href={`/dashboard/leads/${opportunity.leadId}`}>Open lead</HoverLink></DropdownMenuItem> : null}
                                     </DropdownMenuContent>
                                 </DropdownMenu>
                             </>
@@ -658,15 +633,26 @@ export default function OpportunitiesPage() {
                     <div className="space-y-3">
                         <div className="rounded-xl border bg-card px-3 py-1.5">{toolbar}</div>
                         {findingBoardType ? (
-                            <div className="h-80 animate-pulse rounded-xl bg-muted" aria-busy="true" />
+                            <div className={cn("animate-pulse rounded-xl bg-muted", BOARD_HEIGHT)} aria-busy="true" />
                         ) : !selectedType ? (
                             <EmptyState icon={<KanbanIcon />} title="No opportunity types to show" description="Each type has its own stages, and the board shows one type at a time." />
-                        ) : loading ? (
-                            <div className="h-80 animate-pulse rounded-xl bg-muted" aria-busy="true" />
+                        ) : board.error ? (
+                            <ErrorState description={board.error} onRetry={fetchData} />
                         ) : (
-                            <KanbanBoard opportunities={data} opportunityType={selectedType} onDragEnd={updateOpportunityStage} onEdit={canEditScope ? setOpportunityToEdit : undefined} dragDisabled={!canEditScope} />
+                            <KanbanBoard
+                                opportunityType={selectedType}
+                                board={board.board}
+                                stageOf={stageOf}
+                                more={board.more}
+                                onMore={board.loadMore}
+                                said={board.said}
+                                place={board.place}
+                                onScrolled={rememberPlace}
+                                onDragEnd={updateOpportunityStage}
+                                onEdit={canEditScope ? setOpportunityToEdit : undefined}
+                                dragDisabled={!canEditScope}
+                            />
                         )}
-                        {totalItems > data.length ? <p className="text-sm text-muted-foreground">The board shows the first {data.length.toLocaleString()} of {totalItems.toLocaleString()}. Narrow the view or use the list for the rest.</p> : null}
                     </div>
                 ) : (
                     <OpportunityStageAnalytics />
@@ -675,9 +661,9 @@ export default function OpportunitiesPage() {
                 {stageMoveDialog}
                 <SelectionBar
                     count={selectedCount}
-                    totalMatching={totalItems}
+                    totalMatching={shownTotal}
                     allMatchingSelected={isAllSelected}
-                    onSelectAllMatching={() => { setSelectedRows(data.map((item) => item.id)); setIsAllSelected(true); }}
+                    onSelectAllMatching={() => { setSelectedRows(shownIds); setIsAllSelected(true); }}
                     onClear={clearSelection}
                     actions={[
                         ...(canEditScope ? [{ label: "Update a field", icon: <PencilLine className="size-4" />, onClick: () => setFieldUpdateOpen(true) }] : []),
@@ -696,7 +682,7 @@ export default function OpportunitiesPage() {
                     count={selectedCount}
                     entityType="OPPORTUNITY"
                     resolveIds={getSelectedIds}
-                    recordLabel={(id) => data.find((item) => String(item.id) === id)?.title}
+                    recordLabel={titleOf}
                     onDone={() => { clearSelection(); fetchData(); }}
                 />
 
@@ -720,7 +706,7 @@ export default function OpportunitiesPage() {
                     onClose={() => setVoiceBotOpen(false)}
                     count={selectedCount}
                     noun={["opportunity", "opportunities"]}
-                    recordName={selectedCount === 1 && !isAllSelected ? data.find((item) => String(item.id) === String(selectedRows[0]))?.title ?? null : null}
+                    recordName={selectedCount === 1 && !isAllSelected ? titleOf(String(selectedRows[0])) ?? null : null}
                     resolveTargets={async () => (await getSelectedIds()).map((opportunityId) => ({ opportunityId }))}
                     onQueued={clearSelection}
                 />
@@ -749,7 +735,7 @@ export default function OpportunitiesPage() {
 
                 <EmailComposerDialog composer={listComposer} recordLabel={emailTarget?.opportunity.leadName || emailTarget?.opportunity.title || "Opportunity"} onSent={fetchData} />
                 {opportunityToEdit && (
-                    <EditOpportunityDialog open={!!opportunityToEdit} onOpenChange={(open) => { if (!open) setOpportunityToEdit(null); }} opportunity={opportunityToEdit} onSuccess={() => { setOpportunityToEdit(null); fetchData(); }} />
+                    <EditOpportunityDialog open={!!opportunityToEdit} onOpenChange={(open) => { if (!open) setOpportunityToEdit(null); }} opportunity={opportunityToEdit as Opportunity /* It loads the rest itself. */} onSuccess={() => { setOpportunityToEdit(null); fetchData(); }} />
                 )}
 
                 <AdvancedFilterDrawer open={filterOpen} onClose={() => setFilterOpen(false)} initialGroups={filterGroups} storageKey="opportunities" previewCount={previewFilterCount} fields={filterFields} onApply={applyFilterGroups} />

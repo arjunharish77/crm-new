@@ -3,6 +3,7 @@ import { FieldRuleError } from "@/lib/field-rules";
 import { DEFAULT_SERVER_TIME_ZONE } from "@/lib/timezone";
 import { readTypedDate, typedDateHint, typedDay, type TypedDate } from "@/lib/typed-date";
 import { resolveRelativeDateRange } from "@/lib/query-filters";
+import { workspaceSetup } from "@/lib/server/workspace-setup-cache";
 
 export { DEFAULT_SERVER_TIME_ZONE };
 
@@ -207,14 +208,18 @@ export function timeZoneFromFeatureFlags(featureFlags: unknown) {
 
 // A reservation/import already holding a transaction must read its configuration on that
 // client, including uncommitted changes, rather than requesting another pooled connection.
+// Anyone else gets what was read in the last 30 seconds (workspace-setup-cache.ts).
 export async function getTenantTimeZone(tenantId: string | null | undefined, client?: Queryable) {
   if (!tenantId) return DEFAULT_SERVER_TIME_ZONE;
-  const config = await queryOne<{ featureFlags: Record<string, unknown> | null }>(
-    'select "featureFlags" from "TenantConfig" where "tenantId" = $1 limit 1',
-    [tenantId],
-    client,
-  );
-  return timeZoneFromFeatureFlags(config?.featureFlags);
+  const read = async () => {
+    const config = await queryOne<{ featureFlags: Record<string, unknown> | null }>(
+      'select "featureFlags" from "TenantConfig" where "tenantId" = $1 limit 1',
+      [tenantId],
+      client,
+    );
+    return config && timeZoneFromFeatureFlags(config.featureFlags);
+  };
+  return (await (client ? read() : workspaceSetup(tenantId, "timeZone", read))) ?? DEFAULT_SERVER_TIME_ZONE;
 }
 
 function dateParts(value: unknown, timeZone = DEFAULT_SERVER_TIME_ZONE, includeSeconds = false) {

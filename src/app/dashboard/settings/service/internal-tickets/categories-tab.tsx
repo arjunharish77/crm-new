@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useRouter } from "next/navigation";
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -37,7 +37,7 @@ function CategoryRow({ category, onEdit, onSetActive, onDelete }: RowProps) {
             </TableCell>
             <TableCell className="w-full min-w-44 max-w-0">
                 <div className="flex min-w-0 items-center gap-2 overflow-hidden">
-                    <Link href={`${BASE}/${category.id}`} title={category.name} className="min-w-0 truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring sm:shrink-0">{category.name}</Link>
+                    <HoverLink href={`${BASE}/${category.id}`} title={category.name} className="min-w-0 truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring sm:shrink-0">{category.name}</HoverLink>
                     {category.description ? <span className="min-w-0 truncate text-muted-foreground max-sm:hidden" title={category.description}>{category.description}</span> : null}
                 </div>
             </TableCell>
@@ -119,7 +119,7 @@ export function CategoriesTab({ settings, onChange, onReload }: { settings: Tick
         }
     };
 
-    if (!categories.length) return <EmptyState icon={<TicketCheck />} title="No categories yet" description="Staff can raise a ticket once there is a category to raise it in." action={<Button asChild><Link href={`${BASE}/new`}><Plus className="size-4" />Add category</Link></Button>} />;
+    if (!categories.length) return <EmptyState icon={<TicketCheck />} title="No categories yet" description="Staff can raise a ticket once there is a category to raise it in." action={<Button asChild><HoverLink href={`${BASE}/new`}><Plus className="size-4" />Add category</HoverLink></Button>} />;
     return (
         <Card className="gap-0 overflow-hidden py-0">
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={reorder}>

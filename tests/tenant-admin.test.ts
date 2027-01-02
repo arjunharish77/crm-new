@@ -6,11 +6,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => {
   const state: { role: any } = { role: null };
   const queryOneAsSystem = vi.fn(async (sql: string) => {
-    if (sql.includes('from "User" where id')) {
-      return { id: "user-1", email: "a@example.invalid", name: "A", tenantId: "tenant-1", roleId: "role-1", mfaEnabled: false, status: "ACTIVE", deletedAt: null };
+    if (sql.includes('from "User" u')) {
+      return { role: state.role, tenant: { status: "ACTIVE", environment: "PRODUCTION", name: "Tenant" }, id: "user-1", email: "a@example.invalid", name: "A", tenantId: "tenant-1", roleId: "role-1", mfaEnabled: false, status: "ACTIVE", deletedAt: null };
     }
-    if (sql.includes('from "Role" where id')) return state.role;
-    if (sql.includes('from "Tenant" where id')) return { status: "ACTIVE", environment: "PRODUCTION", name: "Tenant" };
     return null;
   });
   return {

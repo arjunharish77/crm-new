@@ -26,8 +26,10 @@ describe("who may share a lead or an opportunity", () => {
       const route = readFileSync(`src/app/api/${kind}/[id]/share/route.ts`, "utf8");
       expect(route).toContain("canManage: await canManageRecordSharing(");
       expect(route).toContain("if (!(await canManageRecordSharing(");
-      expect(readFileSync(`src/app/dashboard/${kind}/[id]/page.tsx`, "utf8")).toContain(`useCanShareRecord("${kind}"`);
     }
+    // Both pages take it from the same place (components/records/page).
+    expect(readFileSync("src/components/records/page/use-record-page.ts", "utf8")).toContain("useCanShareRecord(words.nouns, record)");
+    expect(readFileSync("src/components/records/page/record-page-frame.tsx", "utf8")).toMatch(/label: "Share".*hidden: !page\.canShare/);
     expect(readFileSync("src/hooks/use-can-share-record.ts", "utf8")).toContain("hasReports");
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { RotateCw } from "lucide-react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/common/empty-state";
@@ -80,7 +80,7 @@ export function SourceLog({ source, upload, onClearUpload, onChanged }: { source
                                 return (
                                     <TableRow key={row.id}>
                                         <TableCell data-label="Received" className="whitespace-nowrap">{formatWorkspaceDateTime(row.createdAt)}</TableCell>
-                                        <TableCell data-label="Lead" className="max-w-56 max-md:max-w-none truncate">{row.leadId ? <Link href={`/dashboard/leads/${row.leadId}`} className="font-medium hover:underline">{row.leadName ?? "Lead"}</Link> : row.sent ? <button type="button" className="max-w-full truncate text-primary hover:underline" onClick={() => setLooking(row)}>See what was sent</button> : "—"}</TableCell>
+                                        <TableCell data-label="Lead" className="max-w-56 max-md:max-w-none truncate">{row.leadId ? <HoverLink href={`/dashboard/leads/${row.leadId}`} className="font-medium hover:underline">{row.leadName ?? "Lead"}</HoverLink> : row.sent ? <button type="button" className="max-w-full truncate text-primary hover:underline" onClick={() => setLooking(row)}>See what was sent</button> : "—"}</TableCell>
                                         <TableCell data-label="Result" className="whitespace-normal"><div className="min-w-0 max-w-64 max-md:text-right"><StatusBadge tone={now.tone}>{now.label}</StatusBadge>{row.reason ? <span className="mt-0.5 block text-xs text-muted-foreground">{row.reason}</span> : null}</div></TableCell>
                                         {source.settings.makes === "BOTH" ? <TableCell data-label="Opportunity">{row.opportunityResult ? OPPORTUNITY[row.opportunityResult] ?? "—" : "—"}</TableCell> : null}
                                         <TableCell data-label="Campaign or file" className="max-w-64 max-md:max-w-none truncate text-muted-foreground" title={from}>{from}</TableCell>

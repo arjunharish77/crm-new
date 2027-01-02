@@ -12,9 +12,10 @@ import { latestActivityText, MessageHistoryDialog, MessageTimelinePanel } from "
 import { WhatsAppMessageDialog, WhatsAppMessagePanel } from "@/components/record-feed/whatsapp-message";
 import { RecordingButton } from "@/components/telephony/recording-button";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
-import { REALTIME_RESYNC_EVENT, RECORD_INVALIDATED_EVENT } from "@/lib/realtime-events";
+import { whenChanged } from "@/lib/when-changed";
 import { ErrorState } from "@/components/common/error-state";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { FeedNoteItem, RecordFeedPage } from "@/components/records/feed-note";
@@ -184,22 +185,8 @@ export function RecordActivityFeed({ entityType, entityId, refreshKey = 0, canWr
     }, 300);
   }, [fetchPage, loading, loadingMore]);
 
-  useEffect(() => {
-    const onInvalidated = (event: Event) => {
-      const refs = (event as CustomEvent<{ refs?: string[] }>).detail?.refs ?? [];
-      if (realtimeRef && refs.includes(realtimeRef)) refreshHead();
-    };
-    const onResync = () => refreshHead();
-    const onVisible = () => { if (document.visibilityState === "visible") refreshHead(); };
-    window.addEventListener(RECORD_INVALIDATED_EVENT, onInvalidated);
-    window.addEventListener(REALTIME_RESYNC_EVENT, onResync);
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      window.removeEventListener(RECORD_INVALIDATED_EVENT, onInvalidated);
-      window.removeEventListener(REALTIME_RESYNC_EVENT, onResync);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [realtimeRef, refreshHead]);
+  // Each time it is looked at again: not everything in the feed is signalled.
+  useEffect(() => whenChanged(realtimeRef, refreshHead, { always: true }), [realtimeRef, refreshHead]);
 
   useEffect(() => () => { if (refreshTimer.current) clearTimeout(refreshTimer.current); }, []);
 
@@ -241,7 +228,7 @@ export function RecordActivityFeed({ entityType, entityId, refreshKey = 0, canWr
         </Select>
       </div>
       {loading ? (
-        <div className="space-y-2" aria-busy="true">{Array.from({ length: 4 }).map((_, index) => <Skeleton key={index} className="h-14" />)}</div>
+        <div className="space-y-2" aria-busy="true">{/* A phone has the summary below this: it starts below the screen and stays there. */ Array.from({ length: 10 }).map((_, index) => <Skeleton key={index} className={cn("h-14", index > 3 && "lg:hidden")} />)}</div>
       ) : failed && !items.length && !pinned.length ? (
         <ErrorState variant="inline" description="Activity couldn't be loaded." onRetry={load} />
       ) : !items.length && !pinned.length ? (

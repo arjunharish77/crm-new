@@ -385,29 +385,53 @@ const CAPACITY_LARGEST_TENANT_ACTIVE_USERS = 250;
 const CAPACITY_REASONABLE_REQUESTS_PER_USER_PER_MINUTE = 120;
 const GENERAL_TENANT_LIMIT = CAPACITY_LARGEST_TENANT_ACTIVE_USERS * CAPACITY_REASONABLE_REQUESTS_PER_USER_PER_MINUTE;
 
+// Both counters in one trip to Redis (audit January 2027, BE-103), with the meaning they had as two: each counts as in
+// checkRateLimit, and a person who is refused isn't counted for their workspace. A script, because a pipeline would
+// have counted the workspace before it knew. Answers [person, seconds left] or [person, seconds left, workspace, seconds left].
+const COUNT_BOTH_SCRIPT = `
+local function count(key)
+  local n = redis.call("incr", key)
+  redis.call("expire", key, ARGV[1], "NX")
+  return n, redis.call("ttl", key)
+end
+local person, left = count(KEYS[1])
+if person > tonumber(ARGV[2]) or not KEYS[2] then return { person, left } end
+local workspace, rest = count(KEYS[2])
+return { person, left, workspace, rest }`;
+const GENERAL_WINDOW_SECONDS = 60;
+
+async function countPersonAndWorkspace(userId: string, tenantId: string | null): Promise<{ person: RateLimitResult; workspace: RateLimitResult | null }> {
+  const redis = getClient();
+  const untouched = (limit: number) => ({ allowed: true, remaining: limit, resetSeconds: GENERAL_WINDOW_SECONDS });
+  if (!redis) return { person: untouched(GENERAL_USER_LIMIT), workspace: null };
+  const personKey = `ratelimit:general:user:${userId}`;
+  const workspaceKey = tenantId ? `ratelimit:general:tenant:${tenantId}` : null;
+  try {
+    const keys = workspaceKey ? [personKey, workspaceKey] : [personKey];
+    const counted = await redis.eval(COUNT_BOTH_SCRIPT, keys.length, ...keys, GENERAL_WINDOW_SECONDS, GENERAL_USER_LIMIT);
+    if (!Array.isArray(counted) || typeof counted[0] !== "number") throw new Error("Redis answered the rate-limit script with something else");
+    const [person, left, workspace, rest] = counted as number[];
+    const result = (count: number, limit: number, ttl: number): RateLimitResult => ({
+      allowed: count <= limit, remaining: Math.max(0, limit - count), resetSeconds: ttl > 0 ? ttl : GENERAL_WINDOW_SECONDS,
+    });
+    return { person: result(person, GENERAL_USER_LIMIT, left), workspace: workspace === undefined ? null : result(workspace, GENERAL_TENANT_LIMIT, rest) };
+  } catch {
+    const person = memoryFallback(personKey, GENERAL_USER_LIMIT, GENERAL_WINDOW_SECONDS, true);
+    return { person, workspace: workspaceKey && person.allowed ? memoryFallback(workspaceKey, GENERAL_TENANT_LIMIT, GENERAL_WINDOW_SECONDS, true) : null };
+  }
+}
+
 export async function assertGeneralRateLimit(user: { id: string; tenantId: string | null }, request?: Request) {
-  const userResult = await checkRateLimitWithAlert({
-    key: `general:user:${user.id}`,
-    limit: GENERAL_USER_LIMIT,
-    windowSeconds: 60,
-    tenantId: user.tenantId,
-    category: "GENERAL_USER",
-    detail: `user ${user.id}`,
-    subject: { userId: user.id, limitPerMinute: GENERAL_USER_LIMIT },
-  });
-  if (!userResult.allowed) throw new RateLimitExceededError(userResult.resetSeconds);
+  const { person: userResult, workspace } = await countPersonAndWorkspace(user.id, user.tenantId);
+  if (!userResult.allowed) {
+    await recordRateLimitViolation(user.tenantId, "GENERAL_USER", `user ${user.id}`, { userId: user.id, limitPerMinute: GENERAL_USER_LIMIT });
+    throw new RateLimitExceededError(userResult.resetSeconds);
+  }
   // Not awaited: the request doesn't wait for it.
   if (request && GENERAL_USER_LIMIT - userResult.remaining > BUSY_FROM) void countBusyActivity(user.id, request, userResult.resetSeconds + 5);
 
-  if (user.tenantId) {
-    const tenantResult = await checkRateLimitWithAlert({
-      key: `general:tenant:${user.tenantId}`,
-      limit: GENERAL_TENANT_LIMIT,
-      windowSeconds: 60,
-      tenantId: user.tenantId,
-      category: "GENERAL_TENANT",
-      detail: `tenant ${user.tenantId}`,
-    });
-    if (!tenantResult.allowed) throw new RateLimitExceededError(tenantResult.resetSeconds);
+  if (workspace && !workspace.allowed) {
+    await recordRateLimitViolation(user.tenantId, "GENERAL_TENANT", `tenant ${user.tenantId}`);
+    throw new RateLimitExceededError(workspace.resetSeconds);
   }
 }

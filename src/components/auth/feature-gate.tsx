@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { effectiveTenantFeatures } from "@/lib/tenant-provisioning";
+import { effectiveTenantFeatures } from "@/lib/tenant-features";
 import { useAuth } from "@/providers/auth-provider";
 
 interface FeatureGateProps {

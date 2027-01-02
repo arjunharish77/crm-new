@@ -4,6 +4,7 @@ import { useModuleEnabled } from "@/components/auth/feature-gate";
 import { useEffect, useState } from "react";
 import { FileText, ShieldAlert, HelpCircle, Sparkles } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { callScriptPath } from "@/lib/record-page-paths";
 import { CALL_CAMPAIGN_PARAM } from "@/lib/call-campaign-link";
 import { useUrlState } from "@/hooks/use-url-state";
 import { Card } from "@/components/ui/card";
@@ -40,7 +41,7 @@ function CallScriptPanelContent({ recordType, recordId, campaignId: ownCampaignI
     useEffect(() => {
         let current = true;
         setLoading(true);
-        apiFetch<CallScriptContext>(`/call-scripts/for-record?recordType=${recordType}&recordId=${recordId}${campaignId ? `&campaignId=${encodeURIComponent(campaignId)}` : ""}`)
+        apiFetch<CallScriptContext>(`${callScriptPath(recordType, recordId)}${campaignId ? `&campaignId=${encodeURIComponent(campaignId)}` : ""}`)
             .then((next) => { if (current) setContext(next); })
             .catch(() => { if (current) setContext(null); })
             .finally(() => { if (current) setLoading(false); });

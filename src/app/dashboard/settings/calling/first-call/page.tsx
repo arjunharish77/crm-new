@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { ArrowDown, ArrowUp, Pencil, Trash2 } from "lucide-react";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { EmptyState } from "@/components/common/empty-state";
@@ -48,7 +48,7 @@ function Rules() {
         <div className="min-w-0">
             <PageHeader title="First calls" description="Who calls a new lead, how fast, and what happens when nobody answers."
                 primaryAction={data ? <div className="flex flex-wrap gap-2">{data.rules.length ? <Button variant="outline" onClick={() => setOpen("TRY")}>Try with a lead</Button> : null}<Button variant="outline" onClick={() => setOpen("EVERYBODY")}>Settings for all rules</Button><Button onClick={() => setOpen({ rule: null })}>Add rule</Button></div> : null} />
-            {data && data.options.phone !== "DIALS" ? <p className="mb-3 text-sm text-muted-foreground">{PHONE[data.options.phone]} <Link href="/dashboard/settings/integrations?section=phone-system" className="text-primary hover:underline">Phone system</Link></p> : null}
+            {data && data.options.phone !== "DIALS" ? <p className="mb-3 text-sm text-muted-foreground">{PHONE[data.options.phone]} <HoverLink href="/dashboard/settings/integrations?section=phone-system" className="text-primary hover:underline">Phone system</HoverLink></p> : null}
             {answer.error ? <LoadFailed answer={answer} /> : !data ? <TableSkeleton rows={4} columns={5} hasToolbar={false} /> : !data.rules.length ? (
                 <EmptyState title="No rule yet" description="A rule offers every new lead to somebody who is free, within seconds." action={<Button onClick={() => setOpen({ rule: null })}>Add rule</Button>} />
             ) : (

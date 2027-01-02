@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { ExternalLink, Lock, X } from "lucide-react";
 import { PersonAvatar } from "@/components/conversation/person-avatar";
 import { DetailBlock as Block, DetailRow as Row } from "@/components/conversation/record-frame";
@@ -56,7 +56,7 @@ export function TicketDetails({ ticket, meId, onPriority, onAddFollower, onRemov
     const working = WORKING_STATUSES.includes(ticket.status);
     const you = (person: TicketPerson | null) => (person ? (person.id === meId ? `${person.name} (you)` : person.name) : null);
     const other = (item: { id: string; code: string; subject: string }) => (
-        <Link href={ticketPath(item.id)} className="text-primary hover:underline" onClick={openTicket ? (event) => { if (event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); openTicket(item.id); } : undefined}>{item.code} · {item.subject}</Link>
+        <HoverLink href={ticketPath(item.id)} className="text-primary hover:underline" onClick={openTicket ? (event) => { if (event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); openTicket(item.id); } : undefined}>{item.code} · {item.subject}</HoverLink>
     );
     return (
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3 in-data-[chat-button=on]:pb-16">
@@ -80,7 +80,7 @@ export function TicketDetails({ ticket, meId, onPriority, onAddFollower, onRemov
                 {ticket.reopenCount ? <Row label="Reopened">{ticket.reopenCount === 1 ? "Once" : `${ticket.reopenCount} times`}</Row> : null}
             </dl>
             {link ? (
-                <Block title={LINK_TYPE_LABELS[link.type]} action={link.canOpen ? <Button asChild size="xs" variant="ghost"><Link href={`${RECORD_PATHS[link.type]}${link.id}`}><ExternalLink aria-hidden />Open</Link></Button> : null}>
+                <Block title={LINK_TYPE_LABELS[link.type]} action={link.canOpen ? <Button asChild size="xs" variant="ghost"><HoverLink href={`${RECORD_PATHS[link.type]}${link.id}`}><ExternalLink aria-hidden />Open</HoverLink></Button> : null}>
                     {link.label && !ticket.leadCard.length ? <p className="text-sm">{link.label}</p> : null}
                     {ticket.leadCard.length ? <dl>{ticket.leadCard.map((row) => <Row key={row.label} label={row.label}>{row.value}</Row>)}</dl> : null}
                     {!link.canOpen ? <p className="text-xs text-muted-foreground">You can&apos;t open this {LINK_TYPE_LABELS[link.type].toLowerCase()}.{ticket.leadCard.length ? " These details are shown so you can help." : ""}</p> : null}

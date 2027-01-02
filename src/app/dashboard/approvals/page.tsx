@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { toast } from "sonner";
 import { CheckCircle2, ExternalLink, Inbox, XCircle } from "lucide-react";
 import { apiFetch } from "@/lib/api";
@@ -155,7 +155,7 @@ export default function ApprovalInboxPage() {
                                     <div className="flex flex-wrap items-center gap-1.5">
                                         {(() => {
                                             const href = item.entityType === "CAMPAIGN" && !item.reviewHref ? `/dashboard/marketing/campaigns/${encodeURIComponent(item.entityId)}` : reviewHrefFor(item, item.entityType === "TEMPLATE" ? templateReviewHref(item.summary) : TYPES[item.entityType]?.href);
-                                            return href ? <Button variant="ghost" size="sm" asChild><Link href={href} aria-label={`Review ${item.title}`}><ExternalLink className="size-3.5" />Review</Link></Button> : null;
+                                            return href ? <Button variant="ghost" size="sm" asChild><HoverLink href={href} aria-label={`Review ${item.title}`}><ExternalLink className="size-3.5" />Review</HoverLink></Button> : null;
                                         })()}
                                         {item.canReject && (
                                             <Button variant="outline" size="sm" disabled={busy} onClick={() => decide(item, "REJECT")}>

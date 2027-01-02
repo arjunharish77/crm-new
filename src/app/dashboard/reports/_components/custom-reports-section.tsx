@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { EmptyState } from "@/components/common/empty-state";
 import { ErrorState } from "@/components/common/error-state";
 import { useEffect, useMemo, useState } from "react";
@@ -128,7 +128,7 @@ export function CustomReportsSection({ favourites, onStar }: { favourites: Array
         <div className="min-w-0 space-y-4">
             {reasonDialog}
             {pickDialog}
-            {reports.length === 0 ? <EmptyState icon={<FileText />} title="No saved reports yet" description={canCreate ? "Build a list of leads, opportunities or activities with the columns and filters you need." : "Reports your team shares with everyone appear here."} action={canCreate ? <Button asChild variant="outline"><Link href="/dashboard/reports/new">New report</Link></Button> : undefined} /> : (
+            {reports.length === 0 ? <EmptyState icon={<FileText />} title="No saved reports yet" description={canCreate ? "Build a list of leads, opportunities or activities with the columns and filters you need." : "Reports your team shares with everyone appear here."} action={canCreate ? <Button asChild variant="outline"><HoverLink href="/dashboard/reports/new">New report</HoverLink></Button> : undefined} /> : (
                 <ul className="divide-y rounded-xl border bg-card">
                     {ordered.map((report) => {
                         const version = Number(report.currentVersion ?? 0);
@@ -141,7 +141,7 @@ export function CustomReportsSection({ favourites, onStar }: { favourites: Array
                             <li key={report.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 p-4">
                                 <div className="min-w-0 flex-1 basis-60">
                                     <p className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm">
-                                        <Link href={`/dashboard/reports/custom/${report.id}`} onClick={() => countOpen(report.id)} className="min-w-0 break-words font-medium underline-offset-4 hover:underline focus-visible:underline">{report.name}</Link>
+                                        <HoverLink href={`/dashboard/reports/custom/${report.id}`} onClick={() => countOpen(report.id)} className="min-w-0 break-words font-medium underline-offset-4 hover:underline focus-visible:underline">{report.name}</HoverLink>
                                         {retired ? <Badge tone="warning">No longer used</Badge> : null}
                                         {report.isPublic === false ? <Badge tone="neutral">{report.createdBy === user?.id ? "Only me" : "Private"}</Badge> : null}
                                         {version === 0 ? <Badge tone="warning">Draft, not published</Badge> : report.draft ? <Badge tone="info">Unpublished changes</Badge> : null}
@@ -205,7 +205,7 @@ function ReportPreviewDialog({ report, onClose }: { report: any; onClose: () => 
     }, [report, attempt]);
     return (
         <StandardDialog open onClose={onClose} title={report.name} maxWidth="md" subtitle={`${savedReportRecords(report)}. The first ${PREVIEW_ROWS} rows.`}
-            actions={<><Button variant="ghost" onClick={onClose}>Close</Button><Button asChild><Link href={`/dashboard/reports/custom/${report.id}`}>Open report</Link></Button></>}>
+            actions={<><Button variant="ghost" onClick={onClose}>Close</Button><Button asChild><HoverLink href={`/dashboard/reports/custom/${report.id}`}>Open report</HoverLink></Button></>}>
             {error ? <ErrorState kind={error.closed ? "permission" : "error"} description={error.text} onRetry={error.closed ? undefined : () => { setError(null); setAttempt((value) => value + 1); }} />
                 : !result ? <Skeleton className="h-60 rounded-xl" />
                     : result.rows.length === 0 ? <EmptyState variant="inline" title="No matching records" />

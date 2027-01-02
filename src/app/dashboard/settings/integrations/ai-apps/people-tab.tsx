@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ListFilter, Users } from "lucide-react";
 import { toast } from "sonner";
@@ -97,7 +97,7 @@ export function PeopleTab({ overview, shown }: TabProps) {
     return (
         <div className="space-y-3">
             {overview.settings.changesEnabled ? null : (
-                <p className="text-sm text-muted-foreground">Changes are off for this workspace, so “Read and change” works as Read only until you turn them on in <Link className="text-primary hover:underline" href={`${AI_APPS_PATH}?section=settings`}>Settings</Link>.</p>
+                <p className="text-sm text-muted-foreground">Changes are off for this workspace, so “Read and change” works as Read only until you turn them on in <HoverLink className="text-primary hover:underline" href={`${AI_APPS_PATH}?section=settings`}>Settings</HoverLink>.</p>
             )}
             <DataTable
                 columns={columns}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
@@ -164,7 +164,7 @@ export default function PartnersPage() {
                                             />
                                         </TableCell>
                                         <TableCell className="max-w-[20rem] whitespace-normal">
-                                            <Link href={`/dashboard/settings/access/partners/${partner.id}`} className="break-words font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{partner.legalBusinessName}</Link>
+                                            <HoverLink href={`/dashboard/settings/access/partners/${partner.id}`} className="break-words font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{partner.legalBusinessName}</HoverLink>
                                         </TableCell>
                                         <TableCell data-label="Main contact" className="whitespace-normal md:max-w-[20rem]">
                                             <div className="min-w-0 max-md:text-right">

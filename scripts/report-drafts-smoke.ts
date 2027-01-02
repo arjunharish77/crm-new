@@ -26,6 +26,7 @@ import {
   updateCustomReportForTenant,
 } from "../src/lib/repositories/reports-dashboards-postgres";
 import { exportCustomReportForTenant } from "../src/lib/server/crm";
+import { forgetWorkspaceSetup } from "../src/lib/server/workspace-setup-cache";
 
 const require = createRequire(import.meta.url);
 const d = require("./db-utils.js");
@@ -78,6 +79,7 @@ async function main() {
 
     await q(`insert into "LeadStatusDefinition" (id, "tenantId", key, label, tone, category, "order") values ($1, $2, 'CONTACTED', 'Spoke to parent', 'info', 'OPEN', 1) on conflict do nothing`, [randomUUID(), tenantId]);
     await q(`update "LeadStatusDefinition" set label = 'Spoke to parent' where "tenantId" = $1 and key = 'CONTACTED'`, [tenantId]);
+    forgetWorkspaceSetup(tenantId); // saved with the script's own SQL
     const objectId = randomUUID();
     await q(`insert into "ObjectDefinition" (id, "tenantId", name, label, "updatedAt") values ($1, $2, 'lead', 'Lead', now())`, [objectId, tenantId]);
     await q(`insert into "Lead" (id, "tenantId", "objectId", name, "ownerId", status, "updatedAt") values ($1, $2, $3, 'Asha', $4, 'CONTACTED', now())`, [randomUUID(), tenantId, objectId, owner.id]);

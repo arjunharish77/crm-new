@@ -1,7 +1,7 @@
 "use client";
 
 import { plainInterestLevel } from "@/lib/call-disposition-fields";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { ColumnDef } from "@tanstack/react-table";
 import { Activity } from "@/types/activities";
 import { formatWorkspaceDateTime, formatWorkspaceRelativeTime } from "@/lib/date-format";
@@ -31,18 +31,18 @@ export function activityNotes(activity: Activity): string | null {
 export function ActivityRelated({ activity }: { activity: Activity }) {
     if (activity.opportunity) {
         return (
-            <Link href={`/dashboard/opportunities/${activity.opportunity.id}?tab=activity`} onClick={(event) => event.stopPropagation()} className="block min-w-0 max-w-48 hover:underline">
+            <HoverLink href={`/dashboard/opportunities/${activity.opportunity.id}?tab=activity`} onClick={(event) => event.stopPropagation()} className="block min-w-0 max-w-48 hover:underline">
                 <span className="block truncate">{activity.opportunity.title}</span>
                 <span className="block truncate text-xs text-muted-foreground">{["Opportunity", activity.lead?.name || activity.leadName].filter(Boolean).join(" · ")}</span>
-            </Link>
+            </HoverLink>
         );
     }
     if (activity.lead) {
         return (
-            <Link href={`/dashboard/leads/${activity.lead.id}?tab=activity`} onClick={(event) => event.stopPropagation()} className="block min-w-0 max-w-48 hover:underline">
+            <HoverLink href={`/dashboard/leads/${activity.lead.id}?tab=activity`} onClick={(event) => event.stopPropagation()} className="block min-w-0 max-w-48 hover:underline">
                 <span className="block truncate">{activity.lead.name}</span>
                 <span className="block text-xs text-muted-foreground">Lead</span>
-            </Link>
+            </HoverLink>
         );
     }
     return <span className="block max-w-48 truncate text-muted-foreground">{closedLink(activity) ?? "—"}</span>;

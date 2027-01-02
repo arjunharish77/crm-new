@@ -6,7 +6,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/common/error-state";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { PhoneCall, PhoneForwarded, PhoneMissed, PhoneOutgoing, CalendarCheck, Clock, CalendarClock, Users, RefreshCw, Circle, Coffee, CircleOff, ListOrdered } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
@@ -141,7 +141,7 @@ function RecordName({ row }: { row: Parameters<typeof recordLabel>[0] }) {
     const href = recordHref(row);
     const label = recordLabel(row);
     const className = "min-w-[6rem] truncate text-sm font-medium";
-    return href ? <Link href={href} title={label} className={cn(className, "hover:underline")}>{label}</Link> : <span title={label} className={className}>{label}</span>;
+    return href ? <HoverLink href={href} title={label} className={cn(className, "hover:underline")}>{label}</HoverLink> : <span title={label} className={className}>{label}</span>;
 }
 
 function CallListCard({ title, icon, calls, onLogOutcome, onCallBack }: { title: string; icon: typeof PhoneCall; calls: CallRow[]; onLogOutcome?: (call: CallRow) => void; onCallBack?: (call: CallRow) => void }) {
@@ -249,10 +249,10 @@ function OpenRecordsCard({ title, records, hrefBase }: { title: string; records:
             <ul className="divide-y">
                 {records.map((row) => (
                     <li key={row.id}>
-                        <Link href={`${hrefBase}/${row.id}`} className="flex items-center justify-between gap-3 px-3 py-1.5 text-sm hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                        <HoverLink href={`${hrefBase}/${row.id}`} className="flex items-center justify-between gap-3 px-3 py-1.5 text-sm hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
                             <span className="min-w-0 truncate font-medium">{row.name || row.title}</span>
                             {row.stageName ? <span className="shrink-0 text-xs text-muted-foreground">{row.stageName}</span> : row.status ? <LeadStatusBadge value={row.status} className="shrink-0" /> : null}
-                        </Link>
+                        </HoverLink>
                     </li>
                 ))}
             </ul>
@@ -510,7 +510,7 @@ function MyCampaignsCard({ refreshToken }: { refreshToken: number }) {
                                 </span>
                             </div>
                             <Button size="xs" variant={campaign.dueNow ? "default" : "outline"} asChild>
-                                <Link href={`/dashboard/call-center/campaigns/${campaign.id}`} aria-label={`Start calling ${campaign.name}`}>Start calling</Link>
+                                <HoverLink href={`/dashboard/call-center/campaigns/${campaign.id}`} aria-label={`Start calling ${campaign.name}`}>Start calling</HoverLink>
                             </Button>
                         </li>
                     ))}
@@ -575,8 +575,8 @@ function CallCenterWorkspacePageContent() {
     return (
         <div className={cn(PAGE_WIDE, "space-y-4 [overflow-wrap:anywhere]")}>
             <PageHeader title="Call center" description="Calls, callbacks and assigned records. Refreshes every 20 seconds." actions={<>
-                <Button variant="outline" size="sm" asChild><Link href="/dashboard/call-center/new-leads"><PhoneForwarded className="size-4" />New leads{workspace.newLeadsWaiting ? <Badge tone="warning">{formatCount(workspace.newLeadsWaiting)}</Badge> : null}</Link></Button>
-                <Button variant="outline" size="sm" asChild><Link href="/dashboard/call-center/bookings"><CalendarCheck className="size-4" />Bookings</Link></Button>
+                <Button variant="outline" size="sm" asChild><HoverLink href="/dashboard/call-center/new-leads"><PhoneForwarded className="size-4" />New leads{workspace.newLeadsWaiting ? <Badge tone="warning">{formatCount(workspace.newLeadsWaiting)}</Badge> : null}</HoverLink></Button>
+                <Button variant="outline" size="sm" asChild><HoverLink href="/dashboard/call-center/bookings"><CalendarCheck className="size-4" />Bookings</HoverLink></Button>
                 <Button variant="outline" size="sm" onClick={load} disabled={refreshing}>
                     <RefreshCw className={cn("size-4", refreshing && "animate-spin")} />Refresh
                 </Button>

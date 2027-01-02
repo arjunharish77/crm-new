@@ -38,6 +38,10 @@ export async function listTasksPageForTenant(user: TenantUser, filters: TaskFilt
   return pgTasks.listTasksPageForTenant(user, filters, page, limit);
 }
 
+export async function countTasksForTenant(user: TenantUser, filters: TaskFilters = {}) {
+  return pgTasks.countTasksForTenant(user, filters);
+}
+
 export async function getTaskForTenant(user: TenantUser, id: string) {
   return pgTasks.getTaskForTenant(user, id);
 }

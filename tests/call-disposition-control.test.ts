@@ -175,8 +175,7 @@ describe("wiring", () => {
   const read = (path: string) => readFileSync(path, "utf8");
 
   it("buttons say Disposition", () => {
-    expect(read("src/app/dashboard/leads/[id]/page.tsx")).toContain('<PhoneCall className="size-4" />Disposition</Button>');
-    expect(read("src/app/dashboard/opportunities/[id]/page.tsx")).toContain('<PhoneCall className="size-4" />Disposition</Button>');
+    expect(read("src/components/records/page/record-page-frame.tsx")).toContain('<PhoneCall className="size-4" />Disposition</Button>');
     expect(read("src/components/telephony/log-call-outcome-dialog.tsx")).toContain('title="Disposition"');
   });
 

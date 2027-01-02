@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useRouter } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
@@ -64,7 +64,7 @@ export default function MarketingPage() {
             <PageHeader
                 title={title}
                 description={journeys && messages ? "Journeys that move people along over time, and what your campaigns cost." : journeys ? "Journeys that move people along over time." : "What your campaigns cost, message senders and delivery."}
-                secondaryActions={messages ? <Button asChild variant="outline"><Link href="/dashboard/communications/campaigns">Open campaigns</Link></Button> : undefined}
+                secondaryActions={messages ? <Button asChild variant="outline"><HoverLink href="/dashboard/communications/campaigns">Open campaigns</HoverLink></Button> : undefined}
             />
             {tabs.length > 1 ? <PageTabs label="Marketing" tabs={tabs} value={tab} onChange={setTab} /> : null}
             <div role={tabs.length > 1 ? "tabpanel" : undefined} aria-labelledby={tabs.length > 1 ? `tab-${tab}` : undefined} className="min-w-0">

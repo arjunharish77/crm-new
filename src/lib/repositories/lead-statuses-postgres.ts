@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { execute, query, queryOne, type Queryable } from "@/lib/db/query";
 import { withTransaction } from "@/lib/db/transaction";
+import { forgetWorkspaceSetup, workspaceSetup } from "@/lib/server/workspace-setup-cache";
 
 // Tenant-configurable lead statuses (UI/UX plan decision 6; migration 0124). "Lead.status" stores
 // the key; the label, tone and order are display; the category (OPEN, CONVERTED, LOST) is what
@@ -61,14 +62,18 @@ export async function seedDefaultLeadStatuses(tenantId: string, client?: Queryab
 
 export async function listLeadStatusesForTenant(user: TenantUser, options: { includeInactive?: boolean; withCounts?: boolean } = {}): Promise<LeadStatusDefinition[]> {
   const tenantId = requireTenant(user);
-  const rows = await query<LeadStatusDefinition>(
+  const read = () => query<LeadStatusDefinition>(
     `select ${COLUMNS}${options.withCounts ? `, (select count(*)::int from "Lead" l where l."tenantId" = d."tenantId" and l."mergedIntoId" is null and crm_lead_status_key(l.status) = d.key) as "leadCount"` : ""}
      from "LeadStatusDefinition" d
      where d."tenantId" = $1 ${options.includeInactive ? "" : 'and d."isActive"'}
      order by d."order", d.label`,
     [tenantId],
   );
-  if (rows.length) return rows;
+  // The list for names and menus is kept for up to 30 seconds (workspace-setup-cache.ts); the numbers of leads, and what
+  // may be saved on a lead (resolveLeadStatusForWrite), are always read.
+  const rows = options.withCounts ? await read()
+    : (await workspaceSetup(tenantId, options.includeInactive ? "leadStatuses" : "activeLeadStatuses", async () => { const found = await read(); return found.length ? found : null; })) ?? [];
+  if (rows.length) return rows.map((row) => ({ ...row }));
   // A tenant created before this feature without rows yet: show the defaults (and create them,
   // so they can be edited).
   await seedDefaultLeadStatuses(tenantId);
@@ -114,12 +119,19 @@ function validate(input: Record<string, unknown>, partial: boolean) {
   return out;
 }
 
+/** Every save goes through here: the kept list is forgotten once it is committed. */
+async function saveStatuses<T>(user: TenantUser, work: Parameters<typeof withTransaction<T>>[1]): Promise<T> {
+  const saved = await withTransaction(user, work);
+  forgetWorkspaceSetup(requireTenant(user));
+  return saved;
+}
+
 export async function createLeadStatusForTenant(user: TenantUser, input: Record<string, unknown>) {
   const tenantId = requireTenant(user);
   const fields = validate(input, false);
   const key = leadStatusKey(input.key ?? fields.label);
   if (!/^[A-Z0-9][A-Z0-9_]{0,59}$/.test(key)) throw new Error("LEAD_STATUS_LABEL_INVALID");
-  return withTransaction(user, async (client) => {
+  return saveStatuses(user, async (client) => {
     const exists = await queryOne(`select 1 from "LeadStatusDefinition" where "tenantId" = $1 and (key = $2 or lower(label) = lower($3))`, [tenantId, key, fields.label], client);
     if (exists) throw new Error("LEAD_STATUS_DUPLICATE");
     const next = await queryOne<{ order: number }>(`select coalesce(max("order"), 0) + 10 as "order" from "LeadStatusDefinition" where "tenantId" = $1`, [tenantId], client);
@@ -134,7 +146,7 @@ export async function createLeadStatusForTenant(user: TenantUser, input: Record<
 export async function updateLeadStatusForTenant(user: TenantUser, id: string, input: Record<string, unknown>) {
   const tenantId = requireTenant(user);
   const fields = validate(input, true);
-  return withTransaction(user, async (client) => {
+  return saveStatuses(user, async (client) => {
     const current = await queryOne<LeadStatusDefinition>(`select ${COLUMNS} from "LeadStatusDefinition" where "tenantId" = $1 and id = $2 for update`, [tenantId, id], client);
     if (!current) throw new Error("LEAD_STATUS_NOT_FOUND");
     if (fields.label && fields.label.toLowerCase() !== current.label.toLowerCase()) {
@@ -166,7 +178,7 @@ export async function updateLeadStatusForTenant(user: TenantUser, id: string, in
 export async function reorderLeadStatusesForTenant(user: TenantUser, ids: string[]) {
   const tenantId = requireTenant(user);
   if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length) throw new Error("LEAD_STATUS_ORDER_INVALID");
-  return withTransaction(user, async (client) => {
+  return saveStatuses(user, async (client) => {
     const existing = await query<{ id: string }>(`select id from "LeadStatusDefinition" where "tenantId" = $1`, [tenantId], client);
     if (existing.length !== ids.length || !existing.every((row) => ids.includes(row.id))) throw new Error("LEAD_STATUS_ORDER_INVALID");
     for (const [index, id] of ids.entries()) {
@@ -180,7 +192,7 @@ export async function reorderLeadStatusesForTenant(user: TenantUser, ids: string
 // and in history, but can't be chosen) or move its leads first.
 export async function deleteLeadStatusForTenant(user: TenantUser, id: string) {
   const tenantId = requireTenant(user);
-  return withTransaction(user, async (client) => {
+  return saveStatuses(user, async (client) => {
     const current = await queryOne<LeadStatusDefinition>(`select ${COLUMNS} from "LeadStatusDefinition" where "tenantId" = $1 and id = $2 for update`, [tenantId, id], client);
     if (!current) throw new Error("LEAD_STATUS_NOT_FOUND");
     const used = await queryOne<{ n: number }>(`select count(*)::int as n from "Lead" where "tenantId" = $1 and crm_lead_status_key(status) = $2`, [tenantId, current.key], client);

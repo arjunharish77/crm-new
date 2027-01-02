@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { CheckCircle2, Circle, CircleAlert, Clock, Info } from "lucide-react";
 import { StatusBadge } from "@/components/common/status-badge";
 import { Button } from "@/components/ui/button";
@@ -88,7 +88,7 @@ export function ChecklistRow({ item, showCodes = false }: { item: ChecklistItem;
       </div>
       {item.href && item.status !== "DONE" && (item.fixedBy === "CLIENT_ADMIN" || item.fixedBy === "BOTH") ? (
         <Button asChild variant="outline" size="sm" className="shrink-0 self-start">
-          <Link href={currentEmailSettingsHref(item.href)}>{FIX_LABEL[item.key] ?? "Open"}</Link>
+          <HoverLink href={currentEmailSettingsHref(item.href)}>{FIX_LABEL[item.key] ?? "Open"}</HoverLink>
         </Button>
       ) : null}
     </li>

@@ -18,6 +18,7 @@ import { runWithTenantContext } from "../src/lib/db/tenant-context";
 import { processDueAutomationJobs, runAutomationsForEvent as runForEvent } from "../src/lib/repositories/automations-postgres";
 import { listStagesForType } from "../src/lib/repositories/stages-postgres";
 import { createOpportunityTypeConfigForTenant } from "../src/lib/server/admin-modules";
+import { forgetWorkspaceSetup } from "../src/lib/server/workspace-setup-cache";
 
 // As in production, whatever this computer is set to: the server and its database sessions run in UTC.
 process.env.TZ = "UTC";
@@ -191,6 +192,7 @@ async function main() {
     // Times set in a step are the workspace's own time, whatever zone the server runs in (production: UTC).
     {
       await q(`insert into "TenantConfig" (id, "tenantId", "featureFlags") values ($1, $2, '{"generalSettings":{"timezone":"Asia/Kolkata"}}') on conflict ("tenantId") do update set "featureFlags" = excluded."featureFlags"`, [randomUUID(), tenantId]);
+      forgetWorkspaceSetup(tenantId); // saved with the script's own SQL
       const fieldId = randomUUID();
       await q(`insert into "FieldDefinition" (id, "tenantId", "objectId", key, label, type, "isCustom", "isActive", "updatedAt") values ($1, $2, $3, 'visit_at', 'Visit at', 'DATETIME', true, true, now())`, [fieldId, tenantId, await objectId("lead")]);
       const resumeDay = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);

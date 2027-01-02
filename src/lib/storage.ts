@@ -73,6 +73,23 @@ export function clearUserScopedStorageOnSignOut() {
     }
 }
 
+/**
+ * The names of records opened lately, of everybody who used this browser. The sign-in page calls it: it is where a
+ * session that ended by itself arrives, or a browser that was closed without signing out (FE-19, audit of January
+ * 2027). The copy of the last person's own menu and landing page (personalization-cache.ts) goes too. An unsent form
+ * stays for the person who wrote it.
+ */
+export function forgetRecentNames() {
+    try {
+        const target = store();
+        if (!target) return;
+        const doomed = Array.from({ length: target.length }, (_, index) => target.key(index)).filter((key) => key?.startsWith("crm.recentRecords") || key === "unnatify.personalization");
+        doomed.forEach((key) => target.removeItem(key!));
+    } catch {
+        // Nothing to do: storage is unavailable.
+    }
+}
+
 // The shared (unscoped) lists from before N3 can't be attributed to anyone, so they're dropped.
 export function removeLegacySharedStorage() {
     LEGACY_SHARED_KEYS.forEach(storageRemove);

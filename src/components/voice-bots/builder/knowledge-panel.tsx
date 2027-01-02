@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, ChevronDown, Eye, FileText, Globe, GraduationCap, MessageSquareText, Pencil, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { useVisibleInterval } from "@/hooks/use-visible-interval";
 import { formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { Section } from "@/components/common/section";
 import { FormField } from "@/components/common/form-field";
@@ -64,11 +65,7 @@ export function KnowledgePanel({ botId }: { botId: string }) {
 
     // While something is being read, look again every few seconds.
     const processing = !!data?.sources.some((source) => source.status === "PROCESSING");
-    useEffect(() => {
-        if (!processing) return;
-        const timer = setInterval(load, 2500);
-        return () => clearInterval(timer);
-    }, [processing, load]);
+    useVisibleInterval(load, 2500, processing);
 
     const remove = async (source: Source) => {
         const ok = await confirm({

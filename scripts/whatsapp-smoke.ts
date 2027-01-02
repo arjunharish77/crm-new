@@ -25,6 +25,7 @@ import { fetchReceivedFiles, readChatFile } from "../src/lib/server/whatsapp/fil
 import { dispatchMessage, sendChatFile, sendChatMessage, sendDueMessages } from "../src/lib/server/whatsapp/messages";
 import { createTemplate, listTemplatesForAdmin, listTemplatesForChat, syncTemplates, updateTemplate } from "../src/lib/server/whatsapp/templates";
 import { getRecordFeedForUser } from "../src/lib/server/record-feed";
+import { forgetWorkspaceSetup } from "../src/lib/server/workspace-setup-cache";
 
 const require = createRequire(import.meta.url);
 const d = require("./db-utils.js");
@@ -597,7 +598,7 @@ async function main() {
 
       // At night the run waits, then sends once.
       const zone = (hour: number) => { const offset = ((hour - new Date().getUTCHours() + 36) % 24) - 12; return `Etc/GMT${offset > 0 ? "-" : "+"}${Math.abs(offset)}`; };
-      const clock = (hour: number) => q(`update "TenantConfig" set "featureFlags" = jsonb_set("featureFlags", '{generalSettings,timezone}', to_jsonb($2::text)) where "tenantId" = $1`, [tenantId, zone(hour)]);
+      const clock = (hour: number) => q(`update "TenantConfig" set "featureFlags" = jsonb_set("featureFlags", '{generalSettings,timezone}', to_jsonb($2::text)) where "tenantId" = $1`, [tenantId, zone(hour)]).finally(() => forgetWorkspaceSetup(tenantId));
       await clock(2);
       const nightly = await make({ templateId: welcome.id, variables });
       const late = await lead("Late Lead", nikhil.id);
@@ -612,6 +613,7 @@ async function main() {
       equal((await messages(late.id)).length, 1, "in the morning it goes out once");
       await clock(12);
       await q(`update "TenantConfig" set "featureFlags" = jsonb_set("featureFlags", '{generalSettings,timezone}', '"Asia/Kolkata"') where "tenantId" = $1`, [tenantId]);
+      forgetWorkspaceSetup(tenantId);
       await q(`update "AutomationV2" set "isActive" = false where id = $1`, [nightly.id]);
 
       const old = (await messages(late.id))[0].id;

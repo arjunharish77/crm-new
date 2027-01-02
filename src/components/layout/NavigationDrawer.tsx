@@ -11,7 +11,7 @@ import { activeNavigationHref } from '@/lib/navigation-access';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { WorkspaceBrand } from '@/components/brand/tenant-brand';
+import { WorkspaceBrand } from '@/components/brand/workspace-brand';
 import { TabCount } from '@/components/ui/tabs';
 import { useNavigationItems, type NavigationItem } from './use-navigation-items';
 

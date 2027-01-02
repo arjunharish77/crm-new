@@ -125,7 +125,7 @@ export function Charges({ submissionId, only, onNews, nothing = true }: { submis
   useEffect(load, [load]);
   // While something is being checked the page looks again by itself.
   const checking = !!charges?.some((charge) => charge.state === "CHECKING");
-  useEffect(() => { if (!checking) return; const timer = setInterval(load, 15_000); return () => clearInterval(timer); }, [checking, load]);
+  useEffect(() => { if (!checking) return; const timer = setInterval(() => { if (document.visibilityState === "visible") load(); }, 15_000); return () => clearInterval(timer); }, [checking, load]);
   const all = isReal ? charges : SAMPLE_CHARGES, own = submissionId && isReal ? all?.filter((charge) => charge.submissionId === submissionId) : all, shown = only ? own?.filter(only) : own;
   return (
     <>

@@ -4,7 +4,7 @@ import { SuperAdminGuard } from "@/components/auth/super-admin-guard";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { LogOut, Menu as MenuIcon, ShieldCheck } from "lucide-react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { useState } from "react";
@@ -12,6 +12,7 @@ import { NotificationBell } from "@/components/layout/notification-bell";
 import { PLATFORM_NAV_GROUPS } from "@/components/layout/platform-nav";
 import { PAGE_CONTENT_ID, SkipLink } from "@/components/layout/skip-link";
 import { PageTitleProvider } from "@/components/app-states/page-title";
+import { AppProviders } from "@/providers/app-providers";
 
 const DRAWER_WIDTH = 280;
 
@@ -41,7 +42,7 @@ export default function PlatformAdminLayout({ children }: { children: React.Reac
                                 const Icon = item.icon;
                                 return (
                                     <li key={item.href}>
-                                        <Link
+                                        <HoverLink
                                             href={item.href}
                                             onClick={() => setMobileOpen(false)}
                                             aria-current={isActive ? "page" : undefined}
@@ -52,7 +53,7 @@ export default function PlatformAdminLayout({ children }: { children: React.Reac
                                         >
                                             <Icon className="size-4 shrink-0" aria-hidden />
                                             {item.label}
-                                        </Link>
+                                        </HoverLink>
                                     </li>
                                 );
                             })}
@@ -63,17 +64,17 @@ export default function PlatformAdminLayout({ children }: { children: React.Reac
 
             <div className="border-t border-sidebar-border p-3">
                 <Button asChild variant="outline" className="w-full justify-start">
-                    <Link href="/dashboard">
+                    <HoverLink href="/dashboard">
                         <LogOut className="size-4" />
                         Back to the app
-                    </Link>
+                    </HoverLink>
                 </Button>
             </div>
         </div>
     );
 
     return (
-        <SuperAdminGuard>
+        <AppProviders><SuperAdminGuard>
             <PageTitleProvider>
             <SkipLink />
             <div className="flex min-h-dvh bg-background">
@@ -103,6 +104,6 @@ export default function PlatformAdminLayout({ children }: { children: React.Reac
                 </main>
             </div>
             </PageTitleProvider>
-        </SuperAdminGuard>
+        </SuperAdminGuard></AppProviders>
     );
 }

@@ -301,7 +301,7 @@ beforeEach(() => {
   setFixtureDb({});
 });
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 
 describe("Predictive scoring", () => {
   it("creates default tenant settings on first read", async () => {
@@ -379,6 +379,8 @@ describe("Predictive scoring", () => {
   });
 
   it("recomputes scores, stores snapshots/history, and updates Lead.score when enabled", async () => {
+    // The records below are from January 2026 and the lookback is a year.
+    vi.useFakeTimers({ now: new Date("2026-02-01T00:00:00.000Z"), toFake: ["Date"] });
     setFixtureDb({
       ScoringSettings: [
         {

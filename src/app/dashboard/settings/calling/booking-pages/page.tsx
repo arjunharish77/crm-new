@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useRouter } from "next/navigation";
 import { PAGES_API, PAGES_PAGE, type PagesAnswer } from "@/components/booking/api";
 import { AddPageWindow, HostWindow } from "@/components/booking/settings-windows";
@@ -30,7 +30,7 @@ function Pages() {
                         <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Whose</TableHead><TableHead>What</TableHead><TableHead>State</TableHead><TableHead className="text-right">Coming</TableHead><TableHead><span className="sr-only">Link</span></TableHead></TableRow></TableHeader>
                         <TableBody>{data.pages.map((page) => (
                             <TableRow key={page.id}>
-                                <TableCell data-label="Name" className="max-w-0 min-w-40 truncate font-medium max-md:max-w-none"><Link href={`${PAGES_PAGE}/${encodeURIComponent(page.id)}`} className="hover:underline focus-visible:underline" title={page.name}>{page.name}</Link>{page.problem ? <span className="block truncate text-xs font-normal text-status-warning-foreground" title={page.problem}>{page.problem}</span> : null}</TableCell>
+                                <TableCell data-label="Name" className="max-w-0 min-w-40 truncate font-medium max-md:max-w-none"><HoverLink href={`${PAGES_PAGE}/${encodeURIComponent(page.id)}`} className="hover:underline focus-visible:underline" title={page.name}>{page.name}</HoverLink>{page.problem ? <span className="block truncate text-xs font-normal text-status-warning-foreground" title={page.problem}>{page.problem}</span> : null}</TableCell>
                                 <TableCell data-label="Whose"><span className="block max-w-44 truncate">{page.kind === "TEAM" ? `Team: ${page.ownerName}` : page.ownerName}</span></TableCell>
                                 <TableCell data-label="What">{kindsOf(page.settings).map((kind) => KIND_WORDS[kind].name).join(", ")}</TableCell>
                                 <TableCell data-label="State"><StatusBadge tone={page.isActive ? "success" : "neutral"}>{page.isActive ? "On" : "Off"}</StatusBadge></TableCell>

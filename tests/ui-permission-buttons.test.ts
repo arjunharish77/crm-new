@@ -124,21 +124,23 @@ describe("screens use the checks", () => {
 
   it("lead and opportunity pages: edit, status/stage, owner, note and activity buttons are gated", () => {
     const lead = read("src/app/dashboard/leads/[id]/page.tsx");
-    expect(lead).toContain("hidden: !canEditLead");
+    const frame = read("src/components/records/page/record-page-frame.tsx"), state = read("src/components/records/page/use-record-page.ts");
+    expect(lead).toContain("canEdit={canEditLead}");
+    expect(frame).toContain("hidden: !canEdit }");
     expect(lead).toContain("disabled={savingStatus || !canEditLead}");
-    expect(lead).toContain('readOnly={!canChangeOwner("leads")}');
+    expect(lead).toContain('readOnly={!page.canChangeOwner("leads")}');
     expect(lead).toContain("hidden: !canCreateOpportunity");
-    expect(lead).toContain("hidden: !canAddNote");
-    expect(lead).toContain("canWriteNotes={canAddNote}");
-    expect(lead).toContain('const canLogActivity = useCanCreateAnyType("activities")');
+    expect(frame).toContain("hidden: !canAddNote");
+    expect(frame).toContain("canWriteNotes={canAddNote}");
+    expect(state).toContain('const canLogActivity = useCanCreateAnyType("activities")');
     expect(lead).toContain('const canCreateOpportunity = useCanCreateAnyType("opportunities")');
     // Disposition needs only phone calling (the server's rule), not Activities create.
-    expect(lead).toContain("const logActivityButton = !telephonyEnabled && !canLogActivity ? null");
-    expect(lead).toContain("{telephonyEnabled || canLogActivity ? <button");
+    expect(frame).toContain("const logActivityButton = !telephonyEnabled && !canLogActivity ? null");
+    expect(frame).toContain("{telephonyEnabled || canLogActivity ? <button");
     const opportunity = read("src/app/dashboard/opportunities/[id]/page.tsx");
-    expect(opportunity).toContain('can("opportunities", "edit", opportunity.opportunityTypeId)');
+    expect(opportunity).toContain('page.can("opportunities", "edit", opportunity.opportunityTypeId)');
     expect(opportunity).toContain("disabled={savingStage || !canEditOpportunity}");
-    expect(opportunity).toContain('readOnly={!canChangeOwner("opportunities", opportunity.opportunityTypeId)}');
+    expect(opportunity).toContain('readOnly={!page.canChangeOwner("opportunities", opportunity.opportunityTypeId)}');
     expect(read("src/components/detail-shell/owner-control.tsx")).toContain("if (readOnly) {");
   });
 

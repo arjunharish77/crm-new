@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { MessageCircleReply } from "lucide-react";
 import { EmptyState } from "@/components/common/empty-state";
 import { ErrorState } from "@/components/common/error-state";
@@ -105,7 +105,7 @@ export function WhatsAppCampaignResults({ campaignId, records, results, refreshK
                                                     <TableCell data-label={recordName} className="md:max-w-64">
                                                         <div className="min-w-0 max-md:text-right">
                                                             <span className="flex min-w-0 items-center gap-1.5 max-md:justify-end">
-                                                                {href ? <Link href={href} className="min-w-0 truncate rounded-sm font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title={recipient.name}>{recipient.name}</Link>
+                                                                {href ? <HoverLink href={href} className="min-w-0 truncate rounded-sm font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title={recipient.name}>{recipient.name}</HoverLink>
                                                                     : <span className="min-w-0 truncate text-muted-foreground" title={recipient.name}>{recipient.name}</span>}
                                                                 {recipient.replied ? <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground"><MessageCircleReply className="size-3.5" aria-hidden />Replied</span> : null}
                                                             </span>

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { PhoneOutgoing } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { firstCallsPath } from "@/lib/record-page-paths";
 import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { FIRST_CALLS_CHANGED, waitText } from "@/lib/first-call/offer";
 import type { FirstCallView } from "@/lib/first-call/view";
@@ -23,7 +24,7 @@ export function FirstCallStrip({ leadId }: { leadId: string }) {
   const enabled = useModuleEnabled("TELEPHONY"), [call, setCall] = useState<FirstCallView | null>(null), [now, setNow] = useState(0), [open, setOpen] = useState(false);
   const load = useCallback(() => {
     if (!enabled) return;
-    apiFetch<{ calls: FirstCallView[]; now: string }>(`/first-calls/of-lead/${leadId}`).then((answer) => { setCall(answer.calls[0] ?? null); setNow(Date.parse(answer.now)); }, () => undefined);
+    apiFetch<{ calls: FirstCallView[]; now: string }>(firstCallsPath(leadId)).then((answer) => { setCall(answer.calls[0] ?? null); setNow(Date.parse(answer.now)); }, () => undefined);
   }, [enabled, leadId]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { window.addEventListener(FIRST_CALLS_CHANGED, load); return () => window.removeEventListener(FIRST_CALLS_CHANGED, load); }, [load]);

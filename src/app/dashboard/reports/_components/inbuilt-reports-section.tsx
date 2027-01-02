@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { ReportFacts } from "./report-facts";
 import { Mail, RefreshCw, Timer } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { isCallReportKey } from "@/lib/call-report-keys";
 import { CALL_REPORT_PATH, callReportLists, REPORT_HOURS_SETTING, usesClockHours } from "@/lib/call-report-presentation";
-import { formatWorkspaceDateTime, formatWorkspaceRelativeTime } from "@/lib/date-format";
+import { formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { reportExportRequest } from "@/lib/drilldown";
 import { canFilterByOwnerTeam } from "@/lib/owner-team-filter";
 import { canOpenInbuiltReport, reportStatus, type InbuiltReportOption } from "@/lib/report-catalog";
@@ -153,7 +154,7 @@ export function StandardReport({ option, address }: { option: InbuiltReportOptio
                 description={option.description}
                 backHref="/dashboard/reports"
                 backLabel="Reports"
-                meta={denied ? undefined : <span>{[period, report?.generatedAt ? `Updated ${formatWorkspaceDateTime(report.generatedAt)}` : null, autoRefresh ? `Refreshes every ${autoRefresh} min` : null].filter(Boolean).join(" · ")}</span>}
+                meta={denied ? undefined : <ReportFacts period={period} updatedAt={report?.generatedAt} loading={loading} more={autoRefresh ? `Refreshes every ${autoRefresh} min` : null} />}
                 menuItems={denied ? undefined : menuItems}
                 primaryAction={denied || (["call_log", "disposition_log"].includes(key) && !can("leads", "export")) ? undefined : <QueueExportButton moduleName="REPORTS" filters={reportExportRequest(key, query)} disabled={!report} />}
             />

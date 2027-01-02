@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("js-cookie", () => ({ default: { get: () => undefined, remove: () => undefined } }));
 
 import { apiFetch } from "@/lib/api";
 

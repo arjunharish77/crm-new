@@ -3,6 +3,7 @@ import { formatPhone, phoneForStorage, phoneKey, phoneVariants, formatPhonePaylo
 const db = vi.hoisted(() => ({ queryOne: vi.fn() }));
 vi.mock("@/lib/db/query", () => db);
 import { tenantPhoneForStorage } from "@/lib/server/phone";
+import { forgetWorkspaceSetup } from "@/lib/server/workspace-setup-cache";
 
 describe("international phone standardization", () => {
   it.each(["9876543210", "09876543210", "+919876543210", "+91-9876543210", "+91 - 98765 43210", "0091 98765 43210", "919876543210", "'+91-9876543210"])("stores %s as E.164", input => {
@@ -32,10 +33,12 @@ describe("international phone standardization", () => {
       .toEqual({ id: "9876543210", lead: { phone: "919876543210", notes: "+91-9876543210" } });
   });
   beforeEach(() => db.queryOne.mockReset());
-  it("uses each tenant's current default for local numbers, without a shared cache", async () => {
+  it("uses each tenant's current default for local numbers, each on its own", async () => {
     db.queryOne.mockResolvedValueOnce({ country: "US" }).mockResolvedValueOnce({ country: "IN" }).mockResolvedValueOnce({ country: "GB" });
     expect(await tenantPhoneForStorage("tenant-US", "2025550123")).toBe("+12025550123");
     expect(await tenantPhoneForStorage("tenant-IN", "9876543210")).toBe("+919876543210");
+    expect(await tenantPhoneForStorage("tenant-US", "2025550124")).toBe("+12025550124"); // kept for a moment (workspace-setup-cache.ts)
+    forgetWorkspaceSetup("tenant-US"); // what a save does
     expect(await tenantPhoneForStorage("tenant-US", "02079460958")).toBe("+442079460958");
   });
   it("does not query the default for explicit international numbers", async () => {

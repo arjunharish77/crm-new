@@ -118,7 +118,7 @@ export function Papers({ submission, reload }: { submission: SiteSubmissionDetai
   const { said } = usePortalSite(), say = useSay();
   // A file that is being checked: the page looks again by itself.
   const checking = submission.documents.some((entry) => entry.state === "CHECKING");
-  useEffect(() => { if (!checking) return; const timer = setInterval(() => void reload(), 10_000); return () => clearInterval(timer); }, [checking, reload]);
+  useEffect(() => { if (!checking) return; const timer = setInterval(() => { if (document.visibilityState === "visible") void reload(); }, 10_000); return () => clearInterval(timer); }, [checking, reload]);
   const words = { MISSING: say("docMissing"), CHECKING: say("fileChecking"), SENT: say(submission.submittedAt ? "docSent" : "fileReady"), ACCEPTED: say("fileAccepted"), REFUSED: say("fileRefused"), EXPIRED: say("docExpired") };
   return (
     <ul className="p-stack p-papers">

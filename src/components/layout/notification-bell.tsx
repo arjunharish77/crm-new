@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import Link from 'next/link';
+import { HoverLink } from '@/components/common/hover-link';
 import { useRouter } from 'next/navigation';
 import {
     DropdownMenu,
@@ -111,13 +111,13 @@ export function NotificationBell() {
                     )}
                 </div>
                 <DropdownMenuSeparator className="m-0" />
-                <Link
+                <HoverLink
                     href="/dashboard/notifications"
                     onClick={() => setOpen(false)}
                     className="block px-4 py-2.5 text-center text-sm font-medium text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                     View all notifications
-                </Link>
+                </HoverLink>
             </DropdownMenuContent>
         </DropdownMenu>
     );

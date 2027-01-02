@@ -2,12 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { toast } from "sonner";
 import { CheckCircle2, Filter as FilterIcon, MoreHorizontal } from "lucide-react";
 import { Activity } from "@/types/activities";
 import { PaginatedResponse } from "@/types/common";
-import { listErrorMessage } from "@/lib/error-utils";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
@@ -21,7 +20,7 @@ import { AdvancedFilterDrawer, FilterGroup } from "@/components/filters/advanced
 import { FilterField } from "@/types/filters";
 import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { ContextualFormsPanel } from "@/components/forms/contextual-forms-panel";
-import { isAbortError, useAbortableRequest } from "@/hooks/use-abortable-request";
+import { useKeptList, useKeptSetup } from "@/hooks/use-kept-answer";
 import { useUrlState } from "@/hooks/use-url-state";
 import { useUrlPaging } from "@/hooks/use-url-paging";
 import { useListScrollRestore } from "@/components/records/use-list-url";
@@ -55,7 +54,6 @@ export default function ActivitiesPage() {
     const { user } = useAuth();
     const { can } = useRecordAccess();
     const confirm = useConfirm();
-    const nextFetchSignal = useAbortableRequest();
     const [search, setSearch] = useUrlState<string>("q", "");
     const [range, setRange] = useUrlState<Range>("range", "all", { allowed: RANGES });
     const [typeId, setTypeId] = useUrlState<string>("type", "all");
@@ -64,26 +62,17 @@ export default function ActivitiesPage() {
     const [urlFilters, setUrlFilters] = useUrlState<string>("filters", "");
     const filters = useMemo<FilterGroup[]>(() => parseGroups(urlFilters), [urlFilters]);
     const [filterOpen, setFilterOpen] = useState(false);
-    const [activityTypes, setActivityTypes] = useState<Array<{ label: string; value: string }>>([]);
+    const { rows: types } = useKeptSetup<any>("/activity-types");
+    const activityTypes = useMemo(() => types.filter((type) => type.isActive).map((type) => ({ label: String(type.name), value: String(type.id) })), [types]);
     // Buttons the person can't use are hidden (role module level + permission template actions; the type filter narrows them).
     const scopeTypeId = typeId !== "all" ? typeId : null;
     const canCreate = useCanCreateAnyType("activities");
     const canExportAny = useCanAnyType("activities", "export");
     const canExport = scopeTypeId ? can("activities", "export", scopeTypeId) : canExportAny;
     const canEditScope = can("activities", "edit", scopeTypeId);
-    const [data, setData] = useState<Activity[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [fetchError, setFetchError] = useState<string | null>(null);
     const { paging, ready, firstPage, changePaging } = useUrlPaging();
-    const [totalItems, setTotalItems] = useState(0);
     const [selectedRows, setSelectedRows] = useState<string[]>([]);
     const [isAllSelected, setIsAllSelected] = useState(false);
-
-    useEffect(() => {
-        apiFetch<any[]>("/activity-types")
-            .then((rows) => setActivityTypes((Array.isArray(rows) ? rows : []).filter((type) => type.isActive).map((type) => ({ label: type.name, value: type.id }))))
-            .catch(() => setActivityTypes([]));
-    }, []);
 
     // Only the "me" choice needs the person's id, so learning it doesn't reload every other view.
     const createdBy = who === "me" ? user?.id : undefined;
@@ -111,26 +100,15 @@ export default function ActivitiesPage() {
         return params;
     }, [groupsForQuery]);
 
-    const fetchData = useCallback(async () => {
-        if (!ready) return;
-        setLoading(true);
-        setFetchError(null);
-        const signal = nextFetchSignal();
-        try {
-            const params = queryParams();
-            params.set("page", String(paging.page + 1));
-            params.set("limit", String(paging.pageSize));
-            const response = await apiFetch<PaginatedResponse<Activity>>(`/activities?${params.toString()}`, { signal });
-            setData(Array.isArray(response?.data) ? response.data : []);
-            setTotalItems(Number(response?.meta?.total ?? 0));
-        } catch (error) {
-            if (isAbortError(error)) return;
-            setFetchError(listErrorMessage(error, "Activities couldn't be loaded."));
-        } finally {
-            if (!signal.aborted) setLoading(false);
-        }
-    }, [queryParams, paging, nextFetchSignal, ready]);
-    useEffect(() => { fetchData(); }, [fetchData]);
+    // The list as it was at once when somebody comes back to it, and refreshed behind it (hooks/use-kept-answer.ts).
+    const listPath = useMemo(() => {
+        if (!ready) return null;
+        const params = queryParams();
+        params.set("page", String(paging.page + 1));
+        params.set("limit", String(paging.pageSize));
+        return `/activities?${params.toString()}`;
+    }, [queryParams, paging, ready]);
+    const { rows: data, total: totalItems, loading, error: fetchError, isRowWaiting, reload: fetchData } = useKeptList<Activity>(listPath, "Activities couldn't be loaded.");
     useListScrollRestore(!loading && data.length > 0);
     // Refetch when the header's Create menu adds something here (no full reload).
     useRecordsChanged(["activity"], fetchData);
@@ -230,6 +208,7 @@ export default function ActivitiesPage() {
                 columns={columns}
                 defaultColumnVisibility={DEFAULT_HIDDEN}
                 loading={loading}
+                isRowWaiting={isRowWaiting}
                 error={fetchError}
                 onRetry={fetchData}
                 getRowId={(row) => row.id}
@@ -280,8 +259,8 @@ export default function ActivitiesPage() {
                                 <Button variant="ghost" size="icon-sm" aria-label="More actions for this activity"><MoreHorizontal className="size-4" /></Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
-                                {activity.leadId ? <DropdownMenuItem asChild><Link href={`/dashboard/leads/${activity.leadId}?tab=activity`}>Open lead</Link></DropdownMenuItem> : null}
-                                {activity.opportunityId ? <DropdownMenuItem asChild><Link href={`/dashboard/opportunities/${activity.opportunityId}?tab=activity`}>Open opportunity</Link></DropdownMenuItem> : null}
+                                {activity.leadId ? <DropdownMenuItem asChild><HoverLink href={`/dashboard/leads/${activity.leadId}?tab=activity`}>Open lead</HoverLink></DropdownMenuItem> : null}
+                                {activity.opportunityId ? <DropdownMenuItem asChild><HoverLink href={`/dashboard/opportunities/${activity.opportunityId}?tab=activity`}>Open opportunity</HoverLink></DropdownMenuItem> : null}
                                 {!activity.completedAt && can("activities", "edit", activity.typeId) ? (
                                     <DropdownMenuItem onSelect={async () => {
                                         try {

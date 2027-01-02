@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { BellOff, ChevronDown, CircleCheck } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { contactFlagsPath } from "@/lib/record-page-paths";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -53,7 +54,7 @@ export function contactFlagsSummary(flags: Partial<ContactFlags>, visible: reado
 // opportunity shows and changes its linked lead's flags. Field-level permissions decide what is shown
 // ("hidden") and what can be switched ("readonly"); the server checks them again.
 export function ContactFlagsCard({ entityType, entityId }: { entityType: "LEAD" | "OPPORTUNITY"; entityId: string }) {
-    const base = entityType === "LEAD" ? `/leads/${encodeURIComponent(entityId)}/contact-flags` : `/opportunities/${encodeURIComponent(entityId)}/contact-flags`;
+    const base = contactFlagsPath(entityType, entityId);
     const [card, setCard] = useState<Card | null>(null);
     const [failed, setFailed] = useState(false);
     const [saving, setSaving] = useState<ContactFlag | null>(null);

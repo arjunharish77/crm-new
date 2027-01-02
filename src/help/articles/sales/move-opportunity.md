@@ -23,6 +23,8 @@ In the picture, 1 is the stage now. 2 closes it as won, 3 closes it as lost, and
 1. Open **Opportunities** and choose **Board**.
 2. Drag the card to the next column.
 
+On a phone, hold the card for a moment before you move it. A quick swipe scrolls the column.
+
 ## When a stage asks for something
 
 Some stages need a detail first, such as the amount. A window then asks for it. Fill it in and press **Move**. If the detail is already on the opportunity, you are not asked.

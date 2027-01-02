@@ -25,6 +25,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useBackToList } from "@/hooks/use-back-to-list";
 import { apiFetch } from "@/lib/api";
+import { keep, keptUnchanged, readUntouched } from "@/lib/own-changes";
+import { useKeptAnswer, useKeptSetup } from "@/hooks/use-kept-answer";
 import { nextCaseDeadline } from "@/lib/case-conversation";
 import type { CaseCreateOptions } from "@/lib/case-defaults";
 import { personName } from "@/lib/person-name";
@@ -37,7 +39,8 @@ export default function CaseDetailPage() {
     const router = useRouter();
     const goBack = useBackToList("/dashboard/cases");
     const { user } = useAuth();
-    const [record, setRecord] = useState<any>(null);
+    // Opened before: as it was at once, and read again behind it (FE-06).
+    const [record, setRecord] = useState<any>(() => keptUnchanged<any>("record", `CASE:${params.id}`, (shown) => [shown]));
     useRecordTitle(record ? [record.caseNumber ? `#${record.caseNumber}` : "", record.subject].filter(Boolean).join(" ") : null);
     const tickets = useRecordTickets({ type: "CASE", id: params.id, label: record ? [record.caseNumber ? `#${record.caseNumber}` : "", record.subject].filter(Boolean).join(" ") : "This case" }, !!record);
     const [loading, setLoading] = useState(true);
@@ -45,11 +48,10 @@ export default function CaseDetailPage() {
     // Missing and not theirs look the same (the server doesn't say which).
     const [unavailable, setUnavailable] = useState(false);
 
-    const [statuses, setStatuses] = useState<any[]>([]);
-    const [priorities, setPriorities] = useState<any[]>([]);
-    const [types, setTypes] = useState<any[]>([]);
-    const [queues, setQueues] = useState<any[]>([]);
-    const [users, setUsers] = useState<any[]>([]);
+    const { answer: options } = useKeptAnswer<CaseCreateOptions>("/cases/options", { freshMs: 5 * 60_000 });
+    const choices = (rows: unknown): any[] => (Array.isArray(rows) ? rows : []);
+    const [statuses, priorities, types, queues] = [choices(options?.statuses), choices(options?.priorities), choices(options?.types), choices(options?.queues)];
+    const { rows: users } = useKeptSetup<any>("/users");
     const [pane, setPane] = useState<ConversationPane>("chat");
 
     const [commentBody, setCommentBody] = useState("");
@@ -65,21 +67,27 @@ export default function CaseDetailPage() {
     const [suggestedArticles, setSuggestedArticles] = useState<any[]>([]);
     // "Was this helpful?" per suggested article: "sending" while posting, "sent" once recorded.
     const [articleFeedback, setArticleFeedback] = useState<Record<string, "sending" | "sent">>({});
-    const [macros, setMacros] = useState<any[]>([]);
+    const { rows: macros } = useKeptSetup<any>("/case-macros");
     const [macroApplying, setMacroApplying] = useState(false);
     const attachmentInput = useRef<HTMLInputElement>(null);
     const [attachments, setAttachments] = useState<any[]>([]);
     const [attachmentUploading, setAttachmentUploading] = useState(false);
 
+    const shown = useRef(!!record);
+    const latestFetch = useRef<() => Promise<void>>(async () => undefined);
     const fetchCase = useCallback(async () => {
         setLoading(true);
         setFetchError(null);
         try {
-            const data = await apiFetch<any>(`/cases/${params.id}`);
+            const { askedAt, answer: data } = await readUntouched(() => apiFetch<any>(`/cases/${params.id}`), (found) => (found ? [found] : []));
+            shown.current = !!data;
             setUnavailable(!data);
             setRecord(data ?? null);
+            if (data) keep("record", `CASE:${params.id}`, data, askedAt);
         } catch (error: any) {
             if (NOT_FOUND_STATUS.has(error?.status)) { setUnavailable(true); setRecord(null); }
+            // The case that is there stays, and it is said that it may be old.
+            else if (shown.current) toast.error("The case couldn't be refreshed. What you see may be out of date.", { id: `refresh:${params.id}`, action: { label: "Try again", onClick: () => void latestFetch.current() } });
             else setFetchError("The case couldn't be loaded.");
         } finally {
             setLoading(false);
@@ -87,15 +95,8 @@ export default function CaseDetailPage() {
     }, [params.id]);
 
     useEffect(() => {
+        latestFetch.current = fetchCase;
         fetchCase();
-        apiFetch<CaseCreateOptions>("/cases/options").then((data) => {
-            setStatuses(Array.isArray(data?.statuses) ? data.statuses : []);
-            setPriorities(Array.isArray(data?.priorities) ? data.priorities : []);
-            setTypes(Array.isArray(data?.types) ? data.types : []);
-            setQueues(Array.isArray(data?.queues) ? data.queues : []);
-        }).catch(() => undefined);
-        apiFetch<any[]>("/users").then((data) => setUsers(Array.isArray(data) ? data : [])).catch(() => undefined);
-        apiFetch<any[]>("/case-macros").then((data) => setMacros(Array.isArray(data) ? data : [])).catch(() => undefined);
         apiFetch<any[]>(`/cases/${params.id}/suggested-articles`).then((data) => setSuggestedArticles(Array.isArray(data) ? data : [])).catch(() => undefined);
         apiFetch<any[]>(`/cases/${params.id}/attachments`).then((data) => setAttachments(Array.isArray(data) ? data : [])).catch(() => undefined);
     }, [fetchCase, params.id]);

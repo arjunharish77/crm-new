@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { ColumnDef } from "@tanstack/react-table";
 import { Phone } from "lucide-react";
 import { Lead } from "@/types/leads";
@@ -109,13 +109,13 @@ function NextTaskCell({ lead }: { lead: Lead }) {
     const overdue = isPastDate(task.dueAt);
     return (
         <div className="min-w-0">
-            <Link
+            <HoverLink
                 href={`/dashboard/tasks?taskId=${task.id}`}
                 onClick={(event) => event.stopPropagation()}
                 className="block truncate hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
                 {task.title}
-            </Link>
+            </HoverLink>
             {due ? (
                 // "Overdue · 21 Dec": the full date is wider than the column, so it is in the tooltip.
                 <span className={cn("block truncate text-xs", overdue ? "text-destructive" : "text-muted-foreground")} title={formatWorkspaceDate(task.dueAt)}>
@@ -139,13 +139,13 @@ export function buildLeadColumns(actions: LeadColumnActions): ColumnDef<Lead, an
             cell: ({ row }) => (
                 <div className="min-w-0">
                     {/* The first cell is a real link (§11.6 F): middle-click and keyboard work. */}
-                    <Link
+                    <HoverLink
                         href={`/dashboard/leads/${row.original.id}`}
                         onClick={(event) => event.stopPropagation()}
                         className="block truncate font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                         {row.original.name || row.original.email || "Unnamed lead"}
-                    </Link>
+                    </HoverLink>
                     {row.original.company ? <span className="block truncate text-xs text-muted-foreground">{row.original.company}</span> : null}
                 </div>
             ),

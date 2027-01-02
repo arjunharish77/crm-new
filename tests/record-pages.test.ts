@@ -109,15 +109,29 @@ describe("Activities outcome (B8)", () => {
 });
 
 describe("record page layout", () => {
-  it.each(Object.entries(PAGES))("%s: the email composer waits for the record, and the header has one line", (kind, path) => {
+  const frame = readFileSync("src/components/records/page/record-page-frame.tsx", "utf8");
+  const state = readFileSync("src/components/records/page/use-record-page.ts", "utf8");
+  it("the email composer waits for the record, and the header has one line", () => {
+    expect(state).toContain("useEmailComposer(type, record ? id : null, record?.email ?? null)");
+    expect(frame).toContain("addItems={addItems}");
+    expect(frame).toContain("<ContextualFormsPanel placement=");
+    expect(frame).toContain("<ExternalPushBadge ");
+    expect(frame).toContain("<WhatsAppButton ");
+    expect(frame).not.toContain("CallRecordingsPanel");
+    expect(frame.indexOf("{summary}")).toBeLessThan(frame.indexOf("<ContactFlagsCard"));
+  });
+  it.each(Object.entries(PAGES))("%s: one design, drawn anew for every record", (kind, path) => {
     const page = readFileSync(path, "utf8");
-    expect(page).toMatch(/useEmailComposer\("(LEAD|OPPORTUNITY)", (lead|opportunity) \? /);
-    expect(page).toContain("addItems={addItems}");
-    expect(page).toContain("<ContextualFormsPanel placement=");
-    expect(page).toContain("<ExternalPushBadge ");
-    expect(page).toContain("<WhatsAppButton ");
-    expect(page).not.toContain("CallRecordingsPanel");
-    if (kind === "lead") expect(page.indexOf('id="lead-facts-heading"')).toBeLessThan(page.indexOf("<ContactFlagsCard"));
+    expect(page).toContain("<RecordPageFrame");
+    expect(page).toMatch(/<(Lead|Opportunity)Page key=\{id\}/);
+    if (kind === "lead") expect(page).toContain('id="lead-facts-heading"');
     else expect(page).toContain("<StagePath ");
+  });
+  it("the windows are downloaded when they are opened", () => {
+    for (const source of [frame, ...Object.values(PAGES).map((path) => readFileSync(path, "utf8"))]) {
+      for (const name of ["create-activity-dialog", "record-composer", "ai-assistant-panel", "email-composer-dialog", "log-call-outcome-dialog", "external-push-dialog", "record-share-dialog", "apply-playbook-dialog", "create-case-button", "create-application-dialog", "invite-window", "edit-lead-dialog", "edit-opportunity-dialog", "create-opportunity-dialog"]) {
+        expect(source).not.toMatch(new RegExp(`^import [^\\n]*${name}"`, "m"));
+      }
+    }
   });
 });

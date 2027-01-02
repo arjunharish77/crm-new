@@ -2,7 +2,7 @@
 
 import { PageHeader } from "@/components/layout/page-header";
 
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ShieldAlert, Check, X } from "lucide-react";
@@ -90,7 +90,7 @@ export default function TenantPrivilegedActionsPage() {
 
     return (
         <div className="min-w-0">
-            <PageHeader title="Admin approvals" description={<p className="min-w-0 break-words">Sensitive admin changes waiting for a second admin. Payouts, campaigns and exports wait in <Link href="/dashboard/approvals" className="text-primary hover:underline">My work › Approvals</Link>.</p>} />
+            <PageHeader title="Admin approvals" description={<p className="min-w-0 break-words">Sensitive admin changes waiting for a second admin. Payouts, campaigns and exports wait in <HoverLink href="/dashboard/approvals" className="text-primary hover:underline">My work › Approvals</HoverLink>.</p>} />
 
             {loading ? (
                 <TableSkeleton rows={3} columns={4} hasToolbar={false} />
@@ -123,7 +123,7 @@ export default function TenantPrivilegedActionsPage() {
                                         <TableCell data-label="Status"><StatusBadge tone={request.status === "PENDING" ? "warning" : request.status === "REJECTED" ? "danger" : "success"} label={plainStatus(request.status)} /></TableCell>
                                         <TableCell className="text-right">
                                             {request.status === "APPROVED" && request.actionType === "CONNECTOR_SECRET_UPDATE" && (
-                                                isOwn ? <Button asChild size="sm" variant="outline"><Link href="/dashboard/settings/security/api-keys">Complete in API keys</Link></Button>
+                                                isOwn ? <Button asChild size="sm" variant="outline"><HoverLink href="/dashboard/settings/security/api-keys">Complete in API keys</HoverLink></Button>
                                                     : <span className="text-xs text-muted-foreground">Waiting for the requester to finish</span>
                                             )}
                                             {request.status === "PENDING" && (

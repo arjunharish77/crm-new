@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { workspaceDateTimeInputToIso } from "@/lib/date-format";
@@ -190,10 +190,10 @@ export function ViewRowActionsMenu({
                 <DropdownMenuContent align="end">
                     {(detailRoute || relatedRoute) && (
                         <DropdownMenuItem asChild>
-                            <Link href={detailRoute ? `${detailRoute}/${record.id}` : relatedRoute!}>
+                            <HoverLink href={detailRoute ? `${detailRoute}/${record.id}` : relatedRoute!}>
                                 <ExternalLink className="size-4" />
                                 Open record
-                            </Link>
+                            </HoverLink>
                         </DropdownMenuItem>
                     )}
                     {callTarget && (

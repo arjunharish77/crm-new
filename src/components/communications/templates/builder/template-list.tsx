@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { Archive, ArchiveRestore, Copy, LayoutTemplate, MoreHorizontal, Pencil, PenLine } from "lucide-react";
 import { EmptyState } from "@/components/common/empty-state";
 import { ListToolbar, type QuickFilter } from "@/components/common/list-toolbar";
@@ -63,7 +63,7 @@ export function TemplateList({ templates, actions = {}, busyId = null }: { templ
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem asChild>
-            <Link href={plain ? PLAIN_TEMPLATES_PATH : href}><Pencil /> {plain ? "Edit in Settings" : "Open"}</Link>
+            <HoverLink href={plain ? PLAIN_TEMPLATES_PATH : href}><Pencil /> {plain ? "Edit in Settings" : "Open"}</HoverLink>
           </DropdownMenuItem>
           {!plain && actions.onRename ? <DropdownMenuItem onSelect={() => actions.onRename?.(template)}><PenLine /> Rename…</DropdownMenuItem> : null}
           {!plain && actions.onDuplicate ? <DropdownMenuItem onSelect={() => actions.onDuplicate?.(template)}><Copy /> Duplicate…</DropdownMenuItem> : null}
@@ -105,7 +105,7 @@ export function TemplateList({ templates, actions = {}, busyId = null }: { templ
             return (
               <li key={template.id} className="flex min-w-0 items-start gap-2 p-3">
                 <div className="min-w-0 flex-1 space-y-1">
-                  <Link className="block truncate text-sm font-medium text-primary hover:underline" href={plain ? PLAIN_TEMPLATES_PATH : `${TEMPLATES_PATH}/${encodeURIComponent(template.id)}`}>{template.name}</Link>
+                  <HoverLink className="block truncate text-sm font-medium text-primary hover:underline" href={plain ? PLAIN_TEMPLATES_PATH : `${TEMPLATES_PATH}/${encodeURIComponent(template.id)}`}>{template.name}</HoverLink>
                   {template.subject ? <span className="block truncate text-xs text-muted-foreground">{template.subject}</span> : null}
                   <span className="flex flex-wrap items-center gap-1">
                     <StatusBadge tone={status.tone} label={status.label} />
@@ -143,10 +143,10 @@ export function TemplateList({ templates, actions = {}, busyId = null }: { templ
                     {plain ? (
                       <span className="block">
                         <span>{template.name}</span>
-                        <Link className="block text-xs text-primary hover:underline" href={PLAIN_TEMPLATES_PATH}>Plain text · edit in Settings</Link>
+                        <HoverLink className="block text-xs text-primary hover:underline" href={PLAIN_TEMPLATES_PATH}>Plain text · edit in Settings</HoverLink>
                       </span>
                     ) : (
-                      <Link className="font-medium text-primary hover:underline" href={href}>{template.name}</Link>
+                      <HoverLink className="font-medium text-primary hover:underline" href={href}>{template.name}</HoverLink>
                     )}
                     {template.subject ? <span className="block max-w-72 truncate text-xs text-muted-foreground">{template.subject}</span> : null}
                   </TableCell>

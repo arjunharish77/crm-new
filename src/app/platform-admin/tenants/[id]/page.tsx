@@ -5,7 +5,7 @@ import { MODULE_COVERAGE_NOTES } from "@/lib/tenant-provisioning";
 import { dependencyViolations, moduleChangeBlockedReason, requiredModules } from "@/lib/module-dependencies";
 
 import { useCallback, useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
 import { SettingsSections } from "@/components/layout/settings-sections";
 import { WorkspaceBrandingEditor } from "@/components/brand/workspace-branding-editor";
 import { ErrorState } from "@/components/common/error-state";
@@ -13,6 +13,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { StatusBadge } from "@/components/common/status-badge";
 import { useRecordTitle } from "@/components/app-states/page-title";
 import { apiFetch } from "@/lib/api";
+import { openAfresh } from "@/lib/fresh-page";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import {
@@ -32,7 +33,6 @@ import { UserCog, Flag, LayoutGrid, Search, ShieldOff, ShieldCheck, Wrench, Flas
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { useAuth } from "@/providers/auth-provider";
 import { cn } from "@/lib/utils";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { TenantUsageLimits } from "@/components/admin/tenant-usage-limits";
@@ -98,8 +98,6 @@ export default function TenantDetailPage() {
     const confirm = useConfirm();
     const askText = useAskText();
     const params = useParams();
-    const router = useRouter();
-    const { login } = useAuth();
     const tenantId = params.id as string;
 
     const [config, setConfig] = useState<any>(null);
@@ -402,15 +400,11 @@ export default function TenantDetailPage() {
 
             // F06 fix (WP05): the impersonate route now sets the impersonation session as an
             // HttpOnly cookie directly on its own response (overwriting this admin's own
-            // session cookie) -- no raw token to stash in sessionStorage or hand to login()
-            // anymore. Exiting impersonation later is handled server-side by
+            // session cookie) -- no raw token to stash in sessionStorage. Exiting impersonation later is handled server-side by
             // /api/platform-admin/exit-impersonation, which knows how to return to this admin
             // via the impersonation session's own `impersonatedBy` reference.
-            await login();
-            toast.success(`Impersonating ${data.user.email}`);
-
-            // Redirect to dashboard
-            router.push('/dashboard');
+            // The band at the top of the dashboard says whose workspace is open.
+            openAfresh('/dashboard');
         } catch (error: any) {
             toast.error(error.message || "Impersonation couldn't be started");
         }

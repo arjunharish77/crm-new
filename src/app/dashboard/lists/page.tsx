@@ -3,7 +3,7 @@
 import { PageHeader } from "@/components/layout/page-header";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useRouter } from "next/navigation";
 import { ColumnDef } from "@tanstack/react-table";
 import { useLeadStatusOptions } from "@/hooks/use-lead-status-options";
@@ -178,13 +178,13 @@ export default function LeadListsPage() {
             size: 320,
             cell: ({ row }) => (
                 <div className="min-w-0">
-                    <Link
+                    <HoverLink
                         href={`/dashboard/lists/${row.original.id}`}
                         className="font-medium hover:underline"
                         onClick={(event) => event.stopPropagation()}
                     >
                         {row.original.name}
-                    </Link>
+                    </HoverLink>
                     {row.original.description ? <span className="ml-2 text-muted-foreground">{row.original.description}</span> : null}
                 </div>
             ),

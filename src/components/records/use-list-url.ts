@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useUrlState } from "@/hooks/use-url-state";
+import { sinceWentBack } from "@/lib/went-back";
 
 // A list's whole state in the URL, so opening a record and going back shows the same search, filters
 // and page (P1). Several values often change together (a new filter also goes back to page 1), so they
@@ -89,8 +90,6 @@ export function useListUrl<View extends string>(views: readonly View[]) {
 // Where each list was scrolled to when it was left, by address. Going back shows the list again while
 // its rows are still loading, so the browser's own scroll restore finds a short page and gives up.
 const positions = new Map<string, number>();
-let poppedAt = 0;
-if (typeof window !== "undefined") window.addEventListener("popstate", () => { poppedAt = Date.now(); });
 
 export function rememberListScroll(address: string, y: number) { positions.set(address, y); }
 /** The position to go back to: only right after Back or Forward, and only once. */
@@ -107,7 +106,7 @@ export function useListScrollRestore(rowsShown: boolean) {
 
     useLayoutEffect(() => {
         const address = () => `${window.location.pathname}${window.location.search}`;
-        target.current = takeListScroll(address(), Date.now() - poppedAt);
+        target.current = takeListScroll(address(), sinceWentBack());
         const track = () => { if (window.location.pathname === pathname) place.current = { address: address(), y: window.scrollY }; };
         window.addEventListener("scroll", track, { passive: true });
         // A new filter changes the address without scrolling.

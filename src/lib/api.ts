@@ -3,7 +3,8 @@ import { toast } from "sonner";
 
 import { getUserFriendlyError } from './error-utils';
 import { KEY_REFUSED, pressOf, pressOnce, STILL_WORKING } from './press-key';
-import { dropSharedLists } from './shared-list-store';
+import { startOwnChange } from './own-changes';
+import { dropHanded, takeHanded } from './handed-answers';
 
 const API_URL = '/api';
 const API_DEBUG = process.env.NEXT_PUBLIC_API_DEBUG === 'true';
@@ -31,20 +32,24 @@ export async function apiFetch<T = any>(endpoint: string, options: RequestInit =
     const isGet = (options.method ?? 'GET').toUpperCase() === 'GET';
     if (!isGet) {
         inFlight.clear();
+        dropHanded();
+        const over = startOwnChange(endpoint, options.body);
         // What creates or sends something carries a key, so that a second press does it once (press-key.ts).
         const press = pressOf(endpoint, options);
         try {
             return await (press ? pressOnce(press, (key, body) => requestApi<T>(endpoint, { ...options, body }, key)) : requestApi<T>(endpoint, options));
         } finally {
             inFlight.clear();
-            dropSharedLists();
+            dropHanded();
+            over();
         }
     }
     // A caller that can cancel, or that sends its own headers, gets its own request.
-    if (Object.keys(options).some((key) => key !== 'method')) return requestApi<T>(endpoint, options);
+    const extra = Object.keys(options).filter((key) => key !== 'method');
+    if (extra.length) return requestApi<T>(endpoint, options, undefined, extra.every((key) => key === 'signal') ? takeHanded(endpoint) : null);
     const shared = inFlight.get(endpoint);
     if (shared && Date.now() - shared.startedAt < SHARE_WINDOW_MS) return structuredClone(await shared.answer) as T;
-    const entry = { startedAt: Date.now(), answer: requestApi<T>(endpoint, options) as Promise<unknown> };
+    const entry = { startedAt: Date.now(), answer: requestApi<T>(endpoint, options, undefined, takeHanded(endpoint)) as Promise<unknown> };
     inFlight.set(endpoint, entry);
     try {
         return await entry.answer as T;
@@ -86,7 +91,8 @@ function pause(ms: number, signal: AbortSignal) {
 const STILL_WORKING_MS = 1500;
 const isStillWorking = async (response: Response) => response.status === 409 && (await response.clone().json().catch(() => null))?.errorCode === STILL_WORKING;
 
-async function requestApi<T>(endpoint: string, options: RequestInit, pressKey?: string): Promise<T> {
+/** `handed`: the answer may have come with another request already (handed-answers.ts). */
+async function requestApi<T>(endpoint: string, options: RequestInit, pressKey?: string, handed?: Promise<Response | null> | null): Promise<T> {
     const requestId = Math.random().toString(36).substring(7);
     const startTime = Date.now();
     // Gap checklist Module 10's "performance UX polish" item, "request cancellation on
@@ -141,7 +147,9 @@ async function requestApi<T>(endpoint: string, options: RequestInit, pressKey?: 
             headers,
             signal: controller.signal,
         });
-        let response = await send();
+        const given = handed ? await handed : null;
+        if (given && controller.signal.aborted) throw new DOMException('The operation was aborted', 'AbortError');
+        let response = given ?? await send();
         // Only a read: a write that was refused is never repeated by itself.
         const retryInMs = (options.method ?? 'GET').toUpperCase() === 'GET' ? retryDelayMs(response) : null;
         if (retryInMs !== null) {

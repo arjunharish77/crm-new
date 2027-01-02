@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ReportFacts } from "./report-facts";
 import { History, Pencil, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { UnsavedGuard } from "@/app/dashboard/settings/components/unsaved-guard";
@@ -19,7 +20,6 @@ import { Label } from "@/components/ui/label";
 import { SelectItem } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { apiFetch } from "@/lib/api";
-import { formatWorkspaceDateTime } from "@/lib/date-format";
 import { designedRecordsHref, designFilterSupport, presentDesignedReport, type DesignedResult, type ReportDesign } from "@/lib/designed-report";
 import { designedExportRequest } from "@/lib/drilldown";
 import { savedReportRights } from "@/lib/module-access";
@@ -97,7 +97,7 @@ export function DesignedReport({ report: opened, address, onRestored }: { report
                 backLabel="Saved reports"
                 meta={<>
                     {report.isPublic ? null : <Badge tone="neutral">{report.createdBy === user?.id ? "Only me" : "Private"}</Badge>}
-                    <span>{[period, result?.generatedAt ? `Updated ${formatWorkspaceDateTime(result.generatedAt)}` : null].filter(Boolean).join(" · ")}</span>
+                    <ReportFacts period={period} updatedAt={result?.generatedAt} loading={loading} />
                 </>}
                 menuItems={menuItems}
                 primaryAction={mayExportReport(user, report) ? <QueueExportButton moduleName="REPORTS" filters={designedExportRequest(report.id, query)} disabled={!result} /> : undefined}

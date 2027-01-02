@@ -2,7 +2,9 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { useVisibleInterval } from "@/hooks/use-visible-interval";
+import { fetchOrHanded } from "@/lib/handed-answers";
 import { registerSessionCache, sessionCacheScope } from "@/lib/session-cache-registry";
+import { START_UP_PATHS } from "@/lib/start-up-paths";
 import { useAuth } from "@/providers/auth-provider";
 
 // How many AI requests wait for this person, for the menu. One answer for the whole page, asked again every
@@ -22,7 +24,7 @@ export async function refreshAiRequests() {
     if (asking === scope) return;
     asking = scope;
     try {
-        const response = await fetch("/api/ai-requests/count", { credentials: "same-origin" });
+        const response = await fetchOrHanded(START_UP_PATHS.aiRequests);
         const body = response.ok ? await response.json() : null;
         // An answer that arrives after the person changed isn't theirs.
         if (sessionCacheScope() !== scope || (!body && response.status >= 500)) return;

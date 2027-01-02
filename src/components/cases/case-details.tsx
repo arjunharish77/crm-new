@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { ChevronDown, FileText, Paperclip, Pause, Play, ThumbsDown, ThumbsUp } from "lucide-react";
 import { CaseRating } from "@/components/cases/case-rating";
 import { SlaBadge } from "@/components/cases/sla-badge";
@@ -68,8 +68,8 @@ export function CaseDetails({ record, ownerName, typeName, queueName, priorities
                     </dl>
                     {links ? (
                         <div className="mt-1.5 flex flex-wrap gap-1.5">
-                            {record.openLeadId ? <Button asChild size="xs" variant="outline"><Link href={`/dashboard/leads/${record.openLeadId}`}>Open lead</Link></Button> : null}
-                            {record.relatedOpportunityId ? <Button asChild size="xs" variant="outline"><Link href={`/dashboard/opportunities/${record.relatedOpportunityId}`}>Open opportunity</Link></Button> : null}
+                            {record.openLeadId ? <Button asChild size="xs" variant="outline"><HoverLink href={`/dashboard/leads/${record.openLeadId}`}>Open lead</HoverLink></Button> : null}
+                            {record.relatedOpportunityId ? <Button asChild size="xs" variant="outline"><HoverLink href={`/dashboard/opportunities/${record.relatedOpportunityId}`}>Open opportunity</HoverLink></Button> : null}
                         </div>
                     ) : null}
                 </DetailBlock>
@@ -197,7 +197,7 @@ export function CaseHistory({ caseId, updatedAt }: { caseId: string; updatedAt: 
                         {history.previousCases?.length ? (
                             <div>
                                 <p className="text-xs text-muted-foreground">Previous cases from this requester</p>
-                                <ul>{history.previousCases.map((earlier: any) => <li key={earlier.id}><Link href={`/dashboard/cases/${earlier.id}`} className="text-primary hover:underline">#{earlier.caseNumber} · {earlier.subject}</Link></li>)}</ul>
+                                <ul>{history.previousCases.map((earlier: any) => <li key={earlier.id}><HoverLink href={`/dashboard/cases/${earlier.id}`} className="text-primary hover:underline">#{earlier.caseNumber} · {earlier.subject}</HoverLink></li>)}</ul>
                             </div>
                         ) : null}
                         {messages.length ? (

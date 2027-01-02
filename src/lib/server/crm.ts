@@ -31,6 +31,7 @@ import * as pgForms from "@/lib/repositories/forms-postgres";
 import * as pgLeadLists from "@/lib/repositories/lead-lists-postgres";
 import * as pgLeads from "@/lib/repositories/leads-postgres";
 import * as pgOpportunities from "@/lib/repositories/opportunities-postgres";
+import { getOpportunityBoard, getOpportunityBoardCards } from "@/lib/repositories/opportunity-board-postgres";
 import * as pgTasks from "@/lib/repositories/tasks-postgres";
 import * as pgRecordShare from "@/lib/repositories/record-share-postgres";
 import * as pgReportsDashboards from "@/lib/repositories/reports-dashboards-postgres";
@@ -421,6 +422,23 @@ export async function listOpportunitiesForTenantByType(
   options: pgOpportunities.OpportunityListOptions = {}
 ) {
   return pgOpportunities.listOpportunitiesForTenantByType(user, limit, opportunityTypeId, filters, page, options);
+}
+
+/** The numbers on the tabs of the Opportunities page. */
+export async function countOpportunitiesForTenant(...[user, ...asked]: Parameters<typeof pgOpportunities.countOpportunitiesForTenant>) {
+  await assertFeatureEnabled(user.tenantId, "opportunityEnabled", { isPlatformAdmin: user.isPlatformAdmin });
+  return pgOpportunities.countOpportunitiesForTenant(user, ...asked);
+}
+
+export async function getOpportunityBoardForTenant(...[user, ...asked]: Parameters<typeof getOpportunityBoard>) {
+  await assertFeatureEnabled(user.tenantId, "opportunityEnabled", { isPlatformAdmin: user.isPlatformAdmin });
+  return getOpportunityBoard(user, ...asked);
+}
+
+/** The next cards of one stage on the board. */
+export async function getOpportunityBoardCardsForTenant(...[user, ...asked]: Parameters<typeof getOpportunityBoardCards>) {
+  await assertFeatureEnabled(user.tenantId, "opportunityEnabled", { isPlatformAdmin: user.isPlatformAdmin });
+  return getOpportunityBoardCards(user, ...asked);
 }
 
 export async function getOpportunityForTenant(user: TenantUser, id: string) {

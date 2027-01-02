@@ -29,6 +29,7 @@ describe("choosing sources", () => {
   });
   it("asks for the sources again after half a minute", async () => {
     vi.useFakeTimers();
+    vi.stubGlobal("window", {}); // Kept in a browser only.
     try {
       let sources = ["Website"];
       const ask = () => fetchCached("lead-sources", async () => sources, SHORT_AGE_MS);
@@ -37,6 +38,6 @@ describe("choosing sources", () => {
       expect(await ask()).toEqual(["Website"]);
       vi.advanceTimersByTime(SHORT_AGE_MS + 1);
       expect(await ask()).toEqual(["Website", "Expo"]);
-    } finally { vi.useRealTimers(); }
+    } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
   });
 });

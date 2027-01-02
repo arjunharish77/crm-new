@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { toast } from "sonner";
 import { ErrorState } from "@/components/common/error-state";
 import { StandardDialog } from "@/components/common/standard-dialog";
@@ -102,7 +102,7 @@ export function ChangeWindow({ id, onClose, onUndone }: { id: string; onClose: (
                     ) : null}
                     {opened.hints.map((hint) => <p key={hint} className="text-muted-foreground">{hint}</p>)}
                     {canUndo ? <p className="text-muted-foreground">{UNDO_IS_A_CHANGE}</p> : null}
-                    {opened.record.href ? <Link href={opened.record.href} target="_blank" className="inline-block text-primary hover:underline">Open the record</Link> : null}
+                    {opened.record.href ? <HoverLink href={opened.record.href} target="_blank" className="inline-block text-primary hover:underline">Open the record</HoverLink> : null}
                 </div>
             )}
         </StandardDialog>

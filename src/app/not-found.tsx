@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { FileQuestion } from "lucide-react";
 import { BrandLogo } from "@/components/brand/brand-logo";
+import ThemeRegistry from "@/components/providers/ThemeRegistry";
 
 export const metadata: Metadata = { title: "Page not found · Unnatify" };
 
@@ -9,7 +10,7 @@ export const metadata: Metadata = { title: "Page not found · Unnatify" };
 // signed-out visitors; the dashboard link goes through the sign-in redirect when needed.
 export default function NotFound() {
     return (
-        <main className="flex min-h-dvh flex-col items-center justify-center gap-6 bg-background p-4 text-foreground">
+        <ThemeRegistry><main className="flex min-h-dvh flex-col items-center justify-center gap-6 bg-background p-4 text-foreground">
             <BrandLogo className="h-8" />
             <div className="w-full max-w-md space-y-4 rounded-xl border bg-card p-8 text-center">
                 <div aria-hidden className="mx-auto flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
@@ -27,6 +28,6 @@ export default function NotFound() {
                     </Link>
                 </div>
             </div>
-        </main>
+        </main></ThemeRegistry>
     );
 }

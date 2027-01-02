@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useRouter } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Megaphone } from "lucide-react";
@@ -92,7 +92,7 @@ export function CampaignDirectoryList({ newCampaign }: { newCampaign?: React.Rea
       accessorKey: "name", header: "Campaign", size: 280, enableSorting: false,
       cell: ({ row }) => (
         <div className="min-w-0">
-          <Link href={campaignHref(row.original)} onClick={(event) => event.stopPropagation()} className="block truncate font-medium hover:underline">{row.original.name}</Link>
+          <HoverLink href={campaignHref(row.original)} onClick={(event) => event.stopPropagation()} className="block truncate font-medium hover:underline">{row.original.name}</HoverLink>
           {row.original.subject ? <span className="block truncate text-xs text-muted-foreground">{row.original.subject}</span> : null}
         </div>
       ),

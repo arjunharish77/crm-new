@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -476,10 +476,10 @@ export function JourneysPanel() {
                                 </div>
                                 <div className="flex flex-wrap items-center gap-2">
                                     <Button size="sm" variant="outline" asChild>
-                                        <Link href={`/dashboard/automations-v2/${journey.automationId}`} target="_blank">
+                                        <HoverLink href={`/dashboard/automations-v2/${journey.automationId}`} target="_blank">
                                             <ExternalLink className="size-4" />
                                             Edit workflow
-                                        </Link>
+                                        </HoverLink>
                                     </Button>
                                     <Button size="sm" variant="outline" onClick={() => openVersions(journey)}>
                                         <History className="size-4" />
@@ -714,9 +714,9 @@ export function JourneysPanel() {
                                             <li key={enrollment.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5">
                                                 <div className="min-w-0 flex-1 basis-60 space-y-0.5">
                                                     <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                                        <Link href={href} target="_blank" className="text-sm font-medium text-primary hover:underline">
+                                                        <HoverLink href={href} target="_blank" className="text-sm font-medium text-primary hover:underline">
                                                             Open {record.toLowerCase()} <span className="font-mono text-xs text-muted-foreground">{enrollment.recordId.slice(0, 8)}</span>
-                                                        </Link>
+                                                        </HoverLink>
                                                         <Badge tone={status.tone}>{status.label}</Badge>
                                                     </div>
                                                     <p className="text-xs text-muted-foreground">

@@ -5,7 +5,7 @@ import * as TooltipPrimitive from "@radix-ui/react-tooltip"
 
 import { cn } from "@/lib/utils"
 
-// One app-level provider (UI/UX plan §11.6 M), mounted in the root layout: tooltips open after
+// One app-level provider (UI/UX plan §11.6 M), mounted in AppProviders: tooltips open after
 // 400ms, and moving between triggers within 300ms skips the delay.
 function TooltipProvider({
   delayDuration = 400,

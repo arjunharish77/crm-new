@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { BarChart3 } from "lucide-react";
 import { useAuth } from "@/providers/auth-provider";
 import { PageHeader } from "@/components/layout/page-header";
@@ -62,7 +62,7 @@ export default function CommunicationsReportsPage() {
           <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
             {emailReports.map((key) => (
               <li key={key} className="relative min-w-0 rounded-lg border bg-card px-3 py-2 transition-colors focus-within:ring-2 focus-within:ring-ring hover:bg-muted">
-                <Link href={`/dashboard/reports/standard/${key}`} className="block text-sm font-medium after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none">{EMAIL_REPORT_DATASETS[key].label}</Link>
+                <HoverLink href={`/dashboard/reports/standard/${key}`} className="block text-sm font-medium after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none">{EMAIL_REPORT_DATASETS[key].label}</HoverLink>
                 <p className="text-xs text-muted-foreground">{EMAIL_REPORT_DATASETS[key].description}</p>
               </li>
             ))}

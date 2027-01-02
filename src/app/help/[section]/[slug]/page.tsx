@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { HelpBody } from "@/components/help/help-body";
@@ -53,13 +53,13 @@ export default async function HelpArticlePage({ params }: Props) {
           <section aria-labelledby="related" className="space-y-2 pt-2">
             <h2 id="related" className="text-sm font-semibold">Related pages</h2>
             <ul className="grid gap-2 sm:grid-cols-2">
-              {related.map((item) => <li key={item.path}><Link href={`/help/${item.path}`} className={CARD}><span className="block text-sm font-medium">{item.title}</span><span className="mt-0.5 line-clamp-2 text-xs leading-5 text-muted-foreground">{item.summary}</span></Link></li>)}
+              {related.map((item) => <li key={item.path}><HoverLink href={`/help/${item.path}`} className={CARD}><span className="block text-sm font-medium">{item.title}</span><span className="mt-0.5 line-clamp-2 text-xs leading-5 text-muted-foreground">{item.summary}</span></HoverLink></li>)}
             </ul>
           </section>
         ) : null}
         <nav aria-label="More in this topic" className="grid gap-2 border-t pt-4 sm:grid-cols-2 print:hidden">
-          {before ? <Link href={`/help/${before.path}`} className={CARD}><span className="flex items-center gap-1 text-xs text-muted-foreground"><ArrowLeft aria-hidden className="size-3.5" />Previous</span><span className="mt-0.5 block text-sm font-medium">{before.title}</span></Link> : null}
-          {after ? <Link href={`/help/${after.path}`} className={`${CARD} sm:col-start-2 sm:text-right`}><span className="flex items-center gap-1 text-xs text-muted-foreground sm:justify-end">Next<ArrowRight aria-hidden className="size-3.5" /></span><span className="mt-0.5 block text-sm font-medium">{after.title}</span></Link> : null}
+          {before ? <HoverLink href={`/help/${before.path}`} className={CARD}><span className="flex items-center gap-1 text-xs text-muted-foreground"><ArrowLeft aria-hidden className="size-3.5" />Previous</span><span className="mt-0.5 block text-sm font-medium">{before.title}</span></HoverLink> : null}
+          {after ? <HoverLink href={`/help/${after.path}`} className={`${CARD} sm:col-start-2 sm:text-right`}><span className="flex items-center gap-1 text-xs text-muted-foreground sm:justify-end">Next<ArrowRight aria-hidden className="size-3.5" /></span><span className="mt-0.5 block text-sm font-medium">{after.title}</span></HoverLink> : null}
         </nav>
       </article>
       {parts.length > 1 ? <HelpOnThisPage parts={parts} /> : null}

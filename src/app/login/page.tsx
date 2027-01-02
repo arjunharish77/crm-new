@@ -6,19 +6,18 @@ import { useEffect, useState } from "react";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
-import { useAuth } from "@/providers/auth-provider";
+import { alertsAfterSignIn } from "@/components/alerts/this-device";
 import { apiFetch } from "@/lib/api";
-import { useRouter } from "next/navigation";
 import { safeReturnPath } from "@/lib/safe-return-path";
 import { toast } from "sonner";
+import { openAfresh, takeNotice } from "@/lib/fresh-page";
+import { forgetRecentNames } from "@/lib/storage";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Mail, Lock, Eye, EyeOff, LogIn, Loader2, ShieldCheck, KeyRound } from "lucide-react";
-import { motion } from "framer-motion";
-import { fadeInUp } from "@/lib/motion";
 import { TenantBrand, usePublicTenantBranding } from "@/components/brand/tenant-brand";
 import { NETWORK_NOT_ALLOWED_MESSAGE } from "@/lib/sign-in-network-message";
 import { useHelpVisible } from "@/components/help/use-help-visible";
@@ -31,8 +30,6 @@ const formSchema = z.object({
 });
 
 export default function LoginPage() {
-    const { login } = useAuth();
-    const router = useRouter();
     const tenantBrand = usePublicTenantBranding();
     const helpVisible = useHelpVisible();
     const [submitError, setSubmitError] = useState("");
@@ -44,6 +41,12 @@ export default function LoginPage() {
         if (new URLSearchParams(window.location.search).get("network") === "blocked") setSubmitError(NETWORK_NOT_ALLOWED_MESSAGE);
         if (new URLSearchParams(window.location.search).get("workspaceMismatch") === "1") setSubmitError("This account belongs to a different workspace. Sign out or use the correct workspace address.");
     }, []);
+    // Whoever was here before has left: signed out, or the session ended by itself.
+    useEffect(() => {
+        forgetRecentNames();
+        const notice = takeNotice();
+        if (notice) toast.info(notice, { duration: 15000 });
+    }, []);
     useEffect(() => {
         fetch("/api/auth/forgot-password").then((response) => response.json()).then((data) => setResetAvailable(!!data?.available)).catch(() => setResetAvailable(false));
     }, []);
@@ -51,23 +54,23 @@ export default function LoginPage() {
     // "Default landing page" (gap checklist Module 10's user workspace personalization item) --
     // redirects to the user's own saved preference (if any) instead of always /dashboard.
     // Falls back to /dashboard on any failure (e.g. a fresh account with no preference set yet).
+    // The next page is loaded from the start and takes this one's place, so the form waits until then.
     async function redirectAfterLogin() {
         // A custom hostname must also match the account's saved workspace before navigation.
-        await apiFetch("/auth/me");
-        await login();
+        const person = await apiFetch("/auth/me");
+        await Promise.race([alertsAfterSignIn(person), new Promise((resolve) => setTimeout(resolve, 2000))]);
+        // A temporary password from an administrator is replaced before anything else (the server insists on it).
+        if (person?.passwordChangeRequired) {
+            return openAfresh("/change-password");
+        }
         // A link from an email or notification (?from=, added by the proxy and the sign-in
         // redirects) wins over the saved landing page (UI/UX plan B16).
         const returnTo = safeReturnPath(new URLSearchParams(window.location.search).get("from"), window.location.origin);
-        if (returnTo) {
-            router.push(returnTo);
-            return;
-        }
-        try {
-            const personalization = await apiFetch("/settings/personalization");
-            router.push(personalization?.defaultLandingPage || "/dashboard");
-        } catch {
-            router.push("/dashboard");
-        }
+        if (returnTo) return openAfresh(returnTo);
+        const personalization = await apiFetch("/settings/personalization").catch(() => null);
+        // Super Admin has no workspace: the dashboard would only send them on.
+        const first = !person?.tenantId && (person?.isPlatformAdmin || person?.platformAdminMfaPending) ? "/platform-admin" : "/dashboard";
+        openAfresh(safeReturnPath(personalization?.defaultLandingPage, window.location.origin) ?? first);
     }
 
     // Step 2 of login when the account has MFA enabled -- see auth/login/route.ts, which
@@ -107,20 +110,20 @@ export default function LoginPage() {
 
             if (res.mfaRequired) {
                 setMfaToken(res.mfaToken);
+                setLoading(false);
                 return;
             }
 
             if (res.passwordExpired) {
                 setPasswordChangeToken(res.passwordChangeToken);
                 setPasswordRule(res.passwordRule ?? null);
+                setLoading(false);
                 return;
             }
 
             await redirectAfterLogin();
-            toast.success("Logged in successfully");
         } catch (error: any) {
             setSubmitError(error.message || "Failed to login");
-        } finally {
             setLoading(false);
         }
     }
@@ -141,14 +144,13 @@ export default function LoginPage() {
                 setMfaToken(null);
                 setPasswordChangeToken(res.passwordChangeToken);
                 setPasswordRule(res.passwordRule ?? null);
+                setVerifying(false);
                 return;
             }
 
             await redirectAfterLogin();
-            toast.success("Logged in successfully");
         } catch (error: any) {
             setSubmitError(error.message || "Invalid code");
-        } finally {
             setVerifying(false);
         }
     }
@@ -167,27 +169,20 @@ export default function LoginPage() {
         }
         setChangingPassword(true);
         try {
-            const res = await apiFetch("/auth/change-expired-password", {
+            await apiFetch("/auth/change-expired-password", {
                 method: "POST",
                 body: JSON.stringify({ passwordChangeToken, newPassword }),
             });
             await redirectAfterLogin();
-            toast.success("Password changed and logged in");
         } catch (error: any) {
             setSubmitError(error.message || "Failed to change password");
-        } finally {
             setChangingPassword(false);
         }
     }
 
     return (
         <div className="flex min-h-dvh w-full items-center justify-center bg-background px-4 py-6">
-            <motion.div
-                variants={fadeInUp}
-                initial="initial"
-                animate="animate"
-                className="w-full max-w-[440px]"
-            >
+            <div className="w-full max-w-[440px] animate-in fade-in slide-in-from-bottom-4 duration-300">
                 <div className="mb-6 flex min-w-0 justify-center"><TenantBrand {...tenantBrand} className="h-9" /></div>
                 <Card className="overflow-hidden rounded-3xl shadow-[0_4px_20px_rgba(0,0,0,0.05)]">
                     <div className="px-5 pt-6 pb-4 text-center sm:px-8">
@@ -351,7 +346,7 @@ export default function LoginPage() {
                 <p className="mt-6 text-center text-sm text-muted-foreground">
                     {helpVisible ? <>Need help? Open the <Link href="/help" className="text-primary underline underline-offset-4 hover:no-underline" prefetch={false}>help centre</Link> or contact your administrator.</> : "Need help? Contact your administrator."}
                 </p>
-            </motion.div>
+            </div>
         </div>
     );
 }

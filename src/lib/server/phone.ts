@@ -1,4 +1,5 @@
 import { queryOne, type Queryable } from "@/lib/db/query";
+import { workspaceSetup } from "@/lib/server/workspace-setup-cache";
 import { isPhoneDisplayFormat, phoneColumns, phoneCountry, phoneForStorage, phoneInputText, PHONE_ERROR, PhoneValidationError, type PhoneAnswerCheck, type CountryCode, type PhoneColumns, type PhoneDisplayFormat } from "@/lib/phone";
 
 export async function getPhoneInputCountry(tenantId: string | null, value: unknown, client?: Queryable): Promise<CountryCode> {
@@ -7,15 +8,18 @@ export async function getPhoneInputCountry(tenantId: string | null, value: unkno
   return getTenantPhoneCountry(tenantId, client);
 }
 
-// No process-wide cache: a setting change takes effect immediately, and tenants cannot
-// inherit each other's defaults. A transaction client keeps form/API compound writes atomic.
+// Kept for at most 30 seconds, for each workspace apart (workspace-setup-cache.ts). A transaction client reads the
+// saved row: that keeps form/API compound writes atomic.
 export async function getTenantPhoneCountry(tenantId: string | null, client?: Queryable): Promise<CountryCode> {
   if (!tenantId) return "IN";
-  const row = await queryOne<{ country: unknown }>(
-    `select "featureFlags"->'generalSettings'->>'defaultPhoneCountry' as country from "TenantConfig" where "tenantId" = $1 limit 1`,
-    [tenantId], client,
-  );
-  return phoneCountry(row?.country);
+  const read = async () => {
+    const row = await queryOne<{ country: unknown }>(
+      `select "featureFlags"->'generalSettings'->>'defaultPhoneCountry' as country from "TenantConfig" where "tenantId" = $1 limit 1`,
+      [tenantId], client,
+    );
+    return row && phoneCountry(row.country);
+  };
+  return (await (client ? read() : workspaceSetup(tenantId, "phoneCountry", read))) ?? phoneCountry(undefined);
 }
 
 export async function tenantPhoneColumns(tenantId: string | null, value: unknown, client?: Queryable): Promise<PhoneColumns> {
@@ -30,12 +34,13 @@ export async function tenantPhoneForStorage(tenantId: string | null, value: unkn
 
 export async function getTenantPhoneSettings(tenantId: string | null, client?: Queryable): Promise<{ defaultPhoneCountry: CountryCode; phoneDisplayFormat: PhoneDisplayFormat }> {
   if (!tenantId) return { defaultPhoneCountry: "IN", phoneDisplayFormat: "DASHED" };
-  const row = await queryOne<{ country: unknown; displayFormat: unknown }>(
+  const read = () => queryOne<{ country: unknown; displayFormat: unknown }>(
     `select "featureFlags"->'generalSettings'->>'defaultPhoneCountry' as country,
             "featureFlags"->'generalSettings'->>'phoneDisplayFormat' as "displayFormat"
        from "TenantConfig" where "tenantId" = $1 limit 1`,
     [tenantId], client,
   );
+  const row = await (client ? read() : workspaceSetup(tenantId, "phoneSettings", read));
   return { defaultPhoneCountry: phoneCountry(row?.country), phoneDisplayFormat: isPhoneDisplayFormat(row?.displayFormat) ? row.displayFormat : "DASHED" };
 }
 

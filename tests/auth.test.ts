@@ -45,6 +45,9 @@ const dbMocks = vi.hoisted(() => {
         revokedAt: null,
         revokedBy: null,
         revokedReason: null,
+        policySubject: "user-1",
+        enforceSessionTimeout: null, // no saved policy: the defaults
+        sessionTimeoutMinutes: null,
       };
     }
     return null;

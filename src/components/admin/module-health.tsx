@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
@@ -59,7 +59,7 @@ export function ModuleHealthIssues({ health, links, showDetail }: { health: Modu
                 <li key={`${issue.kind}-${index}`} className="min-w-0">
                     <span>{issue.message}</span>
                     {showDetail && issue.detail && <span className="text-muted-foreground"> ({issue.detail})</span>}
-                    {links && issue.action && <> <Link href={issue.action.href} className="font-medium text-primary underline-offset-2 hover:underline">{issue.action.label}</Link></>}
+                    {links && issue.action && <> <HoverLink href={issue.action.href} className="font-medium text-primary underline-offset-2 hover:underline">{issue.action.label}</HoverLink></>}
                 </li>
             ))}
             {health.checksFailed > 0 && <li className="text-muted-foreground">{health.checksFailed} health check{health.checksFailed === 1 ? "" : "s"} could not run.</li>}

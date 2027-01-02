@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { emailComposerPath } from "@/lib/record-page-paths";
 import { sendEmailBlockedReason, type ComposerRecordType, type EmailComposerContext } from "@/components/communications/composer/types";
 import { preloadRichTextEditor } from "@/components/communications/templates/builder/rich-text-editor-lazy";
 
@@ -31,8 +32,7 @@ export function useEmailComposer(entityType: ComposerRecordType, entityId: strin
     const call = ++latest.current;
     setLoading(true);
     try {
-      const params = new URLSearchParams({ entityType, entityId });
-      const fresh = await apiFetch<EmailComposerContext>(`/communications/compose/email?${params.toString()}`);
+      const fresh = await apiFetch<EmailComposerContext>(emailComposerPath(entityType, entityId));
       if (call === latest.current) {
         setContext(fresh);
         setError(null);

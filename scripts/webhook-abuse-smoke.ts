@@ -68,7 +68,7 @@ async function main() {
       check(first.status === 200 && first.body?.id, "the first one is taken", first);
       same([again.status, again.body], [200, { duplicate: true, leadId: first.body?.id }], "the repeat is answered as done, with the lead");
       same([await leads("Repeat"), await captures(first.body.id)], [1, 1], "it made nothing new, on the lead's timeline either");
-      const later = await post("leads", tenantId, { ...sent, timestamp: now(1) });
+      const later = await post("leads", tenantId, { ...sent, timestamp: String(Number(sent.timestamp) - 1) });
       check(later.status === 200 && !later.body?.duplicate && (await captures(first.body.id)) === 2, "the same lead signed again is a new request", later);
       same((await post("leads", empty, { ...sent, body: person("Repeat") })).status, 400, "another workspace is apart");
     });

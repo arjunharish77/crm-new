@@ -7,7 +7,7 @@ import { TableSkeleton } from "@/components/common/skeletons";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { LeadStatusBadge } from "@/components/leads/lead-status";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useParams, useRouter } from "next/navigation";
 import { ListToolbar } from "@/components/common/list-toolbar";
 import { useListActions } from "@/components/lists/use-list-actions";
@@ -201,13 +201,13 @@ export default function LeadListDetailPage() {
             header: "Name",
             size: 240,
             cell: ({ row }) => (
-                <Link
+                <HoverLink
                     href={`/dashboard/leads/${row.original.id}`}
                     className="font-medium hover:underline"
                     onClick={(event) => event.stopPropagation()}
                 >
                     {row.original.name || "Unnamed lead"}
-                </Link>
+                </HoverLink>
             ),
         },
         {
@@ -348,7 +348,7 @@ export default function LeadListDetailPage() {
                         mobileCard={(lead) => (
                             <div className="space-y-1">
                                 <div className="flex items-start justify-between gap-2">
-                                    <Link href={`/dashboard/leads/${lead.id}`} className="min-w-0 break-words font-medium hover:underline">{lead.name || "Unnamed lead"}</Link>
+                                    <HoverLink href={`/dashboard/leads/${lead.id}`} className="min-w-0 break-words font-medium hover:underline">{lead.name || "Unnamed lead"}</HoverLink>
                                     <span className="shrink-0"><LeadStatusBadge value={lead.status} /></span>
                                 </div>
                                 <div className="truncate text-sm text-muted-foreground">

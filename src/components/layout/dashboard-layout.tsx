@@ -15,6 +15,7 @@ import { ImpersonationBanner } from "./impersonation-banner";
 import { MaintenanceBanner } from "./maintenance-banner";
 import { KeyboardShortcutsProvider } from "@/lib/keyboard-shortcuts";
 import { PageTitleProvider } from "@/components/app-states/page-title";
+import { cn } from "@/lib/utils";
 import { storageGet, storageSet } from "@/lib/storage";
 import { useAuth } from "@/providers/auth-provider";
 import { AgentPanelDock } from "@/components/telephony/agent-panel-dock";
@@ -87,7 +88,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
     if (!mounted || authLoading) return (
         <div className="flex min-h-dvh bg-background">
-            <div className="hidden w-16 shrink-0 border-r bg-sidebar md:block" />
+            {/* As wide as the menu that takes its place (start-up-script.ts knows before anything is drawn). */}
+            <div className={cn("hidden shrink-0 border-r bg-sidebar md:block", inSettings ? "w-16" : "w-16 in-data-[menu=open]:w-[clamp(224px,14rem,22vw)]")} />
             <main className="min-w-0 flex-1">
                 <div className="h-12 border-b" />
                 <div className="m-4 h-28 rounded-xl border bg-card/60" />

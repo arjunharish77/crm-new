@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { EmptyState } from "@/components/common/empty-state";
 import { ErrorState } from "@/components/common/error-state";
 import { TableSkeleton } from "@/components/common/skeletons";
@@ -38,7 +38,7 @@ export function TargetRecordsDialog({ row, onClose }: { row: ResultRow; onClose:
                                     {data.records.map((record, index) => (
                                         <TableRow key={`${record.type}:${record.id}:${index}`}>
                                             <TableCell className="whitespace-normal">
-                                                {record.href ? <Link href={record.href} className="font-medium hover:underline">{record.name}</Link> : <span className="font-medium">{record.name}</span>}
+                                                {record.href ? <HoverLink href={record.href} className="font-medium hover:underline">{record.name}</HoverLink> : <span className="font-medium">{record.name}</span>}
                                                 {record.detail ? <span className="block text-xs text-muted-foreground">{record.detail}</span> : null}
                                             </TableCell>
                                             <TableCell className="text-muted-foreground">{formatWorkspaceDateTime(record.at)}</TableCell>

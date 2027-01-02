@@ -23,8 +23,10 @@ export function EditLeadDialog({ open, onOpenChange, lead, onSuccess }: EditLead
     const [loadError, setLoadError] = useState(false);
     const [attempt, setAttempt] = useState(0);
 
+    // By its id: when the page behind is refreshed the window stays as it is, with what was typed in it.
+    const leadId = lead?.id;
     useEffect(() => {
-        if (!open || !lead?.id) return;
+        if (!open || !leadId) return;
 
         let cancelled = false;
         setLoading(true);
@@ -32,7 +34,7 @@ export function EditLeadDialog({ open, onOpenChange, lead, onSuccess }: EditLead
         setFullLead(null);
         const controller = new AbortController();
 
-        apiFetch<Lead>(`/leads/${lead.id}`, { signal: controller.signal })
+        apiFetch<Lead>(`/leads/${leadId}`, { signal: controller.signal })
             .then((data) => {
                 if (!cancelled) {
                     if (!data) { setLoadError(true); return; }
@@ -52,7 +54,7 @@ export function EditLeadDialog({ open, onOpenChange, lead, onSuccess }: EditLead
             cancelled = true;
             controller.abort();
         };
-    }, [open, lead, attempt]);
+    }, [open, leadId, attempt]);
 
     return (
         <StandardDialog

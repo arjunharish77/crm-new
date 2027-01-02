@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { moveRadio } from "@/components/common/page-tabs";
 import { cn } from "@/lib/utils";
 
-export type QuickFilter<T extends string = string> = { value: T; label: string; count?: number };
+/** `count`: null while the number isn't known (loading, or it couldn't be loaded): its place is kept free, so nothing moves when it comes. */
+export type QuickFilter<T extends string = string> = { value: T; label: string; count?: number | null };
 export type FilterChip = { id: string; label: string; onRemove: () => void };
 
 // The one-row list toolbar (UI/UX plan rule R6, Phase 1 item 5): search, quick filters and the
@@ -59,7 +60,7 @@ export function ListToolbar<T extends string>({
                                 )}
                             >
                                 {filter.label}
-                                {typeof filter.count === "number" ? <span className="tabular-nums opacity-80">{filter.count.toLocaleString()}</span> : null}
+                                {typeof filter.count === "number" ? <span className="tabular-nums opacity-80">{filter.count.toLocaleString()}</span> : filter.count === null ? <span aria-hidden className="invisible tabular-nums">00</span> : null}
                             </button>
                         );
                     })}

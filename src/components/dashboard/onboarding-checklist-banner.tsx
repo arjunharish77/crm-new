@@ -7,7 +7,7 @@
 // so this shows on every login until an admin completes or dismisses it, which IS the "first
 // run" for a newly provisioned tenant in practice).
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { CheckCircle2, Circle, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/providers/auth-provider";
@@ -66,7 +66,7 @@ export function OnboardingChecklistBanner() {
       </div>
       <div id="onboarding-steps" className={expanded ? "grid gap-2 sm:grid-cols-2" : "hidden"}>
         {readiness.items.map((item) => (
-          <Link
+          <HoverLink
             key={item.key}
             href={item.href}
             className="flex items-start gap-2 rounded-xl border bg-card p-3 transition-colors hover:bg-accent"
@@ -80,7 +80,7 @@ export function OnboardingChecklistBanner() {
               <p className={cn("text-sm font-semibold", item.done && "text-muted-foreground line-through")}>{item.label}</p>
               <p className="text-xs text-muted-foreground">{item.description}</p>
             </div>
-          </Link>
+          </HoverLink>
         ))}
       </div>
     </Card>

@@ -4,7 +4,7 @@ import { QueueExportButton } from "@/components/exports/queue-export-button";
 import { PageHeader } from "@/components/layout/page-header";
 
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { apiFetch } from "@/lib/api";
 import { HandOverDialog } from "./hand-over-dialog";
 import { ColumnDef } from "@tanstack/react-table";
@@ -295,7 +295,7 @@ export default function UsersPage() {
                     <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${user.name || user.email}`}><MoreHorizontal className="size-4" /></Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                    <DropdownMenuItem asChild><Link href={`/dashboard/settings/access/review?user=${encodeURIComponent(user.id)}`}><UserSearch className="size-4" />What can they see?</Link></DropdownMenuItem>
+                    <DropdownMenuItem asChild><HoverLink href={`/dashboard/settings/access/review?user=${encodeURIComponent(user.id)}`}><UserSearch className="size-4" />What can they see?</HoverLink></DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => viewSessions(user)}><Laptop className="size-4" />View active sessions</DropdownMenuItem>
                     <DropdownMenuItem disabled={generatingResetLinkId === user.id} onSelect={() => generatePasswordResetLink(user)}><KeyRound className="size-4" />Generate password reset link</DropdownMenuItem>
                     {accessStates[user.id]?.invitation && accessStates[user.id]?.invitation?.status !== "ACCEPTED" && user.status === 'ACTIVE' ? (

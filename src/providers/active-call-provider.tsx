@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { PhoneCall, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { nextPollDelayMs, shouldPromptOutcome, type TrackedCall } from "@/lib/ac
 type OutcomeInput = { callLogId?: string | null; leadId?: string | null; opportunityId?: string | null; callStatus?: string | null };
 type ActiveCallApi = { trackCall: (call: Omit<TrackedCall, "startedAt">) => void; openOutcome: (input: OutcomeInput) => void; /** A call is watched here, or its outcome window is open: a campaign's next call waits. */ busy: boolean };
 
-// This provider is on every page, sign-in and public forms included. "Log outcome" (its form, the
+// This provider is on every page of the CRM. "Log outcome" (its form, the
 // follow-up task fields and their checks) is downloaded when a call first needs it.
 // It starts downloading as soon as a call is being watched, so it's there when the call ends.
 const loadLogCallOutcome = () => import("@/components/telephony/log-call-outcome-dialog").then((loaded) => loaded.LogCallOutcomeDialog);
@@ -32,6 +32,9 @@ export function ActiveCallProvider({ children }: { children: React.ReactNode }) 
         setCall({ ...next, startedAt: Date.now() });
     }, []);
     const openOutcome = useCallback((input: OutcomeInput) => setOutcome(input), []);
+
+    const busy = !!call || !!outcome;
+    const api = useMemo(() => ({ trackCall, openOutcome, busy }), [trackCall, openOutcome, busy]);
 
     useEffect(() => {
         if (!call) return;
@@ -63,7 +66,7 @@ export function ActiveCallProvider({ children }: { children: React.ReactNode }) 
     }, [call]);
 
     return (
-        <ActiveCallContext.Provider value={{ trackCall, openOutcome, busy: !!call || !!outcome }}>
+        <ActiveCallContext.Provider value={api}>
             {children}
             {call ? (
                 <div role="status" className="fixed bottom-4 left-4 z-40 flex max-w-[calc(100vw-32px)] items-center gap-2 rounded-full border bg-card py-1.5 pl-3 pr-1.5 text-sm shadow-dialog">

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { CallRecordsPanel } from "@/app/dashboard/reports/_components/call-records-panel";
 import { reportFilterSupport } from "@/lib/report-filter-support";
@@ -45,7 +45,7 @@ export function DrilldownDialog({ views, onBack, onClose }: { views: DrillView[]
     return (
         <StandardDialog open onClose={onClose} title={view.title} subtitle={drill.kind === "report" ? reportSubtitle(drill) : drill.kind === "designed" ? periodText(drill.search) : page} maxWidth="lg" actions={<>
             {views.length > 1 ? <Button variant="ghost" className="sm:mr-auto" onClick={onBack}><ArrowLeft className="size-4" />Back</Button> : null}
-            <Button variant="outline" asChild><Link href={view.href} prefetch={false} onClick={onClose}><ExternalLink className="size-4" />Open in {page}</Link></Button>
+            <Button variant="outline" asChild><HoverLink href={view.href} onClick={onClose}><ExternalLink className="size-4" />Open in {page}</HoverLink></Button>
             <Button variant="outline" onClick={onClose}>Close</Button>
         </>}>
             <div ref={top} className="min-w-0 py-1">
@@ -160,7 +160,7 @@ const NONE = <span className="text-muted-foreground">—</span>;
 /** A value, a dash when there is none, or "Hidden" when this person may not see it. */
 const value = (row: any, field: string, shown: ReactNode = row?.[field]) =>
     row?.[`${field}Hidden`] ? <span className="text-muted-foreground">Hidden</span> : row?.[field] === null || row?.[field] === undefined || row?.[field] === "" ? NONE : shown;
-const record = (href: string, name: ReactNode) => <Link href={href} target="_blank" rel="noopener" title="Opens in a new tab" className="font-medium text-primary underline-offset-4 hover:underline focus-visible:underline">{name}</Link>;
+const record = (href: string, name: ReactNode) => <HoverLink href={href} target="_blank" rel="noopener" title="Opens in a new tab" className="font-medium text-primary underline-offset-4 hover:underline focus-visible:underline">{name}</HoverLink>;
 const leadOf = (row: any) => (row.lead?.id ? record(`/dashboard/leads/${row.lead.id}`, row.lead.name || "Open the lead") : NONE);
 const relatedTo = (row: any) => (row.opportunity?.id ? record(`/dashboard/opportunities/${row.opportunity.id}`, row.opportunity.title || "Open the opportunity") : leadOf(row));
 

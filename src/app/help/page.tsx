@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { Sparkles } from "lucide-react";
 import { HelpForScreen } from "@/components/help/help-for-screen";
 import { HelpRoles } from "@/components/help/help-roles";
@@ -28,7 +28,7 @@ export default function HelpHome() {
         </div>
         <div className="text-left"><HelpSearch large /></div>
         <ul aria-label="Often asked" className="flex flex-wrap justify-center gap-2">
-          {HELP_POPULAR.map((item) => <li key={item.text}><Link href={`/help/${page(item.to).path}`} className="inline-flex min-h-8 items-center rounded-full border bg-card px-3 text-sm text-muted-foreground transition-colors hover:border-primary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10">{item.text}</Link></li>)}
+          {HELP_POPULAR.map((item) => <li key={item.text}><HoverLink href={`/help/${page(item.to).path}`} className="inline-flex min-h-8 items-center rounded-full border bg-card px-3 text-sm text-muted-foreground transition-colors hover:border-primary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10">{item.text}</HoverLink></li>)}
         </ul>
       </div>
       <HelpForScreen />
@@ -36,7 +36,7 @@ export default function HelpHome() {
       <section aria-labelledby="topics" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="topics" className="text-base font-semibold">All topics</h2>
-          <Link href={`/help/${page("start/whats-new").path}`} className="inline-flex min-h-8 items-center gap-1.5 text-sm text-primary underline-offset-4 hover:underline"><Sparkles aria-hidden className="size-4" />What&apos;s new in the CRM</Link>
+          <HoverLink href={`/help/${page("start/whats-new").path}`} className="inline-flex min-h-8 items-center gap-1.5 text-sm text-primary underline-offset-4 hover:underline"><Sparkles aria-hidden className="size-4" />What&apos;s new in the CRM</HoverLink>
         </div>
         <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {HELP_SECTIONS.map((section) => {
@@ -47,7 +47,7 @@ export default function HelpHome() {
                 <h3 className="flex items-center gap-2.5 text-sm font-semibold">
                   <HelpSectionIcon section={section.slug} className="size-5 shrink-0 text-primary" />
                   {/* The whole card opens the topic; the pages in it keep links of their own. */}
-                  <Link href={`/help/${section.slug}`} className="after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring">{section.title}</Link>
+                  <HoverLink href={`/help/${section.slug}`} className="after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring">{section.title}</HoverLink>
                   <span className="ml-auto text-xs font-normal text-muted-foreground">{articles.length === 1 ? "1 page" : `${articles.length} pages`}</span>
                 </h3>
                 <p className="mt-1.5 text-sm text-muted-foreground">{section.summary}</p>

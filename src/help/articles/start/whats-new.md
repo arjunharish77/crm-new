@@ -12,6 +12,10 @@ You may not see everything here. Some parts are only for admins, and some depend
 
 ### For everyone
 
+- **Pages open faster.** The menu, lists and lead pages ask the server for much less.
+- **Going back to a list shows it at once,** at the place where you left it, and brings it up to date a moment later. This works for leads, opportunities, tasks, activities and cases. A record you have just changed waits for its new values, so you never see the old ones.
+- **The opportunity board is quicker.** Each column starts with 25 cards and shows more as you scroll. The number and the amount at the top are always for the whole stage. See [Opportunities](sales/opportunities).
+- **Ten tabs stay up to date by themselves.** If you open more, the one you haven't used for longest pauses, and catches up when you look at it again.
 - **Pressing twice no longer saves twice.** A lead, a note, a message or a call that you start with two quick presses is made once.
 - **No message goes out twice by mistake.** When the provider doesn't say whether it took a message, you see **Waiting for the provider's answer**, and you decide about **Send again**. See [The lead page](sales/lead-page).
 - **A filter that can't be used says so.** Before, the list showed too many records. See [Find leads](sales/find-leads).

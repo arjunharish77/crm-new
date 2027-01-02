@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { toast } from "sonner";
 import { UnsavedGuard } from "@/app/dashboard/settings/components/unsaved-guard";
 import { StandardDialog } from "@/components/common/standard-dialog";
@@ -137,7 +137,7 @@ function Refused({ reason, items, count, href }: { reason: string; items: BulkRe
         <div className="space-y-1 rounded-lg border px-3 py-2">
             <p>{reason}</p>
             <p className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
-                {named.slice(0, MOST_SHOWN).map((item) => <Link key={item.id} href={href(item.id)} className="hover:underline">{item.label}</Link>)}
+                {named.slice(0, MOST_SHOWN).map((item) => <HoverLink key={item.id} href={href(item.id)} className="hover:underline">{item.label}</HoverLink>)}
                 {named.length > MOST_SHOWN ? <span>and {formatCount(named.length - MOST_SHOWN)} more</span> : null}
                 {unnamed ? <span>{named.length ? "and " : ""}{count(unnamed)}</span> : null}
             </p>

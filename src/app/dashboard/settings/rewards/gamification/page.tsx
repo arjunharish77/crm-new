@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
@@ -443,7 +443,7 @@ export default function GamificationSettingsPage() {
                 title="Gamification"
                 description="Points for what people do, badges, levels, the leaderboard and rewards. Matching point rules add up."
                 meta={<span>{activeRules} active {activeRules === 1 ? "rule" : "rules"} · {activeBadges} active {activeBadges === 1 ? "badge" : "badges"}</span>}
-                secondaryActions={<Button variant="outline" asChild><Link href="/dashboard/payouts?tab=redemptions">Reward requests</Link></Button>}
+                secondaryActions={<Button variant="outline" asChild><HoverLink href="/dashboard/payouts?tab=redemptions">Reward requests</HoverLink></Button>}
                 primaryAction={headerAction}
             />
 

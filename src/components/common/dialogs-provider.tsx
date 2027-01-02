@@ -7,7 +7,7 @@ import { DialogsContext } from "@/components/common/dialogs-context";
 
 // App-wide confirm and text-input dialogs, so any component can `await` one without rendering
 // its own dialog element -- the replacement for window.confirm / window.prompt (UI/UX plan
-// §11.7, Phase 1). Mounted once in the root layout.
+// §11.7, Phase 1). Mounted once, in AppProviders; an agency's page has its own.
 export function DialogsProvider({ children }: { children: React.ReactNode }) {
     const [confirmDialog, confirm] = useConfirmDialog();
     const [textDialog, askText] = useReasonDialog();

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Download, FileDown, ListFilter, Rows3, ShieldCheck } from "lucide-react";
 import { formatWorkspaceDate, formatWorkspaceDateTime } from "@/lib/date-format";
@@ -156,7 +156,7 @@ export default function ExportActivityPage() {
                 { title: "Export files downloaded", value: totals ? (totals.linkDownloads ? `${count(totals.downloads)} (${count(totals.linkDownloads)} by link)` : totals.downloads) : 0, icon: <Download /> },
             ]} />
             <p className="text-xs text-muted-foreground">
-                An export waits for an admin when it holds a field listed in <Link href="/dashboard/settings/security/export-rules" className="rounded-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Export rules</Link>.
+                An export waits for an admin when it holds a field listed in <HoverLink href="/dashboard/settings/security/export-rules" className="rounded-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Export rules</HoverLink>.
             </p>
 
             <div className="grid min-w-0 gap-4 xl:grid-cols-2">

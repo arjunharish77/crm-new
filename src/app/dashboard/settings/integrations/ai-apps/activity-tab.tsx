@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Bot, Download, ListFilter } from "lucide-react";
 import { toast } from "sonner";
@@ -89,7 +89,7 @@ export function ActivityTab({ overview, shown }: TabProps) {
         const words = recordCountWords(entry.recordType, entry.recordCount);
         if (!words) return <span className="text-muted-foreground">—</span>;
         // One record opens at once; several are listed in the window.
-        if (entry.records.length === 1 && entry.recordCount === 1) return <Link href={entry.records[0].href} className={LINK}>{recordWord(entry.records[0].type)}</Link>;
+        if (entry.records.length === 1 && entry.recordCount === 1) return <HoverLink href={entry.records[0].href} className={LINK}>{recordWord(entry.records[0].type)}</HoverLink>;
         return entry.records.length ? <button type="button" className={LINK} onClick={() => setOpen(entry)}>{words}</button> : <span>{words}</span>;
     };
     const columns: ColumnDef<Entry, any>[] = [
@@ -176,7 +176,7 @@ function EntryDetails({ entry }: { entry: Entry }) {
             {entry.records.length ? (
                 <div className="space-y-1">
                     <h3 className="text-sm font-semibold">Open a record</h3>
-                    <ul className="flex flex-wrap gap-x-3 gap-y-1 text-sm">{entry.records.map((record, index) => <li key={record.href}><Link href={record.href} className={LINK}>{recordWord(record.type)}{entry.records.length > 1 ? ` ${index + 1}` : ""}</Link></li>)}</ul>
+                    <ul className="flex flex-wrap gap-x-3 gap-y-1 text-sm">{entry.records.map((record, index) => <li key={record.href}><HoverLink href={record.href} className={LINK}>{recordWord(record.type)}{entry.records.length > 1 ? ` ${index + 1}` : ""}</HoverLink></li>)}</ul>
                     {more > 0 ? <p className="text-xs text-muted-foreground">{more.toLocaleString("en-IN")} more without a link.</p> : null}
                 </div>
             ) : null}

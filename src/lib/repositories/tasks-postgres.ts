@@ -155,6 +155,21 @@ async function isQueueMember(user: TenantUser, teamId: string) {
   return !!user.tenantId && (await teamIdsOfUser(user.tenantId, user.id)).has(String(teamId));
 }
 
+// The quick views of the Tasks page, each written once: for the list itself and for the numbers on its tabs.
+const DUE_VIEWS = ["overdue", "today", "upcoming", "completed"] as const;
+const TASK_VIEWS = ["open", ...DUE_VIEWS] as const;
+function taskViewSql(view: (typeof TASK_VIEWS)[number], values: unknown[], today?: { start: string; end: string }): string {
+  if (view === "open") return "status in ('OPEN', 'IN_PROGRESS')";
+  if (view === "completed") return "status = 'COMPLETED'";
+  if (view === "today") {
+    if (!today) throw new Error("TASK_TODAY_RANGE_REQUIRED");
+    values.push(today.start, today.end);
+    return `"dueAt" >= $${values.length - 1} and "dueAt" < $${values.length} and status not in ('COMPLETED', 'CANCELLED')`;
+  }
+  values.push(new Date().toISOString());
+  return `"dueAt" ${view === "overdue" ? "<" : ">="} $${values.length} and status not in ('COMPLETED', 'CANCELLED')`;
+}
+
 // `today`: the workspace's today (getTenantTodayRange), needed for the "due today" filter.
 export function buildWhere(user: TenantUser, filters: TaskFilters = {}, today?: { start: string; end: string }) {
   const clauses: string[] = [];
@@ -186,7 +201,7 @@ export function buildWhere(user: TenantUser, filters: TaskFilters = {}, today?: 
     const shown = freeTextFilters(user as any, TASK_FILTER_COLUMNS, filters.groups, { title: { leadId: '"Task"."leadId"' } });
     buildGroupedFilterClause(clauses, values, shown.groups, shown.columns);
   }
-  if (filters.open) clauses.push("status in ('OPEN', 'IN_PROGRESS')");
+  if (filters.open) clauses.push(taskViewSql("open", values));
   const search = filters.q?.trim();
   // Digits in a title or description can be a number this person may not see.
   if (search && mayBeHiddenNumber(user as any, search)) clauses.push("false");
@@ -195,20 +210,7 @@ export function buildWhere(user: TenantUser, filters: TaskFilters = {}, today?: 
     clauses.push(`(${searchableText(user as any, "title", '"Task"."leadId"')} ilike $${values.length} or ${searchableText(user as any, "coalesce(description, '')", '"Task"."leadId"')} ilike $${values.length})`);
   }
 
-  const now = new Date();
-  if (filters.due === "overdue") {
-    values.push(now.toISOString());
-    clauses.push(`"dueAt" < $${values.length} and status not in ('COMPLETED', 'CANCELLED')`);
-  } else if (filters.due === "today") {
-    if (!today) throw new Error("TASK_TODAY_RANGE_REQUIRED");
-    values.push(today.start, today.end);
-    clauses.push(`"dueAt" >= $${values.length - 1} and "dueAt" < $${values.length} and status not in ('COMPLETED', 'CANCELLED')`);
-  } else if (filters.due === "upcoming") {
-    values.push(now.toISOString());
-    clauses.push(`"dueAt" >= $${values.length} and status not in ('COMPLETED', 'CANCELLED')`);
-  } else if (filters.due === "completed") {
-    clauses.push("status = 'COMPLETED'");
-  }
+  if (filters.due && DUE_VIEWS.includes(filters.due)) clauses.push(taskViewSql(filters.due, values, today));
 
   return { sql: `where ${clauses.join(" and ")}`, values };
 }
@@ -360,6 +362,20 @@ export async function listTasksPageForTenant(user: TenantUser, filters: TaskFilt
   ]);
   const total = Number(countRows?.[0]?.total ?? 0);
   return { data: await hydrate(user, rows ?? []), meta: { total, page: safePage, limit: safeLimit, last_page: Math.max(1, Math.ceil(total / safeLimit)) } };
+}
+
+/**
+ * The numbers on the Tasks page's tabs (FE-09): for each quick view the total the list above gives with the same
+ * filters, in one question to the database. The view that is open doesn't narrow them.
+ */
+export async function countTasksForTenant(user: TenantUser, filters: TaskFilters = {}) {
+  const none = { open: 0, overdue: 0, today: 0, upcoming: 0, completed: 0, all: 0 };
+  if (!user.tenantId) return none;
+  const { sql, values } = buildWhere(user, await resolveTaskFilterGroups(user, { ...filters, open: false, due: null }));
+  const today = await getTenantTodayRange(user.tenantId);
+  const columns = TASK_VIEWS.map((view) => `count(*) filter (where ${taskViewSql(view, values, today)})::int as "${view}"`);
+  const [row] = await query<typeof none>(`select ${columns.join(", ")}, count(*)::int as "all" from "Task" ${sql}`, values);
+  return { ...none, ...row };
 }
 
 export async function getTaskForTenant(user: TenantUser, id: string) {

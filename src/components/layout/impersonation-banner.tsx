@@ -1,10 +1,10 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { useAuth } from '@/providers/auth-provider';
 import { apiFetch } from '@/lib/api';
+import { leaveNotice, openAfresh } from '@/lib/fresh-page';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { FormField } from '@/components/common/form-field';
@@ -70,8 +70,7 @@ function ExitCodeForm({ busy, error, onSubmit }: { busy: boolean; error: string 
 }
 
 export function ImpersonationBanner() {
-    const { isImpersonating, user, login } = useAuth();
-    const router = useRouter();
+    const { isImpersonating, user } = useAuth();
     const [busy, setBusy] = useState<ExitAsk['kind'] | null>(null);
     const [windowOpen, setWindowOpen] = useState(false);
     const [codeError, setCodeError] = useState<string | null>(null);
@@ -100,15 +99,13 @@ export function ImpersonationBanner() {
             }
             if (next.step === 'back') {
                 // A full page load on purpose: whatever ran in the visited person's pages must not run on as Super Admin.
-                // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-                window.location.href = next.to;
+                openAfresh(next.to);
                 return;
             }
             setWindowOpen(false);
-            // Nobody is signed in now: the visited person's pages are dropped.
-            await login();
-            if (next.notice) toast.info(next.notice, { duration: 15000 });
-            router.push(next.to);
+            // Nobody is signed in now: the visited person's pages are dropped. The sign-in page shows the words.
+            if (next.notice) leaveNotice(next.notice);
+            openAfresh(next.to);
         } catch (error: any) {
             // The window stays with what went wrong; the visit is as it was.
             if (ask.kind === 'code') setCodeError(error?.message || "The code couldn't be checked. Try again.");

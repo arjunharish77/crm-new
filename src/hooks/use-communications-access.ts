@@ -3,7 +3,9 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "@/providers/auth-provider";
 import { useModuleEnabled } from "@/components/auth/feature-gate";
+import { fetchOrHanded } from "@/lib/handed-answers";
 import { registerSessionCache, sessionCacheScope } from "@/lib/session-cache-registry";
+import { START_UP_PATHS } from "@/lib/start-up-paths";
 import {
   NO_COMMUNICATIONS_ACCESS,
   communicationsAccess,
@@ -26,7 +28,7 @@ export function loadCommunicationsEntitlements(): Promise<CommunicationsEntitlem
   const scope = sessionCacheScope();
   if (cached && cached.scope === scope) return Promise.resolve(cached.entitlements);
   if (inflight && inflight.scope === scope) return inflight.promise;
-  const promise: Promise<CommunicationsEntitlements | null> = fetch("/api/communications/entitlements", { credentials: "same-origin" })
+  const promise: Promise<CommunicationsEntitlements | null> = fetchOrHanded(START_UP_PATHS.communications)
     .then(async (response) => {
       const body: unknown = response.ok ? await response.json() : null;
       const entitlements = body && typeof body === "object" ? body as CommunicationsEntitlements : null;

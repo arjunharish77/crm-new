@@ -17,7 +17,7 @@ vi.mock("@/providers/auth-provider", () => ({ useAuth: () => ({ user: session.us
 vi.mock("@/lib/api", () => ({ apiFetch: vi.fn(() => new Promise(() => undefined)) }));
 vi.mock("@/lib/personalization-cache", () => ({ useCachedPersonalization: () => null }));
 vi.mock("@/components/auth/feature-gate", () => ({ useModuleEnabled: (key: string) => session.modules[key] === true, useFeature: () => true }));
-vi.mock("@/components/brand/tenant-brand", () => ({ WorkspaceBrand: () => null }));
+vi.mock("@/components/brand/workspace-brand", () => ({ WorkspaceBrand: () => null }));
 vi.mock("@/hooks/use-communications-access", async () => {
   const nav = await import("@/lib/communications-navigation");
   return { useCommunicationsAccess: () => ({ access: session.access ?? nav.NO_COMMUNICATIONS_ACCESS, entitlements: null, loaded: true }) };

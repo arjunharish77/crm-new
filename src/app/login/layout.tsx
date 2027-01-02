@@ -1,5 +1,6 @@
-import { MotionPreferences } from "@/components/common/motion-preferences";
+import ThemeRegistry from "@/components/providers/ThemeRegistry";
+import { Toaster } from "@/components/ui/sonner";
 
 export default function Layout({ children }: { children: React.ReactNode }) {
-  return <MotionPreferences>{children}</MotionPreferences>;
+  return <ThemeRegistry>{children}<Toaster /></ThemeRegistry>;
 }

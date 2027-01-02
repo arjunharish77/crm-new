@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { PhoneOutgoing } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
@@ -94,7 +94,7 @@ function NewLeads() {
                 const state = stateOf(call, now - skew), left = secondsLeft(call.asked.find((one) => one.expiresAt)?.expiresAt ?? null, now, skew), about = [call.person.source, call.person.about].filter(Boolean).join(" · "), who = whoText(call);
                 return (
                   <TableRow key={call.id}>
-                    <TableCell data-label="Student"><div className="min-w-0 max-md:text-right">{call.leadId ? <Link href={`/dashboard/leads/${call.leadId}`} className="font-medium hover:underline">{call.person.name}</Link> : <span className="font-medium">{call.person.name}</span>}{about ? <span className="block max-w-72 truncate text-xs text-muted-foreground max-md:ml-auto" title={about}>{about}</span> : null}</div></TableCell>
+                    <TableCell data-label="Student"><div className="min-w-0 max-md:text-right">{call.leadId ? <HoverLink href={`/dashboard/leads/${call.leadId}`} className="font-medium hover:underline">{call.person.name}</HoverLink> : <span className="font-medium">{call.person.name}</span>}{about ? <span className="block max-w-72 truncate text-xs text-muted-foreground max-md:ml-auto" title={about}>{about}</span> : null}</div></TableCell>
                     <TableCell data-label={view === "NOW" ? "Waiting" : view === "LATER" ? "Next call" : "Ended"} className="whitespace-nowrap tabular-nums">{view === "NOW" ? waitText(call.openSince, now - skew) : formatWorkspaceDateTime(view === "LATER" ? call.nextAt : call.endedAt)}</TableCell>
                     <TableCell data-label="State"><span className="inline-flex flex-wrap items-center gap-1.5"><Badge tone={state.tone}>{state.label}</Badge>{view !== "ENDED" && call.tryNo ? <span className="text-xs text-muted-foreground">{tryLine(call)}</span> : null}</span></TableCell>
                     <TableCell data-label="Who">{who || <span className="text-muted-foreground">-</span>}{left && call.status === "OFFERING" ? <span className="ml-1.5 text-xs tabular-nums text-muted-foreground">{clockText(left)}</span> : null}</TableCell>

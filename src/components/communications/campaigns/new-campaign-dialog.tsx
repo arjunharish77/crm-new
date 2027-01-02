@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { ChevronRight, Mail, MessageCircle, MessageSquareText } from "lucide-react";
 import { StandardDialog } from "@/components/common/standard-dialog";
 import { CAMPAIGN_CHANNEL_LABELS } from "@/lib/campaign-directory";
@@ -20,14 +20,14 @@ export function NewCampaignChoices({ access, onChoose }: { access: CampaignAreaA
         const { icon: Icon, description } = CHANNEL_DETAILS[channel];
         return (
           <li key={channel}>
-            <Link href={href} onClick={onChoose} className="flex items-center gap-3 rounded-lg border p-3 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <HoverLink href={href} onClick={onChoose} className="flex items-center gap-3 rounded-lg border p-3 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden />
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-medium">{CAMPAIGN_CHANNEL_LABELS[channel]}</span>
                 <span className="block text-sm text-muted-foreground">{description}</span>
               </span>
               <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-            </Link>
+            </HoverLink>
           </li>
         );
       })}

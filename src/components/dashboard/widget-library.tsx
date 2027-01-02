@@ -14,15 +14,15 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import Link from 'next/link';
+import { HoverLink } from '@/components/common/hover-link';
 import { apiFetch } from '@/lib/api';
 import { registerSessionCache, sessionCacheScope } from '@/lib/session-cache-registry';
 import { ACTION_LABELS } from '@/components/next-best-action/nba-panel';
 import { useModuleEnabled } from '@/components/auth/feature-gate';
 import { formatWorkspaceDate, formatWorkspaceDateInput, formatWorkspaceRelativeTime } from '@/lib/date-format';
 import { cn } from '@/lib/utils';
-import { ResponsiveContainer, Sankey, Tooltip } from 'recharts';
 import { DrillLink, useDrilldown } from '@/components/reports/drilldown';
+import { lazyChart } from '@/components/reports/lazy-chart';
 import { ReportChart } from '@/components/reports/report-chart';
 import { ReportTable } from '@/components/reports/report-table';
 import { TableDownload } from '@/components/ui/table';
@@ -35,20 +35,11 @@ import { requestQueue } from '@/lib/request-queue';
 import type { GridMove } from '@/lib/dashboard-layout';
 import { useLeadStatuses } from '@/hooks/use-lead-statuses';
 
+const FlowChartPlot = lazyChart(() => import('./flow-chart-plot').then((loaded) => loaded.FlowChartPlot));
+
 // A chart or list with nothing in it: one plain line in the middle of the card.
 function WidgetEmpty({ children = 'Nothing to show yet.' }: { children?: string }) {
     return <p role="status" className="flex h-full min-h-20 items-center justify-center text-center text-sm text-muted-foreground">{children}</p>;
-}
-
-// A node of the flow chart with its name and total beside it.
-function SankeyNode(props: any) {
-    const { x = 0, y = 0, width = 0, height = 0, payload } = props;
-    return (
-        <g>
-            <rect x={x} y={y} width={width} height={height} rx={2} fill="var(--primary)" />
-            <text x={x + width + 6} y={y + height / 2} dy={4} fontSize={12} fill="var(--foreground)">{`${payload?.name ?? ''} (${formatReportValue(payload?.value ?? 0, 'count')})`}</text>
-        </g>
-    );
 }
 
 function HeatmapGrid({ rows }: { rows: Array<{ row: string; col: string; value: number }> }) {
@@ -372,17 +363,7 @@ export function DashboardWidget({ widget, onEdit, onDelete, onMove, canMove, cro
                 if (!sankeyData.nodes.length || !sankeyData.links.length) return <WidgetEmpty />;
                 return (
                     <figure aria-label={widget.title} className="h-full">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <Sankey
-                                data={sankeyData}
-                                nodePadding={20}
-                                margin={{ top: 8, right: 120, bottom: 8, left: 0 }}
-                                node={<SankeyNode />}
-                                link={{ stroke: 'var(--primary)', strokeOpacity: 0.25 }}
-                            >
-                                <Tooltip />
-                            </Sankey>
-                        </ResponsiveContainer>
+                        <FlowChartPlot data={sankeyData} />
                         <figcaption className="sr-only">{sankeyData.links.map((link: any) => `${sankeyData.nodes[link.source]?.name ?? 'Unknown'} to ${sankeyData.nodes[link.target]?.name ?? 'Unknown'}: ${link.value}`).join('. ')}</figcaption>
                     </figure>
                 );
@@ -411,7 +392,7 @@ export function DashboardWidget({ widget, onEdit, onDelete, onMove, canMove, cro
                 return (
                     <div className="space-y-2">
                         {items.map((item: any) => (
-                            <Link
+                            <HoverLink
                                 key={item.id}
                                 href={`/dashboard/${item.recordType === 'OPPORTUNITY' ? 'opportunities' : 'leads'}/${item.recordId}`}
                                 className="block rounded-lg border p-2.5 text-sm transition-colors hover:bg-accent"
@@ -425,7 +406,7 @@ export function DashboardWidget({ widget, onEdit, onDelete, onMove, canMove, cro
                                 {item.reason && (
                                     <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{item.reason}</p>
                                 )}
-                            </Link>
+                            </HoverLink>
                         ))}
                     </div>
                 );

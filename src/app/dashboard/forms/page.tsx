@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useRouter } from "next/navigation";
 import { ColumnDef } from "@tanstack/react-table";
 import { toast } from "sonner";
@@ -144,9 +144,9 @@ export default function FormsPage() {
             size: 320,
             cell: ({ row }) => (
                 <div className="min-w-0">
-                    <Link href={`/dashboard/forms/${row.original.id}`} className="font-medium hover:underline" onClick={(event) => event.stopPropagation()}>
+                    <HoverLink href={`/dashboard/forms/${row.original.id}`} className="font-medium hover:underline" onClick={(event) => event.stopPropagation()}>
                         {row.original.name}
-                    </Link>
+                    </HoverLink>
                     {row.original.description ? <div className="max-w-[360px] truncate text-xs text-muted-foreground">{row.original.description}</div> : null}
                 </div>
             ),
@@ -231,7 +231,7 @@ export default function FormsPage() {
                                 </>
                             ) : (
                                 <>
-                                    <DropdownMenuItem asChild><Link href={`/dashboard/forms/${form.id}`}><Pencil className="size-4" />{isAdmin ? "Open in editor" : "Open"}</Link></DropdownMenuItem>
+                                    <DropdownMenuItem asChild><HoverLink href={`/dashboard/forms/${form.id}`}><Pencil className="size-4" />{isAdmin ? "Open in editor" : "Open"}</HoverLink></DropdownMenuItem>
                                     <DropdownMenuItem onSelect={() => handlers.current.copyLink(form)}><Copy className="size-4" />Copy public link</DropdownMenuItem>
                                     <DropdownMenuItem asChild><a href={publicFormPath(form.slug)} target="_blank" rel="noreferrer"><ExternalLink className="size-4" />Open public form</a></DropdownMenuItem>
                                     {isAdmin ? <DropdownMenuSeparator /> : null}

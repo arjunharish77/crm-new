@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { ColumnDef } from "@tanstack/react-table";
 import { CalendarClock, CalendarDays, CheckCircle2, History, Inbox, ListChecks, MoreHorizontal, Pencil, Plus, RotateCcw, SkipForward, Star, Trash2, UserCog } from "lucide-react";
 import { toast } from "sonner";
@@ -19,7 +19,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { useUrlState } from "@/hooks/use-url-state";
 import { useUrlPaging } from "@/hooks/use-url-paging";
 import { useListScrollRestore } from "@/components/records/use-list-url";
-import { isAbortError, useAbortableRequest } from "@/hooks/use-abortable-request";
+import { useKeptList, useKeptNumbers, useKeptSetup } from "@/hooks/use-kept-answer";
 import { useAuth } from "@/providers/auth-provider";
 import { isPartnerUser } from "@/lib/navigation-access";
 import { StandardDialog } from "@/components/common/standard-dialog";
@@ -134,15 +134,6 @@ const TASK_SORTABLE = ["title", "dueAt", "priority", "owner", "status"];
 export default function TasksPage() {
     const { user } = useAuth();
     const confirm = useConfirm();
-    // An older list or count request can't land after a newer one.
-    const nextListSignal = useAbortableRequest();
-    const nextCountSignal = useAbortableRequest();
-    const [tasks, setTasks] = useState<Task[]>([]);
-    const [totalItems, setTotalItems] = useState(0);
-    const [counts, setCounts] = useState<Record<View, number | null>>({ open: null, overdue: null, today: null, upcoming: null, completed: null, all: null });
-    const [users, setUsers] = useState<UserOption[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [fetchError, setFetchError] = useState<string | null>(null);
 
     const [search, setSearch] = useUrlState<string>("q", "");
     // Column sort, on the server (?sort=title or ?sort=-dueAt).
@@ -180,10 +171,7 @@ export default function TasksPage() {
     // Partners can't list the workspace's people, so they aren't asked for (UI review 23 Dec 2026, B10).
     const isPartner = isPartnerUser(user as any);
     const signedIn = !!user;
-    useEffect(() => {
-        if (!signedIn || isPartner) return;
-        apiFetch<UserOption[]>("/users").then((data) => setUsers(Array.isArray(data) ? data : [])).catch(() => undefined);
-    }, [signedIn, isPartner]);
+    const { rows: users } = useKeptSetup<UserOption>(signedIn && !isPartner ? "/users" : null);
 
     const baseParams = useCallback(() => {
         const params = new URLSearchParams();
@@ -201,56 +189,28 @@ export default function TasksPage() {
         return params;
     }, [baseParams, sort]);
 
-    const fetchTasks = useCallback(async () => {
-        if (!ready) return;
-        setLoading(true);
-        setFetchError(null);
-        const signal = nextListSignal();
-        try {
-            const params = listParams();
-            // The calendar shows overdue and upcoming open work, so it always asks for open tasks.
-            if (viewMode === "calendar") {
-                params.set("open", "1");
-                params.set("page", "1");
-                params.set("limit", "200");
-            } else {
-                viewParams(view, params);
-                params.set("page", String(paging.page + 1));
-                params.set("limit", String(paging.pageSize));
-            }
-            const response = await apiFetch<Paged<Task>>(`/tasks?${params.toString()}`, { signal });
-            setTasks(Array.isArray(response?.data) ? response.data : []);
-            setTotalItems(Number(response?.meta?.total ?? 0));
-        } catch (error: any) {
-            if (isAbortError(error)) return;
-            setFetchError(error?.message || "Tasks couldn't be loaded.");
-        } finally {
-            if (!signal.aborted) setLoading(false);
+    // The list as it was at once when somebody comes back to it, and refreshed behind it (hooks/use-kept-answer.ts).
+    const listPath = useMemo(() => {
+        if (!ready) return null;
+        const params = listParams();
+        // The calendar shows overdue and upcoming open work, so it always asks for open tasks.
+        if (viewMode === "calendar") {
+            params.set("open", "1");
+            params.set("page", "1");
+            params.set("limit", "200");
+        } else {
+            viewParams(view, params);
+            params.set("page", String(paging.page + 1));
+            params.set("limit", String(paging.pageSize));
         }
-    }, [listParams, view, viewMode, paging, nextListSignal, ready]);
-
-    const fetchCounts = useCallback(async () => {
-        if (!ready) return;
-        const signal = nextCountSignal();
-        const entries = await Promise.all(VIEWS.map(async (value) => {
-            try {
-                const params = baseParams();
-                viewParams(value, params);
-                params.set("page", "1");
-                params.set("limit", "1");
-                const response = await apiFetch<Paged<Task>>(`/tasks?${params.toString()}`, { signal });
-                return [value, Number(response?.meta?.total ?? 0)] as const;
-            } catch {
-                return [value, null] as const;
-            }
-        }));
-        if (!signal.aborted) setCounts(Object.fromEntries(entries) as Record<View, number | null>);
-    }, [baseParams, nextCountSignal, ready]);
+        return `/tasks?${params.toString()}`;
+    }, [listParams, view, viewMode, paging, ready]);
+    const { rows: tasks, total: totalItems, loading, error: fetchError, isRowWaiting, reload: fetchTasks, setRows: setTasks } = useKeptList<Task>(listPath, "Tasks couldn't be loaded.");
+    // null: not known (loading, or it couldn't be loaded). Then no number is shown, and its place stays free.
+    const { numbers: counts, reload: fetchCounts } = useKeptNumbers<Record<View, number>>(ready ? `/tasks/counts?${baseParams().toString()}` : null);
 
     const refresh = useCallback(() => { fetchTasks(); fetchCounts(); }, [fetchTasks, fetchCounts]);
-    useEffect(() => { fetchTasks(); }, [fetchTasks]);
     useListScrollRestore(!loading && tasks.length > 0);
-    useEffect(() => { fetchCounts(); }, [fetchCounts]);
     useRecordsChanged(["task"], refresh);
 
     const resetPaging = () => {
@@ -462,7 +422,7 @@ export default function TasksPage() {
     const toolbar = (
         <ListToolbar
             search={{ value: search, onChange: (value) => { setSearch(value); resetPaging(); }, placeholder: "Search tasks", label: "Search tasks", inputId: "tasks-search" }}
-            quickFilters={viewMode === "list" ? VIEWS.map((value) => ({ value, label: VIEW_LABEL[value], count: counts[value] ?? undefined })) : undefined}
+            quickFilters={viewMode === "list" ? VIEWS.map((value) => ({ value, label: VIEW_LABEL[value], count: counts?.[value] ?? null })) : undefined}
             quickFilter={view}
             onQuickFilterChange={(value) => { setView(value as View); resetPaging(); }}
             actions={<>
@@ -490,7 +450,10 @@ export default function TasksPage() {
         <div className={PAGE_WIDE}>
             <PageHeader
                 title="Tasks"
-                meta={counts.open != null ? <span className="tabular-nums">{owner === "me" ? "You have " : ""}{plural(counts.open, "open task", "open tasks")}{counts.overdue ? <>, <span className="text-destructive">{formatCount(counts.overdue)} overdue</span></> : null}</span> : undefined}
+                // The line has its place from the start, so the list doesn't move down on a phone when the numbers come.
+                meta={counts
+                    ? <span className="tabular-nums">{owner === "me" ? "You have " : ""}{plural(counts.open, "open task", "open tasks")}{counts.overdue ? <>, <span className="text-destructive">{formatCount(counts.overdue)} overdue</span></> : null}</span>
+                    : <span aria-hidden className="invisible tabular-nums">{owner === "me" ? "You have " : ""}00 open tasks, 00 overdue</span>}
                 primaryAction={<Button onClick={() => openCreate()}><Plus className="size-4" />Add task</Button>}
                 secondaryActions={<>
                     <SegmentedControl
@@ -512,7 +475,7 @@ export default function TasksPage() {
                         currentPageIds={tasks.map((task) => task.id)}
                         totalItems={totalItems}
                     />
-                    {isPartner ? null : <Button variant="outline" asChild><Link href="/dashboard/tasks/queues"><Inbox className="size-4" />Team queues</Link></Button>}
+                    {isPartner ? null : <Button variant="outline" asChild><HoverLink href="/dashboard/tasks/queues"><Inbox className="size-4" />Team queues</HoverLink></Button>}
                 </>}
             />
 
@@ -538,6 +501,7 @@ export default function TasksPage() {
                     data={tasks}
                     columns={columns}
                     loading={loading}
+                    isRowWaiting={isRowWaiting}
                     error={fetchError}
                     onRetry={fetchTasks}
                     getRowId={(row) => row.id}

@@ -1,0 +1,20 @@
+{
+  "/": 190,
+  "/login": 245,
+  "/bootstrap": 235,
+  "/f": 260,
+  "/public-form": 260,
+  "/agency": 260,
+  "/book": 210,
+  "/portal-site": 285,
+  "/portal-preview": 285,
+  "/platform-admin": 375,
+  "/dashboard": 515,
+  "/dashboard/leads": 545,
+  "/dashboard/opportunities": 550,
+  "/dashboard/reports": 535,
+  "/dashboard/automations-v2": 540,
+  "/dashboard/settings/access": 530,
+  "/dashboard/settings/analytics": 545,
+  "/dashboard/communications/templates": 610
+}

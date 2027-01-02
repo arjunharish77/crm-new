@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { HelpShell } from "@/components/help/help-shell";
+import ThemeRegistry from "@/components/providers/ThemeRegistry";
 import { helpMenu } from "@/lib/help/content";
 
 // Help centre (owner, 27 Dec 2026): open to everyone without signing in, ready-made while the CRM is built.
@@ -13,5 +14,5 @@ export const metadata: Metadata = {
 };
 
 export default function HelpLayout({ children }: { children: React.ReactNode }) {
-  return <HelpShell menu={helpMenu()}>{children}</HelpShell>;
+  return <ThemeRegistry><HelpShell menu={helpMenu()}>{children}</HelpShell></ThemeRegistry>;
 }

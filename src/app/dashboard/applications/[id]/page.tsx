@@ -1,6 +1,6 @@
 "use client";
 import { use, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { ApplicationEligibility } from "@/components/applications/application-eligibility";
 import { ChangeStage, DocumentChecklist, useApplicationWorkflow } from "@/components/applications/application-workflow";
 import { ListPager, usePagedList } from "@/components/common/list-pager";
@@ -90,7 +90,7 @@ export default function ApplicationDetail({ params }: { params: Promise<{ id: st
                         {applicationLinks(record).map((link) => (
                             <span key={link.label} className="min-w-0 break-words">
                                 <span className="text-muted-foreground">{link.label}: </span>
-                                {link.href ? <Link href={link.href} className="font-medium hover:underline">{link.text}</Link> : <span>{link.text}</span>}
+                                {link.href ? <HoverLink href={link.href} className="font-medium hover:underline">{link.text}</HoverLink> : <span>{link.text}</span>}
                             </span>
                         ))}
                         {/* Same as the lead page (21 Dec 2026): click-to-call with a Yes/No confirmation, no dialer

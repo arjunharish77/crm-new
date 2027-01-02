@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { BarChart3, Copy, Upload } from "lucide-react";
 import { toast } from "sonner";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { RowActionsMenu } from "@/components/communications/shared/row-actions-menu";
 import { useConfirm } from "@/components/common/dialogs-provider";
 import { EmptyState } from "@/components/common/empty-state";
@@ -131,7 +131,7 @@ export default function TargetNumbersPage() {
         <div className="min-w-0">
             <PageHeader
                 title={view.target.name} description={`The ${unit} each person and team has to reach.`} backHref={LIST} backLabel="Targets"
-                secondaryActions={<><Button variant="outline" asChild><Link href={`/dashboard/targets/${id}?period=${view.periodType}&start=${view.periodStart}`}><BarChart3 className="size-4" />Results</Link></Button>
+                secondaryActions={<><Button variant="outline" asChild><HoverLink href={`/dashboard/targets/${id}?period=${view.periodType}&start=${view.periodStart}`}><BarChart3 className="size-4" />Results</HoverLink></Button>
                     {view.canChange ? <Button variant="outline" onClick={() => leave(() => setImporting(true))}><Upload className="size-4" />Import numbers</Button> : null}</>}
                 menuItems={view.canChange ? [{ label: `Copy ${view.before}`, icon: <Copy className="size-4" />, disabled: copying, onSelect: () => leave(copy) }] : undefined}
             />

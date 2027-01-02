@@ -112,7 +112,7 @@ export function AiAssistantPanel({ entityType, entityId, entityLabel, recipientE
         return () => { document.removeEventListener("click", navigate, true); };
     }, [composing, sending, confirmAction, router]);
     // Reopening the panel shows a message that was still being written.
-    const [wasOpen, setWasOpen] = useState(open);
+    const [wasOpen, setWasOpen] = useState(false);
     if (open !== wasOpen) {
         setWasOpen(open);
         if (open && composing) setDraftOpen(true);

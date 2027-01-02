@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useParams } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { toast } from "sonner";
@@ -237,7 +237,7 @@ export default function TeamDetailPage() {
                     <div className="border-b px-3 py-2">
                         <h2 className="text-sm font-semibold">Members ({team.memberCount})</h2>
                         <p className="mt-0.5 text-xs text-muted-foreground">
-                            Main team is set on the person&apos;s account in <Link href="/dashboard/settings/access/users" className="text-primary hover:underline">Users</Link>. It decides which records they see and their working hours.
+                            Main team is set on the person&apos;s account in <HoverLink href="/dashboard/settings/access/users" className="text-primary hover:underline">Users</HoverLink>. It decides which records they see and their working hours.
                             Also in this team means they were added here. It never changes which records they see. Its working hours count only for people with no main team.
                         </p>
                     </div>

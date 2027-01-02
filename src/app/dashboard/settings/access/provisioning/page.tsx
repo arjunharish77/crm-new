@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { RefreshCw } from "lucide-react";
 import { apiFetch } from "@/lib/api";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -108,8 +108,8 @@ export default function ScimPage() {
             <Section layout="split" title="Connection" description="What to enter in your identity provider.">
                 <DescriptionList items={[
                     { label: "SCIM address", value: <code className="break-all">/api/scim/v2</code> },
-                    { label: "Signs in with", value: <>An API key with Users (SCIM provisioning) access. <Link href="/dashboard/settings/security/api-keys" className="text-primary hover:underline">API keys</Link></> },
-                    { label: "Sign-in", value: <>People created this way still need a password before they can sign in; set it in <Link href="/dashboard/settings/access/users" className="text-primary hover:underline">Users</Link>. There is no single sign-on.</> },
+                    { label: "Signs in with", value: <>An API key with Users (SCIM provisioning) access. <HoverLink href="/dashboard/settings/security/api-keys" className="text-primary hover:underline">API keys</HoverLink></> },
+                    { label: "Sign-in", value: <>People created this way still need a password before they can sign in; set it in <HoverLink href="/dashboard/settings/access/users" className="text-primary hover:underline">Users</HoverLink>. There is no single sign-on.</> },
                 ]} />
             </Section>
             <Section layout="split" title="Default role" description="Used when a new person has no matching role from the identity provider and their team has no default role.">

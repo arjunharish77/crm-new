@@ -20,6 +20,7 @@ import { requireSavedPlatformAdmin } from "@/lib/server/platform-actor";
 import { withClient } from "@/lib/db/pool";
 import { assertCommitted } from "@/lib/db/transaction-safety";
 import { getEffectiveSecurityPolicy } from "@/lib/server/security-policy";
+import { rememberLoadedModules, type LoadedModuleRow } from "@/lib/server/request-modules";
 
 type RoleInput = {
   name: string;
@@ -202,6 +203,13 @@ export async function isTenantSuspended(tenantId: string | null) {
   return tenant?.status === "SUSPENDED";
 }
 
+/** isTenantSuspended for the workspaces of all open live streams at once (live-stream-checks.ts); same disposition. */
+export async function suspendedTenantIds(tenantIds: string[]): Promise<Set<string>> {
+  if (!tenantIds.length) return new Set();
+  const rows = await queryAsSystem<{ id: string }>(`select id from "Tenant" where id = any($1::text[]) and status = 'SUSPENDED'`, [tenantIds]);
+  return new Set(rows.map((row) => row.id));
+}
+
 // WP07 (F04): PRE_AUTH, disposition B -- "PlatformAdmin" is a global (non-tenant-scoped) table,
 // and every caller of this function (login, mfa-verify, change-expired-password,
 // getCurrentUserById's own bootstrap below) runs before/without an established tenant context.
@@ -291,56 +299,55 @@ export async function bootstrapPlatformAdmin(input: { name: string; email: strin
   });
 }
 
+// One statement (audit January 2027, BE-103 and DB-10): it ran as nine or ten, on every request. Every part keeps the
+// condition it had on its own: a role counts only when it is shared or of the person's workspace, a template only when
+// it is of their workspace and switched on. Nothing of this is kept between requests, so that a right, a module or a
+// workspace that is taken away counts on the very next one. scripts/signed-in-person-smoke.ts compares it with before.
+const CURRENT_USER_SQL = `
+  select u.id, u.email, u.name, u.phone, u."tenantId", u."roleId", u."permissionTemplateId", u."mfaEnabled", u."teamId", u.status, u."deletedAt", u."mustChangePassword",
+    exists (select 1 from "User" report where report."tenantId" = u."tenantId" and report."managerId" = u.id) as "hasReports",
+    role.record as role,
+    (select p.id from "PlatformAdmin" p where p."userId" = u.id and p."isActive" = true limit 1) as "platformAdminId",
+    (select json_build_object('opportunityEnabled', f."opportunityEnabled", 'automationEnabled', f."automationEnabled", 'advancedReporting', f."advancedReporting", 'apiAccessEnabled', f."apiAccessEnabled",
+        'salesGroupsEnabled', f."salesGroupsEnabled", 'formBuilderEnabled', f."formBuilderEnabled", 'payoutsEnabled', f."payoutsEnabled", 'gamificationEnabled', f."gamificationEnabled")
+      from "TenantFeature" f where f."tenantId" = u."tenantId" limit 1) as "tenantFeatures",
+    (select json_build_object('status', t.status, 'environment', t.environment, 'name', t.name) from "Tenant" t where t.id = u."tenantId") as tenant,
+    (select json_build_object('maintenanceActive', c."maintenanceActive", 'maintenanceMessage', c."maintenanceMessage") from "TenantConfig" c where c."tenantId" = u."tenantId" limit 1) as "tenantConfig",
+    (select json_agg(json_build_object('moduleKey', e."moduleKey", 'status', e.status, 'trialEndsAt', e."trialEndsAt")) from "TenantModuleEntitlement" e where e."tenantId" = u."tenantId") as modules,
+    to_json(sales.ids) as "groupTemplateIds",
+    (select json_agg(json_build_object('id', t.id, 'name', t.name, 'permissions', t.permissions, 'isActive', t."isActive"))
+      from "PermissionTemplate" t
+      where t."tenantId" = u."tenantId" and t."isActive" = true and t.id = any(sales.ids || array[role."permissionTemplateId", u."permissionTemplateId"])) as "permissionTemplates"
+  from "User" u
+  left join lateral (
+    select r."permissionTemplateId", json_build_object('id', r.id, 'name', r.name, 'permissionTemplateId', r."permissionTemplateId", 'permissions', r.permissions) as record
+    from "Role" r where r.id = u."roleId" and (r."tenantId" is null or r."tenantId" = u."tenantId")
+  ) role on true
+  left join lateral (
+    select array_agg(g."permissionTemplateId") as ids
+    from "SalesGroup" g join "SalesGroupMember" m on m."groupId" = g.id and m."userId" = u.id and m."tenantId" = u."tenantId"
+    where g."tenantId" = u."tenantId" and g."permissionTemplateId" is not null
+  ) sales on true
+  where u.id = $1`;
+
 // WP07 (F04): PRE_AUTH, disposition B -- this is the ONE function that runs on literally every
 // authenticated request (via resolveUserFromPayload in auth.ts) BEFORE tenant context is
 // entered -- it's the bootstrap that discovers who the request even belongs to, so it cannot
 // depend on ambient tenant context existing yet (see 25_AUDIT_REMEDIATION_PLAN.md "## WP07
 // pre-auth/system path inventory" for why this, not just the login-by-email path, is the
-// highest-blast-radius pre-auth call site in the app). Every query below runs on the system
+// highest-blast-radius pre-auth call site in the app). Its statement runs on the system
 // pool explicitly; resolveUserFromPayload enters real tenant context immediately after this
 // function returns, and every query anywhere else in the app runs after that point.
 export async function getCurrentUserById(userId: string) {
-  const userRecord = await queryOneAsSystem<any>(
-    'select id, email, name, phone, "tenantId", "roleId", "permissionTemplateId", "mfaEnabled", "teamId", status, "deletedAt", "mustChangePassword", exists (select 1 from "User" report where report."tenantId" = "User"."tenantId" and report."managerId" = "User".id) as "hasReports" from "User" where id::text = $1 limit 1',
-    [userId],
-  );
+  const loadedAt = Date.now();
+  const userRecord = await queryOneAsSystem<any>(CURRENT_USER_SQL, [userId]);
   if (!userRecord) return null;
-
-  const [roleRecord, platformAdminRecord, tenantFeatureRecord, salesGroupMemberships, tenantRecord, tenantConfigRecord] = await Promise.all([
-    userRecord.roleId
-      ? queryOneAsSystem<any>('select id, name, "permissionTemplateId", permissions from "Role" where id::text = $1 and ("tenantId" is null or "tenantId" = $2) limit 1', [String(userRecord.roleId), userRecord.tenantId])
-      : Promise.resolve(null),
-    getActivePlatformAdminByUserId(userRecord.id),
-    userRecord.tenantId
-      ? queryOneAsSystem<any>(
-          'select "opportunityEnabled", "automationEnabled", "advancedReporting", "apiAccessEnabled", "salesGroupsEnabled", "formBuilderEnabled", "payoutsEnabled", "gamificationEnabled" from "TenantFeature" where "tenantId"::text = $1 limit 1',
-          [String(userRecord.tenantId)],
-        )
-      : Promise.resolve(null),
-    userRecord.tenantId
-      ? queryAsSystem<{ groupId: string }>('select "groupId" from "SalesGroupMember" where "tenantId"::text = $1 and "userId"::text = $2', [String(userRecord.tenantId), String(userRecord.id)])
-      : Promise.resolve([]),
-    // Parallelized into the same fan-out (near-zero extra latency) rather than a second
-    // round-trip -- needed so getCurrentUser can actually enforce tenant suspension, which
-    // changeTenantStatus/the suspend+unsuspend API routes have always updated but nothing has
-    // ever checked until now, and so the dashboard can render the maintenance banner.
-    userRecord.tenantId
-      ? queryOneAsSystem<any>('select status, environment, name from "Tenant" where id::text = $1 limit 1', [String(userRecord.tenantId)])
-      : Promise.resolve(null),
-    userRecord.tenantId
-      ? queryOneAsSystem<any>('select "maintenanceActive", "maintenanceMessage" from "TenantConfig" where "tenantId"::text = $1 limit 1', [String(userRecord.tenantId)])
-      : Promise.resolve(null),
-  ]);
+  const { role: roleRecord, platformAdminId, tenantFeatures: tenantFeatureRecord, tenant: tenantRecord, tenantConfig: tenantConfigRecord } = userRecord;
 
   // Only explicit non-default overrides are stored -- a module with no row here is
   // enabled, same "missing -> enabled" convention as TenantFeature's defaults, so the
   // client only needs to check `moduleEntitlements[key] !== 'DISABLED' && !== 'SUSPENDED'`.
-  const moduleEntitlementRows = userRecord.tenantId
-    ? await queryAsSystem<{ moduleKey: string; status: string }>(
-        'select "moduleKey", status from "TenantModuleEntitlement" where "tenantId"::text = $1',
-        [String(userRecord.tenantId)],
-      )
-    : [];
+  const moduleEntitlementRows: LoadedModuleRow[] = userRecord.modules ?? [];
   // Unbuilt and platform-off modules read as DISABLED everywhere (module-availability.ts).
   const moduleAvailability = platformUnavailableModules();
   // The Communications modules and MCP are the other way round: no row means off (moduleStatusWhenNoRow), so the
@@ -351,29 +358,15 @@ export async function getCurrentUserById(userId: string) {
     ...Object.fromEntries(Object.keys(moduleAvailability).map((key) => [key, "DISABLED"])),
   };
 
-  let salesGroupTemplateIds: string[] = [];
-  const groupIds = salesGroupMemberships.map((member) => member.groupId).filter(Boolean);
-  if (groupIds.length && userRecord.tenantId) {
-    const groups = await queryAsSystem<{ permissionTemplateId: string | null }>(
-      'select "permissionTemplateId" from "SalesGroup" where "tenantId"::text = $1 and id::text = any($2::text[])',
-      [String(userRecord.tenantId), groupIds.map(String)],
-    );
-    salesGroupTemplateIds = groups.map((group) => group.permissionTemplateId).filter((id): id is string => !!id);
-  }
-
-  const templateIds = [...salesGroupTemplateIds, roleRecord?.permissionTemplateId, userRecord.permissionTemplateId].filter(
+  // Later ones win (field-permission-map.ts): those of the sales groups, then the role's, then the person's own.
+  const templateIds = [...(userRecord.groupTemplateIds ?? []), roleRecord?.permissionTemplateId, userRecord.permissionTemplateId].filter(
     (id): id is string => typeof id === "string" && id.length > 0,
   );
-  const permissionTemplates = templateIds.length && userRecord.tenantId
-    ? await queryAsSystem<any>(
-        'select id, name, permissions, "isActive" from "PermissionTemplate" where "tenantId"::text = $1 and "isActive" = true and id::text = any($2::text[])',
-        [String(userRecord.tenantId), templateIds.map(String)],
-      )
-    : [];
+  const permissionTemplates: any[] = userRecord.permissionTemplates ?? [];
 
   const rolePermissions = roleRecord?.permissions ?? null;
 
-  return {
+  const person = {
     id: userRecord.id,
     email: userRecord.email,
     name: userRecord.name,
@@ -391,8 +384,8 @@ export async function getCurrentUserById(userId: string) {
     permissionTemplateId: userRecord.permissionTemplateId ?? null,
     role: roleRecord,
     permissionTemplates: permissionTemplates.sort((a, b) => templateIds.indexOf(a.id) - templateIds.indexOf(b.id)),
-    isPlatformAdmin: !!platformAdminRecord,
-    platformAdminId: platformAdminRecord?.id ?? null,
+    isPlatformAdmin: !!platformAdminId,
+    platformAdminId: (platformAdminId as string | null) ?? null,
     isPartner: !!rolePermissions?.isPartnerRole,
     // Only Admin & Settings at Full makes an admin; "All records" is visibility only.
     isTenantAdmin: isTenantAdminPermissions(rolePermissions),
@@ -412,6 +405,8 @@ export async function getCurrentUserById(userId: string) {
     // WP-10: an administrator-set temporary password not yet replaced (auth.ts gate).
     mustChangePassword: userRecord.mustChangePassword === true,
   };
+  if (userRecord.tenantId) rememberLoadedModules(person, userRecord.tenantId, moduleEntitlementRows, loadedAt);
+  return person;
 }
 
 export async function listTenantUsers(tenantId: string | null) {

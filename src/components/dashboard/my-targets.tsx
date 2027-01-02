@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { CircleCheck } from "lucide-react";
 import { TargetBar } from "@/components/targets/progress-bar";
 import { Button } from "@/components/ui/button";
@@ -26,30 +26,34 @@ export function nextStep(item: MyTarget): string | null {
     return gives ? `${more} more for ${gives}` : `${more} more to reach ${item.next.percent}%`;
 }
 
+/** The targets running now; null until it is known. They are an extra here: a failure leaves the rest of the day as it is. */
+export function useMyTargets(): MyTarget[] | null {
+    const [items, setItems] = useState<MyTarget[] | null>(null);
+    const load = useCallback(() => { apiFetch<MyTarget[]>("/targets/mine").then((list) => setItems(Array.isArray(list) ? list : []), () => setItems((current) => current ?? [])); }, []);
+    useEffect(() => { load(); }, [load]);
+    useRecordsChanged(["task", "activity", "lead", "opportunity"], load);
+    return items;
+}
+
 /** The weeks and months running now, at the top of My day. Nothing is shown to somebody without a target. */
-export function MyTargets() {
-    const [items, setItems] = useState<MyTarget[]>([]);
+export function MyTargets({ items }: { items: MyTarget[] }) {
     const [all, setAll] = useState(false);
     const { user } = useAuth();
     const reports = useModuleAccess()("reports") && (user as any)?.features?.advancedReporting !== false;
-    // Targets are an extra here: a failure leaves the rest of the day as it is.
-    const load = useCallback(() => { apiFetch<MyTarget[]>("/targets/mine").then((list) => setItems(Array.isArray(list) ? list : []), () => {}); }, []);
-    useEffect(() => { load(); }, [load]);
-    useRecordsChanged(["task", "activity", "lead", "opportunity"], load);
     if (!items.length) return null;
     const shown = all ? items : items.slice(0, FIRST);
     return (
         <section aria-labelledby="my-day-targets">
             <div className="mb-2 flex items-baseline justify-between gap-2">
                 <h3 id="my-day-targets" className="text-sm font-semibold">Targets</h3>
-                {reports ? <Link href="/dashboard/reports/standard/targets" className="text-sm text-primary hover:underline">All results</Link> : null}
+                {reports ? <HoverLink href="/dashboard/reports/standard/targets" className="text-sm text-primary hover:underline">All results</HoverLink> : null}
             </div>
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                 {shown.map((item) => {
                     const step = item.goal ? nextStep(item) : null;
                     return (
                         <Card key={`${item.targetId}:${item.periodType}`} className="gap-0 py-0">
-                            <Link href={href(item)} className="block min-w-0 rounded-lg px-4 py-3 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title={item.counts}>
+                            <HoverLink href={href(item)} className="block min-w-0 rounded-lg px-4 py-3 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title={item.counts}>
                                 <span className="flex min-w-0 items-baseline justify-between gap-2">
                                     <span className="truncate text-sm font-medium">{item.name}</span>
                                     <span className="shrink-0 text-xs text-muted-foreground">{item.periodType === "WEEK" ? "This week" : "This month"} · {left(item)}</span>
@@ -69,7 +73,7 @@ export function MyTargets() {
                                         {item.people ? <span>{formatCount(item.people.reached)} of {formatCount(item.people.total)} {item.goal ? "of your people" : "people"} reached theirs</span> : null}
                                     </span>
                                 ) : null}
-                            </Link>
+                            </HoverLink>
                         </Card>
                     );
                 })}

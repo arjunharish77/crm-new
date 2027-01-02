@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { HoverLink } from "@/components/common/hover-link";
 import { Headphones } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAbortableRequest } from "@/hooks/use-abortable-request";
@@ -10,12 +9,15 @@ import { formatWorkspaceRelativeTime } from "@/lib/date-format";
 import { EmptyState } from "@/components/common/empty-state";
 import { ErrorState } from "@/components/common/error-state";
 import { StatusBadge } from "@/components/common/status-badge";
+import { lazyChart } from "@/components/reports/lazy-chart";
 import { SelectField } from "@/components/voice-bots/builder/select-field";
 import { SelectItem } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { plural } from "@/lib/bulk-selection";
+
+const CallsPerDayPlot = lazyChart(() => import("./calls-per-day-plot").then((loaded) => loaded.CallsPerDayPlot));
 
 // The voice bot dashboard (voice bot plan wave G): for every bot (Voice bots › Overview) or one
 // (the bot's Results tab). Calls and what came of them, reply times per AI as callers heard them,
@@ -199,17 +201,7 @@ export function DashboardPanel({ botId }: { botId?: string }) {
                     <>
                         <Card className={WIDE} title="Calls per day" description="Calls placed by bots (answered or not) and incoming calls a bot answered.">
                             <div className="h-44">
-                                <ResponsiveContainer width="100%" height="100%">
-                                    <BarChart data={data.daily.map((row) => ({ ...row, label: row.day.slice(5), notAnswered: Math.max(0, row.placed - row.answered) }))} margin={{ top: 4, right: 4, bottom: 0, left: -24 }}>
-                                        <CartesianGrid vertical={false} stroke="var(--border)" />
-                                        <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={12} stroke="var(--muted-foreground)" minTickGap={16} />
-                                        <YAxis allowDecimals={false} tickLine={false} axisLine={false} fontSize={12} stroke="var(--muted-foreground)" />
-                                        <Tooltip cursor={{ fill: "var(--muted)" }} contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 8, color: "var(--popover-foreground)", fontSize: 12 }} />
-                                        <Bar dataKey="answered" name="Answered" stackId="out" fill="var(--chart-1)" isAnimationActive={false} />
-                                        <Bar dataKey="notAnswered" name="Not answered" stackId="out" fill="var(--chart-8)" isAnimationActive={false} />
-                                        <Bar dataKey="inbound" name="Incoming" fill="var(--chart-2)" radius={[3, 3, 0, 0]} isAnimationActive={false} />
-                                    </BarChart>
-                                </ResponsiveContainer>
+                                <CallsPerDayPlot daily={data.daily} />
                             </div>
                             <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
                                 {[["Answered", "var(--chart-1)"], ["Not answered", "var(--chart-8)"], ["Incoming", "var(--chart-2)"]].map(([label, color]) => (
@@ -254,7 +246,7 @@ export function DashboardPanel({ botId }: { botId?: string }) {
                                     {data.bots.map((bot) => (
                                         <TableRow key={bot.botId}>
                                             <TableCell className="max-w-0">
-                                                <Link href={`/dashboard/voice-bots/${bot.botId}?tab=results`} className="block truncate font-medium hover:underline">{bot.botName}</Link>
+                                                <HoverLink href={`/dashboard/voice-bots/${bot.botId}?tab=results`} className="block truncate font-medium hover:underline">{bot.botName}</HoverLink>
                                                 {bot.archived ? <span className="text-xs text-muted-foreground">Archived</span> : null}
                                             </TableCell>
                                             <TableCell className="text-right tabular-nums">{bot.placed.toLocaleString()}</TableCell>
@@ -289,7 +281,7 @@ export function DashboardPanel({ botId }: { botId?: string }) {
                         <ul className="divide-y">
                             {data.toListen.map((item) => (
                                 <li key={item.id} className="py-2 first:pt-0 last:pb-0">
-                                    <Link href={callsHref(item)} className="group block rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                                    <HoverLink href={callsHref(item)} className="group block rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                                         <span className="flex flex-wrap items-center gap-2 text-sm">
                                             <Headphones className="size-4 shrink-0 text-status-warning-foreground" aria-hidden />
                                             <span className="min-w-0 truncate font-medium group-hover:underline">{item.name}</span>
@@ -297,7 +289,7 @@ export function DashboardPanel({ botId }: { botId?: string }) {
                                             <span className="text-xs text-muted-foreground">{botId ? "" : `${item.botName} · `}{formatWorkspaceRelativeTime(item.createdAt)}</span>
                                         </span>
                                         <span className="mt-0.5 block text-xs text-muted-foreground">{item.reason || item.issues[0]}</span>
-                                    </Link>
+                                    </HoverLink>
                                 </li>
                             ))}
                         </ul>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { ErrorState } from "@/components/common/error-state";
@@ -80,7 +80,7 @@ function Records({ records }: { records: RequestRecord[] }) {
                 <TableBody>
                     {records.map((record) => (
                         <TableRow key={record.id}>
-                            <TableCell data-label="Record" className="font-medium">{record.href ? <Link href={record.href} target="_blank" className="text-primary hover:underline">{record.name}</Link> : record.name}</TableCell>
+                            <TableCell data-label="Record" className="font-medium">{record.href ? <HoverLink href={record.href} target="_blank" className="text-primary hover:underline">{record.name}</HoverLink> : record.name}</TableCell>
                             {compared ? <><TableCell data-label="Now">{record.before || "—"}</TableCell><TableCell data-label="After">{record.after || "—"}</TableCell></> : null}
                             {noted ? <TableCell data-label="Note">{[record.changed && "Changed since the AI asked", record.note].filter(Boolean).join(". ")}</TableCell> : null}
                         </TableRow>

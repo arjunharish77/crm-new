@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { ColumnDef } from "@tanstack/react-table";
 import { LockOpen, MoreHorizontal, Send, ShieldOff, UserSearch } from "lucide-react";
 import { toast } from "sonner";
@@ -25,7 +25,7 @@ const lastSignIn = (person: PersonFound) => person.lastSignInAt ? formatWorkspac
 
 function Workspace({ person }: { person: PersonFound }) {
     if (!person.workspace) return <span className="text-muted-foreground">None (platform)</span>;
-    return <Link href={`/platform-admin/tenants/${person.workspace.id}`} className="block truncate hover:underline" title={person.workspace.name}>{person.workspace.name}</Link>;
+    return <HoverLink href={`/platform-admin/tenants/${person.workspace.id}`} className="block truncate hover:underline" title={person.workspace.name}>{person.workspace.name}</HoverLink>;
 }
 
 type PeopleAction = "RESEND_INVITATION" | "RESET_TWO_FACTOR" | "UNLOCK";

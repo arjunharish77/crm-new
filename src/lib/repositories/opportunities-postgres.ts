@@ -86,6 +86,9 @@ export const STAGE_SINCE_SQL = `coalesce((select max(h."changedAt") from "Opport
 /** YES once more full days than the stage allows have passed; twin of stageTime (lib/stage-rules.ts). */
 export const STAGE_OVERDUE_SQL = `coalesce((select case when not s."isClosed" and jsonb_typeof(s.rules -> 'days') = 'number' and ${STAGE_SINCE_SQL} <= now() - ((s.rules ->> 'days')::int + 1) * interval '24 hours' then 'YES' else 'NO' end from "StageDefinition" s where s.id = "Opportunity"."stageId"), 'NO')`;
 
+/** Open, won or lost, by the flags of its stage. */
+const STAGE_CATEGORY_SQL = `coalesce((select case when s."isClosed" and s."isWon" then 'WON' when s."isClosed" then 'LOST' else 'OPEN' end from "StageDefinition" s where s.id = "Opportunity"."stageId"), 'OPEN')`;
+
 const contactSql = (field: "name" | "phone" | "email") => `(select contact.${field} from "Lead" contact where contact.id = "Opportunity"."leadId" and contact."tenantId" = "Opportunity"."tenantId" and contact."deletedAt" is null)`;
 
 const OPPORTUNITY_FILTER_COLUMNS = new Map<string, FilterColumnEntry>([
@@ -94,7 +97,7 @@ const OPPORTUNITY_FILTER_COLUMNS = new Map<string, FilterColumnEntry>([
   ["opportunityTypeId", { column: "opportunityTypeId", kind: "select" }],
   ["stageId", { column: "stageId", kind: "select" }],
   // Open / Won / Lost from the stage's flags (UI/UX plan Phase 2 quick views).
-  ["stageCategory", { column: "stageCategory", kind: "select", expression: `coalesce((select case when s."isClosed" and s."isWon" then 'WON' when s."isClosed" then 'LOST' else 'OPEN' end from "StageDefinition" s where s.id = "Opportunity"."stageId"), 'OPEN')` }],
+  ["stageCategory", { column: "stageCategory", kind: "select", expression: STAGE_CATEGORY_SQL }],
   ["title", { column: "title", kind: "text" }],
   // Its own name, phone and email of the student, whoever may open the lead.
   ["leadName", { column: "leadName", kind: "text", expression: contactSql("name") }],
@@ -271,7 +274,7 @@ const NO_CONTACT: OpportunityContact = { leadName: null, phone: null, phoneRevie
  * are now. Whoever can open the opportunity sees and uses them, also without access to that lead. The permission
  * template's setting for a lead's phone and email hides them here too.
  */
-async function getContacts(user: TenantUser, leadIds: string[]) {
+export async function getContacts(user: TenantUser, leadIds: string[]) {
   if (!leadIds.length || !user.tenantId) return new Map<string, OpportunityContact>();
   const rows = await query<{ id: string; name: string | null; phone: string | null; phoneReviewReason: string | null; email: string | null }>(`select id, name, phone, "phoneReviewReason", email from "Lead" where "tenantId" = $1 and id = any($2::text[]) and "deletedAt" is null`, [user.tenantId, leadIds]);
   return new Map((rows ?? []).map(({ id, ...contact }): [string, OpportunityContact] => {
@@ -281,14 +284,14 @@ async function getContacts(user: TenantUser, leadIds: string[]) {
 }
 
 // Of this workspace only: an owner id that isn't this workspace's never brings a name with it (audit Jan 2027, AUTHZ-04).
-async function getOwnerNames(tenantId: string | null | undefined, ownerIds: string[]) {
+export async function getOwnerNames(tenantId: string | null | undefined, ownerIds: string[]) {
   if (!ownerIds.length) return new Map<string, string>();
   const rows = await query<{ id: string; name: string | null; email: string }>('select id, name, email from "User" where id = any($1::text[]) and "tenantId" is not distinct from $2', [ownerIds, tenantId ?? null]);
   return new Map((rows ?? []).map((row) => [row.id, personName(row, "")]));
 }
 
 // Masks fields the user may not see, custom fields included (per opportunity type).
-function maskOpportunity<T extends Record<string, any>>(user: TenantUser, opportunity: T): T {
+export function maskOpportunity<T extends Record<string, any>>(user: TenantUser, opportunity: T): T {
   return maskCustomFieldsForUser(user, "opportunities", maskFieldsForUser(user, "opportunities", opportunity, opportunity.opportunityTypeId), opportunity.opportunityTypeId);
 }
 
@@ -395,12 +398,44 @@ const OPPORTUNITY_SORTS: Record<string, string> = {
   createdAt: '"createdAt"',
   updatedAt: '"updatedAt"',
 };
-function opportunityOrderBy(user: TenantUser, sort?: OpportunityListOptions["sort"]) {
+/** What the list is sorted by; null for the usual order, also where that field is hidden from this person. */
+export function opportunitySort(user: TenantUser, sort?: OpportunityListOptions["sort"]): { id: string; expression: string; desc: boolean } | null {
   const field = sort?.id === "owner" ? "ownerId" : sort?.id === "stage" ? "stageId" : sort?.id;
   const expression = sort?.id && field && !isFieldHidden(user, "opportunities", field) ? (sort.id === "title" ? `lower(${searchableName(user, "title")})` : OPPORTUNITY_SORTS[sort.id]) : undefined;
+  return expression ? { id: sort!.id, expression, desc: sort!.desc } : null;
+}
+function opportunityOrderBy(user: TenantUser, sort?: OpportunityListOptions["sort"]) {
+  const by = opportunitySort(user, sort);
   // The id last: records with the same value and time keep one order, so no page repeats or skips one.
-  if (!expression) return '"createdAt" desc, id desc';
-  return `${expression} ${sort!.desc ? "desc" : "asc"} nulls last, "createdAt" desc, id desc`;
+  if (!by) return '"createdAt" desc, id desc';
+  return `${by.expression} ${by.desc ? "desc" : "asc"} nulls last, "createdAt" desc, id desc`;
+}
+
+/** The opportunities this person's list shows for these filters and this search: for the list, its counts and the board. */
+export async function opportunityRecordsWhere(user: TenantUser, filters: FilterInput[] | null, opportunityTypeId: string | null, options: OpportunityListOptions = {}) {
+  return appendWhere(applyOpportunitySearch(await opportunityListWhere(user, filters, opportunityTypeId ?? null, options.strictFilters), options.search, user), options.extraWhere);
+}
+
+/**
+ * The numbers on the Opportunities page's tabs (FE-09): for All, Open, Won and Lost the total the list gives with the same
+ * type, filters and search, in one question to the database; and the open ones of each type.
+ */
+export async function countOpportunitiesForTenant(user: TenantUser, opportunityTypeId: string | null, filters: FilterInput[] | null = null, options: OpportunityListOptions = {}) {
+  const where = await opportunityRecordsWhere(user, filters, opportunityTypeId, options);
+  // Counted by stage first, so that open, won or lost is looked up once per stage and not for every opportunity.
+  const rows = await query<{ typeId: string; outcome: "OPEN" | "WON" | "LOST"; count: number }>(
+    `select "opportunityTypeId" as "typeId", ${STAGE_CATEGORY_SQL} as outcome, sum(number)::int as count
+     from (select "opportunityTypeId", "stageId", count(*) as number from "Opportunity" ${where.sql} group by 1, 2) "Opportunity"
+     group by 1, 2`,
+    where.values,
+  );
+  const counts = { all: 0, OPEN: 0, WON: 0, LOST: 0, openByType: {} as Record<string, number> };
+  for (const row of rows) {
+    counts.all += row.count;
+    counts[row.outcome] += row.count;
+    if (row.outcome === "OPEN") counts.openByType[row.typeId] = row.count;
+  }
+  return counts;
 }
 
 export async function listOpportunitiesForTenantByType(
@@ -423,7 +458,7 @@ export async function listOpportunitiesForTenantByType(
 
   // "Current user/team tokens" -- see the matching comment in leads-postgres.ts's own
   // listLeadsForTenant for why this resolves "@myteam" here rather than making buildWhere async.
-  const where = appendWhere(applyOpportunitySearch(await opportunityListWhere(user, filters, opportunityTypeId ?? null, options.strictFilters), options.search, user), options.extraWhere);
+  const where = await opportunityRecordsWhere(user, filters, opportunityTypeId, options);
   const [countRow, opportunities] = await Promise.all([
     queryOne<{ count: number }>(`select count(*)::int as count from "Opportunity" ${where.sql}`, where.values),
     query<any>(

@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 const read = (path: string) => readFileSync(path, "utf8");
 
 describe("what stays reachable with large text", () => {
-  it.each(["src/app/dashboard/leads/[id]/page.tsx", "src/app/dashboard/opportunities/[id]/page.tsx"])("%s: Call goes under the number instead of out of the card", (path) => {
+  it.each(["src/components/records/page/contact-lines.tsx"])("%s: Call goes under the number instead of out of the card", (path) => {
     const source = read(path);
-    const calls = [...source.matchAll(/<Button size="xs" variant="outline" className="ml-auto" onClick=\{(?:handleClickToCall|callLead)\}>Call<\/Button>/g)];
+    const calls = [...source.matchAll(/<Button size="xs" variant="outline" className="ml-auto" onClick=\{onCall\}>Call<\/Button>/g)];
     expect(calls.length).toBeGreaterThan(0);
     // The row that holds each button is the nearest one opened before it.
     for (const call of calls) {
@@ -15,7 +15,7 @@ describe("what stays reachable with large text", () => {
       expect(row).toContain("flex-wrap");
     }
     // The number itself may break between its groups when the card is narrower than the number.
-    expect(source.match(/<PhoneText value=\{(?:lead|opportunity)\.phone\} wraps \/>/g)).toHaveLength(2);
+    expect(source.match(/<PhoneText value=\{contact\.phone\} wraps \/>/g)).toHaveLength(2);
   });
 
   it("the close button of a window is at the top beside its title, not in the middle of a tall header", () => {

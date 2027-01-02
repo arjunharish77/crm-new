@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { AtSign, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
@@ -254,11 +254,11 @@ export function EmailSendersPanel({ activation = 0 }: { activation?: number } = 
                     <EmptyState variant="inline" icon={<AtSign />} title="No senders yet" description="Add the first one, such as support@ or hello@ on your verified domain." action={addSender} />
                 ) : (
                     <EmptyState variant="inline" icon={<AtSign />} title="Verify a domain first" description="Senders use an address on a domain you've verified, such as support@ or hello@."
-                        action={<Button asChild><Link href={emailSettingsHref("domains")}>Go to Domains</Link></Button>} />
+                        action={<Button asChild><HoverLink href={emailSettingsHref("domains")}>Go to Domains</HoverLink></Button>} />
                 )}
             </Section>
 
-            <Section title="Defaults" layout="split" description={<>Used when nobody picks a sender and no <Link className="underline underline-offset-2" href={emailSettingsHref("routing")}>routing rule</Link> matches. If there&apos;s no default they&apos;re allowed to use, they must choose one; nothing is sent from another address.</>}>
+            <Section title="Defaults" layout="split" description={<>Used when nobody picks a sender and no <HoverLink className="underline underline-offset-2" href={emailSettingsHref("routing")}>routing rule</HoverLink> matches. If there&apos;s no default they&apos;re allowed to use, they must choose one; nothing is sent from another address.</>}>
                 <div className="grid min-w-0 gap-3 lg:grid-cols-3">
                     {SENDER_CATEGORIES.map((category) => (
                         <div key={category} className="min-w-0 space-y-1.5">

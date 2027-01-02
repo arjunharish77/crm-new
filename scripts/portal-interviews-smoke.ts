@@ -22,6 +22,7 @@ import * as store from "../src/lib/server/portals/store";
 import { saveAnswers, sendIn, startSubmission, withdraw } from "../src/lib/server/portals/submissions";
 import { accountById } from "../src/lib/server/portals/sync";
 import { deletePrivateFile } from "../src/lib/storage/file-storage";
+import { forgetWorkspaceSetup } from "../src/lib/server/workspace-setup-cache";
 
 const atMinute = (day: string, minute: number) => minuteIn(day, minute, "Asia/Kolkata"), dayOf = (at: number) => dayFor(at, "Asia/Kolkata");
 
@@ -249,7 +250,7 @@ async function main() {
     }
 
     // ---- A workspace elsewhere: the same hours by its own clock
-    const elsewhere = (zone: string | null) => q(`insert into "TenantConfig" (id, "tenantId", "featureFlags") values ($1, $2, $3) on conflict ("tenantId") do update set "featureFlags" = case when $4::text is null then coalesce("TenantConfig"."featureFlags", '{}'::jsonb) - 'generalSettings' else coalesce("TenantConfig"."featureFlags", '{}'::jsonb) || $3 end`, [randomUUID(), tenantId, { generalSettings: { timezone: zone } }, zone]);
+    const elsewhere = (zone: string | null) => q(`insert into "TenantConfig" (id, "tenantId", "featureFlags") values ($1, $2, $3) on conflict ("tenantId") do update set "featureFlags" = case when $4::text is null then coalesce("TenantConfig"."featureFlags", '{}'::jsonb) - 'generalSettings' else coalesce("TenantConfig"."featureFlags", '{}'::jsonb) || $3 end`, [randomUUID(), tenantId, { generalSettings: { timezone: zone } }, zone]).finally(() => forgetWorkspaceSetup(tenantId));
     await elsewhere("Asia/Dubai");
     const dubaiTen = minuteIn(day, 600, "Asia/Dubai"), there = await times(law);
     equal([dubaiTen - ten, there.includes(dubaiTen), there.includes(ten)], [90 * 60_000, true, false], "ten o'clock of a workspace in Dubai is ten o'clock there");

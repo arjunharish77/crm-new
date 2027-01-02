@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { apiFetch } from "@/lib/api";
 import { PageHeader } from "@/components/layout/page-header";
 import { PhoneOff } from "lucide-react";
@@ -31,7 +31,7 @@ export default function PhoneReviewPage() {
           <Table data-phone-cards>
             <TableHeader><TableRow><TableHead>Lead</TableHead><TableHead>Saved phone</TableHead><TableHead>Problem</TableHead></TableRow></TableHeader>
             <TableBody autoPage={false}>{data.rows.map(row => <TableRow key={row.id}>
-              <TableCell className="max-w-[20rem] whitespace-normal"><Link className="break-words font-medium text-primary hover:underline" href={`/dashboard/leads/${row.id}`}>{row.name}</Link></TableCell>
+              <TableCell className="max-w-[20rem] whitespace-normal"><HoverLink className="break-words font-medium text-primary hover:underline" href={`/dashboard/leads/${row.id}`}>{row.name}</HoverLink></TableCell>
               <TableCell data-label="Saved phone" className="break-all">{row.phone}</TableCell>
               <TableCell data-label="Problem" className="max-w-[28rem] whitespace-normal">{row.phoneReviewReason}</TableCell>
             </TableRow>)}</TableBody>

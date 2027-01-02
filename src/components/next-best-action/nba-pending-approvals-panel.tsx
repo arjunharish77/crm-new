@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { apiFetch } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -70,12 +70,12 @@ export function NbaPendingApprovalsPanel() {
                     <div key={approval.id} className="rounded-lg border p-2.5">
                         <div className="flex flex-wrap items-start justify-between gap-2">
                             <div>
-                                <Link
+                                <HoverLink
                                     href={`/dashboard/${approval.recordType === "OPPORTUNITY" ? "opportunities" : "leads"}/${approval.recordId}`}
                                     className="text-sm font-semibold hover:underline"
                                 >
                                     {approval.recordName}
-                                </Link>
+                                </HoverLink>
                                 <p className="text-xs text-muted-foreground">
                                     {ACTION_LABELS[approval.actionType] ?? approval.actionType} · recommended for {approval.ownerName}
                                 </p>

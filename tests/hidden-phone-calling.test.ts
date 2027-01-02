@@ -200,12 +200,12 @@ describe("hidden phone numbers: wiring", () => {
   });
 
   it("lead and opportunity pages: no WhatsApp icon, no tel: or mailto: links; email opens Send email", () => {
-    for (const path of ["src/app/dashboard/leads/[id]/page.tsx", "src/app/dashboard/opportunities/[id]/page.tsx", "src/app/dashboard/leads/columns.tsx", "src/app/dashboard/leads/page.tsx", "src/components/leads/lead-contact-card.tsx"]) {
+    for (const path of ["src/components/records/page/contact-lines.tsx", "src/components/records/page/record-page-frame.tsx", "src/app/dashboard/leads/[id]/page.tsx", "src/app/dashboard/opportunities/[id]/page.tsx", "src/app/dashboard/leads/columns.tsx", "src/app/dashboard/leads/page.tsx", "src/components/leads/lead-contact-card.tsx"]) {
       const source = read(path);
       expect(source, path).not.toMatch(/whatsAppHref|telHref|mailto:|MessageCircle/);
     }
-    expect(read("src/app/dashboard/leads/[id]/page.tsx")).toContain("onClick={openEmailComposer}");
-    expect(read("src/app/dashboard/opportunities/[id]/page.tsx")).toContain("onClick={openEmailComposer}");
+    expect(read("src/app/dashboard/leads/[id]/page.tsx")).toContain("onEmail={page.openEmailComposer}");
+    expect(read("src/app/dashboard/opportunities/[id]/page.tsx")).toContain("onEmail={page.openEmailComposer}");
     expect(read("src/app/dashboard/leads/page.tsx")).toContain("onEmail: (lead) => setEmailTarget({ lead, at: Date.now() })");
     expect(read("src/app/dashboard/call-center/page.tsx")).toContain("callLogId: row.id");
   });

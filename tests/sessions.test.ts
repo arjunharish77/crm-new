@@ -9,7 +9,7 @@ const dbMocks = vi.hoisted(() => {
 const policyMocks = vi.hoisted(() => ({ getEffectiveSecurityPolicyForAuthUser: vi.fn() }));
 
 vi.mock("@/lib/db/query", () => dbMocks);
-vi.mock("@/lib/server/security-policy", () => policyMocks);
+vi.mock("@/lib/server/security-policy", () => ({ ...policyMocks, DEFAULT_SECURITY_POLICY: { enforceSessionTimeout: true, sessionTimeoutMinutes: 60 } }));
 // B21: the review and its platform audit row commit in one platform-admin transaction.
 const platformAuditMocks = vi.hoisted(() => {
   const tx = { query: vi.fn() };
@@ -24,6 +24,7 @@ vi.mock("@/lib/server/platform-audit", () => platformAuditMocks);
 import {
   createUserSession,
   validateSession,
+  validateSessions,
   listSessionsForUser,
   revokeSession,
   revokeAllOtherSessions,
@@ -48,6 +49,10 @@ function sessionRow(overrides: Record<string, unknown> = {}) {
     revokedAt: null,
     revokedBy: null,
     revokedReason: null,
+    // Read in the same statement: the saved person, and the idle time of their workspace's policy (none saved here).
+    policySubject: "user-1",
+    enforceSessionTimeout: null,
+    sessionTimeoutMinutes: null,
     ...overrides,
   };
 }
@@ -125,15 +130,18 @@ describe("validateSession", () => {
   });
 
   it("reports IDLE_TIMEOUT when lastActiveAt is older than the policy's sessionTimeoutMinutes", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce(sessionRow({ lastActiveAt: new Date(Date.now() - 61 * 60 * 1000).toISOString() }));
-    policyMocks.getEffectiveSecurityPolicyForAuthUser.mockResolvedValueOnce({ sessionTimeoutMinutes: 60, maxConcurrentSessions: 3, enforceSessionTimeout: true });
-    const result = await validateSession("session-1");
-    expect(result).toEqual({ valid: false, reason: "IDLE_TIMEOUT" });
+    const idle = { lastActiveAt: new Date(Date.now() - 61 * 60 * 1000).toISOString() };
+    dbMocks.queryOne.mockResolvedValueOnce(sessionRow({ ...idle, enforceSessionTimeout: true, sessionTimeoutMinutes: 60 }));
+    expect(await validateSession("session-1")).toEqual({ valid: false, reason: "IDLE_TIMEOUT" });
+    dbMocks.queryOne.mockResolvedValueOnce(sessionRow({ ...idle, enforceSessionTimeout: true, sessionTimeoutMinutes: 62 }));
+    expect((await validateSession("session-1")).valid).toBe(true);
+    // No policy saved anywhere: the defaults.
+    dbMocks.queryOne.mockResolvedValueOnce(sessionRow(idle));
+    expect(await validateSession("session-1")).toEqual({ valid: false, reason: "IDLE_TIMEOUT" });
   });
 
   it("does not apply idle timeout when enforceSessionTimeout is off, even if lastActiveAt is very stale", async () => {
-    dbMocks.queryOne.mockResolvedValueOnce(sessionRow({ lastActiveAt: new Date(Date.now() - 10 * 60 * 60 * 1000).toISOString() }));
-    policyMocks.getEffectiveSecurityPolicyForAuthUser.mockResolvedValueOnce({ sessionTimeoutMinutes: 60, maxConcurrentSessions: 3, enforceSessionTimeout: false });
+    dbMocks.queryOne.mockResolvedValueOnce(sessionRow({ lastActiveAt: new Date(Date.now() - 10 * 60 * 60 * 1000).toISOString(), enforceSessionTimeout: false, sessionTimeoutMinutes: 60 }));
     const result = await validateSession("session-1");
     expect(result.valid).toBe(true);
   });
@@ -142,7 +150,37 @@ describe("validateSession", () => {
     dbMocks.queryOne.mockResolvedValueOnce(sessionRow({ isImpersonation: true, lastActiveAt: new Date(Date.now() - 10 * 60 * 60 * 1000).toISOString() }));
     const result = await validateSession("session-1");
     expect(result.valid).toBe(true);
+  });
+
+  // BE-103 (January 2027 audit): the session was one statement and its policy a second, on every request.
+  it("asks the database once, and answers with the session alone", async () => {
+    dbMocks.queryOne.mockResolvedValueOnce(sessionRow());
+    const result = await validateSession("session-1");
+    expect(dbMocks.queryOne).toHaveBeenCalledTimes(1);
     expect(policyMocks.getEffectiveSecurityPolicyForAuthUser).not.toHaveBeenCalled();
+    expect(Object.keys((result as { row: object }).row)).not.toContain("policySubject");
+  });
+
+  it("refuses to judge a session whose person is gone or of another workspace", async () => {
+    dbMocks.queryOne.mockResolvedValueOnce(sessionRow({ policySubject: null }));
+    await expect(validateSession("session-1")).rejects.toThrow("AUTH_POLICY_SUBJECT_NOT_FOUND");
+  });
+
+  it("answers for many sessions with one statement", async () => {
+    dbMocks.query.mockResolvedValueOnce([
+      sessionRow({ id: "b", revokedAt: new Date().toISOString() }),
+      sessionRow({ id: "c", policySubject: null }),
+      sessionRow({ id: "a" }),
+    ]);
+    const answers = await validateSessions(["a", "b", "c", "d", "a"]);
+    expect(dbMocks.query).toHaveBeenCalledTimes(1);
+    expect(dbMocks.query.mock.calls[0][1]).toEqual([["a", "b", "c", "d"]]);
+    expect(answers.get("a")).toMatchObject({ valid: true });
+    expect(answers.get("b")).toEqual({ valid: false, reason: "REVOKED" });
+    expect(answers.get("c")).toBe("UNKNOWN");
+    expect(answers.get("d")).toEqual({ valid: false, reason: "NOT_FOUND" });
+    expect(await validateSessions([])).toEqual(new Map());
+    expect(dbMocks.query).toHaveBeenCalledTimes(1);
   });
 });
 

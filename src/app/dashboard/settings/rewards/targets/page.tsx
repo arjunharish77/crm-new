@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { HoverLink } from "@/components/common/hover-link";
 import { useRouter } from "next/navigation";
 import { Hash, Pencil, Plus, RotateCcw, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -95,20 +95,20 @@ export default function TargetsSettingsPage() {
                                         {targets.map((target) => (
                                             <TableRow key={target.id}>
                                                 <TableCell className="min-w-56 whitespace-normal">
-                                                    <Link href={`/dashboard/targets/${target.id}`} className="font-medium hover:underline">{target.name}</Link>
+                                                    <HoverLink href={`/dashboard/targets/${target.id}`} className="font-medium hover:underline">{target.name}</HoverLink>
                                                     <p className="text-xs text-muted-foreground">{target.counts}</p>
                                                     {target.problem ? <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs"><StatusBadge tone="warning">Can&apos;t be counted</StatusBadge>{target.problem}</p> : null}
                                                     {target.changesFrom ? <p className="mt-1 text-xs text-muted-foreground">Counts this way from {dayLabel(target.changesFrom)}</p> : null}
                                                 </TableCell>
                                                 <TableCell>{target.weekly && target.monthly ? "Weeks and months" : target.weekly ? "Weeks" : "Months"}</TableCell>
-                                                <TableCell className="text-right tabular-nums">{target.peopleWithNumber || shown === "deleted" ? formatCount(target.peopleWithNumber) : <Link href={`${HOME}/${target.id}`} className="text-primary hover:underline">Set numbers</Link>}</TableCell>
+                                                <TableCell className="text-right tabular-nums">{target.peopleWithNumber || shown === "deleted" ? formatCount(target.peopleWithNumber) : <HoverLink href={`${HOME}/${target.id}`} className="text-primary hover:underline">Set numbers</HoverLink>}</TableCell>
                                                 <TableCell>{rewardsText(target)}</TableCell>
                                                 <TableCell>{shown === "deleted" ? formatWorkspaceDate(target.archivedAt) : target.endsOn ? `Until ${dayLabel(target.endsOn)}` : `Since ${dayLabel(target.startsOn)}`}</TableCell>
                                                 <TableCell>
                                                     <div className="flex items-center justify-end gap-1">
                                                         {shown === "deleted" ? <Button size="sm" variant="outline" onClick={() => restore(target)}><RotateCcw className="size-4" />Restore</Button> : (
                                                             <>
-                                                                <Button size="sm" variant="outline" asChild><Link href={`${HOME}/${target.id}`} aria-label={`Numbers of ${target.name}`}><Hash className="size-4" />Numbers</Link></Button>
+                                                                <Button size="sm" variant="outline" asChild><HoverLink href={`${HOME}/${target.id}`} aria-label={`Numbers of ${target.name}`}><Hash className="size-4" />Numbers</HoverLink></Button>
                                                                 <IconButton label={`Edit ${target.name}`} onClick={() => setEditing(target)}><Pencil className="size-4" /></IconButton>
                                                                 <IconButton label={`Delete ${target.name}`} className="text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => remove(target)}><Trash2 className="size-4" /></IconButton>
                                                             </>
