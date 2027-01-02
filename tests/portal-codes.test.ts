@@ -78,7 +78,7 @@ describe("wrong codes for one address", () => {
     const mine = await ask("asha@example.com", { browser }), from = { ip: somewhere(), browser };
     expect((await refusal(type(mine.challenge, other(mine.code), from)))?.code).toBe("CODE_WRONG"); expect((await type(mine.challenge, mine.code, from)).destination).toBe("asha@example.com");
     // It is good for that address on that portal only, and nobody can make one up.
-    for (const wrong of [knownBrowser(site, "mina@example.com"), knownBrowser({ ...site, portalId: "portal-2" }, "asha@example.com"), `${browser.slice(0, -2)}xx`, "x".repeat(65)]) expect(await refusal(ask("asha@example.com", { browser: wrong }))).toEqual(STOPPED);
+    for (const wrong of [knownBrowser(site, "mina@example.com"), knownBrowser({ ...site, portalId: "portal-2" }, "asha@example.com"), `${browser.slice(0, -10)}${"x".repeat(10)}`, "x".repeat(65)]) expect(await refusal(ask("asha@example.com", { browser: wrong }))).toEqual(STOPPED);
   });
   it("end for a known browser as well, in a count of its own", async () => {
     const browser = knownBrowser(site, "asha@example.com"), from = { ip: "192.0.2.9", browser };

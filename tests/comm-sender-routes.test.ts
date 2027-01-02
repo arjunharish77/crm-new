@@ -459,7 +459,7 @@ describe("Reply-To confirmation", () => {
   it("a forged or tampered token, or one past the stored expiry, does not confirm", async () => {
     await replyToRoute(req("POST", { address: "team@gmail.com" }));
     const token = new URL(hooked[0].confirmUrl).hash.replace("#token=", "");
-    expect((await (await confirmRoute(req("POST", { token: token.slice(0, -2) + "xx" }))).json()).errorCode).toBe("REPLY_TO_LINK_INVALID");
+    expect((await (await confirmRoute(req("POST", { token: token.slice(0, -10) + "x".repeat(10) }))).json()).errorCode).toBe("REPLY_TO_LINK_INVALID");
     expect((await (await confirmRoute(req("POST", { token: "garbage" }))).json()).errorCode).toBe("REPLY_TO_LINK_INVALID");
     db.replyTo[0].tokenExpiresAt = new Date(Date.now() - 1000).toISOString();
     const expired = await confirmRoute(req("POST", { token }));

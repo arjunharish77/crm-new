@@ -71,8 +71,8 @@ describe("a message from a gateway", () => {
     if (provider !== "JUSPAY") expect(read(provider, changed, headers)).toBeNull();
     if (name) {
       const { [name]: _gone, ...without } = headers;
-      expect(read(provider, raw, without)).toBeNull(); expect(read(provider, raw, { ...headers, [name]: "" })).toBeNull(); expect(read(provider, raw, { ...headers, [name]: headers[name].slice(0, -2) + "00" })).toBeNull();
-    } else expect(read(provider, raw.replace(/hash=[0-9a-f]{4}/, "hash=0000"), headers)).toBeNull();
+      expect(read(provider, raw, without)).toBeNull(); expect(read(provider, raw, { ...headers, [name]: "" })).toBeNull(); expect(read(provider, raw, { ...headers, [name]: headers[name].slice(0, -2) + (headers[name].endsWith("00") ? "11" : "00") })).toBeNull();
+    } else expect(read(provider, raw.replace(/hash=(.)/, (_, first) => `hash=${first === "0" ? "1" : "0"}`), headers)).toBeNull();
     // Signed with another workspace's keys.
     const other = Object.fromEntries(Object.entries(KEYS[provider]).map(([key, value]) => [key, key === "secretKey" ? value : secret()]));
     expect(read(provider, raw, headers, other)).toBeNull();
